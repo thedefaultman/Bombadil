@@ -1,0 +1,7 @@
+# Which releases of Bombadil this computer takes.
+#   stable   a merge, three days after it was signed, when nothing has reverted it since. What everyone gets.
+#   testing  every merge that passed its tests, as soon as it is signed.
+# `sudo bombadil-channel testing` and `sudo bombadil-channel stable` change the last word of the line below and say
+# what happens next. The file is yours: an update keeps a change of yours and writes its own beside it as .pacnew.
+# (scripts/build-package.sh writes the address of whoever built the package in place of the first words.)
+Server = @RELEASES_URL@/stable

@@ -4,6 +4,7 @@ import re
 import subprocess
 from pathlib import Path
 
+import pytest
 from payload import HYPR_LUA, PAYLOAD
 
 ISO = Path(__file__).resolve().parent.parent / "iso"
@@ -491,7 +492,7 @@ def test_nothing_on_the_image_starts_or_configures_a_notification_daemon():
     # notifications from the line above the pill (mako, which this replaced, would have won the race at login).
     lua = HYPR_LUA.read_text()
     started = re.findall(r'^\s*hl\.exec_cmd\("([^"]+)"', lua, re.MULTILINE)
-    # The session restarts the daemon and the bar as user services (docs/SESSION-SERVICES.md): the bar is the only
+    # The session restarts the daemon and the bar as user services (docs/architecture/session-services.md): the bar is the only
     # thing that owns the notification name, and it starts there.
     assert any(c.startswith("systemctl --user") and "restart" in c.split() and "bombadil-shell" in c.split()
                for c in started)
@@ -843,6 +844,24 @@ def test_every_user_unit_runs_a_program_the_package_carries():
         if start.startswith("/usr/bin/bombadil") or start == "/usr/bin/agentd":
             name = start.rsplit("/", 1)[1]
             assert (ROOT / "bin" / name).is_file() or (PAYLOAD / "usr/bin" / name).is_file(), path.name
+
+
+@pytest.mark.parametrize("pattern, good", [
+    ("|/usr/lib/systemd/systemd-coredump %P %u %g %s %t %c %h %d %F %I", True),    # an installed system
+    ("@@/run/systemd/coredumpd/kernel", True),                                      # the stick, with systemd 263
+    ("|/bin/false", False),                                                          # what systemd sets until sysctl ran
+    ("core", False), ("|/usr/bin/other-handler %P", False), ("", False),
+])
+def test_the_smoke_test_knows_both_ways_systemd_takes_a_core_dump(tmp_path, pattern, good):
+    text = SMOKE.read_text()
+    function = text[text.index("coredump_handler() {"):text.index("check coredump-handler ")]
+    sysctl = tmp_path / "sysctl"
+    sysctl.write_text(f"#!/bin/sh\nprintf '%s\\n' '{pattern}'\n")
+    sysctl.chmod(0o755)
+    done = subprocess.run(["bash", "-c", function + "coredump_handler"], capture_output=True, text=True, check=False,
+                          env={"PATH": f"{tmp_path}:/usr/bin:/bin"})
+    assert (done.returncode == 0) is good
+    assert done.stdout == f"core_pattern: {pattern}\n"        # a failure says what it found
 
 
 def test_the_smoke_test_is_valid_bash_and_checks_the_loop_in_every_mode():

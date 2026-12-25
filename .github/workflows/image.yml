@@ -1,0 +1,244 @@
+# The install image: built twice (once with the boot entries the VM tests use and a development key, once as the release
+# that people download), tested in virtual machines with KVM, and published as a release of its own. docs/architecture/releases.md
+# says how the image points at the testing and stable channels and why the release image is not the one that is tested.
+name: Image
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish the image as a release (and not only build and test it)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# One image build for a ref at a time: a later push to a branch replaces the one still running. A run of main is never cancelled
+# by another (and the publish job has a queue of its own): a release that is being cut is finished.
+concurrency:
+  group: image-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  PACKAGES_URL: https://github.com/${{ github.repository }}/releases/download
+
+jobs:
+  # The image the virtual machines boot. It trusts a development key, has the boot entries the tests use, and is never published.
+  test-image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Build the test image
+        run: BOMBADIL_TEST_ENTRIES=1 scripts/build-in-container.sh
+      - name: Look at what was built
+        run: |
+          ls -l out/*.iso
+          { echo '```'; ls -l out/*.iso | awk '{ print $5, $9 }'; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      # The development key that signed the image has to sign the newer package the update test serves, so it goes along.
+      - name: Pack the development key
+        run: sudo tar -C out -cf out/dev-signing.tar dev-signing && sudo chown "$(id -u):$(id -g)" out/dev-signing.tar
+      - uses: actions/upload-artifact@v4
+        with:
+          name: test-image
+          path: |
+            out/*.iso
+            out/dev-signing.tar
+          compression-level: 0
+          retention-days: 2
+          if-no-files-found: error
+
+  # The virtual machines: the stick boots and is checked, the installer installs to a disk that is then booted and checked,
+  # and an installed disk takes a newer signed package with pacman. KVM is on the runner once it is made writable.
+  vm:
+    needs: test-image
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [live, install, update]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: test-image
+          path: out
+      - name: QEMU, firmware and KVM
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-system-x86 qemu-utils ovmf
+          sudo chmod 666 /dev/kvm
+          test -w /dev/kvm && echo "KVM is usable" || echo "::warning::no KVM: the VM runs in software and is slow"
+          tar -C out -xf out/dev-signing.tar
+          ls -l out
+      - name: Run the VM test
+        env:
+          MODE: ${{ matrix.mode }}
+          TIMEOUT: '3000'
+        run: scripts/test-vm.sh
+      - name: Keep the logs and screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vm-${{ matrix.mode }}
+          path: |
+            out/test/*.log
+            out/test/*.png
+          retention-days: 7
+          if-no-files-found: ignore
+
+  # The image people install from. The release key signs it, and it points at the testing and stable channels.
+  # It is built in two steps so that the key is never in the container that installs npm packages as root: the packages are
+  # built and signed first (the key is mounted; nothing from the internet but Arch's own packages runs), and the image is built
+  # from them in another container that has no key. The checksums are signed here, on the runner, by gpg alone.
+  # Only a run of main gets the environment "release" and the key (docs/architecture/releases.md, "Who can sign").
+  release-image:
+    if: github.ref == 'refs/heads/main'
+    environment: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      GH_TOKEN: ${{ github.token }}
+    outputs:
+      tag: ${{ steps.name.outputs.tag }}
+      iso: ${{ steps.name.outputs.iso }}
+      build: ${{ steps.name.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: The signing key works, and is the one the repository trusts
+        env:
+          SIGNING_KEY: ${{ secrets.BOMBADIL_SIGNING_KEY }}
+        run: scripts/release/ci-signing-key.sh "$RUNNER_TEMP/gnupg" >> "$GITHUB_ENV"
+      - name: The packages of this commit that testing already holds
+        run: |
+          scripts/release/fetch-published.sh out/published testing
+          scripts/release/publish.sh builds testing out/builds.json
+          if grep -q "$(git rev-parse HEAD)" out/builds.json; then
+            echo "testing holds the build of this commit: the image takes its packages as they are published"
+          else
+            echo "::warning::testing holds no build of this commit (the Packages run of the commit has not published): the image is built from its own build of the packages, which a later update replaces."
+          fi
+      - name: Build and sign the packages
+        run: |
+          export BOMBADIL_RELEASE=1 BOMBADIL_GNUPGHOME="$RUNNER_TEMP/gnupg" BOMBADIL_REUSE_DIR="$PWD/out/published"
+          export BOMBADIL_RELEASES_URL="$PACKAGES_URL"
+          scripts/build-in-container.sh package
+          scripts/release/verify-repo.sh out/repo packaging/bombadil-keyring/signing-key.asc
+      - name: Build the image from them, in a container that has no key
+        run: |
+          # BOMBADIL_SIGN_KEY (only the fingerprint) is in the environment from the key step; BOMBADIL_GNUPGHOME is not set here.
+          export BOMBADIL_RELEASE=1 BOMBADIL_RELEASES_URL="$PACKAGES_URL" BOMBADIL_PREBUILT_REPO=out/repo
+          unset BOMBADIL_GNUPGHOME
+          scripts/build-in-container.sh
+      - name: Name, checksum, sign and split it
+        id: name
+        run: |
+          # The container that built the image ran as root, and left the key's home and the image owned by root.
+          sudo chown -R "$(id -u):$(id -g)" out "$RUNNER_TEMP/gnupg"
+          iso="$(ls out/bombadil-*.iso)"; [[ "$(wc -w <<<"$iso")" == 1 ]] || { echo "::error::more than one image in out/"; exit 1; }
+          base="$(basename "$iso" .iso)"           # bombadil-YYYY.MM.DD-x86_64
+          day="${base#bombadil-}"; day="${day%-x86_64}"
+          tag="image-$day-$(git rev-list --count HEAD)"
+          pkg="$(cd out/repo && ls bombadil-[0-9]*-any.pkg.tar.zst)"; build="${pkg#bombadil-}"; build="${build%-any.pkg.tar.zst}"
+          { echo "tag=$tag"; echo "iso=$base.iso"; echo "build=$build"; } >> "$GITHUB_OUTPUT"
+          mkdir -p release; mv "$iso" "release/$base.iso"; cd release
+          # A release's file is at most 2 GiB: the image is cut into parts that join with cat.
+          split -b 1900MiB -d -a 3 --numeric-suffixes=1 "$base.iso" "$base.iso."
+          [[ "$(sha256sum < "$base.iso")" == "$(cat "$base.iso."0* | sha256sum)" ]] || { echo "::error::the parts do not join to the image"; exit 1; }
+          sha256sum "$base.iso" "$base.iso."0* > SHA256SUMS
+          GNUPGHOME="$RUNNER_TEMP/gnupg" gpg --batch --yes --armor --detach-sign --local-user "$BOMBADIL_SIGN_KEY" --output SHA256SUMS.asc SHA256SUMS
+          GNUPGHOME="$RUNNER_TEMP/gnupg" gpgconf --kill gpg-agent || true
+          rm "$base.iso"
+          ls -l
+          { echo "### $tag"; echo "The image carries the build $build of the packages."; echo '```'; cat SHA256SUMS; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-image
+          path: release/
+          compression-level: 0
+          retention-days: 2
+          if-no-files-found: error
+      - name: Take the key off the runner
+        if: always()
+        run: |
+          sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/gnupg" 2>/dev/null || true
+          if [[ -d "$RUNNER_TEMP/gnupg" ]]; then gpgconf --homedir "$RUNNER_TEMP/gnupg" --kill gpg-agent 2>/dev/null || true; rm -rf "$RUNNER_TEMP/gnupg"; fi
+
+  # The release: a release of its own that holds the parts of the image, the checksums and their signature. It runs only when
+  # asked, from main, and after the image has been booted in every mode. It checks what it publishes once more, and will not
+  # publish an image before the stable channel holds a build: a computer installed from it reads that channel on its first update.
+  publish:
+    needs: [vm, release-image]
+    if: inputs.publish && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    # A publish that is running is finished, whatever is dispatched after it.
+    concurrency:
+      group: image-publish
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.release-image.outputs.tag }}
+      ISO: ${{ needs.release-image.outputs.iso }}
+      BUILD: ${{ needs.release-image.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-image
+          path: release
+      - name: Check what is about to be published
+        run: |
+          cd release
+          # The signature is the owner's, made by the key the repository trusts.
+          home="$(mktemp -d)"; chmod 700 "$home"
+          GNUPGHOME="$home" gpg --batch --quiet --import ../packaging/bombadil-keyring/signing-key.asc
+          GNUPGHOME="$home" gpg --batch --verify SHA256SUMS.asc SHA256SUMS
+          GNUPGHOME="$home" gpgconf --kill gpg-agent || true; rm -rf "$home"
+          # Every part is there, and they join to the image the checksums name.
+          ls "$ISO".0* >/dev/null
+          cat "$ISO".0* > "$ISO"
+          sha256sum -c SHA256SUMS
+          rm "$ISO"
+      - name: The stable channel holds a build
+        run: |
+          scripts/release/publish.sh builds stable "$RUNNER_TEMP/stable.json"
+          newest="$(python3 scripts/release/channels.py newest "$RUNNER_TEMP/stable.json")"
+          if [[ -z "$newest" ]]; then
+            echo "::error::The stable channel holds no build, and a computer installed from this image reads it on its first update (pacman stops on the channel's error). Promote a build first: run the workflow Promote to stable with the build $BUILD (or newest), then run this again."
+            exit 1
+          fi
+          echo "stable holds $newest; the image carries $BUILD"
+      - name: Publish
+        run: |
+          cp packaging/bombadil-keyring/signing-key.asc release/bombadil-signing-key.asc
+          fingerprint="$(gpg --batch --show-keys --with-colons packaging/bombadil-keyring/signing-key.asc | awk -F: '/^fpr:/ && !seen { print $10; seen = 1 }')"
+          cd release
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
+            --title "Bombadil install image ${TAG#image-}" --notes-file - ./* <<EOF
+          The install image, in parts: a release file is at most 2 GiB. Download every part, \`SHA256SUMS\` and \`SHA256SUMS.asc\`, then:
+
+          \`\`\`sh
+          cat $ISO.0* > $ISO
+          sha256sum -c SHA256SUMS          # the parts and the whole image all say OK
+          gpg --import bombadil-signing-key.asc
+          gpg --fingerprint $fingerprint   # the key of this repository: packaging/bombadil-keyring/signing-key.asc on the main branch
+          gpg --verify SHA256SUMS.asc SHA256SUMS
+          \`\`\`
+
+          Write \`$ISO\` to a USB stick (docs/INSTALL.md in the repository says how to check the download, how to write the stick and what to expect). A computer installed from it updates from the \`stable\` release of this repository, which holds only builds the owner's key signed.
+          EOF

@@ -12,6 +12,10 @@ Everything about how Bombadil is designed, how it is built and how to build on i
 
 [CONTRIBUTING.md](../CONTRIBUTING.md) is the short version for a pull request, and [AGENTS.md](../AGENTS.md) is the same for an AI coding agent.
 
+## I want to put Bombadil on a computer, or update it
+
+- [Installing Bombadil](INSTALL.md): the download and how to check it (checksums and the owner's signature), writing the stick, the installer's questions, how an installed computer is updated and what it does when an update is refused, the refresh that keeps the home folder, the Windows laptop VM, and what to do when a step goes wrong.
+
 ## I want to understand a piece
 
 | Piece | Status | Page |
@@ -26,6 +30,7 @@ Everything about how Bombadil is designed, how it is built and how to build on i
 | Diagrams and reasons above the pill | Partly shipped | [cards and pictures](architecture/cards-and-pictures.md) |
 | Undo | Partly shipped | [restore points](architecture/restore-points.md) |
 | The image, the installer, boot | Shipped | [ISO and install](architecture/iso-and-install.md) |
+| How Bombadil's updates are signed and reach an installed computer: the key, the testing and stable channels, and the install image's release | Partly shipped | [releases](architecture/releases.md) |
 | What keeps the session alive | Partly shipped | [session services](architecture/session-services.md) |
 | The index that writes itself | Partly shipped | [brain](architecture/brain.md), contract [BRAIN.md](BRAIN.md) |
 | Named coding sessions and the dots above the pill | Partly shipped | [coding sessions](architecture/coding-sessions.md) |

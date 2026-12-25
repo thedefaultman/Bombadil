@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Which releases of Bombadil this computer takes: stable (the default) or testing.
+#
+#   bombadil-channel              says which
+#   sudo bombadil-channel testing every merge that passed its tests, as soon as it is signed
+#   sudo bombadil-channel stable  a merge three days after it was signed, when nothing has reverted it since
+#
+# The choice is the last word of the Server line in /etc/pacman.d/bombadil-channel. Nothing is installed here: the next
+# update (`sudo pacman -Syu`, or "update" to the agent) takes what the channel has. docs/architecture/releases.md.
+#
+# BOMBADIL_ROOT is a prefix for the files this reads and writes, so a test can run it on a fake root.
+set -euo pipefail
+
+root="${BOMBADIL_ROOT:-}"; root="${root%/}"
+file="$root/etc/pacman.d/bombadil-channel"
+sync_dir="$root/var/lib/pacman/sync"
+
+[[ -r "$file" ]] || { echo "bombadil-channel: there is no $file; is the bombadil package installed?" >&2; exit 1; }
+
+# The first Server line that is not a comment.
+line="$(grep -E '^[[:space:]]*Server[[:space:]]*=' "$file" | head -n 1 || true)"
+url="$(sed -E 's/^[[:space:]]*Server[[:space:]]*=[[:space:]]*//; s/[[:space:]]+$//' <<<"$line")"
+current=""
+case "$url" in
+  *://*/stable) current=stable ;;
+  *://*/testing) current=testing ;;
+esac
+
+if [[ $# -eq 0 ]]; then
+  if [[ -z "$url" ]]; then echo "This computer takes no releases from the internet: this build of Bombadil was made with no address for them."
+  elif [[ -n "$current" ]]; then echo "$current"
+  else echo "custom ($url)"; fi
+  exit 0
+fi
+
+[[ $# -eq 1 ]] || { echo "usage: bombadil-channel [stable|testing]" >&2; exit 2; }
+want="$1"
+[[ "$want" == stable || "$want" == testing ]] || { echo "bombadil-channel: a channel is stable or testing, not $want" >&2; exit 2; }
+[[ -n "$url" ]] || { echo "bombadil-channel: $file names no server, because this build was made with no address for releases" >&2; exit 1; }
+[[ -n "$current" ]] || { echo "bombadil-channel: the server in $file ($url) is not one of Bombadil's channels, so it is left as it is" >&2; exit 1; }
+if [[ "$current" == "$want" ]]; then echo "This computer already takes the $want channel."; exit 0; fi
+if [[ -z "$root" && $EUID -ne 0 ]]; then echo "bombadil-channel: this changes $file; run it with sudo" >&2; exit 1; fi
+
+tmp="$(mktemp "$file.XXXXXX")"
+trap 'rm -f "$tmp"' EXIT
+# Only the first Server line, and only its last word.
+awk -v want="$want" '
+  !done && /^[[:space:]]*Server[[:space:]]*=/ { sub(/(stable|testing)[[:space:]]*$/, want); done = 1 }
+  { print }
+' "$file" > "$tmp"
+chmod --reference="$file" "$tmp"
+chown --reference="$file" "$tmp" 2>/dev/null || true
+mv -f "$tmp" "$file"
+trap - EXIT
+
+# pacman asks the server only for a database newer than the one it holds, and the other channel's can be older. Taking
+# the held one away makes the next sync read the new channel's.
+rm -f "$sync_dir/bombadil.db" "$sync_dir/bombadil.db.sig"
+
+echo "This computer now takes the $want channel."
+if [[ "$want" == testing ]]; then
+  echo "The next update brings every merge that has passed its tests."
+else
+  echo "The next update brings the stable build. If the installed Bombadil is newer than it, pacman keeps the installed one until stable catches up."
+fi

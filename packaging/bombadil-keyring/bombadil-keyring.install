@@ -1,0 +1,22 @@
+# shellcheck shell=bash
+# Pacman sources this file in bash for the install and upgrade scriptlets.
+#
+# The keys go into the computer's pacman keyring, so that what Bombadil's repository signs is trusted. A computer whose
+# keyring does not exist yet has nothing to load them into; the first start of a live stick (pacman-init.service) and the
+# installer (bombadil-install) make the keyring and load every keyring in /usr/share/pacman/keyrings, this one too.
+# This never fails the transaction: with the keys not loaded, a later update stops with "unknown trust", which
+# `pacman-key --populate bombadil` mends.
+#
+# BOMBADIL_ROOT is a prefix for the commands this runs, so a test can run the functions against a fake root.
+
+post_upgrade() {
+  local root="${BOMBADIL_ROOT:-}"
+  if "$root/usr/bin/pacman-key" --list-keys >/dev/null 2>&1; then
+    "$root/usr/bin/pacman-key" --populate bombadil || echo "bombadil-keyring: the keys were not loaded; run: sudo pacman-key --populate bombadil" >&2
+  fi
+  return 0
+}
+
+post_install() {
+  post_upgrade
+}

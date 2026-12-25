@@ -1,0 +1,3 @@
+# Fingerprints of keys that must no longer be trusted, one per line (40 hex characters, no spaces).
+# A key lands here after it leaked or after its replacement has been signing for a while. Packages that are
+# signed by a key in this list are refused even though the key was trusted before. Lines starting with # are ignored.

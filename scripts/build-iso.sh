@@ -10,6 +10,11 @@ profile="$work/profile"
 export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(date +%s)}"
 rm -rf "$profile"; mkdir -p "$profile" "$out"
 cp -a "$root/iso/." "$profile/"
+# A release has none of the test machinery: no boot entry that installs without asking, no host of a test VM, and the
+# key in the repository (BOMBADIL_RELEASE, which scripts/build-package.sh holds to). One that asks for both is wrong.
+if [[ -n "${BOMBADIL_RELEASE:-}" && -n "${BOMBADIL_TEST_ENTRIES:-}" ]]; then
+  echo "Error: BOMBADIL_RELEASE and BOMBADIL_TEST_ENTRIES are both set; a release has no test entries" >&2; exit 1
+fi
 # The test entries of the boot menu (a serial console with the smoke test, and one that installs to
 # /dev/vda without asking) are only in builds made for the VM tests, never in a release.
 if [[ -z "${BOMBADIL_TEST_ENTRIES:-}" ]]; then
@@ -27,12 +32,31 @@ else
 fi
 # Bombadil comes into the image as a package, like everything else on it: built into a repository here, read by
 # pacstrap from a copy of iso/pacman.conf that names it, and left on the image for the installer and the first update.
+# The package and the keyring beside it are signed by scripts/build-package.sh (docs/architecture/releases.md): the image
+# trusts that key, checks every later update against it, and a release is built with the release key and no other.
 # (BOMBADIL_COMMIT and BOMBADIL_PKGREL come from scripts/build-in-container.sh, which can read the checkout where the
 # container cannot.)
 rm -rf "$work/repo"
-WORK="$work" "$root/scripts/build-package.sh" "$work/repo"
+if [[ -n "${BOMBADIL_PREBUILT_REPO:-}" ]]; then
+  # The packages were built and signed by an earlier run (scripts/build-in-container.sh package), and this one has no key:
+  # the image build installs npm packages from the internet as root, and nothing that can sign is to be there while it does.
+  # What is taken is checked as a computer would check it, against the key of the repository.
+  [[ -n "${BOMBADIL_RELEASE:-}" ]] || { echo "Error: BOMBADIL_PREBUILT_REPO is for a release build (BOMBADIL_RELEASE)" >&2; exit 1; }
+  [[ -z "${BOMBADIL_GNUPGHOME:-}" ]] || { echo "Error: BOMBADIL_PREBUILT_REPO and BOMBADIL_GNUPGHOME are both set: an image built from signed packages is built with no key" >&2; exit 1; }
+  [[ "${BOMBADIL_SIGN_KEY:-}" =~ ^[0-9A-F]{40}$ ]] || { echo "Error: BOMBADIL_SIGN_KEY is the full fingerprint of the key that signed the packages" >&2; exit 1; }
+  [[ -d "$BOMBADIL_PREBUILT_REPO" ]] || { echo "Error: BOMBADIL_PREBUILT_REPO ($BOMBADIL_PREBUILT_REPO) is not a folder" >&2; exit 1; }
+  mkdir -p "$work"
+  printf 'sign_key=%q\nkeyring_asc=%q\n' "$BOMBADIL_SIGN_KEY" "$root/packaging/bombadil-keyring/signing-key.asc" > "$work/signing.env"
+  "$root/scripts/release/verify-repo.sh" "$BOMBADIL_PREBUILT_REPO" "$root/packaging/bombadil-keyring/signing-key.asc" >/dev/null \
+    || { echo "Error: the packages in $BOMBADIL_PREBUILT_REPO do not verify against packaging/bombadil-keyring/signing-key.asc" >&2; exit 1; }
+  cp -a "$BOMBADIL_PREBUILT_REPO" "$work/repo"
+else
+  WORK="$work" "$root/scripts/build-package.sh" "$work/repo"
+fi
 "$root/scripts/pacman-conf-with-repo.sh" "$root/iso/pacman.conf" "$profile/pacman.conf" "$work/repo"
-grep -qx bombadil "$profile/packages.x86_64" || echo bombadil >> "$profile/packages.x86_64"
+for pkg in bombadil bombadil-keyring; do
+  grep -qx "$pkg" "$profile/packages.x86_64" || echo "$pkg" >> "$profile/packages.x86_64"
+done
 mkdir -p "$profile/airootfs/var/lib/bombadil"; chmod 755 "$profile/airootfs/var/lib/bombadil"
 cp -a "$work/repo" "$profile/airootfs/var/lib/bombadil/repo"
 # Bake the provider CLIs in, so the first-run picker only has to log in.
@@ -79,6 +103,44 @@ verify_package() {
   echo "The image holds the package, its units, its commands and its repository entry."
 }
 verify_package
+
+# The image trusts the key this build signed with, and checks every update it takes against it. Read back from the tree
+# the image was made from: the keyring files hold that key and only that key, the repository file requires a signature,
+# the channel is where releases are published, and the copy of the repository on the image verifies.
+fingerprints_of() {  # fingerprints_of KEYFILE: the fingerprint of each primary key in it, sorted
+  local home; home="$(mktemp -d)"; chmod 700 "$home"
+  GNUPGHOME="$home" gpg --batch --with-colons --show-keys "$1" 2>/dev/null \
+    | awk -F: '/^pub:/ { want = 1 } /^fpr:/ && want { print $10; want = 0 }' | sort
+  rm -rf "$home"
+}
+verify_signing() {
+  local rootfs="$work/build/x86_64/airootfs" keyrings conf chan want have f sign_key keyring_asc
+  keyrings="$rootfs/usr/share/pacman/keyrings" conf="$rootfs/etc/pacman.d/bombadil.conf" chan="$rootfs/etc/pacman.d/bombadil-channel"
+  # shellcheck source=/dev/null
+  . "$work/signing.env"
+  for f in bombadil.gpg bombadil-trusted bombadil-revoked; do
+    [[ -e "$keyrings/$f" ]] || { echo "Error: the image has no /usr/share/pacman/keyrings/$f, so it would trust no signature of Bombadil's" >&2; exit 1; }
+  done
+  want="$(fingerprints_of "$keyring_asc")"
+  [[ -n "$want" ]] || { echo "Error: could not read a key from $keyring_asc" >&2; exit 1; }
+  have="$(fingerprints_of "$keyrings/bombadil.gpg")"
+  [[ "$have" == "$want" ]] || { echo "Error: the keyring in the image holds ${have:-no key}, and this build's keyring file holds $want" >&2; exit 1; }
+  [[ "$(cut -d: -f1 "$keyrings/bombadil-trusted" | sort)" == "$want" ]] || { echo "Error: the image trusts other keys than the ones in its keyring" >&2; exit 1; }
+  grep -qx "$sign_key" <<<"$want" || { echo "Error: the image does not hold the key $sign_key that signed this build" >&2; exit 1; }
+  grep -qx 'SigLevel = Required DatabaseRequired' "$conf" || { echo "Error: /etc/pacman.d/bombadil.conf in the image does not require a signature on packages and database" >&2; exit 1; }
+  grep -qx 'Include = /etc/pacman.d/bombadil-channel' "$conf" || { echo "Error: /etc/pacman.d/bombadil.conf in the image does not include the channel file" >&2; exit 1; }
+  [[ -r "$chan" ]] || { echo "Error: the image has no /etc/pacman.d/bombadil-channel" >&2; exit 1; }
+  if [[ -n "${BOMBADIL_RELEASE:-}" ]]; then
+    grep -qxF "Server = $BOMBADIL_RELEASES_URL/stable" "$chan" || { echo "Error: the channel file in the image does not name $BOMBADIL_RELEASES_URL/stable" >&2; exit 1; }
+    [[ "$(sha256sum < "$keyring_asc")" == "$(sha256sum < "$root/packaging/bombadil-keyring/signing-key.asc")" ]] || { echo "Error: a release must trust packaging/bombadil-keyring/signing-key.asc and no other key" >&2; exit 1; }
+  elif grep -q '^Server = https' "$chan" && [[ -z "${BOMBADIL_RELEASES_URL:-}" ]]; then
+    echo "Error: the channel file in the image names a server, and this build was given no address for releases" >&2; exit 1
+  fi
+  "$root/scripts/release/verify-repo.sh" "$rootfs/var/lib/bombadil/repo" "$keyring_asc" >/dev/null \
+    || { echo "Error: the copy of the repository on the image does not verify against its own key" >&2; exit 1; }
+  echo "The image trusts $(tr '\n' ' ' <<<"$want")and requires it on every update, and holds a signed copy of the repository."
+}
+verify_signing
 
 # The image is read back and compared with the tree it was made from: a file the image holds wrongly is
 # found here, not as a driver that will not load on someone's laptop (see profiledef.sh).
