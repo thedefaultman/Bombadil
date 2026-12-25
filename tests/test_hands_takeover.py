@@ -70,6 +70,17 @@ addEventListener('keydown', function (e) { if (e.key === 'Enter' && e.ctrlKey) {
              + "<button onclick=\"document.title = 'pressed'\">Hello</button><input id=i aria-label=Box>",
     "/busy": """<title>Busy</title><button>Quiet</button><script>function hang(ms) { setTimeout(function () {
 var t = performance.now(); while (performance.now() - t < ms); }, 20); }</script>""",
+    # a page that moves the keyboard by itself: a dialog that opens has it on its first button
+    "/order": """<title>Order</title><form role=search onsubmit="document.title = 'SEARCHED'; return false">
+<input id=q type=search aria-label="Find it" oninput="if (location.search) setTimeout(ask, 400)"><button>Search</button>
+</form><textarea id=area aria-label=Notes>abc</textarea><ul id=days tabindex=0><li>Dentist</li></ul>
+<dialog id=d><button autofocus onclick="document.title = 'PAID'">Pay now</button></dialog>
+<script>function ask() { d.showModal(); }
+days.onkeydown = function (e) { if (e.key === 'Backspace') document.title = 'DELETED'; };</script>""",
+    # and one that puts something else where a box was
+    "/shoves": """<title>Shoves</title><body style="margin:0"><style>button, input { display:block; width:400px;
+height:60px }</style><div id=over></div><input id=i aria-label=Name><script>function shove() { over.innerHTML =
+'<button onclick="document.title = 1">Clear all</button>'; }</script>""",
     "/hangs": "<p>words</p><script>while (true);</script>",
     "/opens": """<title>Opens</title><a href="/two" target=_blank>In a new tab</a>""",
     # Send stands 20 px above the foot of the window, in a page, in a box, in a frame, fixed, and at the very end
@@ -551,6 +562,48 @@ def test_in_a_page_of_the_hands_own_the_listener_comes_first(stage):
     assert stage.state()["holder"] == "machine"
     p.click(400, 300)
     until(lambda: stage.state()["holder"] == "person", 1.5, "the person to have it")
+
+
+# -- a page that changes under the machine's hands --
+
+@pytest.mark.parametrize("key, on, then", [("Enter", "q", "ask()"), ("Space", "area", "ask()"),
+                                           ("Backspace", "area", "days.focus()")])
+def test_a_key_goes_where_it_was_judged_for_or_nowhere(stage, key, on, then):
+    stage.open("/order", still=False)
+    stage.js(f"{on}.focus()")
+    going = stage.doing(lambda: stage.hand("key", key=key), when="key")
+    stage.js(then)
+    e = refused(going.result)
+    assert (e.code, str(e), e.went) == ("page", hands.KEYS_MOVED, None)
+    assert stage.js("document.title") == "Order"
+
+
+def test_enter_after_the_words_goes_into_the_same_box_or_nowhere(stage):
+    stage.open("/order?opens", still=False)
+    e = refused(lambda: stage.hand("type", ref=stage.ref("Find it"), text="shoes", enter=True))
+    assert (e.code, e.went) == ("page", {"kind": "type", "name": "Find it"})
+    assert stage.js("document.title") == "Order"
+    stage.open("/order", still=False)
+    stage.hand("type", ref=stage.ref("Find it"), text="shoes", enter=True)
+    assert stage.js("document.title") == "SEARCHED"
+
+
+def test_the_press_that_puts_the_keyboard_on_a_box_is_looked_up_again_too(stage, monkeypatch):
+    """The mouse is bumped and the compositor takes its time: what is under the pointer by then may be a button."""
+    stage.open("/shoves", still=False)
+    ref, p, focused = stage.ref("Name"), stage.person(), handtab.HandTab.focused
+
+    async def bumped(tab, handle, el):
+        monkeypatch.setattr(handtab.HandTab, "focused", focused)
+        stage.mouse.late, stage.mouse.at[0] = 0.8, stage.mouse.at[0] + 4
+        await asyncio.to_thread(p.move, 704, 501)
+        stage.later(0.2, stage.js, "shove()")
+        await asyncio.sleep(0.05)
+        return await focused(tab, handle, el)
+    p.move(700, 500)
+    monkeypatch.setattr(handtab.HandTab, "focused", bumped)
+    assert stage.hand("type", ref=ref, text="alex")["done"] is True
+    assert stage.js("[document.title, i.value]") == ["Shoves", "alex"]
 
 
 # -- letting go of a tab --

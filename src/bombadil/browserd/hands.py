@@ -125,6 +125,7 @@ NOT_OPENED = "That page did not open."
 NOT_ERASED = "That key works only in a box to write in. To remove something else, use the page's own button."
 SPEAKS = "That page does not answer. It may be showing a message that waits for the user."
 MOVED_ON = "The page went on to something else while it was typed in. Look again."
+KEYS_MOVED = "The page went on to something else, so the key was not pressed. Look again."
 FIDGETS = "The mouse did not keep still, so nothing was pressed. Try again."
 SLACKS = "Slack is being connected in that page, so the hands stay off it."
 DEAF = ("That page keeps the mouse to itself, so the hands would not notice the user reaching for it, and they stay "
@@ -500,6 +501,16 @@ class Hand:
             self.take("hidden" if await self.hands.shown() is False else "took")    # nothing is done where nobody looks
         self.may()
         return waited
+
+    async def _steady(self, holds) -> bool:
+        """`holds()`, with nothing between it and what goes out next: asked again when it took a while to know whose
+        a move of the mouse was."""
+        while True:
+            await self._sure()
+            if not await self._past_alerts(holds):
+                return False
+            if not await self._sure():
+                return True
 
     def _sent(self, what: str, key: str = "") -> None:
         """Something of the machine's has just gone out: from here on a stop comes too late for it."""
@@ -1187,6 +1198,21 @@ class Hand:
             raise Refusal(STALE, IS_OTHER)
         return await self._press(spot)
 
+    async def _right_there(self, el: El) -> tuple[Spot, leaving.Stop | None]:
+        """Where the element is, and the guard's word on it, looked up once more with nothing between that and the
+        press: the page had time to change. And again when the mouse moved meanwhile and it took a while to know
+        whose move it was."""
+        for _ in range(5):
+            await self._sure()
+            now = await self.tab.locate(el, scroll=False)
+            await self.tab.look_round(now)
+            stop = self._judge("click", now.about)
+            if stop is None and now.other:
+                raise Refusal(STALE, IS_OTHER)
+            if stop is not None or not await self._sure():
+                return now, stop
+        raise Refusal(PAGE, FIDGETS)
+
     async def _press(self, spot: Spot) -> dict:
         tab, sid = self.tab, spot.el.sid
         frames = list(dict.fromkeys([(None, tab.main), (sid, spot.el.frame)]))
@@ -1202,21 +1228,9 @@ class Hand:
         await tab.choosers(True)
         try:
             await tab.watch(frames)
-            # Looked up and judged once more with nothing between it and the press: the page had time to
-            # change. And again when the mouse moved meanwhile and it took a while to know whose move it was.
-            for _ in range(5):
-                await self._sure()
-                now = await tab.locate(spot.el, scroll=False)
-                await tab.look_round(now)
-                stop = self._judge("click", now.about)
-                if stop is not None:
-                    return await self._stopped(stop, now, self._name(now.about.get("name") or ""))
-                if now.other:
-                    raise Refusal(STALE, IS_OTHER)
-                if not await self._sure():
-                    break
-            else:
-                raise Refusal(PAGE, FIDGETS)
+            now, stop = await self._right_there(spot.el)
+            if stop is not None:
+                return await self._stopped(stop, now, self._name(now.about.get("name") or ""))
             await tab.press(now.x, now.y)
             return await self._after(frames, differs)
         finally:
@@ -1324,17 +1338,24 @@ class Hand:
             raise Refusal(STALE, IS_OTHER)
         await tab.watch([(el.sid, el.frame)])
         if not await tab.focused(handle, el):
+            spot, stop = await self._right_there(el)
+            if stop is not None:
+                raise Refusal(PAGE, MOVED_ON)
             await tab.press(spot.x, spot.y)
             await asyncio.sleep(0.05)
         handle, el = await self._keyboard_on(handle, el)
+
+        async def on_it() -> bool:
+            return await tab.focused(handle, el)
         await tab.on(handle, "note", None, el.sid)
         if not await tab.on(handle, "caret", {"end": add}, el.sid) and add:
             await tab.key(*KEYS["End"])
         if not text and not add and not await tab.on(handle, "empty", None, el.sid):
+            if not await self._steady(on_it):
+                raise Refusal(PAGE, MOVED_ON)
             await tab.key(*KEYS["Backspace"])
         for piece in self._pieces(text):
-            await self._sure()
-            if not await self._past_alerts(lambda: tab.focused(handle, el)):
+            if not await self._steady(on_it):
                 raise Refusal(PAGE, MOVED_ON)
             try:
                 await tab.insert(piece)
@@ -1431,16 +1452,21 @@ class Hand:
                 return False
             return ((await tab.element(*on)).place != el.place
                     or await tab.on(handle, "state", None, el.sid) != before)
+
+        async def as_it_was() -> bool:
+            """Does the key still go where it was judged for? A page may move the keyboard at any time, and a
+            dialog that opens has it on its first button."""
+            if judged and self._judge("enter", await tab.about(handle, el.sid, el.frame)) is not None:
+                return False
+            if key[0] not in ("Enter", " ", "Backspace", "Delete"):
+                return True
+            return await tab.active() is None if el is None else await tab.focused(handle, el)
         tab.begin()
         await tab.watch(frames)
-        await self._sure()
-        if judged and self._judge("enter", await tab.about(handle, el.sid, el.frame)) is not None:
-            raise Refusal(PAGE, MOVED_ON)
         await tab.choosers(True)
         try:
-            while judged and await self._sure():        # it took a while to know whose the mouse was
-                if self._judge("enter", await tab.about(handle, el.sid, el.frame)) is not None:
-                    raise Refusal(PAGE, MOVED_ON)
+            if not await self._steady(as_it_was):
+                raise Refusal(PAGE, KEYS_MOVED)
             await tab.key(*key)
             return await self._after(frames, differs)
         finally:
