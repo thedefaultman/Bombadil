@@ -591,6 +591,7 @@ def test_the_connection_service_user_is_a_system_account_that_cannot_log_in_and_
     subprocess.run(["systemd-sysusers", f"--root={root}"], check=True, capture_output=True)
     fields = (root / "etc/passwd").read_text().strip().split(":")
     assert fields[0] == name and int(fields[2]) < 1000 and fields[5] == "/" and fields[6].endswith("nologin")
+    (root / "etc/shadow").chmod(0o600)   # sysusers writes it closed to everyone but root
     assert (root / "etc/shadow").read_text().split(":")[1].startswith("!")
 
 
