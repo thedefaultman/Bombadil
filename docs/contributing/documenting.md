@@ -125,8 +125,8 @@ A piece page has these parts, in this order, so a reader learns the shape once:
 
 A piece that is not Shipped keeps this order and adds three things. Right after the first paragraph, a
 section says which parts are on `main` (`What is built and what is designed` on
-`architecture/cards-and-pictures.md`, `What is built` on the design system page, `What it will do` on
-`architecture/loop.md` and `architecture/voice.md`). What is only designed, or built on a branch that is
+`architecture/cards-and-pictures.md`, `What is built` on the design system page, `What it does` on
+`architecture/loop.md`, with `(built)` or `(designed)` on each item). What is only designed, or built on a branch that is
 not merged, is written in the future tense and labelled `(designed)` or `(built on an unmerged branch)`,
 and it is never mixed into a table that describes `main`: a separate table such as `Interfaces it adds`
 lists it with its status. The page ends with what changes when the piece ships: the status, the Verified

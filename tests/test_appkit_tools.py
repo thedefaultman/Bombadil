@@ -5,6 +5,7 @@ import builtins
 import json
 import sys
 import textwrap
+import threading
 from pathlib import Path
 
 import pytest
@@ -175,6 +176,29 @@ def test_open_app_reports_how_the_load_went(home, fake_check, monkeypatch):
     def start(name):
         (home / "state/apps").mkdir(parents=True, exist_ok=True)
         (home / "state/apps/todo.status.json").write_text(json.dumps({"ok": False, "errors": ["main.qml:1: x"]}))
+    monkeypatch.setattr(placement.apps, "run", start)
+    r = json.loads(call(s, "open_app", name="todo")["content"][0]["text"])
+    assert r["ok"] is False and r["errors"] == ["main.qml:1: x"]
+
+
+def test_what_an_app_wrote_as_it_closed_is_not_how_the_next_one_loaded(home, fake_check, monkeypatch):
+    """close_app, then open_app at once: the old one's last status can be newer than the start of the new one."""
+    s = make()
+    call(s, "create_app", title="Todo", qml=QML, open=False)
+    monkeypatch.setattr(tools, "OPEN_WAIT", 0.5)
+    file = home / "state/apps/todo.status.json"
+    file.parent.mkdir(parents=True, exist_ok=True)
+
+    def write(**status):
+        new = file.with_suffix(".new")
+        new.write_text(json.dumps(status))
+        new.replace(file)
+    monkeypatch.setattr(placement.apps, "run", lambda name: write(ok=True, errors=[], closed=True))
+    assert json.loads(call(s, "open_app", name="todo")["content"][0]["text"])["loaded"] == "not yet"
+
+    def start(name):
+        write(ok=True, errors=[], closed=True)
+        threading.Timer(0.15, write, kwargs={"ok": False, "errors": ["main.qml:1: x"]}).start()
     monkeypatch.setattr(placement.apps, "run", start)
     r = json.loads(call(s, "open_app", name="todo")["content"][0]["text"])
     assert r["ok"] is False and r["errors"] == ["main.qml:1: x"]
