@@ -15,6 +15,7 @@ import contextlib
 import datetime
 import os
 import shutil
+import signal
 import subprocess
 import tempfile
 import time
@@ -27,6 +28,9 @@ FILTERS = {
     ".xlsx": "Calc MS Excel 2007 XML", ".xls": "MS Excel 97", ".ods": "calc8", ".csv": "Text - txt - csv (StarCalc)",
     ".docx": "MS Word 2007 XML", ".doc": "MS Word 97", ".odt": "writer8", ".rtf": "Rich Text Format",
     ".pptx": "Impress MS PowerPoint 2007 XML", ".ppt": "MS PowerPoint 97", ".odp": "impress8",
+    # With their macros, which the endings above would drop.
+    ".xlsm": "Calc MS Excel 2007 VBA XML", ".docm": "MS Word 2007 XML VBA",
+    ".pptm": "Impress MS PowerPoint 2007 XML VBA",
 }
 PDF = {"Calc": "calc_pdf_Export", "Text": "writer_pdf_Export", "Presentation": "impress_pdf_Export"}
 
@@ -68,12 +72,12 @@ def opened(path, *, read_only: bool = False):
         raise RuntimeError("LibreOffice is not installed (see the skill: install it first)")
     import uno
 
-    with tempfile.TemporaryDirectory(prefix="bombadil-office-") as profile:
+    with tempfile.TemporaryDirectory(prefix="bombadil-office-", ignore_cleanup_errors=True) as profile:
         pipe = f"bombadil-office-{os.getpid()}-{time.monotonic_ns()}"
         office = subprocess.Popen(
             ["soffice", "--headless", "--norestore", "--nologo", f"--accept=pipe,name={pipe};urp;",
              f"-env:UserInstallation={Path(profile).as_uri()}"],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         desktop = None
         try:
             local = uno.getComponentContext()
@@ -90,7 +94,7 @@ def opened(path, *, read_only: bool = False):
                 raise RuntimeError("LibreOffice did not start in 30 seconds")
             desktop = ctx.ServiceManager.createInstanceWithContext("com.sun.star.frame.Desktop", ctx)
             flags = [_prop("Hidden", True)] + ([_prop("ReadOnly", True)] if read_only else [])
-            doc = desktop.loadComponentFromURL(_url(path), "_blank", 0, tuple(flags))
+            doc = desktop.loadComponentFromURL(_url(Path(path).resolve()), "_blank", 0, tuple(flags))
             if doc is None:
                 raise RuntimeError(f"LibreOffice could not open {Path(path).name}")
             try:
@@ -101,11 +105,12 @@ def opened(path, *, read_only: bool = False):
             with contextlib.suppress(Exception):
                 if desktop is not None:
                     desktop.terminate()
-            try:
+            with contextlib.suppress(subprocess.TimeoutExpired):
                 office.wait(timeout=20)
-            except subprocess.TimeoutExpired:
-                office.kill()
-                office.wait()
+            # `soffice` is a launcher: the program itself is its child, and would outlive it. Its whole group goes.
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(office.pid, signal.SIGKILL)
+            office.wait()
 
 
 def _filter(doc, out: Path) -> str:
@@ -126,9 +131,11 @@ def save(doc, out, *, source) -> Path:
     """Write the document to `out`, a new file. Refuses to write over `source`, the file it was opened from,
     or over any file that is there already."""
     out = Path(out)
-    if out.resolve() == Path(source).resolve():
+    # The name is followed once, and what is checked is what is written: read as text, "link/../name" is another file.
+    target = out.resolve()
+    if target == Path(source).resolve():
         raise ValueError("never write over the person's file: save it beside, with office.beside()")
-    if os.path.lexists(out):
+    if os.path.lexists(out) or os.path.lexists(target):
         raise FileExistsError(f"{out} is there already: take a free name from office.beside()")
-    doc.storeToURL(_url(out), (_prop("FilterName", _filter(doc, out)),))
-    return out
+    doc.storeToURL(_url(target), (_prop("FilterName", _filter(doc, target)),))
+    return target

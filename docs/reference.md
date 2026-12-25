@@ -939,7 +939,7 @@ The constants of a start that fails and of the card with the recovery key, in th
 
 ## Package lists
 
-The list is `iso/packages.x86_64`: 86 packages. The two driver sets are not in it: they are package files on the stick ([one image, two kinds of computer](architecture/hardware.md#one-image-two-kinds-of-computer)). `scripts/build-package.sh` copies it to `/usr/share/bombadil/packages.x86_64`, in the package. The provider CLIs `claude` and `codex` are not in it; the build installs them with npm.
+The list is `iso/packages.x86_64`: 91 packages. The two driver sets are not in it: they are package files on the stick ([one image, two kinds of computer](architecture/hardware.md#one-image-two-kinds-of-computer)). `scripts/build-package.sh` copies it to `/usr/share/bombadil/packages.x86_64`, in the package. The provider CLIs `claude` and `codex` are not in it; the build installs them with npm.
 
 | Purpose | Packages | Detail in |
 |---|---|---|
@@ -952,7 +952,7 @@ The list is `iso/packages.x86_64`: 86 packages. The two driver sets are not in i
 | Qt and Python runtime | `qt6-wayland`, `qt6-declarative`, `qt6-5compat`, `pyside6`, `python-cryptography`, `python`, `python-pip` | [what the image contains](architecture/iso-and-install.md#what-the-image-contains) |
 | Screen, clipboard and notifications | `grim`, `slurp`, `wl-clipboard`, `libnotify` | [what the image contains](architecture/iso-and-install.md#what-the-image-contains) |
 | Terminal, files and browser | `foot`, `tmux` (it holds the remote-control session), `zellij`, `nautilus`, `chromium` | [what the image contains](architecture/iso-and-install.md#what-the-image-contains), [coding sessions](architecture/coding-sessions.md) |
-| Documents | `poppler` | [brain](architecture/brain.md) |
+| Documents | `poppler`, `ttf-carlito`, `ttf-caladea` (the metric twins of Calibri and Cambria), `python-docx`, `python-openpyxl`, `python-pypdf` | [documents](architecture/documents.md), [brain](architecture/brain.md) |
 | Mail | `thunderbird` (the mail engine, run unseen) | [mail](architecture/mail.md), [what the image adds for mail](architecture/iso-and-install.md#what-the-image-adds-for-mail) |
 | Connections | `python-mcp`, `python-httpx` (the connection service speaks to the work tools with the official MCP client and to Slack with httpx; there is no `mako`, because the bar owns the notifications) | [connections](architecture/connect.md), [Messages and connections](CONNECT.md) |
 | Laptops | `bluez`, `bluez-utils`, `bluetui` (the Bluetooth window), `brightnessctl`, `playerctl`, `power-profiles-daemon`, `python-gobject` (its command needs it), `polkit`, `upower`, `wireless-regdb`, `udisks2`, `cups`, `smartmontools`, `ntfs-3g`, `fwupd`, `intel-media-driver` | [hardware](architecture/hardware.md), [what the image contains](architecture/iso-and-install.md#what-the-image-contains) |

@@ -104,18 +104,28 @@ def test_saving_never_writes_over_the_file_that_was_opened_or_one_that_is_there(
     other = tmp_path / "Other.xlsx"
     other.write_bytes(b"x")
     helper, doc = office(), Document()
+    helper._url = lambda path: Path(os.path.abspath(path)).as_uri()      # what LibreOffice makes of a name
+    helper._prop = lambda name, value: (name, value)
     for out in (original, link, tmp_path / "." / "Budget.xlsx"):
         with pytest.raises(ValueError, match="never write over"):
             helper.save(doc, out, source=original)
     with pytest.raises(FileExistsError):
         helper.save(doc, other, source=original)
-    assert doc.stored == []
+    # Read as text, this name is "Budget.xlsx" beside the link; followed, it is the file beside the folder it links to.
+    elsewhere = tmp_path / "elsewhere" / "sub"
+    elsewhere.mkdir(parents=True)
+    (tmp_path / "shortcut").symlink_to(elsewhere)
+    out = helper.save(doc, tmp_path / "shortcut" / ".." / "Budget.xlsx", source=original)
+    assert out == tmp_path / "elsewhere" / "Budget.xlsx" and doc.stored == [out.as_uri()]
+    assert original.read_bytes() == b"theirs"
 
 
 def test_the_name_says_which_format_is_written():
     helper = office()
     assert helper._filter(Document(), Path("a.XLSX")) == "Calc MS Excel 2007 XML"
     assert helper._filter(Document(), Path("a.docx")) == "MS Word 2007 XML"
+    for ending in (".xlsm", ".docm", ".pptm"):      # a file with macros is saved with them
+        assert "VBA" in helper._filter(Document(), Path("a" + ending))
     assert helper._filter(Document("com.sun.star.sheet.SpreadsheetDocument"), Path("a.pdf")) == "calc_pdf_Export"
     assert helper._filter(Document("com.sun.star.text.TextDocument"), Path("a.pdf")) == "writer_pdf_Export"
     with pytest.raises(ValueError, match="cannot save as .zip"):
