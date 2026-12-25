@@ -311,7 +311,7 @@ def test_the_package_checks_name_the_six_owned_paths_and_the_facts_of_the_brief(
         "package-repo-above-core",
         "package-no-build-path-in-etc",
         "package-repo-db-readable-by-everyone",
-        "package-ledger-has-the-six-units",
+        "package-ledger-has-every-unit",
         "package-greetd-runs-the-packages-config",
         "package-os-release-logo",
         "package-browser-env",
@@ -336,15 +336,17 @@ def enable_list(name: str) -> list[str]:
 
 def test_the_smokes_unit_lists_are_the_packages_own():
     text = SMOKE.read_text()
-    ledger = re.search(r"six_units=\((.*?)\)\n", text, re.S).group(1)
+    ledger = re.search(r"listed_units=\((.*?)\)\n", text, re.S).group(1)
     assert sorted(re.findall(r'"([^"]+)"', ledger)) == sorted(
         [f"system {u}" for u in enable_list("enable.system")]
         + [f"user {u}" for u in enable_list("enable.user")]
     )
-    assert len(enable_list("enable.system")) + len(enable_list("enable.user")) == 6
+    assert len(enable_list("enable.system")) + len(enable_list("enable.user")) == 8
     loops = re.findall(r"for u in ([a-z -]+); do", smoke_function("unit_checks"))
     system, user, static = (set(words.split()) for words in loops)
-    assert system == {u.removesuffix(".service") for u in enable_list("enable.system")}
+    assert system == {u.removesuffix(".service") for u in enable_list("enable.system") if u.endswith(".service")}
+    timers = [u for u in enable_list("enable.system") if not u.endswith(".service")]
+    assert timers == ["bombadil-updates-check.timer"] and f"systemctl is-enabled {timers[0]}" in smoke_function("unit_checks")
     assert user == {u.removesuffix(".service") for u in enable_list("enable.user")}
     # The two that Hyprland starts, and the prober that agentd starts, have no [Install] section, and are not in
     # either list.
@@ -355,7 +357,7 @@ def test_the_smokes_unit_lists_are_the_packages_own():
     assert static == no_install == {"bombadil-agentd", "bombadil-probe", "bombadil-shell"}
 
 
-def test_the_ledger_check_wants_exactly_the_six_lines(tmp_path):
+def test_the_ledger_check_wants_exactly_the_listed_lines(tmp_path):
     ledger = tmp_path / "enabled-units"
     six = [
         "system bombadil-brain-watch.service",
@@ -368,9 +370,9 @@ def test_the_ledger_check_wants_exactly_the_six_lines(tmp_path):
 
     def run():
         script = (
-            f"ledger={ledger}\nsix_units=({' '.join(chr(34) + u + chr(34) for u in six)})\nledger_has_the_six"
+            f"ledger={ledger}\nlisted_units=({' '.join(chr(34) + u + chr(34) for u in six)})\nledger_has_every_unit"
         )
-        return run_functions(["ledger_has_the_six"], script)
+        return run_functions(["ledger_has_every_unit"], script)
 
     ledger.write_text("\n".join(reversed(six)) + "\n")
     assert run().returncode == 0

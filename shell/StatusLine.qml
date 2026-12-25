@@ -234,7 +234,7 @@ Rectangle {
             readonly property bool apart: buttons && (keptChips.count > 1 || room < 190)
             Layout.fillWidth: true
             visible: bar.notice === null
-                     && ((bar.pill.mode === "closing" && (buttons || keptChips.count > 0))
+                     && ((bar.pill.mode === "closing" && (buttons || keptChips.count > 0 || bar.pill.offers.length > 0))
                          || (bar.pill.mode === "local" && bar.pill.undoMsg !== null))
             columns: apart ? 1 : 2
             columnSpacing: 8
@@ -266,9 +266,19 @@ Rectangle {
                     font.pixelSize: Kit.Theme.captionSize
                 }
                 Item { Layout.fillWidth: true }
+                Repeater {
+                    model: bar.pill.mode === "closing" ? bar.pill.offers : []
+                    LineButton {
+                        required property var modelData
+                        objectName: "offer_" + modelData.id
+                        label: modelData.label
+                        primary: modelData.primary === true
+                        onClicked: bar.pill.offer(modelData.id)
+                    }
+                }
                 LineButton {
                     objectName: "undoButton"
-                    visible: bar.pill.sticky
+                    visible: bar.pill.sticky && (bar.pill.mode === "local" || (bar.pill.changed && !bar.pill.stopped))
                     label: "Undo"
                     onClicked: bar.pill.undo()
                 }

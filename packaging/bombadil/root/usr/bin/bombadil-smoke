@@ -889,17 +889,19 @@ refusals() {
 unsigned_is_refused() { local rc; refusals; rc=$?; rm -rf "$scratch"; return $rc; }
 # The units the package turns on once (usr/share/bombadil/enable.system and enable.user), and the ledger that says it did.
 ledger=/var/lib/bombadil/enabled-units
-six_units=("system bombadil-brain-watch.service" "system bombadil-connect.service" "system bombadil-smoke.service"
-           "user bombadil-brain.service" "user bombadil-browserd.service" "user bombadil-mail.service")
-ledger_has_the_six() { local got want; got=$(sort "$ledger" 2>&1); want=$(printf '%s\n' "${six_units[@]}" | sort); echo "$got"; [[ "$got" == "$want" ]]; }
+listed_units=("system bombadil-brain-watch.service" "system bombadil-connect.service" "system bombadil-smoke.service"
+              "system bombadil-updates-check.timer" "system linux-modules-cleanup.service"
+              "user bombadil-brain.service" "user bombadil-browserd.service" "user bombadil-mail.service")
+ledger_has_every_unit() { local got want; got=$(sort "$ledger" 2>&1); want=$(printf '%s\n' "${listed_units[@]}" | sort); echo "$got"; [[ "$got" == "$want" ]]; }
 # unit_checks PREFIX [UNIT]: the package's units are as it left them. UNIT is one that was turned off by hand: it still is.
 # bombadil-agentd and bombadil-shell have no [Install] section (Hyprland starts them), nor has bombadil-probe (agentd
 # starts it), so they read "static".
 unit_checks() {
   local p=$1 off=${2:-} u
-  for u in bombadil-brain-watch bombadil-connect bombadil-smoke; do
+  for u in bombadil-brain-watch bombadil-connect bombadil-smoke linux-modules-cleanup; do
     check "$p-system-unit-$u-enabled" prints enabled systemctl is-enabled "$u.service"
   done
+  check "$p-system-timer-updates-check-enabled" prints enabled systemctl is-enabled bombadil-updates-check.timer
   for u in bombadil-brain bombadil-browserd bombadil-mail; do
     if [[ "$u.service" == "$off" ]]; then check "$p-user-unit-$u-stays-off" prints disabled as_user systemctl --user is-enabled "$u.service"
     else check "$p-user-unit-$u-enabled" prints enabled as_user systemctl --user is-enabled "$u.service"; fi
@@ -944,7 +946,7 @@ check package-signed-copy-verifies signed_copy_verifies
 check package-unsigned-is-refused unsigned_is_refused
 say "NOTE $(tr '\n' ' ' </tmp/smoke.package-unsigned-is-refused.log)"
 unit_checks package
-check package-ledger-has-the-six-units ledger_has_the_six
+check package-ledger-has-every-unit ledger_has_every_unit
 check package-greetd-runs-the-packages-config greetd_runs_the_packages_config
 check package-os-release-logo os_release_has_the_logo
 check package-browser-env grep -qx 'BROWSER=/usr/bin/bombadil-browser' /etc/environment
@@ -1182,7 +1184,7 @@ if [[ "$mode" == "update" ]]; then
     check update-bar-answers wait_for 30 bar_answers
     unit_checks update "$off_unit"
     check update-ledger-unchanged ledger_unchanged
-    check update-ledger-has-the-six-units ledger_has_the_six
+    check update-ledger-has-every-unit ledger_has_every_unit
     check update-undo as_user bombadil undo
     reboot_for_phase_two
   fi

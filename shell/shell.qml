@@ -924,8 +924,11 @@ ShellRoot {
                             font.pixelSize: Kit.Theme.captionSize
                         }
 
+                        // A click: what is waiting to be updated, on a card. Nothing pops up by itself.
                         Text {
                             id: clock
+                            HoverHandler { cursorShape: Qt.PointingHandCursor }
+                            TapHandler { onTapped: pillState.toggleUpdates() }
                             font.family: Kit.Theme.fontFamily
                             text: Qt.formatTime(new Date(), "HH:mm"); color: Kit.Theme.muted; font.pixelSize: Kit.Theme.smallSize
                             Timer { interval: 30000; running: true; repeat: true; onTriggered: clock.text = Qt.formatTime(new Date(), "HH:mm") }
