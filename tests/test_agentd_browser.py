@@ -38,6 +38,7 @@ from test_mail_agentd import _call, _files_under, _result, _says
 
 from bombadil import agentd, holding, hypr, mcp_server, paths, procs, rest, watch
 from bombadil.browserd import tools as browser_tools
+from bombadil.connect import client as connect_client
 from bombadil.memory import Memory
 
 # A CLI that says what it was asked and waits: until the test wants the turn to end, or Stop comes.
@@ -791,6 +792,44 @@ async def test_hide_panel_does_not_put_the_browser_away_while_the_person_is_in_i
         await bar.ask("tidy the screen", asked_by="builder")
         assert (await _hide_panel(bar, monkeypatch))[2] == [] and bar.d.hands.wheel["on"]
         await bar.end()
+
+
+@pytest.mark.asyncio
+async def test_the_word_today_of_a_turn_brings_no_page_over_the_persons(browserd, scope, monkeypatch):
+    """`bombadil ask today` in the agent's shell, with an only calendar that hides its link."""
+    day = "https://calendar.google.com/calendar/r/day"
+    calendars = [{"connection": "calendar:c1", "name": "Work", "state": "blocked", "page": day}]
+    async with Bar() as bar:
+        async def events(*_a, **_k):
+            return [], calendars
+        monkeypatch.setattr(bar.d.agenda, "_events", events)
+        await bar.ask("make me a token on example.com")
+        await bar.tool("look")
+        browserd.takes("signin")
+        await bar.hears(lambda m: m == ROW)
+        today = {"type": "prompt", "text": "today", "origin": "cli"}
+        scope(TURNS)
+        await _say(bar.tool_w, today)
+        got = (await _events_until(bar.tool_r, lambda m: m.get("kind") == "error"))[-1]
+        assert got["text"].startswith("The user has the browser at example.com, so that link was not opened")
+        assert bar.d.panel.urls == [] and not bar.said(action="messages")         # and the person's line says nothing
+        first = [connect_client.ConnectUnavailable("not yet")]                    # the service that is just starting
+
+        async def later(*_a, **_k):
+            if first:
+                raise first.pop()
+            return [], calendars
+        monkeypatch.setattr(bar.d.agenda, "_events", later)
+        await _say(bar.tool_w, today)
+        await _events_until(bar.tool_r, lambda m: m.get("kind") == "error")
+        assert bar.d.panel.urls == []
+        calendars[0].update(page=None, state="ok", as_of=time.time())             # a day to draw is in nobody's way
+        await _say(bar.tool_w, today)
+        await bar.hears(lambda m: m.get("action") == "messages" and m.get("phase") == "done")
+        calendars[0].update(page=day)
+        scope(None)                                                               # the person's own word
+        await _say(bar.tool_w, today)
+        await until(lambda: bar.d.panel.urls == [day])
 
 
 @pytest.mark.asyncio

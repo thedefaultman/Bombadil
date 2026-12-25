@@ -108,9 +108,10 @@ MAX_SECRET = 1000          # a match longer than this is not a token
 MAX_TAKES = 8              # how many matches `take` offers the connection service, when it refuses one after the other
 
 _TOKEN_SHAPE = re.compile(r"\bx(?:app|ox[a-z])-[A-Za-z0-9-]{8,}")
-# The part of a private calendar address that is the key: Google's, the file and the page Outlook publishes, a school's,
-# Nextcloud's.
+# The part of a private calendar address that is the key: Google's, the file and the page Outlook publishes (also when
+# its end was cut off, as a look cuts a long name), a school's, Nextcloud's.
 _LINK_KEY = re.compile(r"\bprivate-[0-9a-f]{8,}|(?<=owa/calendar/)[^\s\"'<>]{1,600}\.(?:ics|html)"
+                       r"|(?<=owa/calendar/)[^\s\"'<>/]{1,300}/[\w-]{16,}[^\s\"'<>]*"
                        r"|(?<=feeds/calendars/)[\w-]{8,}|(?<=authtoken=)\w{8,}|(?<=/public-calendars/)\w{8,}",
                        re.IGNORECASE)
 _TAB_ID = re.compile(r"[A-Za-z0-9_.-]{1,80}")

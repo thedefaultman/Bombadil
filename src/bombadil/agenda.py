@@ -76,6 +76,12 @@ def _connected(conn: dict) -> str:
     return f"“{one_line(conn.get('name') or 'Your calendar', 60)}” is connected. Say today."
 
 
+def _only_page(calendars: list) -> str:
+    """The page of an only calendar that hides its private link, so that there is no day to draw. "" otherwise."""
+    kept = today.kept(calendars)
+    return str(kept[0].get("page") or "") if len(kept) == 1 else ""
+
+
 def _digest(link: str) -> str:
     """Which link this is, for what remembers that and must not keep the link."""
     return hashlib.sha256(link.encode()).hexdigest()
@@ -168,6 +174,16 @@ class Agenda:
             return await self.connect(provider)
         return await self.show(self._today(), asked=True)
 
+    async def may_open_page(self) -> bool:
+        """Could the word `today` bring a page to the front? (It does when the only calendar hides its link.) True too
+        when the service does not answer now: it may by the time the word asks it."""
+        day = today.midnight(self._today())
+        try:
+            _, calendars = await self._events(day, day + 86400)
+        except (connect_client.ConnectUnavailable, connect_client.ConnectError):
+            return True
+        return _only_page(calendars) != ""
+
     async def show(self, day: date, asked: bool = False, again: bool = False) -> tuple[bool, str]:
         """Draw `day` as the card. `asked`: the person typed the word, so what is missing is offered, the page of an
         only calendar that hides its link is opened, and the calendars are looked at again behind the answer.
@@ -186,9 +202,9 @@ class Agenda:
             if asked and not waits:
                 self.choose()
             return False, waits or NONE_YET
-        if len(kept) == 1 and kept[0].get("page"):
+        if page := _only_page(calendars):
             if asked:
-                await self.says.open_url(kept[0]["page"])
+                await self.says.open_url(page)
             return asked, OWN_PAGE if asked else NONE_YET
         if not again:
             self._draws += 1

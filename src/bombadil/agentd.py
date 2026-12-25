@@ -956,6 +956,12 @@ class AgentD:
                 # First boot asks which AI: typing its name answers too.
                 name = launcher._lookup(launcher.normalize(text), launcher.PROVIDER_WORDS)
                 action = launcher.Action("provider", name) if name else None
+            if (action is not None and (action.kind, action.target) == ("messages", "today") and self.hands.out
+                    and await self._machines(writer) and await self.agenda.may_open_page()
+                    and await self.hands.make_way()):
+                # The calendar's own page would come in front of theirs, as a link of the machine's would (`_may_open`).
+                await self._send(writer, {"type": "event", "kind": "error", "text": self.hands.link_waits()})
+                return
             if action is not None:
                 row = action.kind == "stop" and await self._ends_row(writer)
                 await self._send(writer, {"type": "local", "action": action.kind})
@@ -4468,7 +4474,7 @@ class AgentD:
         if update:
             env["BOMBADIL_UPDATE_RECORDS"] = "1"   # it tells agentd what it is doing in lines of its own
         env["BOMBADIL_SOCKET"] = str(self.socket_path)
-        unit = f"bombadil-turn-{os.getpid()}-{self.current}-{int(started)}"
+        unit = f"bombadil-turn-{os.getpid()}-{self.current}-{int(started * 1000)}"
         self._unit = unit if procs.scope_supported() else None
         self.proc = proc = await asyncio.create_subprocess_exec(
             *procs.in_scope(cmd, unit), stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,

@@ -46,7 +46,7 @@ import threading
 import time
 from urllib.parse import urlsplit, urlunsplit
 
-from .. import browser, hypr, ws
+from .. import browser, calls, hypr, ws
 from ..connect.protocol import MAX_URL, REFUSED, Refusal, one_line, plain_text
 from . import cdp, handpage, leaving, look
 from .handtab import Asked, Covered, El, HandTab, Spot, Stale
@@ -81,6 +81,7 @@ CHUNKS_MAX = 60             # so the longest text takes about two seconds
 WATCH_MAX_S = 30.0
 WROTE_S = 1800.0            # what a hand wrote in a page may still be unsent for this long
 OPENING_S = 3.0             # a new tab is in the browser's list within this
+SLOW_S = 4.0                # a page that does not say where it is gets this long the second time
 
 MAX_TYPED = 20_000
 MAX_READ = 20_000
@@ -905,16 +906,23 @@ class Hand:
                 if urlsplit(str(t.get("url") or "")).scheme in ("http", "https", "file")]
         if not tabs:
             raise Refusal(NO_TAB, NO_PAGE)
-        front = None
+        left = []
         for tab in tabs[:6]:                # the browser lists the one used last first
             place = await self.hands.place(tab)
             if place == "front":
-                front = tab
+                left = [(tab, place)]
                 break
             if place != "apart":
-                front = front or tab
-        if front is None:
+                left.append((tab, place))
+        # A page too busy to answer is asked once more and with patience: it may be a call that is still loading.
+        while left and left[0][1] == "unknown":
+            place = await self.hands.place(left[0][0], SLOW_S)
+            if place != "apart" and not (place == "unknown" and calls.in_a_call(left[0][0].get("url"))):
+                break
+            left.pop(0)
+        if not left:
             raise Refusal(NO_TAB, NO_PAGE)
+        front = left[0][0]
         if front["id"] == self.hands.avoid():
             raise Refusal(REFUSED, CONNECTS)
         await self.hands.bring(front["id"])
@@ -1672,26 +1680,42 @@ class Hands:
             return await asyncio.wait_for(asyncio.to_thread(self.panel.shown), 3.0)
         return None
 
-    async def place(self, tab: dict) -> str:
-        """Where this tab is: "front" (the one the panel shows), "behind" another, or "apart": in a window of its
-        own beside the panel, as a video call is (calls.py). That is never "this page": everybody in the call would
-        hear and see what the hands do there. Asked over a connection of its own, which leaves nothing behind."""
+    async def place(self, tab: dict, patience: float = 1.5) -> str:
+        """Where this tab is: "front" (the one the panel shows), "behind" another, "apart": in a window of its own
+        beside the panel, as a video call is (calls.py), or "unknown" when the page does not answer. A page apart is
+        never "this page": everybody in the call would hear and see what the hands do there. Asked over a connection
+        of its own, which leaves nothing behind."""
         address = cdp.local_address(tab)
         if address is None:
-            return "behind"
+            return "unknown"
         try:
-            session = await cdp.Session.open(tab["id"], address, lambda *a: None, timeout=1.5)
+            session = await cdp.Session.open(tab["id"], address, lambda *a: None, timeout=patience)
         except (cdp.CdpError, OSError, ValueError, ws.WebSocketError):
-            return "behind"
+            return "unknown"
         try:
-            got = await session.evaluate(handpage.expression("page"), 1.5)
-            if not isinstance(got, dict):
-                return "behind"
-            return "apart" if got.get("apart") is True else "front" if got.get("hidden") is False else "behind"
+            got = await session.evaluate(handpage.expression("page"), patience)
         except cdp.CdpError:
-            return "behind"
+            return "unknown"
         finally:
             await session.close()
+        if not isinstance(got, dict):
+            return "unknown"
+        # A page that fills the screen no longer says which kind of window it is in: a film in the panel, or a call.
+        if got.get("apart") is True or (got.get("full") is True and not await self.filled()):
+            return "apart"
+        return "front" if got.get("hidden") is False else "behind"
+
+    async def filled(self) -> bool:
+        """Is it the panel's own window that fills the screen, and no call's? False when nobody can say. (Hyprland's 1
+        is a window made as large as the desk, which its page knows nothing of.)"""
+        def look() -> bool:
+            hyprland = self.panel.hypr
+            full = [str(c.get("class")) for c in hyprland.clients()
+                    if isinstance(c, dict) and c.get("fullscreen") in (2, 3)] if hyprland.available else []
+            return browser.CLASS in full and not any(name.startswith("chrome-") for name in full)
+        with contextlib.suppress(TimeoutError, OSError, RuntimeError, ValueError, TypeError):
+            return await asyncio.wait_for(asyncio.to_thread(look), 1.5)
+        return False
 
     async def bring(self, tab_id: str) -> None:
         """The panel slides in, with this tab in front."""

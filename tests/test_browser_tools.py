@@ -23,6 +23,7 @@ from browserd_stub import (  # noqa: F401 - browserd_paths and browserd_service 
 
 from bombadil import mcp_server
 from bombadil.browserd import client, tools
+from bombadil.connect import calendar_setup
 from bombadil.mail import tools as mail_tools
 
 HAND = "abcdef0123456789"
@@ -1099,6 +1100,8 @@ RULE = (False, tools.RULE_5)
     ("", "https://duckduckgo.com/?q=a+kettle"),
     ("", "https://www.bing.com/search?q=kettle"),
     ("", "https://example.com/from-a-link?id=7"),                 # a link on the page
+    ("", "https://calendar.google.com/"), ("", "https://calendar.google.com/calendar/r/day"),
+    ("", "https://outlook.office.com/calendar/"), ("", "https://outlook.live.com/calendar/0"),
     ("", "https://news.test/story"),                              # the page itself
 ])
 async def test_a_turn_that_has_read_a_page_may_go_where_the_user_a_link_or_a_search_leads(browserd, told, typed, url):
@@ -1109,6 +1112,12 @@ async def test_a_turn_that_has_read_a_page_may_go_where_the_user_a_link_or_a_sea
     ok, text = await told("open", url=url)
     assert ok, text
     assert browserd.asked("hands_open")[0]["url"] == url
+
+
+def test_the_calendars_that_are_always_open_are_the_ones_a_setup_knows():
+    pages = {calendar_setup._Google.pages, *calendar_setup._Outlook.pages.values()}
+    assert pages <= tools.CALENDARS
+    assert all(any(c.startswith(p) for p in pages) for c in tools.CALENDARS - {"https://calendar.google.com/"})
 
 
 @pytest.mark.asyncio
@@ -1126,6 +1135,9 @@ async def test_a_turn_that_has_read_a_page_may_go_where_the_user_a_link_or_a_sea
     ("", "https://duckduckgo.com/?q=!evil+secret"),
     ("", "https://duckduckgo.com/l/?uddg=https://evil.test/"),
     ("", "https://www.google.com/search"),
+    ("", "https://calendar.google.com/calendar/render?action=TEMPLATE&text=secret"),
+    ("", "https://calendar.google.com/calendar/r/day?secret"), ("", "http://calendar.google.com/"),
+    ("", "https://calendar.google.com.evil.test/"), ("", "https://outlook.office.com/calendar/deeplink/compose"),
 ])
 async def test_a_turn_that_has_read_a_page_is_refused_any_other_address(browserd, told, typed, url):
     browserd.links = ["https://example.com/from-a-link?id=7"]

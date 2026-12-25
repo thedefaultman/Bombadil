@@ -175,6 +175,7 @@ async def test_a_calendar_that_hides_its_link_opens_its_own_page_and_says_why(da
     day.service.answers["events"] = {"events": [], "calendars": calendars(state="blocked", page=page, as_of=0)}
     assert await day.agenda.word("messages", "today") == (True, agenda.OWN_PAGE)
     assert day.urls == [page] and day.cards == []
+    assert await day.agenda.may_open_page() is True and day.urls == [page]
 
 
 @pytest.mark.asyncio

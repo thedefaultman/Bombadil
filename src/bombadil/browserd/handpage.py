@@ -626,7 +626,8 @@ CALLS["page"] = """(function (a) {
   return {url: location.href, title: document.title, hidden: document.visibilityState === 'hidden',
           ready: document.readyState, size: document.getElementsByTagName('*').length,
           w: window.innerWidth, h: window.innerHeight,
-          apart: window.matchMedia('(display-mode: standalone)').matches};
+          apart: window.matchMedia('(display-mode: standalone)').matches,
+          full: window.matchMedia('(display-mode: fullscreen)').matches};
 })"""
 # Is there a box in front of the page that asks something?
 CALLS["asks"] = """(function (a) {

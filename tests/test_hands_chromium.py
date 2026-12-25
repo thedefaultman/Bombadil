@@ -16,7 +16,7 @@ from browserd_fakes import chromium
 from browserd_fakes.hands_stage import HOSTS, OVERLAY, Stage
 from browserd_fakes.stage import until
 
-from bombadil import paths
+from bombadil import browser, paths
 from bombadil.browserd import client as browserd
 from bombadil.browserd import handpage, hands, handtab, leaving, look
 
@@ -1170,6 +1170,112 @@ def test_a_call_in_a_window_of_its_own_is_never_this_page(another, make, request
     assert stage.js("document.visibilityState", call) == "visible"
     got = stage.hand("look")
     assert got["own"] is False and stage.tab == theirs and stage.js(HOSTS, call) == 0
+
+
+class Windows:
+    """Hyprland as the hands ask it: which windows there are, and which of them fills the screen."""
+    available = True
+
+    def __init__(self, *full, large=""):
+        self.full, self.large = full, large
+
+    def clients(self):
+        return [{"class": c, "fullscreen": 2 if c in self.full else int(c == self.large)}
+                for c in (browser.CLASS, "chrome-call-Default")]
+
+    def request(self, *_a):
+        raise OSError("it says nothing of the mouse")
+
+
+def fill_the_screen(stage, tab) -> None:
+    who = stage.person(tab)
+    window = who.call("Browser.getWindowForTarget", targetId=tab)["windowId"]
+    who.call("Browser.setWindowBounds", windowId=window, bounds={"windowState": "fullscreen"})
+    until(lambda: stage.js("matchMedia('(display-mode: fullscreen)').matches", tab), 5, "the full screen")
+
+
+@pytest.mark.parametrize("hyprland", [None, Windows("chrome-call-Default"), Windows(browser.CLASS, "chrome-call-Default"),
+                                      Windows(large=browser.CLASS)],
+                         ids=["nobody to ask", "asked", "a film in the panel too", "the panel as large as the desk"])
+def test_a_call_that_fills_the_screen_is_never_this_page(another, make, request, hyprland):
+    site = chromium.Pages(render([""]))
+    request.addfinalizer(site.stop)
+    stage = make(another(app=site.base + "/two"))
+    stage.panel.hypr = hyprland or stage.panel.hypr
+    call = until(lambda: stage.proc.devtools.tabs(), 5, "the call")[0]["id"]
+    until(lambda: stage.js("document.title", call) == "Page two", 5, "its page")
+    fill_the_screen(stage, call)
+    assert stage.js("matchMedia('(display-mode: standalone)').matches", call) is False     # it no longer says so
+    stage.begin()
+    assert stage.refused("look").code == "no_tab"
+    theirs = stage.proc.devtools.new_tab(site.base + "/three")["id"]
+    until(lambda: stage.js("document.readyState", theirs) == "complete", 5, "their page")
+    stage.proc.devtools.activate(call)
+    stage.hand("look")
+    assert stage.tab == theirs and stage.js(HOSTS, call) == 0
+
+
+def test_a_page_of_the_panel_that_fills_the_screen_is_still_this_page(another, make):
+    stage = make(another())
+    stage.panel.hypr = Windows(browser.CLASS)
+    film = stage.proc.devtools.new_tab(stage.site.base + "/two")["id"]
+    until(lambda: stage.js("document.title", film) == "Page two", 5, "the film")
+    fill_the_screen(stage, film)
+    stage.begin()
+    stage.hand("look")
+    assert stage.tab == film
+
+
+def test_a_call_that_is_still_loading_is_not_taken_for_this_page(another, make, request):
+    site = chromium.Pages(render([""]))
+    request.addfinalizer(site.stop)
+    stage = make(another(app=site.base + "/two"))
+    call = until(lambda: stage.proc.devtools.tabs(), 5, "the call")[0]["id"]
+    until(lambda: stage.js("document.title", call) == "Page two", 5, "its page")
+    busy = "setTimeout(function () { var end = Date.now() + 2300; while (Date.now() < end); }, 50)"
+    stage.begin()
+    stage.js(busy, call)
+    time.sleep(0.2)
+    assert stage.refused("look").code == "no_tab"
+    theirs = stage.proc.devtools.new_tab(site.base + "/three")["id"]
+    until(lambda: stage.js("document.readyState", theirs) == "complete", 5, "their page")
+    stage.proc.devtools.activate(call)
+    stage.js(busy, call)
+    time.sleep(0.2)
+    stage.hand("look")
+    assert stage.tab == theirs and stage.js(HOSTS, call) == 0
+
+
+def test_a_call_that_never_says_where_it_is_is_known_by_its_address(stage, monkeypatch):
+    """Its page can be busy for longer than anybody waits."""
+    hands_, places = stage.service.hands, {}
+    first, call = (stage.proc.devtools.new_tab(f"{stage.site.base}/{n}")["id"] for n in ("three", "two"))
+    until(lambda: stage.js("document.title", call) == "Page two", 5, "its page")
+    real, tabs = hands_.place, hands_.tabs
+
+    async def place(tab, patience=1.5):
+        places.setdefault(tab["id"], []).append(patience)
+        return "unknown" if tab["id"] == call else await real(tab, patience)
+
+    async def named():
+        return [{**t, "url": "https://teams.microsoft.com/dl/launcher/launcher.html?type=meet"} if t["id"] == call else t
+                for t in await tabs()]
+    monkeypatch.setattr(hands_, "place", place)
+    monkeypatch.setattr(hands_, "tabs", named)
+    stage.begin()
+    stage.hand("look")
+    assert stage.tab == first and places[call] == [1.5, hands.SLOW_S]
+
+
+def test_a_page_that_is_slow_to_say_where_it_is_is_this_page_all_the_same(stage):
+    stage.proc.devtools.new_tab(stage.site.base + "/three")
+    slow = stage.proc.devtools.new_tab(stage.site.base + "/two")["id"]
+    until(lambda: stage.js("document.title", slow) == "Page two", 5, "the slow page")
+    stage.begin()
+    stage.js("setTimeout(function () { var end = Date.now() + 2300; while (Date.now() < end); }, 50)", slow)
+    time.sleep(0.2)
+    stage.hand("look")
+    assert stage.tab == slow
 
 
 def test_the_page_slack_is_being_connected_in_is_left_alone(stage):

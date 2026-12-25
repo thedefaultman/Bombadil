@@ -39,8 +39,8 @@ Why it is shaped this way:
   read as ours.
 - Rule 5 of docs/design/everyday-work-brief.md is kept at `open`, the one op that takes an address from the
   model. An address can carry a secret away in its path, so once other people's words are in front of the
-  model it goes only where the user, a page's own link or a web search leads (`Talk.may`). It is a rule and
-  not a wall: the agent also has a shell.
+  model it goes only where the user, a page's own link or a web search leads, or to the front page of a
+  calendar (`Talk.may`). It is a rule and not a wall: the agent also has a shell.
 - What is typed is not held to that rule, on purpose. A page the hands came to through a link can be written
   in, and whatever is written there reaches whoever owns the page, a secret the turn has read included. "Find
   a plumber and fill in the form" has to work, and that is a site the person never named. What stands against
@@ -434,6 +434,16 @@ def _is_search(a: Address) -> bool:
     return host in ("google.com", "bing.com") and path == "/search"
 
 
+# The front pages of the calendars. They are written here and carry nothing away, and moving or answering a meeting is
+# done there (the skill bombadil-connect says so): the `calendar` tool gives other people's words, and its own way on
+# has to stay open after it. Letter for letter, since what follows such an address can hold text and guests.
+CALENDARS = frozenset({"https://calendar.google.com/", "https://calendar.google.com/calendar/",
+                       "https://calendar.google.com/calendar/r/day", "https://outlook.office.com/calendar/",
+                       "https://outlook.office.com/calendar/view/day", "https://outlook.office365.com/calendar/",
+                       "https://outlook.office365.com/calendar/view/day", "https://outlook.live.com/calendar/0/",
+                       "https://outlook.live.com/calendar/0/view/day"})
+
+
 class Talk:
     """What one conversation makes a fit address: what the user typed in it, and the pages the hands were on
     with the links on them. In memory only, as the ledger is."""
@@ -475,6 +485,8 @@ class Talk:
         docstring.)"""
         bare = a.host.removeprefix("www.")
         if (bare, a.port) in self.hosts or (f"www.{bare}", a.port) in self.hosts or str(a) in self.links:
+            return True
+        if str(a) in CALENDARS or f"{a}/" in CALENDARS:
             return True
         name = _site_name(a.host).replace("-", "")
         return bool(name and a.rest == "/" and not a.port and name in self.names) or _is_search(a)
