@@ -113,7 +113,7 @@ def test_a_failure_to_put_files_back_never_stops_the_system_undo(home):
     s = Root(1)
     ok, text = undo(launcher.Launcher(snaps=s, files=f))
     assert ok and s.rolled == [1]
-    assert text.endswith("Your files were not put back: sudo: a password is required.")
+    assert text.endswith("Your files were not put back: sudo: a password is required. Say undo to try again.")
 
 
 def test_redo_puts_the_files_back_and_cancels_the_waiting_rollback(home):
@@ -217,7 +217,8 @@ def test_each_reason_has_its_own_sentence_and_agrees_in_number(home):
     f = Files({1: ["a.txt"]}, left={1: {"b.txt": "changed since", "c.txt": "a program has it open",
                                         "d.txt": "a program has it open"}})
     _, text = undo(launcher.Launcher(snaps=Root(1), files=f))
-    assert text.endswith(" Left b.txt alone: changed since. Left c.txt and d.txt alone: a program has them open.")
+    assert text.endswith(" Left b.txt alone: changed since. Left c.txt and d.txt alone: a program has them open."
+                         " Close the program and say undo again for the rest.")
 
 
 class Broken(Files):
@@ -471,8 +472,8 @@ def test_what_you_and_your_apps_wrote_during_the_turn_is_left():
     run = Helper()
     homeundo.HomeUndo(snaps=Home(pair(1, 41)), runner=run, brain=brain).put_back(
         snapshots.Snapshot(41, "turn:2: x", at=990.0))
-    assert asked == [("written", 1000.0, 1031.0)]
-    assert run.calls[0][2] == {"leave": ["u/mine.txt", "u/dir/"]}
+    assert asked == [("written", 1000.0, 1035.0)]     # a few seconds past the second restore point
+    assert run.calls[0][2] == {"leave": ["u/mine.txt", "u/dir/"], "since": 1000.0}
 
 
 def test_without_the_brain_the_files_still_go_back():
@@ -482,7 +483,7 @@ def test_without_the_brain_the_files_still_go_back():
     run = Helper({(1, 2): made("u/a")})
     out = homeundo.HomeUndo(snaps=Home(pair(1, 41)), runner=run, brain=brain).put_back(
         snapshots.Snapshot(41, "turn:2: x", at=990.0))
-    assert out.files == ["u/a"] and run.calls[0][2] == {"leave": []} and out.unsure
+    assert out.files == ["u/a"] and run.calls[0][2] == {"leave": [], "since": 1000.0} and out.unsure
 
 
 def test_an_undo_the_brain_could_not_vouch_for_says_so(home):
@@ -507,7 +508,7 @@ def test_a_helper_that_fails_is_one_line_not_an_exception():
 def test_redo_asks_for_what_undo_moved():
     run = Helper({(2, 1): made("u/a")})
     out = homeundo.HomeUndo(snaps=Home([]), runner=run).redo([{"want": 2, "expect": 1, "paths": ["u/a"]}])
-    assert run.calls == [(2, 1, {"paths": ["u/a"]})] and out.files == ["u/a"]
+    assert run.calls == [(2, 1, {"paths": ["u/a"], "redo": True})] and out.files == ["u/a"]
 
 
 def test_systemd_hears_of_units_that_went_back(home):

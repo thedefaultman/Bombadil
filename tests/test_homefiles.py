@@ -47,8 +47,12 @@ class Home:
     def changes(self, pre, post) -> dict:
         return {c["path"]: c["state"] for c in homefiles.changes(pre, post, self.home, self.snapshots)}
 
-    def put(self, want, expect, paths=None, leave=()) -> dict:
-        return homefiles.put(want, expect, paths, leave, self.home, self.snapshots)
+    def put(self, want, expect, paths=None, leave=(), since=None, redo=False) -> dict:
+        return homefiles.put(want, expect, paths, leave, self.home, self.snapshots, since=since, redo=redo)
+
+    def redo(self, report, pre, post) -> dict:
+        """As "redo" asks for it: what the undo moved, from the second restore point."""
+        return self.put(post, pre, paths=report["written"] + report["removed"], redo=True)
 
     def turn(self, work) -> tuple[int, int]:
         """A turn: a restore point, what it does, another."""
@@ -458,3 +462,253 @@ def test_one_file_that_cannot_be_written_does_not_lose_the_report(h, monkeypatch
     monkeypatch.setattr(homefiles._Put, "_write_file", fail_a)
     report = h.put(pre, post)
     assert report["failed"] == {"u/a.txt": "No space left on device"} and report["files"] == ["u/b.txt"]
+
+
+@pytest.fixture
+def numbered(h, monkeypatch):
+    """btrfs gives a file or folder the same number in every restore point and through a rename. Copies do not, so
+    the numbers are remembered here."""
+    kept: dict[int, int] = {}
+    copy_snap = h.snap
+
+    def snap() -> int:
+        number = copy_snap()
+        copy = h.snapshots / str(number) / "snapshot"
+        for folder, dirs, files in os.walk(h.home):
+            for name in dirs + files:
+                original = os.path.join(folder, name)
+                kept[os.lstat(copy / os.path.relpath(original, h.home)).st_ino] = os.lstat(original).st_ino
+        return number
+
+    h.snap = snap
+    monkeypatch.setattr(homefiles, "_ino", lambda e: kept.get(e.st.st_ino, e.st.st_ino))
+    return h
+
+
+def old(path: Path) -> Path:
+    """Written long before the turn."""
+    os.utime(path, (1_000_000, 1_000_000))
+    return path
+
+
+def test_a_folder_the_turn_renamed_is_renamed_back_with_everything_in_it(numbered):
+    h = numbered
+    old(h.write("Apps/todo/main.qml", "v1"))
+    old(h.write("Apps/todo/data/items.json", "[1]"))
+
+    def work():
+        (h.user / "Apps/todo").rename(h.user / "Apps/tasks")
+        h.write("Apps/tasks/main.qml", "v2")
+        h.write("Apps/tasks/new.qml", "added by the turn")
+
+    pre, post = h.turn(work)
+    h.write("Apps/tasks/data/items.json", "[1, 2]")       # the app is used afterwards
+    report = h.put(pre, post, since=2_000_000)
+    assert h.read("Apps/todo/main.qml") == "v1" and h.read("Apps/todo/data/items.json") == "[1, 2]"
+    assert not h.has("Apps/todo/new.qml") and not h.has("Apps/tasks")
+    assert report["left"] == {} and report["failed"] == {}
+    assert sorted(report["files"]) == ["u/Apps/todo/main.qml", "u/Apps/todo/new.qml"]
+    redone = h.redo(report, pre, post)
+    assert h.read("Apps/tasks/main.qml") == "v2" and h.read("Apps/tasks/data/items.json") == "[1, 2]"
+    assert h.read("Apps/tasks/new.qml") == "added by the turn" and not h.has("Apps/todo")
+    assert redone["left"] == {} and redone["failed"] == {}
+
+
+def test_a_folder_the_turn_moved_into_another_comes_back_with_its_hidden_database(numbered):
+    h = numbered
+    old(h.write("Documents/ledger/notes.txt", "n"))
+    old(h.write("Documents/ledger/.data/books.db", "books"))
+
+    def work():
+        (h.user / "Archive").mkdir()
+        (h.user / "Documents/ledger").rename(h.user / "Archive/ledger")
+
+    pre, post = h.turn(work)
+    report = h.put(pre, post, since=2_000_000)
+    assert h.read("Documents/ledger/.data/books.db") == "books" and not h.has("Archive")
+    assert "u/Documents/ledger" in report["files"] and report["left"] == {} and report["failed"] == {}
+    h.redo(report, pre, post)
+    assert h.read("Archive/ledger/.data/books.db") == "books" and not h.has("Documents/ledger")
+
+
+def test_a_folder_the_turn_trashed_is_moved_back_out_of_the_trash(numbered):
+    h = numbered
+    old(h.write("site/index.html", "i"))
+    old(h.write("site/data.sqlite", "s"))
+    old(h.write("site/.cache/x.db", "c"))
+
+    def work():
+        (h.user / ".local/share/Trash/files").mkdir(parents=True)
+        (h.user / ".local/share/Trash/info").mkdir()
+        (h.user / "site").rename(h.user / ".local/share/Trash/files/site")
+        h.write(".local/share/Trash/info/site.trashinfo", "[Trash Info]\nPath=site\n")
+
+    pre, post = h.turn(work)
+    report = h.put(pre, post, since=2_000_000)
+    assert h.read("site/.cache/x.db") == "c" and h.read("site/index.html") == "i"
+    assert not (trash(h) / "files/site").exists() and not (trash(h) / "info/site.trashinfo").exists()
+    assert report["failed"] == {}
+    h.redo(report, pre, post)
+    assert not h.has("site") and (trash(h) / "files/site/index.html").read_text() == "i"
+    assert (trash(h) / "info/site.trashinfo").exists()
+
+
+def test_a_folder_is_not_renamed_back_over_one_made_since(numbered):
+    h = numbered
+    old(h.write("Apps/todo/main.qml", "v1"))
+    old(h.write("Apps/todo/data/items.json", "[1]"))
+    pre, post = h.turn(lambda: (h.user / "Apps/todo").rename(h.user / "Apps/tasks"))
+    h.write("Apps/todo/mine.txt", "made since")
+    report = h.put(pre, post, since=2_000_000)
+    assert h.read("Apps/tasks/data/items.json") == "[1]" and h.read("Apps/tasks/main.qml") == "v1"
+    assert h.read("Apps/todo/mine.txt") == "made since" and h.read("Apps/todo/main.qml") == "v1"
+    assert report["left"] == {"u/Apps/tasks": "it holds data undo does not move"}
+
+
+@pytest.mark.parametrize("kept", ["Apps/tasks/data/items.json", "Apps/tasks/.data/books.db",
+                                  "Apps/tasks/.store/state.sqlite"])
+def test_a_folder_that_took_older_data_with_it_is_not_taken_to_the_trash(h, kept):
+    inner = kept.removeprefix("Apps/tasks/")
+    old(h.write(f"Apps/todo/{inner}", "mine"))
+    h.write("Apps/todo/main.qml", "v1")
+    pre, post = h.turn(lambda: (h.user / "Apps/todo").rename(h.user / "Apps/tasks"))
+    report = h.put(pre, post, since=2_000_000)
+    assert h.read(kept) == "mine" and h.read("Apps/tasks/main.qml") == "v1"
+    assert h.read("Apps/todo/main.qml") == "v1"
+    assert report["left"] == {"u/Apps/tasks": "it holds data undo does not move"} and report["failed"] == {}
+
+
+def test_data_the_turn_made_goes_with_its_app_and_redo_brings_it_back(h):
+    pre, post = h.turn(lambda: [h.write("Apps/new/main.qml", "v1"), h.write("Apps/new/data/seed.json", "[]"),
+                                h.write("Apps/new/.cache/big.db", "x")])
+    report = h.put(pre, post, since=0)      # everything in it is from the turn
+    assert not h.has("Apps/new") and report["left"] == {}
+    redone = h.redo(report, pre, post)
+    assert h.read("Apps/new/data/seed.json") == "[]" and h.read("Apps/new/.cache/big.db") == "x"
+    assert redone["left"] == {} and redone["failed"] == {}
+
+
+def repository(h: Home, rel: str, head: str = "1111") -> None:
+    h.write(f"{rel}/HEAD", "ref: refs/heads/main\n")
+    h.write(f"{rel}/refs/heads/main", f"{head}\n")
+    h.write(f"{rel}/objects/11/aa", "first commit")
+    h.write(f"{rel}/index", head)
+
+
+def commit(h: Home, rel: str, name: str) -> None:
+    h.write(f"{rel}/objects/{name[:2]}/{name}", f"commit {name}")
+    h.write(f"{rel}/refs/heads/main", f"{name}\n")
+    h.write(f"{rel}/index", name)
+
+
+@pytest.mark.parametrize("gitdir", ["srv/thing.git", "repo/.git/modules/vendor"])
+def test_objects_stay_in_a_bare_repository_and_a_submodules(h, gitdir):
+    if "modules" in gitdir:
+        repository(h, "repo/.git")
+    repository(h, gitdir)
+    pre, post = h.turn(lambda: commit(h, gitdir, "2222"))
+    commit(h, gitdir, "3333")       # the user commits on top
+    report = h.put(pre, post)
+    assert h.read(f"{gitdir}/objects/22/2222") == "commit 2222" and h.read(f"{gitdir}/refs/heads/main") == "3333\n"
+    assert report["failed"] == {} and not any("objects" in p for p in report["removed"])
+
+
+def test_large_file_storage_stays_in_a_repository(h):
+    repository(h, "repo/.git")
+    pre, post = h.turn(lambda: h.write("repo/.git/lfs/objects/ab/cd", "big"))
+    h.put(pre, post)
+    assert h.read("repo/.git/lfs/objects/ab/cd") == "big"
+
+
+def test_a_repository_the_turn_made_is_kept_whole_once_committed_to(h):
+    h.write("Documents/mine.txt", "mine")
+    pre, post = h.turn(lambda: [repository(h, "Documents/.git"), h.write("Documents/turn.txt", "t")])
+    commit(h, "Documents/.git", "2222")
+    report = h.put(pre, post)
+    assert h.read("Documents/.git/HEAD") == "ref: refs/heads/main\n"
+    assert h.read("Documents/.git/objects/11/aa") == "first commit" and h.read("Documents/.git/index") == "2222"
+    assert not h.has("Documents/turn.txt") and h.read("Documents/mine.txt") == "mine"
+    assert report["left"]["u/Documents/.git"] == "it is a git repository with newer changes"
+
+
+def test_a_repository_in_a_folder_the_turn_made_is_kept_when_someone_else_wrote_in_it(h):
+    pre, post = h.turn(lambda: [repository(h, "project/.git"), h.write("project/a.py", "a")])
+    report = h.put(pre, post, leave={"u/project/.git/refs/heads/main"})
+    assert h.read("project/.git/refs/heads/main") == "1111\n" and h.read("project/.git/HEAD")
+    assert not h.has("project/a.py")
+    assert report["left"]["u/project/.git"] == "it is a git repository with newer changes"
+
+
+def database(h: Home, journal: str) -> tuple[int, int]:
+    h.write("Documents/books.db", "v1")
+    if journal == "-journal":
+        h.write("Documents/books.db-journal", "j1")
+    return h.turn(lambda: [h.write("Documents/books.db", "v2"), h.write(f"Documents/books.db{journal}", "of v2")])
+
+
+def as_the_turn_left_it(h: Home, journal: str) -> bool:
+    return (h.read("Documents/books.db") == "v2" and h.read(f"Documents/books.db{journal}") == "of v2"
+            and not list((h.user / "Documents").glob(homefiles.TMP_PREFIX + "*")))
+
+
+def test_a_log_that_cannot_go_to_the_trash_keeps_the_database_with_it(h, tmp_path):
+    pre, post = database(h, "-wal")
+    (h.user / ".local/share").mkdir(parents=True)
+    (h.user / ".local/share/Trash").symlink_to(tmp_path)
+    report = h.put(pre, post)
+    assert as_the_turn_left_it(h, "-wal")
+    assert set(report["failed"]) == {"u/Documents/books.db", "u/Documents/books.db-wal"} and report["files"] == []
+
+
+def test_a_database_that_cannot_be_copied_keeps_its_log_where_it_is(h, monkeypatch):
+    pre, post = database(h, "-wal")
+
+    def full(src, dst):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(homefiles, "_copy", full)
+    report = h.put(pre, post)
+    assert as_the_turn_left_it(h, "-wal") and set(report["failed"].values()) == {"No space left on device"}
+    assert not (trash(h) / "files/books.db-wal").exists() and report["removed"] == []
+
+
+def test_a_rename_that_fails_part_way_puts_the_database_back_together(h, monkeypatch):
+    pre, post = database(h, "-journal")
+    real = os.replace
+
+    def replace(src, dst, **kw):
+        if dst == "books.db-journal":
+            raise OSError(errno.EIO, "Input/output error")
+        return real(src, dst, **kw)
+
+    monkeypatch.setattr(os, "replace", replace)
+    report = h.put(pre, post)
+    assert as_the_turn_left_it(h, "-journal")
+    assert set(report["failed"].values()) == {"Input/output error"} and report["files"] == []
+
+
+def test_tags_added_since_the_turn_stay_on_the_file_that_goes_back(h):
+    path = h.write("photo.txt", "before")
+    os.setxattr(path, "user.xdg.comment", b"old")
+    pre, post = h.turn(lambda: path.write_text("after"))
+    os.setxattr(path, "user.xdg.tags", b"holiday")
+    os.setxattr(path, "user.xdg.comment", b"newer")
+    h.put(pre, post)
+    assert path.read_text() == "before"
+    assert os.getxattr(path, "user.xdg.tags") == b"holiday" and os.getxattr(path, "user.xdg.comment") == b"newer"
+
+
+def test_undo_does_not_take_the_name_of_a_trash_entry_it_brings_back(h):
+    h.write(".local/share/Trash/files/report.pdf", "old, trashed by the user")
+    h.write(".local/share/Trash/info/report.pdf.trashinfo", "[Trash Info]\n")
+
+    def work():
+        (h.user / ".local/share/Trash/files/report.pdf").unlink()
+        (h.user / ".local/share/Trash/info/report.pdf.trashinfo").unlink()
+        h.write("report.pdf", "made by the turn")
+
+    pre, post = h.turn(work)
+    report = h.put(pre, post)
+    assert (trash(h) / "files/report.pdf").read_text() == "old, trashed by the user"
+    assert (trash(h) / "files/report 2.pdf").read_text() == "made by the turn"
+    assert report["left"] == {} and report["failed"] == {}

@@ -122,3 +122,28 @@ def test_a_volume_that_replaced_a_folder_is_not_written_into(h):
         assert report["left"] == {"u/data/a.txt": "changed since"} and not (u / "data" / "a.txt").exists()
     finally:
         btrfs("delete", str(u / "data"))
+
+
+def test_a_folder_the_turn_renamed_is_renamed_back_and_redo_renames_it_again(h):
+    u = h.user
+    (u / "Apps" / "todo" / "data").mkdir(parents=True)
+    (u / "Apps" / "todo" / "main.qml").write_text("v1")
+    (u / "Apps" / "todo" / "data" / "items.json").write_text("[1]")
+    pre = h.snap()
+    (u / "Apps" / "todo").rename(u / "Apps" / "tasks")
+    (u / "Apps" / "tasks" / "main.qml").write_text("v2")
+    post = h.snap()
+    (u / "Apps" / "tasks" / "data" / "items.json").write_text("[1, 2]")
+    number = (u / "Apps" / "tasks").stat().st_ino
+
+    report = homefiles.put(pre, post, home=h.home, snapshots=h.snapshots, since=0)
+    assert report["left"] == {} and report["failed"] == {}
+    assert (u / "Apps" / "todo").stat().st_ino == number and not (u / "Apps" / "tasks").exists()
+    assert (u / "Apps" / "todo" / "main.qml").read_text() == "v1"
+    assert (u / "Apps" / "todo" / "data" / "items.json").read_text() == "[1, 2]"
+
+    paths = report["written"] + report["removed"]
+    redone = homefiles.put(post, pre, paths, home=h.home, snapshots=h.snapshots, redo=True)
+    assert redone["left"] == {} and redone["failed"] == {}
+    assert (u / "Apps" / "tasks").stat().st_ino == number and not (u / "Apps" / "todo").exists()
+    assert (u / "Apps" / "tasks" / "main.qml").read_text() == "v2"

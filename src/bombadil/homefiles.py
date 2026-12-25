@@ -57,6 +57,12 @@ HIDDEN_FILES = ("*.sqlite", "*.sqlite3", "*.db", "*.vscdb", "*.ldb", "*.lock", "
                 "*.sw?", "*.tmp", "lock", "LOCK", "Singleton*")
 # SQLite keeps what it has not yet written into the file beside it: the two go back together or not at all.
 SIDECARS = ("-wal", "-journal")
+# What undo does not compare, yet must not lose from sight: a folder holding any of it that is older than the turn
+# was moved there, and is not taken away (an app's data is counted too).
+DATABASES = ("*.sqlite", "*.sqlite3", "*.db", "*.ldb", "*.vscdb")
+
+HAS_DATA = "it holds data undo does not move"
+REPOSITORY = "it is a git repository with newer changes"
 
 
 def _base(path: str) -> str:
@@ -88,6 +94,17 @@ def skipped(rel: str, is_dir: bool = False) -> bool:
         return True
     name = _base(parts[-1])     # a log or journal goes the way of its database
     return not is_dir and any(fnmatch.fnmatchcase(name, pattern) for pattern in HIDDEN_FILES)
+
+
+def _data(rel: str) -> bool:
+    """A file that holds something of the user's own that undo does not compare: an app's data, or a database kept
+    in a hidden folder. A cache's are not counted."""
+    parts = rel.split("/")[1:]
+    if any("cache" in part.lower() for part in parts[:-1]):
+        return False
+    if len(parts) > 3 and parts[0] == "Apps" and parts[2] == "data":
+        return True
+    return skipped(rel) and any(fnmatch.fnmatchcase(_base(parts[-1]), pattern) for pattern in DATABASES)
 
 
 class Entry(NamedTuple):
@@ -153,6 +170,11 @@ class Tree:
         fd, name = self.parent(rel)
         st = _lstat(fd, name)
         return None if st is None else Entry(st, fd, name)
+
+
+def _ino(entry: Entry) -> int:
+    """The number a file or folder keeps in every restore point, and through a rename (btrfs)."""
+    return entry.st.st_ino
 
 
 def _kind(entry: Entry | None) -> int:
@@ -275,9 +297,12 @@ def _valid(rel) -> bool:
 class _Put:
     """One run of putting back: what was done, what was left alone, and why."""
 
-    def __init__(self, want: Tree, expect: Tree, live: Tree, home: Path):
+    def __init__(self, want: Tree, expect: Tree, live: Tree, home: Path, since: float | None = None):
         self.want, self.expect, self.live = want, expect, live
         self.home = home
+        self.since = since                  # when the turn began, if known
+        self.moves: dict[str, str] = {}     # where a folder the turn moved was found -> where it is back now
+        self._repos: dict[tuple[bool, str], bool] = {}
         self.written: list[str] = []
         self.removed: list[str] = []
         self.folders: set[str] = set()      # those in `written` and `removed` that are folders
@@ -297,6 +322,32 @@ class _Put:
         for tree in (self.want, self.expect, self.live):
             tree.release()
 
+    def after(self, rel: str) -> Entry | None:
+        """What the turn left at `rel` (looked up where it left it, for what is in a folder it had moved)."""
+        for found, back in self.moves.items():
+            if rel == back or rel.startswith(back + "/"):
+                return self.expect.entry(found + rel[len(back):])
+        return self.expect.entry(rel)
+
+    def _is_repo(self, tree: Tree, rel: str) -> bool:
+        """Is `rel` a git repository's own folder (.git, a bare repository, a submodule's), told by what is in it?"""
+        key = (tree is self.want, rel)
+        if key not in self._repos:
+            head = tree.entry(rel + "/HEAD")
+            self._repos[key] = bool(head is not None and stat.S_ISREG(head.st.st_mode)
+                                    and _is_dir(tree.entry(rel + "/objects")) and _is_dir(tree.entry(rel + "/refs")))
+        return self._repos[key]
+
+    def repository(self, rel: str) -> tuple[str, bool] | None:
+        """The repository folder `rel` is inside, and whether it was there before the turn."""
+        parts = rel.split("/")
+        for depth in range(len(parts) - 1, 1, -1):
+            folder = "/".join(parts[:depth])
+            had = self._is_repo(self.want, folder)
+            if had or self._is_repo(self.live, folder):
+                return folder, had
+        return None
+
     def keeps(self, rel: str) -> bool:
         """What is never taken away: what is in the Trash already (and the folders on the way to it), and the objects
         of a git repository that was there before (a branch made since may need them; ones nothing needs do no
@@ -304,10 +355,59 @@ class _Put:
         parts = rel.split("/")
         if parts[1:4] == TRASH or parts[1:] == TRASH[:len(parts) - 1]:
             return True
-        if ".git" not in parts:
+        repo = self.repository(rel)
+        return bool(repo and repo[1] and rel[len(repo[0]) + 1:].split("/", 1)[0] in ("objects", "lfs"))
+
+    def move_back(self, was: str, found: str) -> bool:
+        """Rename a folder the turn moved to where it was: everything in it goes along, what undo does not compare
+        and what has been added since too. Nothing is copied or taken away."""
+        fd, name = self._folder_for(was)
+        src_fd, src = self.live.parent(found)
+        if fd is None or src_fd is None or _lstat(fd, name) is not None:
             return False
-        git = parts.index(".git")
-        return parts[git + 1:git + 2] == ["objects"] and _is_dir(self.want.entry("/".join(parts[:git + 1])))
+        os.rename(src, name, src_dir_fd=src_fd, dst_dir_fd=fd)
+        self.moves[found] = was
+        self.folders.update((was, found))
+        self.written.append(was)
+        self.removed.append(found)      # "redo" moves it again
+        self.within.add(found)          # one move to tell of, by where it is now
+        parts = found.split("/")
+        if parts[1:5] == [*TRASH, "files"] and len(parts) == 6:
+            self._forget_trashed(parts[0], parts[5])
+        return True
+
+    def _forget_trashed(self, user: str, name: str) -> None:
+        """The turn had trashed the folder that just moved back: the Trash's record of it goes, if it is the turn's."""
+        record = "/".join([user, *TRASH, "info", name + ".trashinfo"])
+        now = self.live.entry(record)
+        if now is not None and self.want.entry(record) is None and _same(now, self.expect.entry(record)):
+            os.unlink(now.name, dir_fd=now.fd)
+            self.removed.append(record)
+            self.within.add(record)
+
+    def holds_data(self, rel: str) -> bool:
+        """Does folder `rel` hold a file undo does not compare that is older than the turn (so was moved there)?"""
+        now = self.live.entry(rel)
+        if not _is_dir(now):
+            return False
+
+        def walk(name: str, dir_fd: int, prefix: str) -> bool:
+            fd = _open_dir(name, dir_fd)
+            try:
+                if os.fstat(fd).st_dev != os.fstat(dir_fd).st_dev:
+                    return False
+                for child in os.listdir(fd):
+                    st = os.stat(child, dir_fd=fd, follow_symlinks=False)
+                    if stat.S_ISDIR(st.st_mode):
+                        if child not in SKIP_NAMES and walk(child, fd, f"{prefix}{child}/"):
+                            return True
+                    elif _data(prefix + child) and (self.since is None or st.st_mtime < self.since):
+                        return True
+                return False
+            finally:
+                os.close(fd)
+
+        return walk(now.name, now.fd, rel + "/")
 
     def remove(self, rel: str) -> bool:
         """Take away what the turn made: a file or a link into the Trash, a folder once it is empty. False when it has
@@ -317,7 +417,7 @@ class _Put:
             return True
         if self.keeps(rel):
             return False
-        if not _same(now, self.expect.entry(rel)):
+        if not _same(now, self.after(rel)):
             self.left[rel] = "changed since"
             return False
         try:
@@ -355,7 +455,7 @@ class _Put:
         self.within.update(inside)
         return True
 
-    def _trash(self, rel: str, now: Entry) -> None:
+    def _trash(self, rel: str, now: Entry) -> str:
         """Move `rel` into its owner's Trash, as the freedesktop.org Trash specification says, under a name of its
         own: a file manager can put it back where it was."""
         user = rel.split("/", 1)[0]
@@ -369,7 +469,10 @@ class _Put:
                   f"DeletionDate={time.strftime('%Y-%m-%dT%H:%M:%S')}\n").encode()
         for n in range(1, 10000):
             name = stem + ext if n == 1 else f"{stem} {n}{ext}"
-            if _lstat(files, name) is not None:
+            # Not a name the Trash had before the turn: that entry may be about to come back.
+            if _lstat(files, name) is not None or any(
+                    self.want.entry("/".join([user, *TRASH, part])) is not None
+                    for part in (f"files/{name}", f"info/{name}.trashinfo")):
                 continue
             try:
                 out = os.open(name + ".trashinfo", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
@@ -389,8 +492,16 @@ class _Put:
                 raise OSError(e.errno, f"it could not be moved to the Trash ({e.strerror})") from e
             finally:
                 os.close(out)
-            return
+            return name
         raise OSError(errno.EEXIST, "the Trash has too many files of this name")
+
+    def _out_of_trash(self, rel: str, name: str) -> None:
+        """Take back what `_trash` has just moved there."""
+        files, info = self._trash_folders(rel.split("/", 1)[0])
+        fd, target = self.live.parent(rel)
+        os.link(name, target, src_dir_fd=files, dst_dir_fd=fd, follow_symlinks=False)
+        os.unlink(name, dir_fd=files)
+        os.unlink(name + ".trashinfo", dir_fd=info)
 
     def _trash_folders(self, user: str) -> tuple[int, int]:
         """The open files/ and info/ folders of the user's Trash, made as theirs when missing. No link is followed."""
@@ -466,7 +577,7 @@ class _Put:
                 return
             st = _lstat(fd, name)
             now = None if st is None else Entry(st, fd, name)
-            expected = None if removed else self.expect.entry(rel)
+            expected = None if removed else self.after(rel)
             if _same(now, was):
                 return      # a folder made on the way here
             if not _same(now, expected):
@@ -481,30 +592,38 @@ class _Put:
                     return
                 self._own(fd, name, was)
                 self.folders.add(rel)
-            elif _kind(was) == stat.S_IFLNK:
-                self._write_link(was, fd, name, now is None)
-            else:
-                if not self._write_file(was, fd, name, expected):
-                    self.left[rel] = "changed since"
-                    return
+            elif not self._write_file(was, fd, name, expected):
+                self.left[rel] = "changed since"
+                return
             self.written.append(rel)
         except FileExistsError:
             self.left[rel] = "changed since"
         except OSError as e:
             self.failed[rel] = e.strerror or str(e)
 
-    @staticmethod
-    def _write_link(was: Entry, fd: int, name: str, new: bool) -> None:
-        target = os.readlink(was.name, dir_fd=was.fd)
-        made = name if new else TMP_PREFIX + secrets.token_hex(6)
-        os.symlink(target, made, dir_fd=fd)
-        os.chown(made, was.st.st_uid, was.st.st_gid, dir_fd=fd, follow_symlinks=False)
-        if not new:
-            os.replace(made, name, src_dir_fd=fd, dst_dir_fd=fd)
-
     def _write_file(self, was: Entry, fd: int, name: str, expected: Entry | None) -> bool:
-        """A copy of the old file beside it, then one rename. False if it changed while the copy was made."""
+        """A copy of the old file (or link) beside it, then one rename. False if it changed while the copy was
+        made."""
+        tmp = self._copy_beside(was, fd, name, expected)
+        try:
+            st = _lstat(fd, name)
+            if not _same(None if st is None else Entry(st, fd, name), expected):
+                return False
+            if st is None:
+                os.link(tmp, name, src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)   # never over a file made just now
+            else:
+                os.replace(tmp, name, src_dir_fd=fd, dst_dir_fd=fd)
+            return True
+        finally:
+            _unlink(tmp, fd)
+
+    def _copy_beside(self, was: Entry, fd: int, name: str, expected: Entry | None) -> str:
+        """`was` as a new file or link in folder `fd`, under a name of undo's own."""
         tmp = TMP_PREFIX + secrets.token_hex(6)
+        if _kind(was) == stat.S_IFLNK:
+            os.symlink(os.readlink(was.name, dir_fd=was.fd), tmp, dir_fd=fd)
+            os.chown(tmp, was.st.st_uid, was.st.st_gid, dir_fd=fd, follow_symlinks=False)
+            return tmp
         out = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=fd)
         try:
             src = _content(was)
@@ -517,24 +636,83 @@ class _Put:
                         os.setxattr(out, key, os.getxattr(src, key))
                     except OSError:
                         pass
+                st = _lstat(fd, name)
+                if st is not None and stat.S_ISREG(st.st_mode) and _kind(expected) == stat.S_IFREG:
+                    _keep_attributes(Entry(st, fd, name), expected, out)
                 os.utime(out, ns=(was.st.st_atime_ns, was.st.st_mtime_ns))
             finally:
                 os.close(src)
-            st = _lstat(fd, name)
-            now = None if st is None else Entry(st, fd, name)
-            if not _same(now, expected):
-                return False
-            if now is None:
-                os.link(tmp, name, src_dir_fd=fd, dst_dir_fd=fd)    # never over a file made just now
-            else:
-                os.replace(tmp, name, src_dir_fd=fd, dst_dir_fd=fd)
-            return True
+        except OSError:
+            _unlink(tmp, fd)
+            raise
         finally:
             os.close(out)
-            try:
-                os.unlink(tmp, dir_fd=fd)
-            except FileNotFoundError:
-                pass
+        return tmp
+
+    def together(self, members: list[str]) -> None:
+        """A database and its log or journal change in one step: all of them, or none. Every copy is made before
+        anything moves, and a step that fails takes the ones before it back."""
+        staged: list[tuple] = []      # (rel, folder, name, copy, what is there now)
+        trashed: list[tuple[str, str]] = []
+        swapped: list[tuple] = []     # (folder, name, the name the old one is also held under)
+        holding: list[tuple] = []     # (folder, that name)
+        why, error = "", ""
+        try:
+            for rel in members:
+                was, expected = self.want.entry(rel), self.after(rel)
+                if not _same(self.live.entry(rel), expected):
+                    why = "changed since"
+                    break
+                if was is not None:
+                    fd, name = self._folder_for(rel)
+                    if fd is None:
+                        why = "its folder is not there any more"
+                        break
+                    staged.append((rel, fd, name, self._copy_beside(was, fd, name, expected), expected))
+            if not why:
+                for rel in members:
+                    now = self.live.entry(rel)
+                    if self.want.entry(rel) is None and now is not None:
+                        trashed.append((rel, self._trash(rel, now)))
+                for _rel, fd, name, tmp, expected in staged:
+                    st = _lstat(fd, name)
+                    if not _same(None if st is None else Entry(st, fd, name), expected):
+                        why = "changed since"
+                        break
+                    if st is None:
+                        os.link(tmp, name, src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)
+                        swapped.append((fd, name, None))
+                    else:
+                        held = TMP_PREFIX + secrets.token_hex(6)
+                        os.link(name, held, src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)
+                        holding.append((fd, held))
+                        os.replace(tmp, name, src_dir_fd=fd, dst_dir_fd=fd)
+                        swapped.append((fd, name, held))
+        except OSError as e:
+            error = e.strerror or str(e)
+        try:
+            if why or error:
+                for fd, name, held in reversed(swapped):
+                    if held is not None:
+                        os.replace(held, name, src_dir_fd=fd, dst_dir_fd=fd)
+                    else:
+                        _unlink(name, fd)
+                for rel, name in reversed(trashed):
+                    self._out_of_trash(rel, name)
+                for rel in members:
+                    if why:
+                        self.left[rel] = why
+                    else:
+                        self.failed[rel] = error
+                return
+            self.written.extend(rel for rel, *_ in staged)
+            self.removed.extend(rel for rel, _ in trashed)
+            self.trashed.extend(rel for rel, _ in trashed)
+        finally:
+            for _rel, fd, _name, tmp, _expected in staged:
+                _unlink(tmp, fd)
+            for fd, held in holding:
+                _unlink(held, fd)
 
     def report(self) -> dict:
         done = self.written + [p for p in self.removed if p not in set(self.written)]
@@ -544,6 +722,39 @@ class _Put:
                 # What to tell of: the files, and a folder only when nothing in it is told of.
                 "files": [p for p in told if p not in self.folders or p not in inside],
                 "left": self.left, "failed": self.failed}
+
+
+def _unlink(name: str, dir_fd: int) -> None:
+    try:
+        os.unlink(name, dir_fd=dir_fd)
+    except FileNotFoundError:
+        pass
+
+
+def _attributes(entry: Entry) -> dict[str, bytes]:
+    """The user's own extended attributes (tags, comments). Bombadil's are the Brain's to write again."""
+    fd = _content(entry)
+    try:
+        return {key: os.getxattr(fd, key) for key in os.listxattr(fd)
+                if key.startswith("user.") and not key.startswith("user.bombadil.")}
+    finally:
+        os.close(fd)
+
+
+def _keep_attributes(now: Entry, expected: Entry, out: int) -> None:
+    """What was tagged or noted on the file since the turn goes onto the copy that takes its place."""
+    try:
+        live, then = _attributes(now), _attributes(expected)
+    except OSError:
+        return      # a filesystem without them
+    for key, value in live.items():
+        if then.get(key) != value:
+            os.setxattr(out, key, value)
+    for key in then.keys() - live.keys():
+        try:
+            os.removexattr(out, key)
+        except OSError:
+            pass
 
 
 def _copy(src: int, dst: int) -> None:
@@ -591,9 +802,9 @@ def _databases(rels: list[str], run: _Put) -> dict[str, str]:
     out = {}
     for base, members in groups.items():
         every = [base] + [base + s for s in SIDECARS]
-        if any(t.entry(p) for t in (run.want, run.expect, run.live) for p in every[1:]):
+        if any(look(p) for look in (run.want.entry, run.after, run.live.entry) for p in every[1:]):
             why = next((run.left[p] for p in every if p in run.left), None)
-            if why is None and any(not _same(run.live.entry(p), run.expect.entry(p))
+            if why is None and any(not _same(run.live.entry(p), run.after(p))
                                    and not _same(run.live.entry(p), run.want.entry(p)) for p in every):
                 why = "changed since"
             if why is not None:
@@ -605,7 +816,7 @@ def _databases(rels: list[str], run: _Put) -> dict[str, str]:
 def _untouched(run: _Put, rel: str, busy: set) -> list[str] | None:
     """Every path inside folder `rel`, when the live one is exactly as the turn left it: nothing added, changed or
     taken out, no volume of its own and nothing held open for writing. None otherwise."""
-    now, after = run.live.entry(rel), run.expect.entry(rel)
+    now, after = run.live.entry(rel), run.after(rel)
     if not (_is_dir(now) and _is_dir(after) and _same(now, after) and now.st.st_dev == os.fstat(now.fd).st_dev):
         return None
     out: list[str] = []
@@ -640,27 +851,69 @@ def _untouched(run: _Put, rel: str, busy: set) -> list[str] | None:
     return out if inside(now, after, rel + "/") else None
 
 
+def _moved(run: _Put, paths: list[str], leave: set[str], trees_left: tuple[str, ...]) -> list[tuple[str, str]]:
+    """The folders the turn moved and nothing has moved since, as (where it was, where it is now). A folder is the
+    same one when btrfs gives it the same number."""
+    def yours(rel: str) -> bool:
+        return rel in leave or (rel + "/").startswith(trees_left)
+
+    gone: dict[int, str] = {}       # the number of a folder that was there before and is not there now
+    for rel in paths:
+        was = run.want.entry(rel)
+        if _is_dir(was) and _plain(was) and run.expect.entry(rel) is None and run.live.entry(rel) is None:
+            gone[_ino(was)] = rel
+        run.release()
+    out: list[tuple[str, str]] = []
+    for rel in sorted(paths, key=lambda r: r.count("/")):
+        if any(rel.startswith(found + "/") for _, found in out):
+            continue
+        after, now = run.expect.entry(rel), run.live.entry(rel)
+        if _is_dir(after) and _plain(after) and _is_dir(now) and run.want.entry(rel) is None:
+            back = gone.get(_ino(after))
+            if (back is not None and _ino(now) == _ino(after) and now.st.st_dev == os.fstat(now.fd).st_dev
+                    and not yours(rel) and not yours(back) and not skipped(rel, True) and not skipped(back, True)
+                    and not any(back.startswith(b + "/") or b.startswith(back + "/") for b, _ in out)):
+                out.append((back, rel))
+        run.release()
+    return out
+
+
 def put(want: int, expect: int, paths: list[str] | None = None, leave=(), home: Path = HOME,
-        snapshots: Path = SNAPSHOTS) -> dict:
+        snapshots: Path = SNAPSHOTS, since: float | None = None, redo: bool = False) -> dict:
     """Put back, as restore point `want` has them, the things that are still as `expect` has them: every
     difference between the two, or just `paths`. `leave` names paths to keep as they are anyway (one ending in "/"
-    is a folder, with all in it)."""
+    is a folder, with all in it). `since` is when the turn began. `redo`: `paths` are what an undo moved, so all of
+    them come back, what undo does not compare too (it went along in a folder that was moved whole)."""
     trees = [_snapshot_tree(snapshots, want)]
     run = None
     try:
         trees.append(_snapshot_tree(snapshots, expect))
         trees.append(Tree(home))
-        run = _Put(*trees, home=home)
+        run = _Put(*trees, home=home, since=since)
         if paths is None:
             paths = _differences(run.want, run.expect)
+        paths = sorted({p for p in paths if _valid(p)})
         leave = set(leave)
         trees_left = tuple(p for p in leave if p.endswith("/"))
+        for back, found in _moved(run, paths, leave, trees_left):
+            _attempt(run, back, lambda r, f=found: run.move_back(r, f))
+            run.release()
+
+        def there(rel: str) -> str:     # where a path is, now that moved folders are back
+            return next((back + rel[len(found):] for found, back in run.moves.items()
+                         if rel == found or rel.startswith(found + "/")), rel)
+
+        if run.moves:
+            paths = sorted({there(p) for p in paths})
+            leave = {there(p) for p in leave}
+            trees_left = tuple(p for p in leave if p.endswith("/"))
         busy = _being_written()
         plan: dict[str, bool] = {}      # path -> what is there now goes first (it is another kind, or nothing was)
-        for rel in sorted({p for p in paths if _valid(p)}):
-            was, after, now = run.want.entry(rel), run.expect.entry(rel), run.live.entry(rel)
+        for rel in paths:
+            was, after, now = run.want.entry(rel), run.after(rel), run.live.entry(rel)
             folder = _is_dir(was) or _is_dir(after) or _is_dir(now)
-            if skipped(rel, folder) or not (_plain(was) and _plain(after)) or _same(now, was):
+            never = rel.endswith("-shm") if redo else skipped(rel, folder)
+            if never or not (_plain(was) and _plain(after)) or _same(now, was):
                 pass
             elif rel in leave or (rel + "/").startswith(trees_left):
                 run.left[rel] = "someone else wrote it during the turn"
@@ -674,32 +927,76 @@ def put(want: int, expect: int, paths: list[str] | None = None, leave=(), home: 
         for rel, why in _databases(list(plan), run).items():
             del plan[rel]
             run.left[rel] = why
-        gone, stays = set(), set()
-        # Folders the turn made go whole, the outermost first; anything else one by one, the deepest first.
-        for rel in sorted((r for r, first in plan.items() if first), key=lambda r: r.count("/")):
-            if rel in gone or run.want.entry(rel) is not None or run.keeps(rel):
-                run.release()
-                continue
-            if not any(p == rel or p.startswith(rel + "/") for p in run.left):
-                inside = _attempt(run, rel, lambda r: _untouched(run, r, busy))
-                if inside is not None and _attempt(run, rel, lambda r, found=inside: run.remove_whole(r, found)):
-                    gone.add(rel)
-                    gone.update(inside)
-            run.release()
-        for rel in sorted((r for r, first in plan.items() if first and r not in gone),
-                          key=lambda r: r.count("/"), reverse=True):
-            (gone if _attempt(run, rel, run.remove) else stays).add(rel)
-            run.release()
-        for rel in sorted((r for r in plan if r not in stays and r not in run.within),
-                          key=lambda r: (r.count("/"), r)):
-            _attempt(run, rel, lambda r: run.write(r, r in gone))
-            run.release()
+        _apply(run, plan, busy)
         return run.report()
     finally:
         if run is not None:
             run.close()
         for tree in trees:
             tree.close()
+
+
+def _keep(run: _Put, plan: dict[str, bool], folder: str, why: str) -> None:
+    """Leave a folder and everything in it as it is."""
+    for rel in [r for r in plan if r == folder or r.startswith(folder + "/")]:
+        del plan[rel]
+    run.left[folder] = why
+
+
+def _apply(run: _Put, plan: dict[str, bool], busy: set) -> None:
+    """Carry out the plan: folders the turn made that go whole, then files taken away, databases, folders taken
+    away, and what comes back."""
+    databases: dict[str, list[str]] = {}
+    for rel in list(plan):
+        base = _base(rel)
+        entries = (run.want.entry, run.after, run.live.entry)
+        folder = any(_is_dir(look(rel)) for look in entries)
+        if not folder and any(look(base + s) for look in entries for s in SIDECARS):
+            databases.setdefault(base, []).append(rel)
+        run.release()
+    # Repositories the turn made: whole, or not at all.
+    made = set()
+    for rel in list(plan):
+        repo = run.repository(rel)
+        if repo is not None and not repo[1]:
+            made.add(repo[0])
+        run.release()
+    together = {rel for members in databases.values() for rel in members}
+    gone, stays = set(), set()
+    # Folders the turn made go whole, the outermost first; anything else one by one, the deepest first.
+    for rel in sorted((r for r, first in plan.items() if first), key=lambda r: r.count("/")):
+        if (rel not in plan or rel in gone or any(rel.startswith(repo + "/") for repo in made)
+                or run.want.entry(rel) is not None or run.keeps(rel)):
+            run.release()
+            continue
+        held = _attempt(run, rel, run.holds_data)
+        if held is not False:       # it does, or it could not be told
+            _keep(run, plan, rel, HAS_DATA)
+        elif not any(p == rel or p.startswith(rel + "/") for p in run.left):
+            inside = _attempt(run, rel, lambda r: _untouched(run, r, busy))
+            if inside is not None and _attempt(run, rel, lambda r, found=inside: run.remove_whole(r, found)):
+                gone.add(rel)
+                gone.update(inside)
+        run.release()
+    for repo in sorted(made, key=lambda r: r.count("/")):
+        if repo not in gone and any(r == repo or r.startswith(repo + "/") for r in plan):
+            _keep(run, plan, repo, REPOSITORY)
+    removals = sorted((r for r, first in plan.items() if first and r not in gone and r not in together),
+                      key=lambda r: r.count("/"), reverse=True)
+    for folders in (False, True):
+        for rel in removals:
+            if _is_dir(run.live.entry(rel)) is folders:
+                (gone if _attempt(run, rel, run.remove) else stays).add(rel)
+            run.release()
+        if not folders:
+            for members in databases.values():
+                if all(r in plan and r not in gone for r in members):
+                    _attempt(run, members[0], lambda _r, m=members: run.together(m))
+                run.release()
+    for rel in sorted((r for r in plan if r not in stays and r not in run.within and r not in together),
+                      key=lambda r: (r.count("/"), r)):
+        _attempt(run, rel, lambda r: run.write(r, r in gone))
+        run.release()
 
 
 def _attempt(run: _Put, rel: str, step):
@@ -729,7 +1026,9 @@ def main(argv: list[str] | None = None) -> int:
             out = changes(args.pre, args.post, args.home, snapshots)
         else:
             asked = json.loads(sys.stdin.read() or "{}")
-            out = put(args.want, args.expect, asked.get("paths"), asked.get("leave") or (), args.home, snapshots)
+            since = asked.get("since")
+            out = put(args.want, args.expect, asked.get("paths"), asked.get("leave") or (), args.home, snapshots,
+                      since=float(since) if isinstance(since, (int, float)) else None, redo=asked.get("redo") is True)
     except (OSError, ValueError) as e:
         print(f"bombadil-home-files: {e}", file=sys.stderr)
         return 1

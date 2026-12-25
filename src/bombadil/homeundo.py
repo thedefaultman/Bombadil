@@ -19,6 +19,7 @@ from .brain import client as brain_client
 
 HELPER = "bombadil-home-files"
 HELPER_SECONDS = 900    # a home with a great many files takes a while to compare; nothing waits for it for ever
+WRITTEN_SLACK_S = 5     # the watcher stamps a save when it reads it, and a restore point's time is whole seconds
 
 
 @dataclass
@@ -134,9 +135,10 @@ class HomeUndo:
         try:
             pairs = self.pairs(root)
             out.found = bool(pairs)
-            for pre, post in pairs:
-                leave, covered = self._written(pre, post)
-                report = self._helper("put", pre.number, post.number, {"leave": leave})
+            # Asked for all of them first: what putting one back writes is not somebody else's save for the next.
+            asked = [(pre, post, *self._written(pre, post)) for pre, post in pairs]
+            for pre, post, leave, covered in asked:
+                report = self._helper("put", pre.number, post.number, {"leave": leave, "since": pre.at})
                 out.add(report, want=pre.number, expect=post.number)
                 out.unsure = out.unsure or (not covered and bool(report.get("files")))
         except (OSError, ValueError, TypeError, subprocess.SubprocessError) as e:
@@ -151,7 +153,7 @@ class HomeUndo:
         try:
             for group in record:
                 want, expect = int(group["want"]), int(group["expect"])
-                report = self._helper("put", want, expect, {"paths": list(group["paths"])})
+                report = self._helper("put", want, expect, {"paths": list(group["paths"]), "redo": True})
                 out.add(report, want=want, expect=expect)
         except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as e:
             print(f"redo: files: {type(e).__name__}: {e}", file=sys.stderr)
@@ -192,7 +194,8 @@ class HomeUndo:
         if pre.at is None or post.at is None:
             return [], False
         try:
-            answer = self._brain("written", since=pre.at, until=post.at + 1, timeout=10.0)
+            # A little past the second restore point: a save just before it can be stamped just after.
+            answer = self._brain("written", since=pre.at, until=post.at + WRITTEN_SLACK_S, timeout=10.0)
             paths, covered = answer.get("paths", []), answer.get("covered") is True
         except (brain_client.BrainUnavailable, brain_client.BrainError, AttributeError) as e:
             print(f"undo: the brain did not say who wrote what: {type(e).__name__}: {e}", file=sys.stderr)
