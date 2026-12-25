@@ -108,7 +108,7 @@ The way in is any of: the first-boot chip ([flow 1](#1-first-boot-and-setup)), t
 | Codex when the person is already signed in | `You are already signed in to Codex.` A new `codex login` revokes the stored login as it starts, so agentd does not run it | `src/bombadil/agentd.py` (`signin_asked`), `src/bombadil/providers.py` (`login_replaces`) |
 | The login is gone in the middle of a turn | `Claude signed you out.` and the sign-in starts. The prompt goes back to the front of the queue once and runs after the sign-in, told what the first try had done. If it runs again and gets the same answer, the CLI's own words show and agentd does not loop | `src/bombadil/agentd.py` (`_signed_out_turn`) |
 | Someone runs `/login` in a terminal while agentd says signed out or offline | agentd sees the sign-in URL arrive, shows the page in the panel and watches for the login file to change. The line reads `Sign in to Claude in the browser` | `src/bombadil/agentd.py` (`open_url`, `_watch_external`) |
-| The person switches provider (`use codex`) | The old sign-in ends, the choice is saved, the other provider is checked, and the conversation starts again because it belongs to the first provider. A model chosen with `use opus` is dropped too | `src/bombadil/agentd.py` (`choose`) |
+| The person switches provider (`use codex`) | The old sign-in ends, the choice is saved, the other provider is checked, and the conversation starts again because it belongs to the first provider. A model chosen with `use opus` is dropped too. A turn that has already begun finishes with the AI it began with, in that AI's conversation, even if its CLI had not started yet | `src/bombadil/agentd.py` (`choose`, `turn`) |
 
 ## 3. Asking for something
 

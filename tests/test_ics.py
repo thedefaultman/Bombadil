@@ -693,10 +693,12 @@ def test_a_rule_that_repeats_all_day_long_is_dropped_and_the_event_is_there_once
 
 @pytest.mark.parametrize("rule", ["FREQ=DAILY", "FREQ=WEEKLY;WKST=SU", "FREQ=MONTHLY", "FREQ=YEARLY;BYWEEKNO=1",
                                   "FREQ=DAILY;BYMONTH=2;BYMONTHDAY=30", "FREQ=DAILY;INTERVAL=" + "9" * 300])
-def test_a_rule_from_the_year_one_costs_no_more_than_any_other(rule):
-    began = time.perf_counter()
+def test_a_rule_from_the_year_one_costs_no_more_than_any_other(rule, monkeypatch):
+    # The periods the walk looks at are counted, not timed: a loaded machine can stall for a second.
+    looked, bounds = [], ics._Rule._bounds
+    monkeypatch.setattr(ics._Rule, "_bounds", lambda self, period: looked.append(period) or bounds(self, period))
     got = read(cal(event("DTSTART:00010101T000000Z", f"RRULE:{rule}"), event(SOON, uid="two")))
-    assert time.perf_counter() - began < 0.5 and got["dropped"] == 0
+    assert got["dropped"] == 0 and len(looked) < 1000          # walked from the year one, it is 2,027 at the least
     assert any(e["start"] == at(2027, 1, 4, 10) for e in got["events"])
 
 

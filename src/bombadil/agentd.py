@@ -3358,7 +3358,7 @@ class AgentD:
                                       "card": {"id": sid, "gone": True}})
 
     async def _receipt(self, turn: int, narrator: narrate.Narrator, before: "asyncio.Task | None",
-                       befores: dict[str, asyncio.Task]):
+                       befores: dict[str, asyncio.Task], ai: str):
         """After the closing line: what the turn changed in a part of the machine it touched, as a
         before and after. Nothing when nothing changed, when the agent drew a picture itself, or
         when another turn has started."""
@@ -3374,7 +3374,7 @@ class AgentD:
             return
         found = None
         if kinds:
-            now = await asyncio.to_thread(sysmap.snapshot, tuple(kinds), self.provider.name)
+            now = await asyncio.to_thread(sysmap.snapshot, tuple(kinds), ai)   # read as `before` was
             for k in kinds:
                 if (was or {}).get(k) is not None and now.get(k) is not None:
                     found = sysmap.receipt(k, was[k], now[k])
@@ -4584,6 +4584,9 @@ class AgentD:
         await self.event("status", logged={"text": plain} if plain is not None else None, **line)
 
     async def turn(self, prompt: str):
+        # The AI this turn was begun for (_worker), and its conversation. "use codex" can come while the restore
+        # point is saved; that is for the next turn, so nothing below asks self.provider.
+        ai, was = self._turn_provider, self.session_id
         shell = prompt.startswith("!")
         update = updates.is_update_prompt(prompt)
         self._update = up = update_turn.UpdateTurn() if update else None
@@ -4600,7 +4603,7 @@ class AgentD:
         self.turn_prompt = None if asked_by or origin == "loop" else prompt
         started = time.time()
         self.narrator = narrator = narrate.Narrator()
-        narrator.folder_unsaid = not shell and self._turn_provider.name == "codex"
+        narrator.folder_unsaid = not shell and ai.name == "codex"
         if not shell and routine is None:
             narrator.note_prompt(prompt)   # a [Screen] block or a coding session's request came in with it
         log = paths.state_dir() / "turns" / f"{int(started * 1000)}-{self.current}.jsonl"
@@ -4626,15 +4629,15 @@ class AgentD:
         await self.broadcast(self._status())
         if shell and not asked_by and not update:
             self._tips_saw(*BANG)   # the person typed it; a helper's "!" teaches nobody
-        if not shell and not self.provider.installed:
-            missing = f"{self.provider.binary} is not installed yet: press Super+Return and run bombadil-setup"
+        if not shell and not ai.installed:
+            missing = f"{ai.binary} is not installed yet: press Super+Return and run bombadil-setup"
             self._outcome = (False, missing, "")
             await self.event("error", text=missing)
             await self.event("turn_end", seconds=0, summary="", changed=False, irreversible=False,
                              stopped=False, line="")
             return
-        # What it knows now, to say afterwards what this turn learned or forgot. Read on the loop, as it is a few
-        # stats and one small file: a thread hop here would let a switch of AI slip in before the command is built.
+        # What it knows now, to say afterwards what this turn learned or forgot. Read on the loop: it is a few
+        # stats and one small file.
         self.memory.link()
         self._memory_before, self._notes_before = self.memory.facts(), self.memory.notes()
         if not shell and not self._alone(self.current) and (typed := self._typed_here()):
@@ -4642,14 +4645,14 @@ class AgentD:
         self.turns += 1
         n = self.turns
         _mark_begun(n)   # before snapper and the brain hear of it
-        self._files = files = TurnFiles(paths.home(), shell_reads=self._turn_provider.name == "codex")
+        self._files = files = TurnFiles(paths.home(), shell_reads=ai.name == "codex")
         # What this part of the machine looks like now, for the receipt; nobody waits for it.
         before = None
         self._card_stream, self._stream_ids = cards.CardStream(), []
         self._closed_turn = None
         self._befores = {}
         if not shell and self.explain != "brief":
-            before = asyncio.ensure_future(asyncio.to_thread(sysmap.snapshot, sysmap.BEFORE_KINDS, self.provider.name))
+            before = asyncio.ensure_future(asyncio.to_thread(sysmap.snapshot, sysmap.BEFORE_KINDS, ai.name))
         # Kept for a turn the limit refuses before it changes anything: its empty restore point must not
         # be what Undo takes back (skip_restore_point).
         undo_before = await asyncio.to_thread(self.launcher.undo_marker)
@@ -4688,7 +4691,9 @@ class AgentD:
                       started=started, files=files)
             self._poke(kind="turn_end", n=n)
             return
-        turn = providers.Turn(prompt=prompt, session_id=None if self._alone(self.current) else self.session_id)
+        # (A switch of AI cleared the conversation for the new one; this turn still resumes its own.)
+        talk = self.session_id if ai is self.provider else was
+        turn = providers.Turn(prompt=prompt, session_id=None if self._alone(self.current) else talk)
         files.cwd = str(turn.cwd)
         self.workdir.mkdir(parents=True, exist_ok=True)
         if update:
@@ -4721,8 +4726,8 @@ class AgentD:
                 # conversation.
                 turn.prompt = ("[The last try was cut off after: " + "; ".join(cut)
                                + ". Check what is done before redoing it.]\n\n" + turn.prompt)
-            cmd = self.provider.command(turn, self.workdir)
-            source = self.provider
+            cmd = ai.command(turn, self.workdir)
+            source = ai
         env = {**os.environ, **source.env()}
         env["BROWSER"] = _bombadil_browser()   # a link the agent opens slides the browser panel in
         # The machine's own agent: the coding tools' managed hooks fire in its turns too, and
@@ -4754,7 +4759,7 @@ class AgentD:
             self._stop_task = self._background(self._stop_proc(proc, self._unit))
         elif not shell:
             # Replace "Saving a restore point": the CLI is up and the next word is the provider's.
-            await self._step_line(f"Waiting for {self.provider.name.capitalize()}")
+            await self._step_line(f"Waiting for {ai.name.capitalize()}")
         try:
             if not shell:
                 proc.stdin.write(turn.prompt.encode())
@@ -4832,10 +4837,10 @@ class AgentD:
                 if state["tools"] or self.stopping:
                     continue
                 # A CLI that says it is retrying needs no longer wait to be believed.
-                factor = 1.0 if state["retrying"] else self.provider.quiet_factor
+                factor = 1.0 if state["retrying"] else ai.quiet_factor
                 if not state["quiet"] and time.monotonic() - state["last"] > NO_PROGRESS_SECS * factor:
                     state["quiet"] = True
-                    name = self.provider.name.capitalize()
+                    name = ai.name.capitalize()
                     await self._step_line(f"{name} is busy, trying again" if state["busy"]
                                           else f"{name} is not answering; check the connection")
 
@@ -4949,7 +4954,7 @@ class AgentD:
             self._poke(kind="turn_end", n=n)   # after the row: the brain reads it from the log
             self._closed_turn = self.current
             if "requeued" not in ends:
-                self._background(self._receipt(self.current, narrator, before, self._befores))
+                self._background(self._receipt(self.current, narrator, before, self._befores, ai.name))
 
     def _forget_session(self, said: str) -> str:
         """The conversation that was to be resumed is gone: the next prompt starts a new one, and the line says so."""
@@ -5178,8 +5183,8 @@ class AgentD:
         self._log_line({"t": time.time(), "prompt": self._shown(self.current, prompt), "result": result["text"],
                         "ok": result["ok"], **extra,
                         "snapshot": snap.number if snap else None,
-                        "provider": "shell" if prompt.startswith("!") else self.provider.name,
-                        "model": None if prompt.startswith("!") else self.provider.model,
+                        "provider": "shell" if prompt.startswith("!") else self._turn_provider.name,
+                        "model": None if prompt.startswith("!") else self._turn_provider.model,
                         "session": None if routine else self.session_id, "stopped": stopped, "summary": summary,
                         "changed": bool(summary), "made": list(getattr(self.narrator, "made", ())),
                         # What the turn read, yours or outside.

@@ -8,12 +8,13 @@ fake_signin.py; FakePanel (test_signin.py) is the browser.
 import asyncio
 import json
 import socket
+import threading
 from pathlib import Path
 
 import pytest
 from test_signin import FakePanel
 
-from bombadil import agentd, config, persona, providers, signin
+from bombadil import agentd, config, persona, providers, signin, snapshots
 
 
 @pytest.fixture
@@ -539,6 +540,60 @@ async def test_a_turn_that_found_the_old_ais_login_gone_leaves_the_new_ai_alone(
     assert d.access == "ready" and d.signin is None and not d._login_gone
     assert not d.pending and panel.opened == [] and d.provider.name == "fake"
     assert config.load().provider == "codex"
+    w.close()
+    server.cancel()
+
+
+class HeldPoint(agentd._NoSnapshots):
+    """A restore point that is still being saved until the test lets it go."""
+    available = True
+
+    def __init__(self):
+        self.go = threading.Event()
+
+    def create(self, description):
+        self.go.wait(20)
+        return snapshots.Snapshot(7, description)
+
+
+@pytest.mark.asyncio
+async def test_use_codex_while_the_restore_point_is_saved_leaves_the_turn_with_the_ai_it_began_with(
+        signed_out, monkeypatch):
+    """The turn has started but its CLI has not: it still runs on the AI it was begun for, in that AI's
+    conversation, and what it says is read as that AI's words. Else the new AI's CLI is judged by the old
+    one's patterns, and the old conversation is dropped."""
+    asked = []
+
+    class Old(providers.Fake):
+        title = "Old"
+
+        def command(self, turn, workdir):
+            asked.append(turn.session_id)
+            return ["sh", "-c", "echo 'Invalid API key · Please run /login' >&2; exit 1"]
+        SIGNED_OUT = (r"Please run /login",)
+
+        def finish(self):
+            return iter(())
+
+    monkeypatch.setitem(providers.PROVIDERS, "codex", Browsing)
+    (Path.home() / ".fake-signin").write_text("signed in")
+    panel, snaps = FakePanel(), HeldPoint()
+    d = agentd.AgentD(Old("x"), snaps, panel=panel)
+    server, r, w, _ = await _start(d)
+    d.session_id = "the-old-talk"
+    await _send(w, {"type": "prompt", "text": "hello"})
+    await _until(r, lambda m: m.get("kind") == "turn_start")
+    await _send(w, {"type": "setup_action", "id": "provider:codex"})
+    async with asyncio.timeout(20):
+        while not (isinstance(d.provider, Browsing) and d.access == "ready"):
+            await asyncio.sleep(0.02)
+    snaps.go.set()
+    msgs = await _until(r, lambda m: m.get("kind") == "turn_end")
+    assert [m.get("text") for m in msgs if m.get("kind") == "error"] == ["Old signed you out."]
+    assert asked == ["the-old-talk"]
+    await asyncio.sleep(0.5)
+    assert d.access == "ready" and d.signin is None and not d._login_gone
+    assert not d.pending and panel.opened == [] and d.session_id is None
     w.close()
     server.cancel()
 
