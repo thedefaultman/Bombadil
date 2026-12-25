@@ -727,7 +727,7 @@ class Hand:
                 return self._outcome(task)
             except Refusal as e:
                 # (the others say that it could not be done, and it was not)
-                e.went = self.went if e.code in (TAKEN, HIDDEN, NO_HAND, NO_TAB, PAGE) else None
+                e.went = self.went if e.code in (TAKEN, HIDDEN, NO_HAND, NO_TAB, PAGE, STALE) else None
                 raise
         finally:
             self._work = None
@@ -1445,13 +1445,13 @@ class Hand:
         before = await tab.on(handle, "state", None, el.sid) if handle is not None else None
 
         async def differs() -> bool:
-            on = await tab.active()
-            if (on is None) != (handle is None):
-                return True
-            if on is None:
-                return False
-            return ((await tab.element(*on)).place != el.place
-                    or await tab.on(handle, "state", None, el.sid) != before)
+            with contextlib.suppress(cdp.Failed, Stale):        # (the frame it was in has gone, for one)
+                on = await tab.active()
+                if on is None and handle is None:
+                    return False
+                return (on is None or handle is None or (await tab.element(*on)).place != el.place
+                        or await tab.on(handle, "state", None, el.sid) != before)
+            return True
 
         async def as_it_was() -> bool:
             """Does the key still go where it was judged for? A page may move the keyboard at any time, and a

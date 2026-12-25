@@ -588,6 +588,22 @@ def test_enter_after_the_words_goes_into_the_same_box_or_nowhere(stage):
     assert stage.js("document.title") == "SEARCHED"
 
 
+def test_a_key_that_took_away_what_it_was_pressed_in_was_pressed_all_the_same(stage, monkeypatch):
+    stage.open("/order")
+    stage.js("area.focus()")
+    active, key = handtab.HandTab.active, handtab.HandTab.key
+
+    async def gone(tab):
+        raise handtab.Stale
+
+    async def pressed(tab, *what):
+        await key(tab, *what)
+        monkeypatch.setattr(handtab.HandTab, "active", gone)
+    monkeypatch.setattr(handtab.HandTab, "key", pressed)
+    assert stage.hand("key", key="Tab")["happened"] == []
+    monkeypatch.setattr(handtab.HandTab, "active", active)
+
+
 def test_the_press_that_puts_the_keyboard_on_a_box_is_looked_up_again_too(stage, monkeypatch):
     """The mouse is bumped and the compositor takes its time: what is under the pointer by then may be a button."""
     stage.open("/shoves", still=False)
