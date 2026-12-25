@@ -752,7 +752,7 @@ def test_shell_qml_has_the_card_open_only_while_the_pill_holds_the_keyboard():
     assert "deskState.widgetsOpen" not in esc
     assert 'if (text !== "") deskState.closeWidgets()' in code.split("onTextChanged:", 1)[1].split("}", 1)[0]
     # Not while the card is up: the idle timer would give the keyboard away from under it.
-    idle = code.split("id: idle", 1)[1].split("onTriggered", 1)[0]
+    idle = code.split("id: idle", 1)[1].split("onOver", 1)[0]
     assert "running: win.summoned && !widgetsCard.shown" in idle
     # One card over the pill at a time.
     assert "onAiOpenChanged: if (aiOpen) { deskState.closeWidgets(); loopState.closeCard() }" in code   # (and Noticed's)

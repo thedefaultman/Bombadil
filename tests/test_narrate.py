@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from bombadil import narrate, providers
+from bombadil import narrate, providers, sysmap
 from bombadil.narrate import IRREVERSIBLE, SYSTEM
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -612,11 +612,29 @@ def test_the_narrator_remembers_what_a_turn_touched_and_whether_it_drew():
     assert n.drew is True
 
 
+@pytest.mark.parametrize("command, text, done", [
+    ("bombadil-lock", "Locking the screen", "Locked the screen"),
+    ("bombadil-sleep", "Putting the computer to sleep", "Put the computer to sleep"),
+    ("bombadil-lock --has-password", "Running bombadil-lock", None),        # it only asks
+    ("powerprofilesctl set power-saver", "Changing the power setting", "Changed the power setting"),
+    ("powerprofilesctl get", "Checking the power setting", None),
+    ("bluetoothctl connect AA:BB:CC:DD:EE:FF", "Changing the Bluetooth settings", "Changed the Bluetooth settings"),
+    ("bluetoothctl devices Paired", "Checking Bluetooth", None),
+    ("rfkill unblock bluetooth", "Changing the Bluetooth settings", "Changed the Bluetooth settings"),
+])
+def test_what_a_laptop_has_is_said_in_words(command, text, done):
+    step = narrate.shell_step(command)
+    assert (step.text, step.done) == (text, done)
+
+
 def test_the_picture_tools_have_words_for_the_line():
     step = lambda tool, a: narrate.tool_step(f"mcp__bombadil-os__{tool}", a).text  # noqa: E731
     assert step("system_map", {"kind": "network"}) == "Drawing how you're connected"
     assert step("system_map", {"kind": "service", "target": "bluetooth.service"}) == "Drawing what bluetooth needs"
     assert step("system_map", {"kind": "disks"}) == "Drawing your disks"
+    assert step("system_map", {"kind": "computer"}) == "Drawing this computer"
+    assert step("system_map", {"kind": "computer", "target": "wifi"}) == "Drawing this computer"
+    assert set(narrate._MAP_WORDS) == set(sysmap.KINDS)
     assert step("system_map", {}) == "Drawing a picture of the machine"
     assert step("show_card", {"title": "How a VPN works"}) == "Drawing “How a VPN works”"
     assert step("show_card", {}) == "Drawing a picture"

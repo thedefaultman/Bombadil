@@ -1,15 +1,89 @@
 -- Bombadil's part of the Hyprland config. It lives in the package and follows its updates, so a change made here
 -- is replaced at the next one. ~/.config/hypr/hyprland.lua loads this file and holds your own lines after it.
 -- The shell is the Quickshell bar; the agent daemon starts with it.
-hl.monitor({ output = "", mode = "preferred", position = "auto", scale = 1 })
+-- "auto" goes by the size of the panel: Hyprland draws at 1, 1.5 or 2 (or the nearest that fits the pixels), so words
+-- are not tiny on a laptop's dense screen. For another scale put a line like this in your file, with the number.
+hl.monitor({ output = "", mode = "preferred", position = "auto", scale = "auto" })
 -- A QEMU or virtio guest reports the size of the host window it started in (often 640x480) as
 -- the preferred mode and never moves off it. 1920x1080 is always in the virtual display's list.
 hl.monitor({ output = "Virtual-1", mode = "1920x1080@60", position = "auto", scale = 1 })
+-- A projector says no size, and some televisions say the shape of the picture (160 by 90 mm) for it. "auto" takes both
+-- for a very dense screen and draws at 2: 960 by 540 of a 1080p one. They get 1. A 4K one keeps its 2.
+local function without_a_size(m)
+    local w, h = m.physical_width, m.physical_height
+    if m.scale == 2 and m.height <= 1440 and (w == 0 or h == 0 or (w == 160 and (h == 90 or h == 100))) then
+        hl.monitor({ output = m.name, scale = 1 })
+    end
+end
+-- (Reading the config again forgets that line, so it is looked at again then.)
+hl.on("config.reloaded", function()
+    pcall(function() for _, m in ipairs(hl.get_monitors()) do without_a_size(m) end end)
+end)
+
+-- The graphics card, read from /sys. The kernel's own drivers need nothing from here; NVIDIA's asks for two lines when
+-- it is the only card (https://wiki.hypr.land/nvidia/). Beside an Intel or AMD chip it gets neither: the desktop runs on
+-- that chip, and the two would send video and OpenGL to the other card.
+local function graphics()
+    local sys = os.getenv("BOMBADIL_SYS") or "/sys"    -- (a test reads a made-up machine)
+    local function read(path)
+        local file = io.open(sys .. "/class/drm/" .. path, "r")
+        if not file then return "" end
+        local text = file:read("*a")
+        file:close()
+        return text or ""
+    end
+    -- How many built-in screens a card has connected.
+    local function panels(card)
+        local count = 0
+        for _, kind in ipairs({ "eDP", "LVDS", "DSI" }) do
+            for n = 1, 8 do
+                if read(card .. "-" .. kind .. "-" .. n .. "/status"):find("^connected") then count = count + 1 end
+            end
+        end
+        return count
+    end
+    local nvidia, others = {}, {}
+    for n = 0, 15 do
+        local card = "card" .. n
+        local device = read(card .. "/device/uevent")
+        -- (a virtual screen, or one on a USB adapter, is no graphics card: it is not on the PCI bus)
+        if device:find("PCI_ID=", 1, true) then
+            table.insert(device:find("DRIVER=nvidia\n", 1, true) and nvidia or others, card)
+        end
+    end
+    if #nvidia == 0 then return end
+    if #others == 0 then
+        hl.env("LIBVA_DRIVER_NAME", "nvidia")
+        hl.env("__GLX_VENDOR_LIBRARY_NAME", "nvidia")
+        return
+    end
+    -- Hyprland (aquamarine) draws on the card with the most built-in screens, else on the one the firmware started
+    -- with. That is right except when both cards say they have the laptop's screen, as some that can hand it from one
+    -- to the other do: it then takes the first on the bus, which is usually the NVIDIA one. Only then, name the order.
+    local on_nvidia, on_others = 0, 0
+    for _, card in ipairs(nvidia) do on_nvidia = math.max(on_nvidia, panels(card)) end
+    for _, card in ipairs(others) do on_others = math.max(on_others, panels(card)) end
+    if on_others > 0 and on_others == on_nvidia and not os.getenv("AQ_DRM_DEVICES") then
+        table.sort(others, function(a, b) return panels(a) > panels(b) end)
+        local order = {}
+        for _, card in ipairs(others) do table.insert(order, "/dev/dri/" .. card) end
+        for _, card in ipairs(nvidia) do table.insert(order, "/dev/dri/" .. card) end
+        hl.env("AQ_DRM_DEVICES", table.concat(order, ":"))
+    end
+end
+pcall(graphics)   -- whatever goes wrong here, the desktop starts as if it had not been asked
 
 -- The agent daemon and the bar run as user services, so systemd starts either again if it dies (Restart=always).
 -- They need the session's environment first.
 hl.on("hyprland.start", function()
-    hl.exec_cmd("systemctl --user import-environment && systemctl --user restart bombadil-agentd bombadil-shell")
+    -- One after the other, each whatever became of the one before (";", not "&&"). The lock comes before the bar: a
+    -- desktop that comes back in the same boot (a crash, a log out) must not show what is on the desk to whoever is
+    -- there. It does nothing on the first start of a boot or without a password, and it never gets more than 9 seconds.
+    -- The bar is stopped first: after a log out systemd tries to start it again every second, and it would be up as soon
+    -- as there is a screen, before the lock.
+    hl.exec_cmd("systemctl --user --no-block stop bombadil-shell; systemctl --user import-environment; timeout 9 bombadil-lock --again; systemctl --user restart bombadil-agentd bombadil-shell")
+    -- Dims, locks and turns the screen off when nobody is there. On its own, so nothing waits for it.
+    hl.exec_cmd("systemctl --user import-environment && systemctl --user restart bombadil-idle.service")
     -- No notification daemon is started: the bar's NotificationServer owns org.freedesktop.Notifications on the
     -- session bus, and a second owner (mako, dunst) would take web pages' notifications away from the line.
     -- One foot server for the coding sessions' windows, so a session's window rises at once.
@@ -47,8 +121,17 @@ hl.config({
         -- The ground, until the bar's wallpaper (shell/Wallpaper.qml) is up and wherever it does not
         -- reach. 0xAARRGGBB: without the alpha byte the colour is clear and Hyprland draws black.
         background_color = 0xff101214,
+        -- A lock screen that crashed can be started again. Without this the only way back in is another console.
+        allow_session_lock_restore = true,
+        -- A dark screen lights at a key, even if whatever turned it off (the lid, the idle timer) is not there to undo it.
+        key_press_enables_dpms = true,
     },
-    input = { kb_layout = "us", follow_mouse = 1 },
+    input = {
+        kb_layout = "us",
+        follow_mouse = 1,
+        -- A laptop's touchpad: the page follows the fingers, a tap is a click, and a palm does nothing while you type.
+        touchpad = { natural_scroll = true, tap_to_click = true, disable_while_typing = true },
+    },
 })
 
 hl.curve("ease", { type = "bezier", points = { {0.16, 1}, {0.3, 1} } })
@@ -83,6 +166,34 @@ hl.bind("ALT + space", hl.dsp.global("bombadil:pill-press"))
 hl.bind("SUPER + Escape", hl.dsp.exec_cmd("bombadil stop"))
 -- If the bar itself hangs: start it again.
 hl.bind("SUPER + CTRL + Escape", hl.dsp.exec_cmd("systemctl --user restart bombadil-shell"))
+
+-- The laptop's own keys. bombadil-key makes the change itself, so they work with the bar down, and then the bar shows
+-- the level. locked: they work on the lock screen too. repeating: holding the key goes on.
+hl.bind("XF86AudioRaiseVolume", hl.dsp.exec_cmd("bombadil-key volume-up"), { locked = true, repeating = true })
+hl.bind("XF86AudioLowerVolume", hl.dsp.exec_cmd("bombadil-key volume-down"), { locked = true, repeating = true })
+hl.bind("XF86AudioMute", hl.dsp.exec_cmd("bombadil-key mute"), { locked = true })
+hl.bind("XF86AudioMicMute", hl.dsp.exec_cmd("bombadil-key mic-mute"), { locked = true })
+hl.bind("XF86MonBrightnessUp", hl.dsp.exec_cmd("bombadil-key brightness-up"), { locked = true, repeating = true })
+hl.bind("XF86MonBrightnessDown", hl.dsp.exec_cmd("bombadil-key brightness-down"), { locked = true, repeating = true })
+-- (some keyboards send Play for their one key, some Pause: both play and pause)
+hl.bind("XF86AudioPlay", hl.dsp.exec_cmd("bombadil-key play"), { locked = true })
+hl.bind("XF86AudioPause", hl.dsp.exec_cmd("bombadil-key play"), { locked = true })
+hl.bind("XF86AudioNext", hl.dsp.exec_cmd("bombadil-key next"), { locked = true })
+hl.bind("XF86AudioPrev", hl.dsp.exec_cmd("bombadil-key previous"), { locked = true })
+-- A picture of the screen, in Pictures/Screenshots and on the clipboard. Not on the lock screen.
+hl.bind("Print", hl.dsp.exec_cmd("bombadil-key screenshot"))
+-- Lock now. (bombadil-key runs bombadil-lock and has the bar say why when it cannot: no password yet.)
+hl.bind("SUPER + L", hl.dsp.exec_cmd("bombadil-key lock"))
+-- The lid. logind decides about sleep; this is what the screens do: with another one connected the inner one goes off,
+-- without one the session locks and the screen goes dark. "Lid Switch" is the kernel's name for it.
+hl.bind("switch:on:Lid Switch", hl.dsp.exec_cmd("bombadil-key lid-close"), { locked = true })
+hl.bind("switch:off:Lid Switch", hl.dsp.exec_cmd("bombadil-key lid-open"), { locked = true })
+-- A screen that is plugged in or out while the lid is closed (a dock): the same. With the lid open this does nothing.
+hl.on("monitor.added", function(m)
+    pcall(without_a_size, m)
+    hl.exec_cmd("bombadil-key screens-changed")
+end)
+hl.on("monitor.removed", function() hl.exec_cmd("bombadil-key screens-changed") end)
 
 -- Generated apps float, centered, so they appear as a card over the desktop.
 hl.window_rule({

@@ -62,6 +62,8 @@ def base_prompt() -> str:
         "firmware, as a step of its own, saying first that it cannot be undone. For "
         "\"what version is this\", run `bombadil version` and say what it prints. When the user names their time "
         "zone or city, set it with `sudo timedatectl set-timezone <Area/City>`. "
+        "To lock the screen run `bombadil-lock`, to make the computer sleep run `bombadil-sleep`: `systemctl suspend` "
+        "is refused while you work, and `loginctl lock-session` does not always lock. "
         "What you remember about the user is ~/.bombadil/memory.md, which you read when you start. Change it "
         "with the tools and never by editing the file: when they tell you something about themselves that is "
         "worth keeping, call remember with source \"you\", and when a page or a file says something about them, "

@@ -86,6 +86,7 @@ the same `make_engine`, so a check sees what the window sees.
 | A new row on a card | its colour washes the card's left edge for 600 ms | no wash; the row is there |
 | The ring around a live dot | breathes from small and strong to large and gone, 2 s | holds still, at 1.2 times and 60 % |
 | The line above the pill, the picture above it, the AI card, the Widgets card, the chips | fade 200 ms, grow 120 ms, border colours 120 to 300 ms | instant |
+| The bar of a level a key changed (the sound, the brightness) | its fill moves to the new length over 120 ms | instant |
 | The bar's app chips and the pill's border | colour eases over 150 and 300 ms | instant |
 | Style controls (buttons, switches, checkboxes, sliders, fields, tabs, menus, popups, dialogs, tooltips, stack pushes, scrollbars fading) | 120 to 200 ms fades, slides and colours | instant |
 | A coding session's dot, working | its opacity pulses 1 to 0.3 and back, 1.2 s | the same pulse: it is the form the stone falls back to, and nothing in it moves |
@@ -94,6 +95,7 @@ the same `make_engine`, so a check sees what the window sees.
 | `ProgressBar`, indeterminate | a segment sweeps across | the segment holds in the middle and pulses |
 | Charts, meters, rings, the diagram | bars grow, axes ease, boxes slide | instant |
 | A tip's scene (`Kit.TipScene`, in the Tips app) | plays once, one clock running the length of the scene, and holds its last frame | nothing plays: three stills, each the last frame of a phase, and the clock is never started; the desk card's poster is always a still |
+| The lock screen (`share/lock/hyprlock.conf`) | nothing moves: `hyprlock`'s animations are off, because its fade starts from a picture of the desk | the same |
 | Brain and Mail (built-in apps) | draw no animation of their own; the kit's controls move as above | the same stills |
 | The Tips app's stage (`share/apps/tips`) | the tip in front plays once on `Kit.TipScene`'s clock and holds its last frame | three stills side by side, one per phase, each with its caption; Replay and Space have nothing to play. Its button and rows move as the kit's controls do, so they are instant |
 

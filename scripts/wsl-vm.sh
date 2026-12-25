@@ -59,7 +59,7 @@ sync_tree() {
 # What goes into the ISO, so a commit that only touches docs or VM scripts reuses the last build. packaging holds both packages
 # (bombadil and packaging/bombadil-keyring), and scripts/release the signing scripts that scripts/build-package.sh and
 # scripts/build-iso.sh run. The key that signs is not in the commit: build() keeps it beside the key (below).
-iso_key() { git -C "$tree" rev-parse HEAD:bin HEAD:src HEAD:shell HEAD:share HEAD:iso HEAD:install HEAD:packaging HEAD:scripts/build-iso.sh HEAD:scripts/build-package.sh HEAD:scripts/pacman-conf-with-repo.sh HEAD:scripts/release | sha1sum | cut -c1-12; }
+iso_key() { git -C "$tree" rev-parse HEAD:bin HEAD:src HEAD:shell HEAD:share HEAD:iso HEAD:install HEAD:packaging HEAD:scripts/build-iso.sh HEAD:scripts/build-package.sh HEAD:scripts/driver-sets.sh HEAD:scripts/pacman-conf-with-repo.sh HEAD:scripts/release | sha1sum | cut -c1-12; }
 
 # The development key, made if there is none, and its fingerprint. Made here, before the image, so that the image is built with
 # a key this script keeps (scripts/build-package.sh would make one on its first use all the same).

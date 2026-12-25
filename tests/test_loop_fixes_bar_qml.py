@@ -331,7 +331,7 @@ def test_a_card_on_a_screen_that_is_gone_is_closed_and_holds_nobodys_keyboard():
     screens = body(code, "function onScreensChanged()", "\n        }")
     assert "loopState.kept && !root.hasScreen(loopState.cardScreen)" in screens and "loopState.closeCard()" in screens
     assert "!root.hasScreen(root.summonedOn)" in screens and "root.release()" in screens
-    idle = body(code, "id: idle", "onTriggered")      # the card that is drawn here, not one kept elsewhere
+    idle = body(code, "id: idle", "onOver")      # the card that is drawn here, not one kept elsewhere
     assert "&& !noticedCard.shown" in idle and "loopState.kept" not in idle
 
 

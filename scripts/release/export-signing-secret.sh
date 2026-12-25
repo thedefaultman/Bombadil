@@ -66,8 +66,10 @@ fi
 
 work="$(mktemp -d)"
 cleanup() {
-  [[ -d "$work/home" ]] && GNUPGHOME="$work/home" gpgconf --kill gpg-agent >/dev/null 2>&1 || true
-  [[ -d "$work/ci" ]] && GNUPGHOME="$work/ci" gpgconf --kill gpg-agent >/dev/null 2>&1 || true
+  local d
+  for d in "$work/home" "$work/ci"; do
+    if [[ -d "$d" ]]; then GNUPGHOME="$d" gpgconf --kill gpg-agent >/dev/null 2>&1 || true; fi
+  done
   rm -rf "$work"
 }
 trap cleanup EXIT

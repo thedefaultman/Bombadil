@@ -6,6 +6,8 @@ bombadil-keyring
 base
 linux
 linux-firmware
+# not in linux-firmware's own list: the Marvell Wi-Fi of the Surface laptops
+linux-firmware-marvell
 btrfs-progs
 cryptsetup
 amd-ucode
@@ -22,6 +24,8 @@ git
 openssh
 # graphics and session
 hyprland
+hyprlock
+hypridle
 xdg-desktop-portal-hyprland
 greetd
 quickshell
@@ -48,8 +52,31 @@ pipewire-audio
 pipewire-alsa
 pipewire-pulse
 wireplumber
+rtkit
 alsa-utils
 sof-firmware
+# laptops: Bluetooth and its window (bluetui), the brightness and media keys, power profiles and the battery, the
+# Wi-Fi rules of each country, drives that are plugged in, printers, the disk's health, Windows disks, and firmware updates
+# (fwupd runs only when asked). Drivers only some computers need are not here: scripts/driver-sets.sh puts them on
+# the stick as files, and the installer adds the ones the computer has a use for.
+bluez
+bluez-utils
+bluetui
+brightnessctl
+playerctl
+power-profiles-daemon
+python-gobject
+# (polkit has the rule that lets the person at the computer put it to sleep while something works)
+polkit
+upower
+wireless-regdb
+udisks2
+cups
+smartmontools
+ntfs-3g
+fwupd
+# video decoded by the graphics chip instead of the processor on Intel (AMD's is in mesa)
+intel-media-driver
 inter-font
 noto-fonts
 noto-fonts-emoji

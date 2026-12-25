@@ -494,11 +494,11 @@ def test_history_copy_that_keeps_changing_is_tried_later(home, ing, monkeypatch,
     ch = _chromium(home)
     ch.visit("https://a.example/", "a", NOW)
     ticks = iter(range(100))
-    monkeypatch.setattr(witnesses, "_signature", lambda hist: ((next(ticks), 0, 0), None, None))
     h = History(ing)
-    assert h.import_new(now=NOW) == 0
+    with monkeypatch.context() as m:       # (undo() on the test's own would give the real home back too)
+        m.setattr(witnesses, "_signature", lambda hist: ((next(ticks), 0, 0), None, None))
+        assert h.import_new(now=NOW) == 0
     assert "kept changing" in capsys.readouterr().err
-    monkeypatch.undo()
     assert h.import_new(now=NOW + 61) == 1
 
 

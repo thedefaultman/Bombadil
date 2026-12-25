@@ -35,7 +35,7 @@ SHAPES = ("chain", "layers", "compare", "timeline")
 STATES = ("ok", "warn", "bad", "new", "gone", "active")
 SIDES = ("before", "after")
 OPENS = ("path", "unit", "package", "url", "turn")
-SOURCES = ("network", "boot", "service", "disks", "sound", "screens")   # what the machine itself drew
+SOURCES = ("network", "boot", "service", "disks", "sound", "screens", "computer")   # what the machine itself drew
 
 MAX_NODES = 12
 MAX_LINKS = 16
