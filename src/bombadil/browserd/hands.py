@@ -1290,12 +1290,10 @@ class Hand:
         if kind["kind"] in ("select", "set"):
             changed = await self._set(el, handle, kind, text)
         else:
-            handle, el, changed = await self._write(el, handle, kind, text, add)
+            to_somebody = str(about.get("box") or "") if self._is_written(kind["kind"], about, text) else None
+            handle, el, changed = await self._write(el, handle, kind, text, add, to_somebody)
         if isinstance(changed, dict):
-            return changed              # the choice is one for the person
-        if self._is_written(kind["kind"], about, text):
-            self.typed = True
-            self.hands.wrote(tab.loader, str(about.get("box") or ""))
+            return changed              # the choice is the person's, or the page asks something about it
 
         async def differs() -> bool:
             return changed
@@ -1307,7 +1305,7 @@ class Hand:
             if stopped is not None:
                 return stopped
         if kind["kind"] in ("select", "set"):       # chosen without the keyboard, which is on something else still
-            handle, el = await self._keyboard_on(handle, el)
+            handle, el = await self._keyboard_on(handle, el, swaps=False)
         return await self._enter_key(KEYS["Enter"], handle, el)
 
     async def _choosing(self, el: El, handle: str, name: str):
@@ -1345,21 +1343,29 @@ class Hand:
         if kind["kind"] == "select" and not await self._steady(may_choose):
             return await self._stopped(stop, spot, said)
         await self._sure()
+        if tab.dialog is not None:          # up before the choice, which is made once the alert is gone
+            raise Asked
         self._sent("words")                 # (no input, but the page is told of it all the same)
+        try:
+            does = "choose" if kind["kind"] == "select" else "set"
+            got = await tab.on(handle, does, {"text": words}, el.sid)
+        except Asked:           # it is chosen, and must not be again: the page had something to say about it
+            stopped = await self._dialog()
+            return stopped if stopped is not None else True
         if kind["kind"] == "select":
-            got = await tab.on(handle, "choose", {"text": words}, el.sid)
             if not got["found"]:
                 raise Refusal(NOT_FOUND, "There is no such choice in that list.")
             return not got["same"]
-        if not await tab.on(handle, "set", {"text": words}, el.sid):
+        if not got:
             like = {"date": "2026-12-31", "time": "14:30", "month": "2026-12", "week": "2026-W52",
                     "datetime-local": "2026-12-31T14:30", "color": "#d97757"}.get(kind["type"], "50")
             raise Refusal(BAD_REQUEST, f"That box takes a value like {like}.")
         return True
 
-    async def _write(self, el: El, handle: str, kind: dict, text: str, add: bool) -> tuple[str, El, bool]:
+    async def _write(self, el: El, handle: str, kind: dict, text: str, add: bool,
+                     to_somebody: str | None = None) -> tuple[str, El, bool]:
         """Words into a box, a few at a time so that they are seen to be written. Gives the box they went
-        into."""
+        into. `to_somebody`: what the box is called, when they may be words to somebody."""
         tab = self.tab
         if kind["kind"] == "text":
             text = re.sub(r"\s*\n\s*", " ", text)       # in a box of one line it is nothing, or Enter
@@ -1393,6 +1399,10 @@ class Hand:
             began = self._now()
             if not await self._steady(on_it):
                 raise Refusal(PAGE, MOVED_ON)
+            if to_somebody is not None:     # (now, not at the end: it can be cut short, and half counts too)
+                self.typed = True
+                self.hands.wrote(tab.loader, to_somebody)
+                to_somebody = None
             try:
                 await tab.insert(piece)
             except Asked:           # the words are in; the page had something to say about them
@@ -1416,14 +1426,15 @@ class Hand:
         size = max(2, -(-len(text) // CHUNKS_MAX))
         return [text[i:i + size] for i in range(0, len(text), size)]
 
-    async def _keyboard_on(self, handle: str, el: El) -> tuple[str, El]:
+    async def _keyboard_on(self, handle: str, el: El, swaps: bool = True) -> tuple[str, El]:
         """The box has the keyboard. A page may answer a press on a box by opening another in its place (a
-        search that unfolds): then that one is written in, once the guard has seen it."""
+        search that unfolds): then that one is written in, once the guard has seen it. Not when the keyboard
+        is only for a key (`swaps` False): a list that a choice draws anew leaves it on some other box."""
         tab = self.tab
         for attempt in range(3):
             if await tab.focused(handle, el):
                 return handle, el
-            other = await tab.active()
+            other = await tab.active() if swaps else None
             if other is not None and attempt:
                 at, sid, frame = other
                 if (await tab.on(at, "kind", None, sid))["kind"] in ("text", "area", "rich"):
@@ -1432,7 +1443,7 @@ class Hand:
                     return at, await tab.element(at, sid, frame)
             await tab.on(handle, "focus", None, el.sid)
             await asyncio.sleep(0.08)
-        raise Refusal(NOT_FIELD, IS_NOT_FIELD)
+        raise Refusal(NOT_FIELD, IS_NOT_FIELD) if swaps else Refusal(PAGE, KEYS_MOVED)
 
     async def key(self, key: str) -> dict:
         await self._ready()

@@ -13,6 +13,7 @@ from browserd_fakes.hands_stage import HAND, Stage
 from browserd_fakes.stage import until
 
 from bombadil import paths
+from bombadil.browserd import client as browserd
 from bombadil.browserd import hands, handtab, leaving
 
 SENT = "document.title = 'SENT'"
@@ -30,7 +31,8 @@ PAGES = {
     "/framed": f"""<title>Framed</title>
 <iframe src="/editor" title="Text" style="width:400px;height:90px"></iframe>
 <button onclick="{SENT}">Reply</button>""",
-    "/editor": "<title>e</title><body contenteditable aria-label=Editor>",
+    "/editor": "<title>e</title><body contenteditable aria-label=Editor "
+               "oninput=\"parent.postMessage(1, '*')\">",
     "/looking": """<title>Looking</title><input type=search aria-label="Search the posts" id=i>
 <label>City <input></label> <label>Quantity <input value=2></label>
 <button onclick="document.title = 'opened'">Comment</button>""",
@@ -45,7 +47,8 @@ r.querySelector('button').onclick = function () {{ {SENT}; }}; }} }});</script>"
     "/steps": f"""<title>Steps</title><div id=w><input id=i aria-label="What is wrong"></div>
 <button onclick="w.remove()">Next</button> <button id=send onclick="{SENT}">Finish</button>""",
     "/elsewhere": f"""<title>Elsewhere</title><iframe id=f title=Text style="width:400px;height:90px"></iframe>
-<button id=send onclick="{SENT}">Reply</button>""",
+<button id=send onclick="{SENT}">Reply</button><script>var words = 0; onmessage = function () {{ words++; }};
+</script>""",
 
     # -- a box in no form --
     "/chat": f"""<title>Help</title><div class=chat><p>Example: how can I help?</p>
@@ -190,6 +193,14 @@ m.onkeydown = function (e) {
 <input type=date id=d aria-label=Due> <input id=n aria-label="Room number"
 oninput="if (this.value.length > 2) i.focus()"><textarea id=i aria-label="Write to alex"
 onkeydown="if (event.key === 'Enter') {{ {SENT}; event.preventDefault(); }}"></textarea>""",
+    "/anew": """<title>Tasks</title><form onsubmit="document.title = 'added'; return false">
+<input id=i aria-label="Task title" value="half a ti"><button>Add</button></form>
+<div id=lists></div> <input id=d type=date aria-label=Due onchange="d.remove(); i.focus()"><script>
+function draw(list) {
+  lists.innerHTML = '<select aria-label=List onchange="draw(this.value)"><option>Home<option>Work</select>';
+  lists.firstChild.value = list;
+}
+draw('Home');</script>""",
     "/tick": f"""<title>Tick</title><form onsubmit="{SENT}; return false"><label><input type=checkbox id=k>
 Weekly</label> <input aria-label=Name><button>Send</button></form>""",
     "/answer": f"""<title>Answer</title><select id=s aria-label="Will you come?" onchange="{SENT}">
@@ -327,6 +338,21 @@ def test_words_that_are_out_of_sight_by_the_next_turn_still_count(stage, path, t
     stage.js("document.title = 'Sent before'")
     again(stage)
     assert click(stage, f'"{button}"')["done"] is True
+
+
+def test_words_that_the_person_cut_short_still_count_in_the_next_turn(stage):
+    stage.open("/elsewhere", still=False)
+    stage.js(f"f.src = '{stage.other}/editor'")     # another site: only the hand knows what is written there
+    until(lambda: "Editor" in stage.look(), 5, "the editor")
+    ref = stage.ref("Editor")
+    going = stage.doing(lambda: stage.hand("type", ref=ref, text="Thanks for all of it. " * 20), when="type")
+    until(lambda: stage.js("words") > 1, 5, "the first words")
+    stage.person().key("a")
+    with pytest.raises(browserd.BrowserdError) as e:
+        going.result(5)
+    assert e.value.code == "taken" and e.value.went["kind"] == "type"
+    again(stage)
+    yours(stage, click(stage, '"Reply"'), "Reply")
 
 
 def test_what_was_written_long_ago_or_on_the_page_before_does_not_count(stage, monkeypatch):
@@ -584,6 +610,17 @@ def test_enter_after_a_choice_goes_to_what_was_chosen_and_not_to_the_box_with_th
     got = stage.refused("type", ref=stage.ref("Room number"), text="214", enter=True)
     assert (got.code, str(got)) == ("page", hands.KEYS_MOVED) and got.went["kind"] == "type"
     assert stage.js("n.value") == "214" and title(stage) == "Desk"
+
+
+@pytest.mark.parametrize("name, value", [("List", "Work"), ("Due", "2027-01-04")])
+def test_enter_after_a_choice_is_not_pressed_when_the_page_takes_the_list_away(stage, name, value):
+    """A list that is drawn anew by what is chosen in it. The keyboard is on some other box then."""
+    stage.open("/anew")
+    stage.js("i.focus()")
+    got = stage.refused("type", ref=stage.ref(f'"{name}"'), text=value, enter=True)
+    assert title(stage) == "Tasks"
+    assert (got.code, str(got), got.went) == ("page", hands.KEYS_MOVED, {"kind": "type", "name": name})
+    assert name == "Due" or stage.js("lists.firstChild.value") == "Work"
 
 
 def test_enter_with_no_box_that_has_the_keyboard_is_not_pressed_while_the_page_asks_something(stage):

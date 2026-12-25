@@ -8,6 +8,7 @@ apart. The pages are made up and served from here; "localhost" is another site t
 so a frame from there is a process of its own. Skips when there is no Chromium. What needs no browser is in
 test_hands.py. """
 
+import asyncio
 import time
 
 import pytest
@@ -79,6 +80,11 @@ PAGES = {
 <button onclick="n++; setTimeout(function () { alert('c'); }, 380)">Later</button>""",
     "/talks": """<title>Talks</title><input id=i value=old aria-label=Loud
 oninput="if (!window.d) { window.d = 1; alert('Too long'); }">""",
+    "/prices": """<title>Prices</title><script>var n = 0;</script>
+<select id=s aria-label=Currency onchange="n++; alert('Prices are now in ' + this.value)">
+<option>USD<option>EUR</select> <input type=date id=d aria-label=Day onchange="n++; alert('Moved')">
+<select id=c aria-label=Plan onchange="n++; if (!confirm('Sure?')) this.value = 'One'"><option>One<option>Two
+</select>""",
     "/hangs": "<title>Hangs</title><button onclick='while (true) {}'>Hang</button>",
     "/loud": """<title>Loud</title><button>Quiet</button>
 <script>setTimeout(function () { alert('Welcome'); }, 300)</script>""",
@@ -570,6 +576,41 @@ def test_a_press_is_never_made_twice_over_an_alert(stage, monkeypatch):
     stage.open("/talks")            # and words are written once, whatever the page has to say about them
     got = stage.hand("type", ref=stage.ref("Loud"), text=" and more", add=True)
     assert got["done"] is True and got["alert"] == "Too long" and stage.js("i.value") == "old and more"
+
+
+def test_a_choice_is_made_once_whatever_the_page_says_about_it(stage, monkeypatch):
+    monkeypatch.setattr(hands, "ALERT_S", 0.2)
+    stage.open("/prices")
+    got = stage.hand("type", ref=stage.ref("Currency"), text="EUR")
+    assert (got["done"], got["alert"]) == (True, "Prices are now in EUR")
+    assert (stage.js("n"), stage.js("s.value")) == (1, "EUR")
+    got = stage.hand("type", ref=stage.ref("Day"), text="2027-01-04")
+    assert (got["done"], got["alert"]) == (True, "Moved")
+    assert (stage.js("n"), stage.js("d.value")) == (2, "2027-01-04")
+    stage.person().call("Page.enable")
+    got = stage.hand("type", ref=stage.ref("Plan"), text="Two")         # a question is the person's
+    assert (got["done"], got["stop"]) == (False, {"why": "dialog", "button": ""})
+    taken(stage, "dialog")
+    stage.person().call("Page.handleJavaScriptDialog", accept=False)
+    assert (stage.js("n"), stage.js("c.value")) == (3, "One")
+
+
+def test_an_alert_that_comes_right_before_a_choice_does_not_count_as_the_choice(stage, monkeypatch):
+    monkeypatch.setattr(hands, "ALERT_S", 0.2)
+    stage.open("/prices")
+    steady, person, said = hands.Hand._steady, stage.person(), []
+
+    async def and_then_it_talks(hand, *given):
+        sure = await steady(hand, *given)
+        if not said:
+            said.append(1)
+            await asyncio.to_thread(person.evaluate, "setTimeout(function () { alert('Late'); }, 0)")
+            while hand.tab.dialog is None:
+                await asyncio.sleep(0.01)
+        return sure
+    monkeypatch.setattr(hands.Hand, "_steady", and_then_it_talks)
+    got = stage.hand("type", ref=stage.ref("Currency"), text="EUR")
+    assert said and got["done"] is True and stage.js("s.value") == "EUR" and stage.js("n") == 1
 
 
 def test_a_page_that_hangs_is_said_and_can_be_left(another, make, monkeypatch):
