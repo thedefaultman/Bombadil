@@ -368,15 +368,15 @@ class Jobs:
 
     def _argv(self, rec: dict, secs: int, folder: Path | None) -> list[str]:
         unit = _unit(rec["kind"], rec["id"])
-        # systemd expands $NAME in a unit's command line; $$ is the one dollar sign the shell sees.
-        wrapper = self._wrapper(rec).replace("$", "$$")
+        # The command goes to the shell as it is. (Written as $$ for systemd to undo, each dollar sign was doubled once
+        # more by a daemon-reload before the command ran, and a waiting timer's command came out garbled.)
+        head = ["systemd-run", "--user", "--expand-environment=no", f"--unit={unit}"]
+        shell = ["/bin/sh", "-c", self._wrapper(rec)]
         where = [f"--working-directory={folder}"] if folder else []
         if rec["kind"] == "timer":
             # A timer may fire up to a minute late unless it is told to be exact.
-            return ["systemd-run", "--user", f"--unit={unit}", f"--on-active={secs}s",
-                    "--timer-property=AccuracySec=1s", *where, "/bin/sh", "-c", wrapper]
-        return ["systemd-run", "--user", f"--unit={unit}", f"--description={rec['title']}", *where,
-                "/bin/sh", "-c", wrapper]
+            return [*head, f"--on-active={secs}s", "--timer-property=AccuracySec=1s", *where, *shell]
+        return [*head, f"--description={rec['title']}", *where, *shell]
 
     # -- looking --
 

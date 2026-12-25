@@ -407,7 +407,7 @@ def test_a_tip_with_no_scene_of_its_own_yet_has_an_empty_stage_and_nothing_to_re
                 "words": "Show me the next thing", "marks": [], "card": True, "tried": False, "new": False,
                 "captions": ["one", "two", "three"], "beats": []}
         boot(tips=lab.listing(home) + [bare])
-        listed(21)
+        listed(22)
         out["first"] = [backend.selected, wait_until(playing, 2000), clock()[1] > 0, shown("replayButton")]
         wait_until(held, 15000)
         backend.select("no-scene-yet")                     # from a tip that played to one with no scene
@@ -770,7 +770,7 @@ def test_every_tip_fits_960_by_516_and_a_very_long_one_does_not_push_anything_ou
                     "captions": ["one", "two", "three"], "beats": fx.BUILD["beats"]}
         long_mark = dict(long_one, id="long-marks", order=10, words="", marks=["a mark that goes on " * 3, "Esc", "x"])
         boot(tips=lab.listing(home, tried=("esc",), new=("undo",)) + [long_one, long_mark])
-        listed(22)
+        listed(23)
         W, H = win.width(), win.height()
         out["size"] = [W, H]
         bad, lefts = [], []
@@ -823,7 +823,7 @@ def test_every_tip_fits_960_by_516_and_a_very_long_one_does_not_push_anything_ou
         # a short window cannot be asked for: the window is 960 x 516, and the kit gives it no scroll of its own
         out["lines_elided"] = find("tipLine").property("truncated")
     """, timeout=170)
-    assert out["size"] == [960, 516] and out["count"] == 22
+    assert out["size"] == [960, 516] and out["count"] == 23
     assert out["bad"] == [], out["bad"]
     assert out["lefts"] == [], "nothing on the left passes the stage's 576 px"
     assert out["last_row_whole"] == [True, True] and out["list_bottom"] <= 500.5

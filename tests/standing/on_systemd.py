@@ -22,8 +22,8 @@ sys.path.insert(0, str(ROOT / "src"))
 tmp = Path(tempfile.mkdtemp(prefix=".bombadil-standing-", dir=Path.home()))      # /tmp may refuse to run a script
 os.environ.update(BOMBADIL_STATE=str(tmp / "state"), BOMBADIL_RUNTIME=str(tmp / "run"), BOMBADIL_VITALS="0",
                   BOMBADIL_TIPS="0")
-from bombadil import agentd, procs, providers  # noqa: E402
-from bombadil.standing import Standing  # noqa: E402
+from bombadil import agentd, procs, providers
+from bombadil.standing import Standing
 
 PREFIX = f"Selftest {os.getpid()}"
 
@@ -97,6 +97,14 @@ async def main():
         assert out == f"{folder}/one  two's.pdf", out
         assert Path(group).name.startswith(procs.AGENT_SCOPES), group       # its doing is never taken for the person's
         ok("its command gets the path, and runs as the agent's")
+        said = tmp / "said"
+        await asyncio.to_thread(a.d.jobs.start, "Reloaded", f"echo \"$(basename '{tmp}') 100%\" > '{said}'", seconds=2)
+        systemctl("daemon-reload")                     # as every promise that is kept or let go does
+        async with asyncio.timeout(15):
+            while not (said.exists() and said.read_text()):
+                await asyncio.sleep(0.1)
+        assert said.read_text() == f"{tmp.name} 100%\n", said.read_text()
+        ok("a timer's command is the same after systemd reloads")
         look = tmp / "look"
         up = await asyncio.to_thread(add, "promise", "flag", "The flag is up", every=15,
                                      check=f"grep ^0:: /proc/self/cgroup >> '{look}'; [ -e '{flag}' ]")

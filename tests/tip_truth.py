@@ -196,7 +196,8 @@ def kept(said):
     async def none(*a, **k):
         return True
     notices = SimpleNamespace(post=lambda *a, **k: posted.append(a) or 1, replace=lambda *a, **k: False)
-    registry = SimpleNamespace(now=lambda: 101.0, keep_line=lambda *a: None, done=lambda f: None)
+    registry = SimpleNamespace(now=lambda: 101.0, done=lambda f: None,
+                               keep_line=lambda f: standing.Line(f.words(), f.at, 0, f.opens()))
     pilot = autopilot.Autopilot(registry, None, notices, card=none, is_open=lambda i: False, say=none,
                                 note=lambda t: None, log=lambda r: None, ask=none, open_path=none, job=none,
                                 stop_job=none, view=none, why_job=none)

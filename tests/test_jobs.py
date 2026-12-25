@@ -106,10 +106,11 @@ def test_a_job_starts_as_a_user_unit_whose_wrapper_keeps_its_output_and_its_exit
     out = shlex.quote(str(tmp_path / "jobs" / f"{job_id}.log"))
     exit_file = shlex.quote(str(tmp_path / "jobs" / f"{job_id}.exit"))
     assert sd.calls == [[
-        "systemd-run", "--user", f"--unit=bombadil-job-{job_id}", "--description=Ubuntu 26.04 ISO",
+        "systemd-run", "--user", "--expand-environment=no", f"--unit=bombadil-job-{job_id}",
+        "--description=Ubuntu 26.04 ISO",
         "/bin/sh", "-c",
         (f"/bin/sh -c {shlex.quote('curl -O https://example.org/ubuntu.iso')} >> {out} 2>&1; "
-         f"s=$$?; echo $$s > {exit_file}; exit $$s")]]
+         f"s=$?; echo $s > {exit_file}; exit $s")]]
     assert rec == {"id": job_id, "title": "Ubuntu 26.04 ISO", "kind": "job",
                    "command": "curl -O https://example.org/ubuntu.iso", "started": T0, "deadline": None,
                    "ended": None, "state": "running", "exit": None, "pct": None, "last": "",
@@ -124,7 +125,7 @@ def test_a_job_starts_as_a_user_unit_whose_wrapper_keeps_its_output_and_its_exit
 def test_a_watcher_is_a_job_of_its_own_kind(tmp_path):
     j, sd, _ = make(tmp_path)
     rec = j.start("the build", "tail --pid=1234 -f /dev/null", kind="watch")
-    assert rec["kind"] == "watch" and sd.calls[0][2] == f"--unit=bombadil-job-{rec['id']}"
+    assert rec["kind"] == "watch" and sd.calls[0][3] == f"--unit=bombadil-job-{rec['id']}"
     assert row(j, rec["id"])["kind"] == "watch"
 
 
@@ -133,14 +134,15 @@ def test_a_timer_is_a_timer_unit_that_says_it_is_up(tmp_path):
     rec = j.start("Timer, 10 min", "", seconds=600)
     job_id = rec["id"]
     exit_file = shlex.quote(str(tmp_path / "jobs" / f"{job_id}.exit"))
-    assert sd.calls == [["systemd-run", "--user", f"--unit=bombadil-timer-{job_id}", "--on-active=600s",
-                         "--timer-property=AccuracySec=1s", "/bin/sh", "-c", f"echo 0 > {exit_file}"]]
+    assert sd.calls == [["systemd-run", "--user", "--expand-environment=no", f"--unit=bombadil-timer-{job_id}",
+                         "--on-active=600s", "--timer-property=AccuracySec=1s",
+                         "/bin/sh", "-c", f"echo 0 > {exit_file}"]]
     assert (rec["kind"], rec["deadline"], rec["state"]) == ("timer", T0 + 600, "running")
     assert row(j, job_id)["unit"] == f"bombadil-timer-{job_id}"
     # No title: it is named by its length. A length that is not whole rounds up.
     assert j.start("", "", seconds=90)["title"] == "Timer, 2 min"
     assert j.start(None, None, kind="job", seconds=2.2)["title"] == "Timer, 3 s"
-    assert sd.calls[-1][3] == "--on-active=3s"
+    assert sd.calls[-1][4] == "--on-active=3s"
 
 
 def test_a_timer_with_a_command_runs_it_when_the_time_is_up(tmp_path):
@@ -148,11 +150,12 @@ def test_a_timer_with_a_command_runs_it_when_the_time_is_up(tmp_path):
     rec = j.start("Stretch", "notify-send 'Stretch'", seconds=1500)
     job_id = rec["id"]
     argv = sd.calls[0]
-    assert argv[:5] == ["systemd-run", "--user", f"--unit=bombadil-timer-{job_id}", "--on-active=1500s",
-                        "--timer-property=AccuracySec=1s"]
-    assert argv[5:7] == ["/bin/sh", "-c"]
-    assert argv[7].startswith("/bin/sh -c 'notify-send '\"'\"'Stretch'\"'\"''")
-    assert f">> {tmp_path}/jobs/{job_id}.log 2>&1; s=$$?; echo $$s > " in argv[7]
+    assert argv[:6] == ["systemd-run", "--user", "--expand-environment=no", f"--unit=bombadil-timer-{job_id}",
+                        "--on-active=1500s", "--timer-property=AccuracySec=1s"]
+    assert argv[6:8] == ["/bin/sh", "-c"]
+    assert argv[8].startswith("/bin/sh -c 'notify-send '\"'\"'Stretch'\"'\"''")
+    # Not $$ for systemd to undo: a daemon-reload while the timer waits would double it again.
+    assert f">> {tmp_path}/jobs/{job_id}.log 2>&1; s=$?; echo $s > " in argv[8]
 
 
 def test_a_folder_to_start_in_is_passed_on(tmp_path):
@@ -169,10 +172,10 @@ def test_a_folder_to_start_in_is_passed_on(tmp_path):
 
 
 def test_the_wrapper_really_keeps_the_output_and_the_status(tmp_path):
-    # What systemd hands the shell is the argument with each $$ turned into $; run that, for real.
+    # systemd hands the shell the argument as it is (--expand-environment=no); run that, for real.
     j, sd, _ = make(tmp_path)
     rec = j.start("Noisy", "echo \"home is $HOME\"; printf '50%%\\n' >&2; echo 'it'\"'\"'s'; exit 3")
-    wrapper = sd.calls[0][-1].replace("$$", "$")
+    wrapper = sd.calls[0][-1]
     for _ in range(2):
         r = subprocess.run(["/bin/sh", "-c", wrapper], env={"HOME": "/h", "PATH": "/usr/bin:/bin"},
                            capture_output=True, text=True, check=False)
@@ -182,8 +185,8 @@ def test_the_wrapper_really_keeps_the_output_and_the_status(tmp_path):
     # An exit in the command, a syntax error or a missing program cannot skip the status.
     for command, code in (("exit 0", 0), ("if then", 2), ("no-such-program-anywhere", 127)):
         rec = j.start("Odd", command)
-        r = subprocess.run(["/bin/sh", "-c", sd.calls[-1][-1].replace("$$", "$")], capture_output=True,
-                           text=True, check=False)
+        r = subprocess.run(["/bin/sh", "-c", sd.calls[-1][-1]], capture_output=True, text=True,
+                           check=False)
         assert r.returncode == code and j._file(rec["id"], "exit").read_text() == f"{code}\n"
     timer = j.start("Soon", "", seconds=5)
     assert subprocess.run(["/bin/sh", "-c", sd.calls[-1][-1]], check=False).returncode == 0
@@ -197,7 +200,7 @@ def test_what_a_command_is_given_comes_whole_and_as_words(tmp_path):
     rec = j.start("Unpack", 'printf %s "$OUT"', out=given)
     argv = sd.calls[-1]
     assert not any("oops" in a for a in argv)
-    r = subprocess.run([a.replace("$$", "$") for a in argv[argv.index("/bin/sh"):]], cwd=tmp_path, check=False)
+    r = subprocess.run(argv[argv.index("/bin/sh"):], cwd=tmp_path, check=False)
     assert r.returncode == 0 and j.log_path(rec["id"]).read_text() == given and not (tmp_path / "oops").exists()
     clock.t += jobs.KEEP + 9
     sd.states.clear()
@@ -213,9 +216,9 @@ def test_a_title_is_never_part_of_a_unit_name_or_a_command_line(tmp_path):
     rec = j.start(evil, "true")
     argv = sd.calls[0]
     assert rec["title"] == "x; rm -rf / $(touch pwned) `id` [31m — ü"
-    assert argv[2] == f"--unit=bombadil-job-{rec['id']}"
-    assert re.fullmatch(r"--unit=bombadil-job-[0-9a-f]{6}", argv[2])
-    assert argv[3] == f"--description={rec['title']}"     # one argument: nothing reads it as shell
+    assert argv[3] == f"--unit=bombadil-job-{rec['id']}"
+    assert re.fullmatch(r"--unit=bombadil-job-[0-9a-f]{6}", argv[3])
+    assert argv[4] == f"--description={rec['title']}"     # one argument: nothing reads it as shell
     assert "rm -rf" not in argv[-1] and "pwned" not in argv[-1]
     assert len(j.start("t" * 300, "true")["title"]) == jobs.MAX_TITLE
 
