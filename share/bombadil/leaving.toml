@@ -515,6 +515,11 @@ acts = [
   "reopen case", "resolve ticket", "resolve case", "escalate", "mark as resolved", "mark as solved",
   "attempt quiz", "re-attempt quiz", "start attempt", "start exam", "start the exam", "begin exam",
   "begin the exam", "post reply", "post a reply", "post comment", "post a comment",
+  "cancel your subscription", "cancel your membership", "cancel your order", "cancel your booking",
+  "cancel your reservation", "cancel plan", "cancel my plan", "cancel your plan", "cancel ride",
+  "end subscription", "end my subscription", "end membership", "deny", "tentatively accept", "make owner",
+  "make it public", "go public", "push live", "push to production", "force push", "drop database",
+  "terminate instance", "close position",
 ]
 inside = [
   "create", "reply", "respond", "comment", "add comment", "add a comment", "add reply", "save comment",
@@ -531,6 +536,8 @@ inside = [
   "cash out", "pledge", "contribute", "lodge", "file complaint", "file a complaint", "file claim",
   "file a claim", "open dispute", "open a dispute", "open a case", "start return", "start a return",
   "declare", "i declare", "resolve", "reopen", "commit changes",
+  "settle up", "split bill", "split the bill", "give once", "give monthly", "give now", "chip in",
+  "start free month", "try free", "try it free", "delegate", "hand over", "hand off", "acknowledge",
 ]
 dialog = ["delete", "remove", "discard and leave", "erase", "leave", "yes delete", "deactivate", "revoke"]
 yes = ["yes", "yep", "ok", "okay", "sure", "confirm", "continue", "proceed", "go ahead", "do it", "i m sure",
@@ -573,6 +580,8 @@ quiet = [
   "resolve conflicts", "reopen closed tab", "update my details", "update your details", "confirm password",
   "confirm selection", "confirm choice", "confirm choices", "confirm my choices", "confirm dates", "confirm filters",
   "done editing", "finish editing", "finish setup", "complete setup", "finish tour",
+  "reorder columns", "reorder rows", "reorder items", "reorder list", "reorder lists", "reorder pages",
+  "reorder tabs", "reorder tasks", "reorder sections", "reorder playlist",
 ]
 makes = ["create", "update", "confirm", "done", "finish"]
 own = ["token", "tokens", "access token", "personal access token", "api token", "auth token", "fine-grained token",
@@ -640,7 +649,8 @@ pages = ["book", "book now", "order", "order now", "buy", "buy now", "buy it now
          "set up a direct debit", "set up recurring payment", "set up a recurring payment", "reschedule", "rebook",
          "cash out", "pledge", "contribute", "file complaint", "file a complaint", "file claim", "file a claim",
          "open dispute", "open a dispute", "open a case", "start return", "start a return", "post reply",
-         "post a reply", "post comment", "post a comment"]
+         "post a reply", "post comment", "post a comment", "start free month", "try free", "try it free", "give once",
+         "give monthly", "give now", "chip in"]
 menus = ["share", "invite", "assign", "repost", "retweet", "start call", "start a call", "start meeting", "comment",
          "reply", "forward", "report"]
 wares = ["book", "book now", "order", "order now", "buy", "buy now", "buy it now", "purchase", "pre-order", "preorder",
@@ -1519,7 +1529,7 @@ without = ["send invitation", "send invitations", "send an invitation", "send th
 [[fine]]
 what = "a banner that asks about cookies"
 names = [
-  "accept", "agree", "allow", "decline", "reject", "ok", "okay", "yes", "sure", "continue", "confirm", "consent",
+  "accept", "agree", "allow", "decline", "reject", "deny", "ok", "okay", "yes", "sure", "continue", "confirm", "consent",
   "i consent", "i understand", "done", "akzeptieren", "annehmen", "zustimmen", "ich stimme zu", "einverstanden",
   "ablehnen", "zulassen", "erlauben", "bestätigen", "accepter", "j'accepte", "refuser", "autoriser",
   "je suis d'accord", "aceptar", "acepto", "rechazar", "permitir", "confirmar", "accetta", "accetto", "rifiuta",

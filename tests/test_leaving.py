@@ -486,7 +486,7 @@ CLICKS = [
     (button("Maybe later", near="alex invites you. Accept Maybe later"), NOTHING),
 
     # Cookie banners, and what only looks like one.
-    *[(button(n, near=COOKIES), NOTHING) for n in ("Accept", "Accept all", "Allow all", "Agree", "I agree",
+    *[(button(n, near=COOKIES), NOTHING) for n in ("Deny", "Accept", "Accept all", "Allow all", "Agree", "I agree",
                                                    "Reject all", "Decline", "OK",
                                                    "Continue", "Got it", "Manage", "Yes, I agree", "Accept & close")],
     *[(button(n, dialog=COOKIES), NOTHING) for n in ("Accept all", "OK", "Confirm", "Agree and close", "Reject")],
@@ -1006,7 +1006,7 @@ EVERYDAY = {
     "settings and menus": """Overview; Home; Products; Pricing; Help; Language; English; Dark mode; Notifications;
         Privacy; Security; Profile; Account; Billing; Save changes; Reset; Cancel; Close; Dismiss; Got it; OK; Skip;
         Not now; Maybe later; Remind me later; Sign out; Show password; Expand; Collapse; More options; Undo; Redo;
-        Assign shortcut; Assignments; Assigned to me; Commit history; Merge cells; Merge files; Convert to PDF;
+        Assign shortcut; Assignments; Assigned to me; Commit history; Reorder columns; Reorder list; Merge cells; Merge files; Convert to PDF;
         Convert file; Release notes; Message threads; Payment methods; Payment history; Time zone; Font size;
         Deposit account; Deposit protection; Top up history; Update preferences; Allow list; Boosters; Finish later;
         Message settings; Call log; Follow requests; Report settings; Application status""",
@@ -1041,11 +1041,11 @@ STOPPING = {
         Deposit; Deposit £50; Withdraw £100; Top up £10; Tip £2; Hire for £30; Get it for £3.99; Gift £10; Lend £25;
         Buy tickets £25; Convert £50 to euros; Convert 50 EUR to GBP; Exchange 100 USD; Review & pay £12;
         Confirm £12; Authorise payment; Transfer 50 zł; Send 20 kr; Buy £10 of ACME; Make transfer; Make your payment;
-        Place your bid; Cancel flight; Cancel my booking""",
+        Place your bid; Cancel flight; Cancel my booking; Cancel your subscription; Cancel plan; Close position""",
     "work": """Assign; Assign to alex; Assign to class; Transmit; Transmit my returns now; File my return;
         File my taxes; Approve timesheet; Reject claim; Accept offer; Sign and send; Adopt and sign; Submit claim;
         Deploy; Go live; Publish site; Merge pull request; Squash and merge; Close pull request; Close ticket;
-        Reopen issue; Escalate; Mark as resolved; Escalate ticket""",
+        Reopen issue; Escalate; Mark as resolved; Escalate ticket; Deny; Deny request; Make owner; Push to production""",
     "school": "Attempt quiz; Re-attempt quiz; Start attempt; Begin exam; Cast your vote",
     "people": """Boost post; Delete event and tell guests; Cancel and notify guests; Save & tell guests; Notify team;
         Broadcast; Share with everyone; Unsubscribe from all; Invite to team; Join group; Request access; Endorse;
