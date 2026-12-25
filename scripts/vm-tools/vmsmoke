@@ -9,7 +9,7 @@ set -u
 here="$(cd "$(dirname "$0")" && pwd)"
 # bombadil-smoke was written for a fresh live system: its sign-in checks restart agentd with stand-in
 # providers, pick Claude and Codex in turn and cancel them, and `codex login` revokes a stored Codex
-# login. Not for a VM whose login matters (Daniel's); a scratch copy is fine with FORCE=1.
+# login. Not for a VM whose login matters (the owner's); a scratch copy is fine with FORCE=1.
 if [[ "${FORCE:-}" != 1 ]] && "$here/vmsh" 'test -f ~/.config/bombadil/config.toml && echo HAS-PROVIDER' | grep -q HAS-PROVIDER; then
   echo "This VM already has a provider chosen, so it may hold a login. Refusing: the smoke test's sign-in" >&2
   echo "checks restart agentd with stand-ins and pick providers. Run it on a scratch copy (with-scratch" >&2

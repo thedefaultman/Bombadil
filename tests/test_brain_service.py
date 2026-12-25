@@ -624,13 +624,13 @@ def test_logs_are_read_at_start(home, h):
     paths.turns_log().write_text(json.dumps(row) + "\n")
     (home / "pacman.log").write_text(
         "[2026-09-27T10:00:00+0000] [ALPM] installed wireguard-tools (1.0.20210914-3)\n")
-    (h / "memory.md").write_text("- Daniel likes short answers\n")
+    (h / "memory.md").write_text("- Morgan likes short answers\n")
     with running(make_brain(home)):
         assert ask("thing", ref="turn:41")["title"] == "install the VPN"
         assert ask("why", ref=str(made)).startswith("Made by the machine in turn 41, “install the VPN”")
         assert ask("thing", ref="package:wireguard-tools")["kind"] == "package"
         found = ask("search", q="short answers")["items"]
-        assert [i["title"] for i in found] == ["Daniel likes short answers"]
+        assert [i["title"] for i in found] == ["Morgan likes short answers"]
 
 
 def test_turn_end_reads_the_new_row(home, h):
@@ -649,7 +649,7 @@ def test_without_a_watcher_the_logs_are_looked_at_once_a_minute(home, h, monkeyp
     with running(make_brain(home, walk=False)):
         (home / "pacman.log").write_text("[2026-09-27T10:00:00+0000] [ALPM] installed ffmpeg (2:7.1-1)\n")
         until(lambda: ask("thing", ref="package:ffmpeg"))
-        (h / "memory.md").write_text("- Daniel reads the Arch Wiki\n")
+        (h / "memory.md").write_text("- Morgan reads the Arch Wiki\n")
         until(lambda: ask("search", q="Arch Wiki")["items"])
 
 

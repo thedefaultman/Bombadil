@@ -132,7 +132,7 @@ def from_event(ev: dict, sessions: Sessions | None = None) -> Actor:
             return Actor("turn", f"unit:{p.removesuffix('.scope')}", comm)
     if ev.get("uid") == 0 and any(_is_undo(entry) for entry in chain):
         return Actor("system", "", comm)     # undo or redo putting files back: nobody's save
-    # Slices are named by their whole path (bombadil-dev-latchkey.slice lives inside
+    # Slices are named by their whole path (bombadil-dev-lantern.slice lives inside
     # bombadil-dev.slice), so the outermost bombadil-dev-* slice names the project.
     slice_part = next((p for p in parts if DEV_SLICE.match(p)), None)
     if slice_part is not None:

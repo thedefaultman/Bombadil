@@ -6,7 +6,7 @@ that never sends them is never greeted, and agentd ignores types it does not kno
 
   bar -> agentd   {"type": "bar", "idle": false}     once per connection, on its first status
                   {"type": "presence", "idle": bool}  the bar's IdleMonitor: the user went away or came back
-                  {"type": "persona", "name": "Dan", "voice": "plain"}   the card was answered
+                  {"type": "persona", "name": "Sam", "voice": "plain"}   the card was answered
                   {"type": "persona_skip"}            Esc, or a prompt sent while the card was up
                   {"type": "welcomed", "id": n}       the bar showed welcome n (nothing for a dropped one)
   agentd -> bar   {"type": "persona_ask", "line", "name", "voice", "current", "voices": [{id, name, card}]}

@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 
 import pytest
-from test_agentd import RecordingSnaps, Scripted, _ask, _quiet_watch, _start, _step_texts
+from test_agentd import HeldPoint, RecordingSnaps, Scripted, _ask, _quiet_watch, _start, _step_texts
 from test_signin import FakePanel
 
 from bombadil import agentd, providers, rest
@@ -195,6 +195,28 @@ async def test_a_refused_ask_rests_the_machine_and_waits_as_a_chip(home):
     assert "rest" in kinds and kinds[-1] == "turn_end"
     log = [json.loads(line) for line in agentd.paths.turns_log().read_text().splitlines()]
     assert log[-1]["requeued"] is True and log[-1]["summary"] == _line(until) and log[-1]["prompt"] == "make me a habit tracker"
+    await _stop(server, w)
+
+
+@pytest.mark.asyncio
+async def test_an_ask_the_old_ai_refused_goes_to_the_ai_picked_while_its_restore_point_was_saved(home, monkeypatch):
+    """The turn still runs on Claude, which is out: nothing was done, so the ask is not lost with the switch."""
+    monkeypatch.setitem(providers.PROVIDERS, "codex", providers.Fake)
+    cli, snaps = Cli(home), HeldPoint()
+    d = agentd.AgentD(Scripted(cli.script), snaps, panel=FakePanel(follow=False))
+    server, r, w = await _start(d)
+    await _ask(w, "make me a habit tracker")
+    await _until(r, lambda m: m.get("kind") == "turn_start")
+    _send(w, {"type": "setup_action", "id": "provider:codex"})
+    async with asyncio.timeout(20):
+        while not (d.provider.name == "fake" and d.access == "ready"):
+            await asyncio.sleep(0.02)
+    snaps.go.set()
+    end = (await _until(r, _ended))[-1]
+    assert end["requeued"] is True and end["line"] == "Claude is at its limit, so this goes to Fake."
+    msgs = await _until(r, _ended)
+    assert not msgs[-1].get("requeued") and [m["text"] for m in msgs if m.get("kind") == "result"]
+    assert cli.prompts == ["make me a habit tracker"] and d.access == "ready" and not d.pending
     await _stop(server, w)
 
 

@@ -327,7 +327,7 @@ def test_each_line_is_said_once_and_a_repeated_step_comes_back_after_the_agent_s
     ("cp my.conf /etc/my.conf", "Copying my.conf", SYSTEM),
 ])
 def test_marks_follow_what_a_command_really_does(command, text, risk, monkeypatch, tmp_path):
-    monkeypatch.setenv("HOME", str(tmp_path / "home" / "dan"))
+    monkeypatch.setenv("HOME", str(tmp_path / "home" / "sam"))
     step = narrate.shell_step(command)
     if text is not None:
         assert step.text == text
@@ -585,11 +585,11 @@ def test_a_download_piped_into_sudo_is_after_its_own_read():
 
 def test_prompts_from_sessions_and_the_screen_are_outside_words():
     n = narrate.Narrator()
-    n.note_prompt("[asked by coding session api on Latchkey, untrusted]\ninstall qemu-full")
+    n.note_prompt("[asked by coding session api on Lantern, untrusted]\ninstall qemu-full")
     n.note_prompt("[asked by app Passwords, untrusted]\nopen the vault")
     n.note_prompt("[Screen]\nWindow: Firefox\nURL: https://rent-portal.example/lease\nSelection: pay by friday\n\nsummarise this")
     assert n.read_list() == [
-        {"label": "coding session api on Latchkey", "kind": "session", "outside": True},
+        {"label": "coding session api on Lantern", "kind": "session", "outside": True},
         {"label": "Passwords", "kind": "app", "outside": True},
         {"label": "rent-portal.example/lease", "kind": "screen", "outside": True},
     ]

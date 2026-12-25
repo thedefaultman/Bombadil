@@ -130,7 +130,7 @@ LSBLK = json.dumps({"blockdevices": [
     {"name": "sda", "size": 32005643264, "type": "disk", "fstype": None, "label": None, "model": "USB DISK 3.0",
      "rm": True, "mountpoints": [None], "children": [
          {"name": "sda1", "size": 32004595712, "type": "part", "fstype": "exfat", "label": "PHOTOS", "model": None,
-          "rm": True, "mountpoints": ["/run/media/daniel/PHOTOS"]}]},
+          "rm": True, "mountpoints": ["/run/media/morgan/PHOTOS"]}]},
 ]})
 FINDMNT = json.dumps({"filesystems": [
     {"target": "/", "source": "/dev/nvme0n1p2[/@]", "fstype": "btrfs", "size": 511035359232, "used": 487000000000,
@@ -138,7 +138,7 @@ FINDMNT = json.dumps({"filesystems": [
          {"target": "/boot", "source": "/dev/nvme0n1p1", "fstype": "vfat", "size": 1073741824, "used": 100000000},
          {"target": "/home", "source": "/dev/nvme0n1p2[/@home]", "fstype": "btrfs", "size": 511035359232,
           "used": 487000000000},
-         {"target": "/run/media/daniel/PHOTOS", "source": "/dev/sda1", "fstype": "exfat", "size": 32004595712,
+         {"target": "/run/media/morgan/PHOTOS", "source": "/dev/sda1", "fstype": "exfat", "size": 32004595712,
           "used": 1000000000}]}]})
 
 PW = json.dumps([

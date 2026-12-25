@@ -527,7 +527,7 @@ def test_a_refresh_keeps_the_name_the_clock_the_networks_and_the_keys_of_the_old
     old = tmp_path / "top/@.before-refresh-20260930-120000"
     target = tmp_path / "target"
     for rel, text in {
-        "etc/hostname": "daniels-laptop\n",
+        "etc/hostname": "morgans-laptop\n",
         "etc/machine-id": "0123456789abcdef0123456789abcdef\n",
         "etc/locale.conf": "LANG=pt_PT.UTF-8\n",
         "etc/NetworkManager/system-connections/home.nmconnection": "[wifi]\nssid=home\n",
@@ -548,7 +548,7 @@ def test_a_refresh_keeps_the_name_the_clock_the_networks_and_the_keys_of_the_old
     shim(shims, "pacman", 'printf "base\\nvim\\n"')
     sh(f'work="{tmp_path}"; target="{target}"; old="{old.name}"; image=/run/none; old_packages=""; refresh_keep; '
        f'echo "$old_hash" >"{tmp_path}/hash"', path_first=shims)
-    assert (target / "etc/hostname").read_text() == "daniels-laptop\n"
+    assert (target / "etc/hostname").read_text() == "morgans-laptop\n"
     assert (target / "etc/machine-id").exists() and (target / "etc/locale.conf").exists()
     assert (target / "etc/NetworkManager/system-connections/home.nmconnection").exists()
     assert (target / "etc/ssh/ssh_host_ed25519_key").exists() and (target / "etc/ssh/ssh_host_ed25519_key.pub").exists()

@@ -28,18 +28,18 @@ AppWindow {
     ]
 
     readonly property var procs: [
-        { pid: 1812, name: "firefox", user: "daniel", cpu: 0.124, rss: 1.92e9, threads: 96, command: "/usr/lib/firefox/firefox" },
-        { pid: 2240, name: "firefox (Web Content)", user: "daniel", cpu: 0.061, rss: 7.4e8, threads: 31, command: "/usr/lib/firefox/firefox -contentproc -childID 4" },
-        { pid: 911, name: "Hyprland", user: "daniel", cpu: 0.032, rss: 3.1e8, threads: 18, command: "Hyprland" },
-        { pid: 1204, name: "quickshell", user: "daniel", cpu: 0.018, rss: 2.6e8, threads: 12, command: "qs -c bombadil" },
-        { pid: 1377, name: "bombadil-agentd", user: "daniel", cpu: 0.009, rss: 1.8e8, threads: 9, command: "python3 -m bombadil.agentd" },
-        { pid: 1502, name: "code", user: "daniel", cpu: 0.041, rss: 6.9e8, threads: 44, command: "/opt/visual-studio-code/code" },
-        { pid: 733, name: "pipewire", user: "daniel", cpu: 0.004, rss: 2.1e7, threads: 3, command: "/usr/bin/pipewire" },
+        { pid: 1812, name: "firefox", user: "morgan", cpu: 0.124, rss: 1.92e9, threads: 96, command: "/usr/lib/firefox/firefox" },
+        { pid: 2240, name: "firefox (Web Content)", user: "morgan", cpu: 0.061, rss: 7.4e8, threads: 31, command: "/usr/lib/firefox/firefox -contentproc -childID 4" },
+        { pid: 911, name: "Hyprland", user: "morgan", cpu: 0.032, rss: 3.1e8, threads: 18, command: "Hyprland" },
+        { pid: 1204, name: "quickshell", user: "morgan", cpu: 0.018, rss: 2.6e8, threads: 12, command: "qs -c bombadil" },
+        { pid: 1377, name: "bombadil-agentd", user: "morgan", cpu: 0.009, rss: 1.8e8, threads: 9, command: "python3 -m bombadil.agentd" },
+        { pid: 1502, name: "code", user: "morgan", cpu: 0.041, rss: 6.9e8, threads: 44, command: "/opt/visual-studio-code/code" },
+        { pid: 733, name: "pipewire", user: "morgan", cpu: 0.004, rss: 2.1e7, threads: 3, command: "/usr/bin/pipewire" },
         { pid: 1, name: "systemd", user: "root", cpu: 0.0, rss: 1.4e7, threads: 1, command: "/sbin/init" },
-        { pid: 2931, name: "kitty", user: "daniel", cpu: 0.002, rss: 9.8e7, threads: 14, command: "kitty" },
-        { pid: 3107, name: "python3", user: "daniel", cpu: 0.27, rss: 4.2e8, threads: 6, command: "python3 train.py --epochs 40" },
+        { pid: 2931, name: "kitty", user: "morgan", cpu: 0.002, rss: 9.8e7, threads: 14, command: "kitty" },
+        { pid: 3107, name: "python3", user: "morgan", cpu: 0.27, rss: 4.2e8, threads: 6, command: "python3 train.py --epochs 40" },
         { pid: 612, name: "dbus-broker", user: "root", cpu: 0.001, rss: 6.2e6, threads: 1, command: "dbus-broker --scope system" },
-        { pid: 745, name: "wireplumber", user: "daniel", cpu: 0.003, rss: 3.3e7, threads: 5, command: "/usr/bin/wireplumber" }
+        { pid: 745, name: "wireplumber", user: "morgan", cpu: 0.003, rss: 3.3e7, threads: 5, command: "/usr/bin/wireplumber" }
     ]
     readonly property var shown: procs.filter(p => p.name.toLowerCase().includes(search.text.toLowerCase()))
     readonly property var selected: table.current

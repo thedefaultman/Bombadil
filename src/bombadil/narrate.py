@@ -1327,7 +1327,7 @@ def _os_tool(tool: str, a: dict) -> Step | None:
     return None
 
 
-# "Call me Dan" edits persona.toml with the agent's own tools. That is not a change to the system: no
+# "Call me Sam" edits persona.toml with the agent's own tools. That is not a change to the system: no
 # Undo, no summary entry, no Details row (a Step with no `done`), just a plain line while it happens.
 PERSONA_STEP = "Changing how I talk to you"
 
@@ -1351,7 +1351,7 @@ def _is_memory(p, cwd: str | None = None) -> bool:
     except (OSError, TypeError, ValueError):
         return False
 
-# What a shell says "call me Dan" with, and the scratch file an atomic replace writes before the move.
+# What a shell says "call me Sam" with, and the scratch file an atomic replace writes before the move.
 _PERSONA_PROGS = ("echo", "printf", "cat", "tee", "sed", "cp", "mv", "install")
 _PERSONA_TMP = re.compile(r"persona\.toml(\.[\w-]+)?\.tmp")
 
@@ -1781,7 +1781,7 @@ def reason_from(text: str) -> str:
 @dataclass
 class Read:
     """Something the turn read, and whether it came from outside the machine's own files."""
-    label: str            # "wireguard.com/quickstart", "notes.txt", "coding session api on Latchkey"
+    label: str            # "wireguard.com/quickstart", "notes.txt", "coding session api on Lantern"
     kind: str             # web, file, search, screen, session, app, mail, messages, tasks
     outside: bool         # a web page, a downloaded file, the page on screen, a mail, a message, a task, a request
                           # from a session or app

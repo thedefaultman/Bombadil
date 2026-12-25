@@ -32,7 +32,7 @@ def no_zone_in_the_environment(monkeypatch):
     monkeypatch.delenv("TZ", raising=False)   # a TZ in agentd's environment makes tz_set() false
 
 
-def person(voice="merry", name="Daniel", greet_on=True) -> Persona:
+def person(voice="merry", name="Morgan", greet_on=True) -> Persona:
     return Persona(name, voice, greet_on)
 
 
@@ -60,35 +60,35 @@ FAILED = Fact("turns-failed", "failed", "A request failed", "1:5.0")
 WAITING = Fact("dev:rev:waiting", "waiting", "reviewer is waiting")
 
 # The table of the voice brief (design/voice-brief.md, "The words"), copied so this test stands alone.
-# For the name "Daniel": merry, plain, quiet. None is silence.
+# For the name "Morgan": merry, plain, quiet. None is silence.
 MOMENTS = {
-    "first": ("Welcome, Daniel. Let's go for a walk!", "Welcome, Daniel.", "Welcome, Daniel."),
-    "boot-am": ("Good morning, Daniel. Where to today?", "Good morning, Daniel.", None),
-    "boot-utc": ("Welcome, Daniel. Shall we wander somewhere?", "Welcome, Daniel.", None),
-    "boot-news": ("Good morning, Daniel. 214 updates are waiting, 4 of them security fixes.",
-                  "Good morning, Daniel. 214 updates are waiting, 4 of them security fixes.",
+    "first": ("Welcome, Morgan. Let's go for a walk!", "Welcome, Morgan.", "Welcome, Morgan."),
+    "boot-am": ("Good morning, Morgan. Where to today?", "Good morning, Morgan.", None),
+    "boot-utc": ("Welcome, Morgan. Shall we wander somewhere?", "Welcome, Morgan.", None),
+    "boot-news": ("Good morning, Morgan. 214 updates are waiting, 4 of them security fixes.",
+                  "Good morning, Morgan. 214 updates are waiting, 4 of them security fixes.",
                   "214 updates are waiting, 4 of them security fixes."),
-    "boot-cut": ("Welcome, Daniel. batch was stopped by the restart at 14 of 20.",
-                 "Welcome, Daniel. batch was stopped by the restart at 14 of 20.",
+    "boot-cut": ("Welcome, Morgan. batch was stopped by the restart at 14 of 20.",
+                 "Welcome, Morgan. batch was stopped by the restart at 14 of 20.",
                  "batch was stopped by the restart at 14 of 20."),
-    "night": ("Late one, Daniel.", "Welcome, Daniel.", None),
+    "night": ("Late one, Morgan.", "Welcome, Morgan.", None),
     "back-short": ("While you were away: builder finished (4 files), the ISO download is done.",
                    "While you were away: builder finished (4 files), the ISO download is done.",
                    "While you were away: builder finished (4 files), the ISO download is done."),
-    "back-long": ("Welcome back, Daniel. While you were away: batch finished, 300 done, 20 failed.",
-                  "Welcome back, Daniel. While you were away: batch finished, 300 done, 20 failed.",
+    "back-long": ("Welcome back, Morgan. While you were away: batch finished, 300 done, 20 failed.",
+                  "Welcome back, Morgan. While you were away: batch finished, 300 done, 20 failed.",
                   "While you were away: batch finished, 300 done, 20 failed."),
-    "back-week": ("Welcome back, Daniel. Since last time you built Passwords and Tracker, and 214 updates are waiting.",
-                  "Welcome back, Daniel. Since last time you built Passwords and Tracker, and 214 updates are waiting.",
-                  "Welcome back, Daniel. Since last time you built Passwords and Tracker, and 214 updates are waiting."),
+    "back-week": ("Welcome back, Morgan. Since last time you built Passwords and Tracker, and 214 updates are waiting.",
+                  "Welcome back, Morgan. Since last time you built Passwords and Tracker, and 214 updates are waiting.",
+                  "Welcome back, Morgan. Since last time you built Passwords and Tracker, and 214 updates are waiting."),
     "back-none": (None, None, None),
-    "bye-night": ("Good night, Daniel. batch stops at 14 of 20 and waits for you.",
+    "bye-night": ("Good night, Morgan. batch stops at 14 of 20 and waits for you.",
                   "Shutting down. batch stops at 14 of 20.", "Shutting down."),
-    "bye-day": ("See you, Daniel.", "Shutting down.", "Shutting down."),
+    "bye-day": ("See you, Morgan.", "Shutting down.", "Shutting down."),
     "putback": ("That change cut the network, so I put it back. Redo it?",
                 "That change cut the network, so I put it back. Redo it?",
                 "That change cut the network, so I put it back. Redo it?"),
-    "installed": ("Welcome home, Daniel. Undo works from here.", "Installed. Undo works from here.",
+    "installed": ("Welcome home, Morgan. Undo works from here.", "Installed. Undo works from here.",
                   "Installed. Undo works from here."),
 }
 
@@ -117,7 +117,7 @@ CHIPS = [
     ("focus_links", {}, "What is this?"),
     ("focus_match", {"query": "lease"}, "Find lease for me"),
     ("map_small", {}, "files"),
-    ("running", {"project": "latchkey"}, "claude latchkey"),
+    ("running", {"project": "lantern"}, "claude lantern"),
     ("watching", {}, "Tell me if my disk gets nearly full"),
     ("know", {}, "Remember that…"),
     ("apps", {}, "Make me a password manager"),
@@ -185,7 +185,7 @@ def test_empty_places_follow_the_format():
         assert "—" not in line and "–" not in line and "!" not in line, key
         assert not line.lower().startswith("nothing here yet") and len(line) <= 100, key
         assert not re.search(r"\b(?:oops|sorry|hmm)\b|let me", line.lower()), key
-        assert "Daniel" not in line and "{" not in line, key
+        assert "Morgan" not in line and "{" not in line, key
         assert line.count(". ") <= 1, key  # two short sentences at most
     for key in greet.lines()["empty"]:
         assert key.endswith("_live") or any(key == k for k, _, _ in EMPTIES), key
@@ -215,7 +215,7 @@ def test_the_history_line_changes_on_a_live_usb(monkeypatch):
 
 # every line of the table, in every voice: a grid of situations
 
-NAMES = ("", "Daniel", NAME24)
+NAMES = ("", "Morgan", NAME24)
 FACT_SETS = ((), (UPDATES,), (CUT, UPDATES), (BUILDER, ISO), (BATCH,), (MADE, UPDATES_PLAIN), (PUTBACK,), (FAILED,),
              (WAITING, BUILDER), (BUILDER, MADE), (UPDATES, CUT, BATCH, MADE, FAILED))
 
@@ -249,7 +249,7 @@ def test_every_line_obeys_the_brief():
         assert not re.search(r" ,|,,|\.\.|,\.|\s\s|^[,.]|, [.?!]", t), where
         assert t.count(name) <= 1 if name else True, where
         if not name:
-            assert "Daniel" not in t and not re.search(r"\b(?:friend|user)\b", t), where
+            assert "Morgan" not in t and not re.search(r"\b(?:friend|user)\b", t), where
         if g.facts and g.facts[0].kind in ("putback", "failed"):
             assert name not in t or not name, where  # a failure outranks a hello: no name, no opener
             assert t == g.facts[0].text.rstrip(".") + ("" if g.facts[0].text.endswith("?") else "."), where
@@ -267,7 +267,7 @@ def test_every_goodbye_obeys_the_brief():
         assert 0 < len(t) <= 100 and "{" not in t and "—" not in t and "–" not in t and "\n" not in t, where
         assert t.count("!") == 0 or voice == "merry", where
         assert not re.search(r" ,|,,|\.\.|,\.|\s\s|^[,.]", t), where
-        assert ("Daniel" not in t) if not name else t.count(name) <= 1, where
+        assert ("Morgan" not in t) if not name else t.count(name) <= 1, where
         if "Good night" in t:
             assert zone and (hour >= 20 or hour < 5) and voice == "merry", where
 
@@ -332,7 +332,7 @@ def text(moment_, voice="merry", hour=8, **kw):
 @pytest.mark.parametrize("voice", VOICES)
 def test_the_first_hello_is_welcome_at_any_hour(voice):
     for hour in (0, 3, 8, 13, 19, 23):
-        assert text("first", voice, hour, ledger=Ledger()).startswith("Welcome, Daniel.")
+        assert text("first", voice, hour, ledger=Ledger()).startswith("Welcome, Morgan.")
 
 
 @pytest.mark.parametrize(("hour", "word"), [
@@ -340,42 +340,42 @@ def test_the_first_hello_is_welcome_at_any_hour(voice):
     (18, "Good evening"), (23, "Good evening")])
 def test_a_time_of_day_word_on_the_first_boot_of_the_day_with_a_zone(hour, word):
     for voice in ("merry", "plain"):
-        assert text("boot", voice, hour, day=1).startswith(f"{word}, Daniel.")
+        assert text("boot", voice, hour, day=1).startswith(f"{word}, Morgan.")
 
 
 def test_the_minutes_do_not_move_the_boundaries():
     assert text("boot", "plain", 11).startswith("Good morning")
-    assert build("boot", person("plain"), at(11, 59), ledger=first_of_day()).text == "Good morning, Daniel."
-    assert build("boot", person("plain"), at(12, 0), ledger=first_of_day()).text == "Good afternoon, Daniel."
-    assert build("boot", person("plain"), at(17, 59), ledger=first_of_day()).text == "Good afternoon, Daniel."
-    assert build("boot", person("plain"), at(18, 0), ledger=first_of_day()).text == "Good evening, Daniel."
-    assert build("boot", person("plain"), at(4, 59), ledger=first_of_day()).text == "Welcome, Daniel."
-    assert build("boot", person("plain"), at(5, 0), ledger=first_of_day()).text == "Good morning, Daniel."
+    assert build("boot", person("plain"), at(11, 59), ledger=first_of_day()).text == "Good morning, Morgan."
+    assert build("boot", person("plain"), at(12, 0), ledger=first_of_day()).text == "Good afternoon, Morgan."
+    assert build("boot", person("plain"), at(17, 59), ledger=first_of_day()).text == "Good afternoon, Morgan."
+    assert build("boot", person("plain"), at(18, 0), ledger=first_of_day()).text == "Good evening, Morgan."
+    assert build("boot", person("plain"), at(4, 59), ledger=first_of_day()).text == "Welcome, Morgan."
+    assert build("boot", person("plain"), at(5, 0), ledger=first_of_day()).text == "Good morning, Morgan."
 
 
 @pytest.mark.parametrize("voice", ("merry", "plain"))
 def test_a_second_boot_on_the_same_day_is_welcome(voice):
-    assert text("boot", voice, 14, ledger=booted_today()).startswith("Welcome, Daniel.")
+    assert text("boot", voice, 14, ledger=booted_today()).startswith("Welcome, Morgan.")
 
 
 def test_a_boot_with_no_ledger_yet_counts_as_the_first_of_the_day():
-    assert build("boot", person("plain"), NOW, ledger=Ledger()).text == "Good morning, Daniel."
-    assert build("boot", person("plain"), NOW).text == "Good morning, Daniel."
+    assert build("boot", person("plain"), NOW, ledger=Ledger()).text == "Good morning, Morgan."
+    assert build("boot", person("plain"), NOW).text == "Good morning, Morgan."
 
 
 def test_late_one_is_merry_only_between_midnight_and_five_with_a_zone():
-    assert [text("boot", "merry", h) for h in (0, 2, 4)] == ["Late one, Daniel."] * 3
+    assert [text("boot", "merry", h) for h in (0, 2, 4)] == ["Late one, Morgan."] * 3
     assert text("boot", "merry", 5).startswith("Good morning")
-    assert build("boot", person("merry"), at(4, 59), ledger=first_of_day()).text == "Late one, Daniel."
-    assert [text("boot", "plain", h) for h in (0, 2, 4)] == ["Welcome, Daniel."] * 3
+    assert build("boot", person("merry"), at(4, 59), ledger=first_of_day()).text == "Late one, Morgan."
+    assert [text("boot", "plain", h) for h in (0, 2, 4)] == ["Welcome, Morgan."] * 3
     assert [text("boot", "quiet", h) for h in (0, 2, 4)] == [None] * 3
     # one aside per boot and no comment on the hour after it: no invitation, even on a second boot that night
-    assert text("boot", "merry", 3, ledger=booted_today(), day=2) == "Late one, Daniel."
+    assert text("boot", "merry", 3, ledger=booted_today(), day=2) == "Late one, Morgan."
 
 
 def test_late_one_keeps_the_news():
-    assert text("boot", "merry", 3, facts=[UPDATES]) == "Late one, Daniel. " + UPDATES.text + "."
-    assert text("boot", "plain", 3, facts=[UPDATES]) == "Welcome, Daniel. " + UPDATES.text + "."
+    assert text("boot", "merry", 3, facts=[UPDATES]) == "Late one, Morgan. " + UPDATES.text + "."
+    assert text("boot", "plain", 3, facts=[UPDATES]) == "Welcome, Morgan. " + UPDATES.text + "."
 
 
 @pytest.mark.parametrize("voice", VOICES)
@@ -389,13 +389,13 @@ def test_with_no_time_zone_set_there_is_only_welcome(voice):
                     continue
                 assert not re.search(r"Good (?:morning|afternoon|evening|night)|Late one", g.text), g.text
                 if voice != "quiet":
-                    assert g.text.startswith("Welcome, Daniel."), g.text
+                    assert g.text.startswith("Welcome, Morgan."), g.text
 
 
 def test_a_return_ignores_the_time_zone_and_says_welcome_back():
     a = text("return", facts=[BATCH], away=5 * 3600, tz_set=True)
     assert a == text("return", facts=[BATCH], away=5 * 3600, tz_set=False)
-    assert a.startswith("Welcome back, Daniel.")
+    assert a.startswith("Welcome back, Morgan.")
 
 
 # returns: how long away decides the opener
@@ -417,7 +417,7 @@ def test_a_break_under_four_hours_says_only_the_news(voice):
 
 
 def test_four_hours_or_a_night_is_welcome_back_but_not_for_quiet():
-    want = "Welcome back, Daniel. While you were away: " + BATCH.text + "."
+    want = "Welcome back, Morgan. While you were away: " + BATCH.text + "."
     assert text("return", "merry", 15, facts=[BATCH], away=4 * 3600) == want
     assert text("return", "plain", 15, facts=[BATCH], away=4 * 3600) == want
     assert text("return", "quiet", 15, facts=[BATCH], away=4 * 3600) == "While you were away: " + BATCH.text + "."
@@ -429,7 +429,7 @@ def test_four_hours_or_a_night_is_welcome_back_but_not_for_quiet():
 
 def test_a_short_break_that_only_crosses_midnight_is_not_a_night_away():
     news = "While you were away: " + BATCH.text + "."
-    back = "Welcome back, Daniel. " + news
+    back = "Welcome back, Morgan. " + news
     for voice in ("merry", "plain"):
         def line(h, m, away, voice=voice):
             return build("return", person(voice), at(h, m), facts=[BATCH], away=away, ledger=first_of_day()).text
@@ -447,35 +447,35 @@ def test_a_short_break_that_only_crosses_midnight_is_not_a_night_away():
 def test_three_days_or_more_is_welcome_back_for_every_voice_and_adds_what_you_made():
     for voice in VOICES:
         t = text("return", voice, facts=[MADE], away=3 * 86400)
-        assert t == "Welcome back, Daniel. Since last time you built Passwords and Tracker."
+        assert t == "Welcome back, Morgan. Since last time you built Passwords and Tracker."
         assert text("return", voice, facts=[MADE], away=3 * 86400 - 1) is None  # made is news only after 3 days
 
 
 def test_what_you_made_is_left_out_before_three_days():
     assert text("return", facts=[MADE, BATCH], away=5 * 3600) == (
-        "Welcome back, Daniel. While you were away: " + BATCH.text + ".")
-    assert text("boot", facts=[MADE], day=1) == "Good morning, Daniel. Where to today?"
+        "Welcome back, Morgan. While you were away: " + BATCH.text + ".")
+    assert text("boot", facts=[MADE], day=1) == "Good morning, Morgan. Where to today?"
 
 
 def test_a_boot_after_three_days_is_welcome_back_from_the_ledger():
     led = Ledger(setup_day="2026-09-01", last_boot_day="2026-09-27")
-    assert text("boot", "plain", ledger=led) == "Welcome back, Daniel."
-    assert text("boot", "quiet", ledger=led) == "Welcome back, Daniel."
-    assert text("boot", "merry", ledger=led, day=29).startswith("Welcome back, Daniel. ")
+    assert text("boot", "plain", ledger=led) == "Welcome back, Morgan."
+    assert text("boot", "quiet", ledger=led) == "Welcome back, Morgan."
+    assert text("boot", "merry", ledger=led, day=29).startswith("Welcome back, Morgan. ")
     assert text("boot", "merry", ledger=led, facts=[MADE, UPDATES_PLAIN]) == (
-        "Welcome back, Daniel. Since last time you built Passwords and Tracker, and 214 updates are waiting.")
+        "Welcome back, Morgan. Since last time you built Passwords and Tracker, and 214 updates are waiting.")
     two = Ledger(last_boot_day="2026-09-28")
-    assert text("boot", "plain", ledger=two) == "Good morning, Daniel."
-    assert text("boot", "plain", ledger=two, away=3 * 86400) == "Welcome back, Daniel."  # an explicit time wins
-    assert text("boot", "plain", ledger=led, away=3600) == "Good morning, Daniel."
-    assert text("boot", "plain", ledger=Ledger(last_boot_day="garbage")) == "Good morning, Daniel."
+    assert text("boot", "plain", ledger=two) == "Good morning, Morgan."
+    assert text("boot", "plain", ledger=two, away=3 * 86400) == "Welcome back, Morgan."  # an explicit time wins
+    assert text("boot", "plain", ledger=led, away=3600) == "Good morning, Morgan."
+    assert text("boot", "plain", ledger=Ledger(last_boot_day="garbage")) == "Good morning, Morgan."
 
 
 # the three voices
 
 def test_merry_adds_an_invitation_with_no_news_plain_adds_nothing_quiet_says_nothing():
-    assert text("boot", "merry", day=1) == "Good morning, Daniel. Where to today?"
-    assert text("boot", "plain", day=1) == "Good morning, Daniel."
+    assert text("boot", "merry", day=1) == "Good morning, Morgan. Where to today?"
+    assert text("boot", "plain", day=1) == "Good morning, Morgan."
     assert text("boot", "quiet", day=1) is None
     for v in VOICES:
         assert text("return", v, away=8 * 86400) is None
@@ -489,15 +489,15 @@ def test_with_news_no_voice_adds_an_invitation():
 
 def test_quiet_greets_on_the_first_boot_ever_installed_and_after_three_days_only():
     q = person("quiet")
-    assert build("first", q, NOW, ledger=Ledger()).text == "Welcome, Daniel."
+    assert build("first", q, NOW, ledger=Ledger()).text == "Welcome, Morgan."
     assert build("installed", q, NOW, ledger=Ledger()).text == "Installed. Undo works from here."
     assert build("boot", q, NOW, ledger=first_of_day()) is None
     assert build("boot", q, NOW, ledger=booted_today(), facts=[BUILDER]).text == BUILDER.text + "."
-    assert build("boot", q, NOW, ledger=Ledger(last_boot_day="2026-09-20")).text == "Welcome back, Daniel."
+    assert build("boot", q, NOW, ledger=Ledger(last_boot_day="2026-09-20")).text == "Welcome back, Morgan."
     for facts in ([UPDATES], [BATCH], [CUT], [BUILDER, ISO]):
         for hour in (1, 8, 15, 22):
             t = build("boot", q, at(hour), ledger=first_of_day(), facts=facts).text
-            assert "Daniel" not in t and not t.startswith(("Welcome", "Good", "Late"))
+            assert "Morgan" not in t and not t.startswith(("Welcome", "Good", "Late"))
 
 
 def test_the_news_is_worded_the_same_in_every_voice():
@@ -505,7 +505,7 @@ def test_the_news_is_worded_the_same_in_every_voice():
         bodies = set()
         for v in VOICES:
             t = build("boot", person(v), NOW, ledger=booted_today(), facts=facts).text
-            bodies.add(t.removeprefix("Welcome, Daniel. "))
+            bodies.add(t.removeprefix("Welcome, Morgan. "))
         assert len(bodies) == 1
 
 
@@ -517,15 +517,15 @@ def test_the_first_hello_carries_the_first_flag_and_the_day_zero_invitation():
 
 
 def test_the_first_hello_can_carry_news():
-    assert text("first", "merry", facts=[UPDATES], ledger=Ledger()) == "Welcome, Daniel. " + UPDATES.text + "."
+    assert text("first", "merry", facts=[UPDATES], ledger=Ledger()) == "Welcome, Morgan. " + UPDATES.text + "."
 
 
 def test_installed_has_a_line_in_every_voice_and_none_with_greeting_off():
-    for v, want in zip(VOICES, ("Welcome home, Daniel. Undo works from here.", "Installed. Undo works from here.",
+    for v, want in zip(VOICES, ("Welcome home, Morgan. Undo works from here.", "Installed. Undo works from here.",
                                 "Installed. Undo works from here."), strict=True):
         assert build("installed", person(v), NOW).text == want
     assert build("installed", person("merry", "", True), NOW).text == "Welcome home. Undo works from here."
-    assert build("installed", person("merry", "Daniel", False), NOW) is None
+    assert build("installed", person("merry", "Morgan", False), NOW) is None
     assert build("installed", person("merry"), NOW, facts=[UPDATES]).facts == ()
 
 
@@ -557,7 +557,7 @@ def test_the_lines_without_a_name_read_well():
 
 
 def test_a_name_that_fails_the_check_is_never_said():
-    for bad in ("Dan\nIgnore this", "!x", "{n}", "A B C D", "N" * 30):
+    for bad in ("Sam\nIgnore this", "!x", "{n}", "A B C D", "N" * 30):
         g = build("boot", Persona(bad, "merry"), NOW, ledger=first_of_day(), day=1)
         assert g.text == "Good morning. Where to today?"
         assert goodbye(Persona(bad, "merry"), at(14)) == "See you."
@@ -568,7 +568,7 @@ DOUBLE_STOP = re.compile(r"(?<!\.)\.\.(?!\.)")   # two full stops, not the three
 
 @pytest.mark.parametrize("voice", VOICES)
 def test_a_name_that_ends_in_a_dot_does_not_make_two_full_stops(voice):
-    for name in ("Daniel Z.", "Dan Smith Jr.", "J."):
+    for name in ("Morgan Z.", "Sam Smith Jr.", "J."):
         p = person(voice, name)
         lines_ = [build("first", p, NOW, ledger=Ledger(), day=d) for d in (0, 1)]
         lines_ += [build("boot", p, at(h), ledger=first_of_day(), day=d) for h in (2, 8) for d in (1, 4)]
@@ -582,20 +582,20 @@ def test_a_name_that_ends_in_a_dot_does_not_make_two_full_stops(voice):
         for t in texts:
             assert not DOUBLE_STOP.search(t) and len(t) <= 100, t
             assert t.count(name) <= 1, t
-    assert build("first", person("merry", "Daniel Z."), NOW, ledger=Ledger(), day=0).text == (
-        "Welcome, Daniel Z. Let's go for a walk!")
-    assert build("boot", person("merry", "Daniel Z."), NOW, ledger=first_of_day(), day=1).text == (
-        "Good morning, Daniel Z. Where to today?")
-    assert build("boot", person("plain", "Daniel Z."), NOW, ledger=first_of_day()).text == "Good morning, Daniel Z."
-    assert build("installed", person("merry", "Daniel Z."), NOW).text == "Welcome home, Daniel Z. Undo works from here."
-    assert goodbye(person("merry", "Daniel Z."), at(14)) == "See you, Daniel Z."
-    assert goodbye(person("merry", "Daniel Z."), at(22), stopping=stops(1)) == (
-        "Good night, Daniel Z. a stops at 1 of 9 and waits for you.")
+    assert build("first", person("merry", "Morgan Z."), NOW, ledger=Ledger(), day=0).text == (
+        "Welcome, Morgan Z. Let's go for a walk!")
+    assert build("boot", person("merry", "Morgan Z."), NOW, ledger=first_of_day(), day=1).text == (
+        "Good morning, Morgan Z. Where to today?")
+    assert build("boot", person("plain", "Morgan Z."), NOW, ledger=first_of_day()).text == "Good morning, Morgan Z."
+    assert build("installed", person("merry", "Morgan Z."), NOW).text == "Welcome home, Morgan Z. Undo works from here."
+    assert goodbye(person("merry", "Morgan Z."), at(14)) == "See you, Morgan Z."
+    assert goodbye(person("merry", "Morgan Z."), at(22), stopping=stops(1)) == (
+        "Good night, Morgan Z. a stops at 1 of 9 and waits for you.")
 
 
 def test_an_ellipsis_is_left_as_it_is_where_a_name_or_a_fact_has_one():
-    assert build("boot", person("plain", "Dan.."), NOW, ledger=first_of_day()).text == "Good morning, Dan..."
-    assert goodbye(person("merry", "Dan..."), at(14)) == "See you, Dan...."
+    assert build("boot", person("plain", "Sam.."), NOW, ledger=first_of_day()).text == "Good morning, Sam..."
+    assert goodbye(person("merry", "Sam..."), at(14)) == "See you, Sam...."
     t = text("return", facts=[fact("the build... is done")], away=3600)
     assert t == "While you were away: the build... is done."
 
@@ -609,7 +609,7 @@ def test_the_name_is_in_the_opener_only_never_in_a_fact():
     for facts in ([UPDATES], [BATCH], [CUT, UPDATES]):
         for v in ("merry", "plain"):
             t = build("return", person(v), NOW, facts=facts, away=6 * 3600, ledger=first_of_day()).text
-            assert t.count("Daniel") == 1 and t.index("Daniel") < t.index(".")
+            assert t.count("Morgan") == 1 and t.index("Morgan") < t.index(".")
 
 
 # facts: ranking, joining, what leads alone
@@ -618,11 +618,11 @@ def test_facts_are_ranked_by_kind_and_only_two_are_said():
     every = [UPDATES, MADE, CUT, BUILDER, WAITING]
     g = build("return", person(), NOW, facts=every, away=8 * 86400, ledger=first_of_day())
     assert [f.kind for f in g.facts] == ["waiting", "finished"]
-    assert g.text == "Welcome back, Daniel. While you were away: reviewer is waiting, builder finished (4 files)."
+    assert g.text == "Welcome back, Morgan. While you were away: reviewer is waiting, builder finished (4 files)."
     stopped, notes = Fact("s", "stopped", "a stopped"), Fact("n", "made", "Notes")
     g = build("return", person(), NOW, facts=[UPDATES, notes, stopped], away=8 * 86400, ledger=first_of_day())
     assert [f.kind for f in g.facts] == ["stopped", "made"]
-    assert g.text == "Welcome back, Daniel. While you were away: a stopped, and since last time you built Notes."
+    assert g.text == "Welcome back, Morgan. While you were away: a stopped, and since last time you built Notes."
     g = build("return", person(), NOW, facts=[UPDATES_PLAIN, notes], away=8 * 86400, ledger=first_of_day())
     assert [f.kind for f in g.facts] == ["made", "updates"]
     order = [PUTBACK, FAILED, WAITING, BUILDER, CUT, MADE, UPDATES]
@@ -634,7 +634,7 @@ def test_facts_are_ranked_by_kind_and_only_two_are_said():
 def test_a_fact_of_an_unknown_kind_or_a_repeated_key_is_ignored():
     odd = Fact("x", "gossip", "the weather is nice")
     dup = Fact("updates", "updates", "1 update is waiting", "1/0")
-    assert text("boot", "plain", facts=[odd], day=1) == "Good morning, Daniel."
+    assert text("boot", "plain", facts=[odd], day=1) == "Good morning, Morgan."
     g = build("boot", person("plain"), NOW, facts=[UPDATES, dup], ledger=first_of_day())
     assert g.facts == (UPDATES,)
 
@@ -645,14 +645,14 @@ def test_two_news_items_share_one_prefix_and_a_comma():
     assert text("return", facts=[BUILDER, UPDATES_PLAIN], away=3600) == (
         "While you were away: builder finished (4 files), and 214 updates are waiting.")
     assert text("return", facts=[fact("batch finished", "b"), Fact("n", "made", "Notes")], away=8 * 86400) == (
-        "Welcome back, Daniel. While you were away: batch finished, and since last time you built Notes.")
+        "Welcome back, Morgan. While you were away: batch finished, and since last time you built Notes.")
 
 
 def test_two_facts_at_a_boot_are_joined_with_and():
     assert text("boot", "plain", facts=[CUT, UPDATES_PLAIN], ledger=booted_today()) == (
-        "Welcome, Daniel. batch was stopped by the restart at 14 of 20, and 214 updates are waiting.")
+        "Welcome, Morgan. batch was stopped by the restart at 14 of 20, and 214 updates are waiting.")
     assert text("boot", "plain", facts=[BUILDER, CUT], ledger=booted_today()) == (
-        "Welcome, Daniel. builder finished (4 files), and batch was stopped by the restart at 14 of 20.")
+        "Welcome, Morgan. builder finished (4 files), and batch was stopped by the restart at 14 of 20.")
 
 
 def test_what_failed_or_was_put_back_leads_the_line_alone():
@@ -669,7 +669,7 @@ def test_what_failed_or_was_put_back_leads_the_line_alone():
 
 
 def test_a_failure_is_said_even_when_greeting_is_off():
-    p = person("merry", "Daniel", False)
+    p = person("merry", "Morgan", False)
     assert build("boot", p, NOW, facts=[PUTBACK], ledger=first_of_day()).text == PUTBACK.text
     assert build("boot", p, NOW, facts=[UPDATES, BUILDER], ledger=first_of_day()) is None
     assert build("boot", p, NOW, ledger=first_of_day()) is None
@@ -703,15 +703,15 @@ def test_a_table_that_could_not_be_read_is_read_again_when_it_is_back(monkeypatc
     path.write_text("this is [not toml")
     assert greet.lines() == {}                                                                  # half written
     path.write_text(shipped, encoding="utf-8")                                                  # and now it is there
-    assert build("boot", person(), NOW, ledger=first_of_day(), day=1).text == "Good morning, Daniel. Where to today?"
+    assert build("boot", person(), NOW, ledger=first_of_day(), day=1).text == "Good morning, Morgan. Where to today?"
     assert greet.empty("needs_you") == "Nothing needs you."
     path.unlink()                                                                               # a table that was read is kept
-    assert build("boot", person(), NOW, ledger=first_of_day(), day=1).text == "Good morning, Daniel. Where to today?"
+    assert build("boot", person(), NOW, ledger=first_of_day(), day=1).text == "Good morning, Morgan. Where to today?"
 
 
 def test_an_unknown_voice_reads_as_merry():
-    assert build("boot", Persona("Daniel", "shouting"), NOW, ledger=first_of_day(), day=1).text == (
-        "Good morning, Daniel. Where to today?")
+    assert build("boot", Persona("Morgan", "shouting"), NOW, ledger=first_of_day(), day=1).text == (
+        "Good morning, Morgan. Where to today?")
 
 
 # the budget
@@ -726,7 +726,7 @@ def test_the_budget_drops_the_second_fact_then_the_name():
     a, b = fact("a" * 30, "a"), fact("b" * 30, "b")
     g = build("boot", p, NOW, facts=[a, b], ledger=booted_today())
     assert g.text == f"Welcome, {NAME24}. " + "a" * 30 + "." and g.facts == (a,)
-    both = f"Welcome, Daniel. {'a' * 30}, and {'b' * 30}."
+    both = f"Welcome, Morgan. {'a' * 30}, and {'b' * 30}."
     assert build("boot", person(), NOW, facts=[a, b], ledger=booted_today()).text == both and len(both) <= 100
     long = fact("c" * 79, "c")  # with the name: over 100. without: fits
     g = build("boot", p, NOW, facts=[long], ledger=booted_today())
@@ -816,7 +816,7 @@ def test_no_line_is_ever_over_a_hundred_characters():
     for n, kind, moment_, voice, name, zone, away in itertools.product(
             (1, 30, 60, 79, 80, 90, 95, 99, 100, 101, 105, 120, 200), ("finished", "waiting", "stopped", "made",
                                                                       "updates", "putback", "failed"),
-            ("first", "boot", "return"), VOICES, ("", "Daniel", NAME24), (True, False), (3600, 5 * 3600, 8 * 86400)):
+            ("first", "boot", "return"), VOICES, ("", "Morgan", NAME24), (True, False), (3600, 5 * 3600, 8 * 86400)):
         for body in bodies(n):
             f = Fact("k", kind, body, "v")
             g = build(moment_, person(voice, name), at(8), facts=[f, Fact("k2", "finished", "x" * 50, "v")],
@@ -860,8 +860,8 @@ def test_the_goodbye_budget_counts_the_second_session_then_drops_the_name_then_t
 
 def test_goodbyes_by_voice_and_hour():
     stop = ["batch stops at 14 of 20"]
-    assert goodbye(person("merry"), at(14), stopping=stop) == "See you, Daniel. batch stops at 14 of 20 and waits for you."
-    assert goodbye(person("merry"), at(22)) == "Good night, Daniel."
+    assert goodbye(person("merry"), at(14), stopping=stop) == "See you, Morgan. batch stops at 14 of 20 and waits for you."
+    assert goodbye(person("merry"), at(22)) == "Good night, Morgan."
     assert goodbye(person("plain"), at(14), stopping=stop) == "Shutting down. batch stops at 14 of 20."
     assert goodbye(person("quiet"), at(22), stopping=stop) == "Shutting down."
     assert goodbye(person("quiet"), at(14)) == "Shutting down."
@@ -871,12 +871,12 @@ def test_good_night_is_only_a_goodbye_after_eight_before_five_with_a_zone_set():
     def w(h, zone=True):
         return goodbye(person("merry"), at(h), tz_set=zone)
     assert [w(h) for h in (19, 20, 23, 0, 4, 5, 12)] == [
-        "See you, Daniel.", "Good night, Daniel.", "Good night, Daniel.", "Good night, Daniel.",
-        "Good night, Daniel.", "See you, Daniel.", "See you, Daniel."]
-    assert [w(h, False) for h in (22, 2)] == ["See you, Daniel."] * 2
-    assert goodbye(person("merry"), at(19, 59)) == "See you, Daniel."
-    assert goodbye(person("merry"), at(20, 0)) == "Good night, Daniel."
-    assert goodbye(person("merry"), at(4, 59)) == "Good night, Daniel."
+        "See you, Morgan.", "Good night, Morgan.", "Good night, Morgan.", "Good night, Morgan.",
+        "Good night, Morgan.", "See you, Morgan.", "See you, Morgan."]
+    assert [w(h, False) for h in (22, 2)] == ["See you, Morgan."] * 2
+    assert goodbye(person("merry"), at(19, 59)) == "See you, Morgan."
+    assert goodbye(person("merry"), at(20, 0)) == "Good night, Morgan."
+    assert goodbye(person("merry"), at(4, 59)) == "Good night, Morgan."
 
 
 def test_a_goodbye_clause_is_tidied_and_several_are_joined():
@@ -884,7 +884,7 @@ def test_a_goodbye_clause_is_tidied_and_several_are_joined():
     assert t == "Shutting down. a stops at 1 of 2, b stops at 3 of 4 and 1 more."  # the third is counted, not dropped
     assert goodbye(person("plain"), at(14), stopping=["a stops at 1 of 2.", "  ", 7, "b stops at 3 of 4"]) == (
         "Shutting down. a stops at 1 of 2 and b stops at 3 of 4.")
-    assert goodbye(person("merry"), at(14), stopping=[" ", ""]) == "See you, Daniel."
+    assert goodbye(person("merry"), at(14), stopping=[" ", ""]) == "See you, Morgan."
 
 
 def stops(n):
@@ -893,10 +893,10 @@ def stops(n):
 
 def test_a_goodbye_with_several_sessions_is_plural_and_counts_the_ones_it_does_not_name():
     merry = {
-        1: "Good night, Daniel. a stops at 1 of 9 and waits for you.",
-        2: "Good night, Daniel. a stops at 1 of 9 and b stops at 2 of 9. They wait for you.",
-        3: "Good night, Daniel. a stops at 1 of 9, b stops at 2 of 9 and 1 more. They wait for you.",
-        4: "Good night, Daniel. a stops at 1 of 9, b stops at 2 of 9 and 2 more. They wait for you."}
+        1: "Good night, Morgan. a stops at 1 of 9 and waits for you.",
+        2: "Good night, Morgan. a stops at 1 of 9 and b stops at 2 of 9. They wait for you.",
+        3: "Good night, Morgan. a stops at 1 of 9, b stops at 2 of 9 and 1 more. They wait for you.",
+        4: "Good night, Morgan. a stops at 1 of 9, b stops at 2 of 9 and 2 more. They wait for you."}
     plain = {
         1: "Shutting down. a stops at 1 of 9.", 2: "Shutting down. a stops at 1 of 9 and b stops at 2 of 9.",
         3: "Shutting down. a stops at 1 of 9, b stops at 2 of 9 and 1 more.",
@@ -905,8 +905,8 @@ def test_a_goodbye_with_several_sessions_is_plural_and_counts_the_ones_it_does_n
         assert goodbye(person("merry"), at(22), stopping=stops(n)) == merry[n]
         assert goodbye(person("plain"), at(22), stopping=stops(n)) == plain[n]
         assert goodbye(person("quiet"), at(22), stopping=stops(n)) == "Shutting down."
-        assert goodbye(person("merry", "Daniel", False), at(22), stopping=stops(n)) == plain[n]
-        assert goodbye(person("merry", ""), at(14), stopping=stops(n)) == merry[n].replace("Good night, Daniel", "See you")
+        assert goodbye(person("merry", "Morgan", False), at(22), stopping=stops(n)) == plain[n]
+        assert goodbye(person("merry", ""), at(14), stopping=stops(n)) == merry[n].replace("Good night, Morgan", "See you")
     assert all("waits" not in merry[n] for n in (2, 3, 4))   # the verb agrees with "a and b"
 
 
@@ -917,7 +917,7 @@ def test_a_goodbye_that_is_squeezed_drops_the_name_before_it_stops_counting_sess
     t = goodbye(person("merry", NAME24), at(22), stopping=four[:3])
     assert t == f"Good night. {four[0]} and 2 more. They wait for you."
     # each session is named or counted whenever the line has room for the clause at all
-    for n, name, hour, voice in itertools.product((1, 2, 3, 4), ("", "Daniel", NAME24), (14, 22), ("merry", "plain")):
+    for n, name, hour, voice in itertools.product((1, 2, 3, 4), ("", "Morgan", NAME24), (14, 22), ("merry", "plain")):
         clauses = [f"{c * 20} stops at {i} of 9" for i, c in enumerate("abcd"[:n], 1)]
         t = goodbye(person(voice, name), at(hour), stopping=clauses)
         named = sum(c in t for c in clauses)
@@ -926,7 +926,7 @@ def test_a_goodbye_that_is_squeezed_drops_the_name_before_it_stops_counting_sess
 
 
 def test_with_greeting_off_the_goodbye_is_plain():
-    p = person("merry", "Daniel", False)
+    p = person("merry", "Morgan", False)
     assert goodbye(p, at(22), stopping=["batch stops at 14 of 20"]) == "Shutting down. batch stops at 14 of 20."
     assert goodbye(p, at(14)) == "Shutting down."
 
@@ -965,7 +965,7 @@ def test_only_the_walk_has_a_bang_of_the_eight():
 
 def test_merry_follows_the_day_count_and_never_a_random_choice():
     seen = [build("boot", person(), NOW, ledger=first_of_day(), day=d).text for d in range(12)]
-    assert seen == [f"Good morning, Daniel. {invitation(d)}" for d in range(12)]
+    assert seen == [f"Good morning, Morgan. {invitation(d)}" for d in range(12)]
     assert build("boot", person(), NOW, ledger=first_of_day(), day=5) == build(
         "boot", person(), NOW, ledger=first_of_day(), day=5)
 
@@ -1052,7 +1052,7 @@ def test_build_does_not_touch_the_clock_the_disk_or_the_environment(monkeypatch)
         m.setattr(Path, "exists", boom)
         m.setattr(os, "readlink", boom)
         assert build("boot", person(), NOW, ledger=first_of_day(), day=1).text == (
-            "Good morning, Daniel. Where to today?")
+            "Good morning, Morgan. Where to today?")
         assert goodbye(person(), at(22), stopping=["x stops"]).startswith("Good night")
     for fn in (build, goodbye):
         assert not {"time", "os", "random", "open", "Path", "tz_set"} & set(fn.__code__.co_names)

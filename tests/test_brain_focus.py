@@ -445,12 +445,12 @@ def test_a_fact_says_who_taught_it_and_where_it_lives(brain):
     from bombadil.brain.ingest import Who
     tid = brain.turn(41, "remember that I like dark mode", MON)
     memory = brain.home / ".bombadil/memory.md"
-    brain.ingest.facts(["# About Daniel", "- Daniel likes dark mode"], MON + 20, Who("turn", tid), str(memory))
+    brain.ingest.facts(["# About Morgan", "- Morgan likes dark mode"], MON + 20, Who("turn", tid), str(memory))
     [fact] = brain.store.q("SELECT * FROM things WHERE kind = 'fact'")
     assert brain.why(fact["key"]) == ("Added by the machine in turn 41, “remember that I like dark mode”, on Monday. "
                                       "It is a line in memory.md.")
     f = brain.focus(fact["key"])
-    assert f["preview"] == {"type": "fact", "text": "Daniel likes dark mode", "private": False}
+    assert f["preview"] == {"type": "fact", "text": "Morgan likes dark mode", "private": False}
     assert f["slots"]["changes"]["items"][0]["why"].startswith("added by the machine in turn 41")
 
 
@@ -782,12 +782,12 @@ def test_a_removed_package_and_a_forgotten_fact_still_focus(brain):
     f = brain.focus("package:nano")
     assert (f["thing"]["exists"], f["thing"]["opened"]) == (False, None)
     assert f["slots"]["changes"]["items"][0]["why"] == "removed by the system (pacman)"
-    brain.ingest.facts(["- Daniel likes dark mode"], MON + 20, Who("turn", tid), str(brain.home / "memory.md"))
+    brain.ingest.facts(["- Morgan likes dark mode"], MON + 20, Who("turn", tid), str(brain.home / "memory.md"))
     brain.ingest.facts(["- Something else"], NOW - 60, Who("you"), str(brain.home / "memory.md"))
     [gone] = brain.store.q("SELECT * FROM things WHERE kind = 'fact' AND deleted IS NOT NULL")
     assert brain.why(gone["key"]) == ("Added by the machine in turn 12, “install nano”, on Monday. "
                                       "You deleted it today at 11:59.")
-    assert brain.focus(gone["key"])["preview"] == {"type": "fact", "text": "Daniel likes dark mode", "private": False}
+    assert brain.focus(gone["key"])["preview"] == {"type": "fact", "text": "Morgan likes dark mode", "private": False}
 
 
 def test_a_file_holds_nothing_but_is_not_unknown(brain):
@@ -829,7 +829,7 @@ def test_why_never_calls_a_model(brain, monkeypatch):
     brain.ingest.visit("https://www.rent-portal.com/lease", "Lease renewal 2026", TUE)
     from bombadil.brain.ingest import Who
     brain.ingest.package("ffmpeg", "1", "install", MON, Who("system", None, "pacman"))
-    brain.ingest.facts(["- Daniel likes dark mode"], MON, Who("you"), str(brain.home / "memory.md"))
+    brain.ingest.facts(["- Morgan likes dark mode"], MON, Who("you"), str(brain.home / "memory.md"))
     refs = [wg, "turn:41", "https://www.rent-portal.com/lease", "package:ffmpeg", "system", "/nowhere",
             brain.store.q("SELECT key FROM things WHERE kind = 'fact'")[0]["key"]]
 

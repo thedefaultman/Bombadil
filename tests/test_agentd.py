@@ -3,6 +3,7 @@ import json
 import re
 import socket
 import subprocess
+import threading
 import time
 import types
 
@@ -426,6 +427,19 @@ async def test_the_line_says_what_runs_and_stop_ends_it_all(home):
     assert log[-1]["stopped"] is True
     w.close()
     server.cancel()
+
+
+class HeldPoint(agentd._NoSnapshots):
+    """A restore point that is still being saved until the test lets it go."""
+    available = True
+
+    def __init__(self):
+        self.go = threading.Event()
+
+    def create(self, description):
+        from bombadil import snapshots
+        self.go.wait(20)
+        return snapshots.Snapshot(7, description)
 
 
 class SlowSnaps(agentd._NoSnapshots):

@@ -357,12 +357,12 @@ time.sleep(1.0)
 shot("00a-card")
 p0 = persona_now() or {}
 check("defaults are written and this login counts as greeted", p0.get("voice") == "merry" and greeted.exists(), p0)
-typ("Daniel")
+typ("Morgan")
 shot("00b-card-typed")
 key("Return")
 check(
     "Enter on the card saves the name, with no summon first",
-    until(lambda: (persona_now() or {}).get("name") == "Daniel", 10),
+    until(lambda: (persona_now() or {}).get("name") == "Morgan", 10),
     persona_now(),
 )
 time.sleep(1.2)
@@ -393,7 +393,7 @@ check(
     until(lambda: (persona_now() or {}).get("voice") == "plain", 10),
     persona_now(),
 )
-check("the name is unchanged", (persona_now() or {}).get("name") == "Daniel", persona_now())
+check("the name is unchanged", (persona_now() or {}).get("name") == "Morgan", persona_now())
 time.sleep(0.8)
 shot("00f-after-voice")
 

@@ -5,7 +5,7 @@
 # leading BANG for !, because the arguments are typed into the guest's bash.
 #   with-scratch probe how_am_i_connected 4
 #   with-scratch probe silent 70 65          (needs agentd pointed at scratch_api.py)
-# On the real VM this runs a real turn: it costs Daniel's quota and moves his conversation on.
+# On the real VM this runs a real turn: it costs the owner's quota and moves their conversation on.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 src="$(base64 -w0 "$here/agentprobe.py")"

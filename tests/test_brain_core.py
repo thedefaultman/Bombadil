@@ -355,10 +355,10 @@ def test_ingest_packages_and_facts(brain):
     assert store.links_from(pkg["id"], ("made_by",))[0]["dst"] == turn
     ing.package("ffmpeg", "2:7.1-1", "remove", 50, Who("system", None, "pacman"))
     assert store.by_key("package:ffmpeg")["deleted"] == 50
-    ing.facts(["- Daniel likes dark themes", "# heading", "- uses zsh"], 10, Who("turn", turn), "memory.md")
-    ing.facts(["- Daniel likes dark themes"], 20, Who("you"), "memory.md")
+    ing.facts(["- Morgan likes dark themes", "# heading", "- uses zsh"], 10, Who("turn", turn), "memory.md")
+    ing.facts(["- Morgan likes dark themes"], 20, Who("you"), "memory.md")
     live = store.q("SELECT title FROM things WHERE kind = 'fact' AND deleted IS NULL")
-    assert [r["title"] for r in live] == ["Daniel likes dark themes"]
+    assert [r["title"] for r in live] == ["Morgan likes dark themes"]
 
 
 def test_ingest_found_reads_xattrs(brain, tmp_path):

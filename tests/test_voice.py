@@ -168,7 +168,7 @@ def boot_rows():
     return [r for r in rows() if r.get("action") == "boot"]
 
 
-def known(name="Daniel", voice_="merry", greet_=True, day="2026-09-29"):
+def known(name="Morgan", voice_="merry", greet_=True, day="2026-09-29"):
     """A user who finished the card on `day`."""
     persona.save(name, voice_, greet_)
     greet.save_ledger(greet.Ledger(setup_day=day))
@@ -204,14 +204,14 @@ async def test_answering_saves_folds_every_card_tells_the_session_and_welcomes_i
         a, b = await hello(connect), await hello(connect)
         await a.get("persona_ask")
         await b.get("persona_ask")
-        await a.send("persona", name="Dan", voice="plain")
+        await a.send("persona", name="Sam", voice="plain")
         for bar in (a, b):
-            assert await bar.get("persona") == {"type": "persona", "name": "Dan", "voice": "plain", "greet": True}
+            assert await bar.get("persona") == {"type": "persona", "name": "Sam", "voice": "plain", "greet": True}
         welcome = await a.get("welcome")
-        assert welcome["text"] == "Welcome, Dan." and welcome["first"] is True
-        assert persona.load() == persona.Persona("Dan", "plain", True)
+        assert welcome["text"] == "Welcome, Sam." and welcome["first"] is True
+        assert persona.load() == persona.Persona("Sam", "plain", True)
         # What a resumed session needs to hear, as one of the notes before its next turn.
-        assert d.notes == ["The user now goes by Dan and wants the plain voice."]
+        assert d.notes == ["The user now goes by Sam and wants the plain voice."]
         await b.none("welcome")
         assert boot_rows() == []   # said only once the bar showed it
         await a.send("welcomed", id=welcome["id"])
@@ -221,15 +221,15 @@ async def test_answering_saves_folds_every_card_tells_the_session_and_welcomes_i
 
 
 @pytest.mark.asyncio
-async def test_daniels_own_line(clock):
+async def test_morgans_own_line(clock):
     d = make(clock)
     async with running(d) as connect:
         bar = await hello(connect)
         await bar.get("persona_ask")
-        await bar.send("persona", name="Daniel", voice="merry")
-        assert (await bar.get("welcome"))["text"] == "Welcome, Daniel. Let's go for a walk!"
+        await bar.send("persona", name="Morgan", voice="merry")
+        assert (await bar.get("welcome"))["text"] == "Welcome, Morgan. Let's go for a walk!"
         # A changed name is a note for a running session even when the voice stays the default.
-        assert d.notes == ["The user now goes by Daniel and wants the merry voice."]
+        assert d.notes == ["The user now goes by Morgan and wants the merry voice."]
 
 
 @pytest.mark.asyncio
@@ -260,7 +260,7 @@ async def test_a_bar_that_reconnects_while_the_card_is_up_gets_it_again(clock):
         await asyncio.sleep(0.1)
         again = await hello(connect)
         assert await again.get("persona_ask") == first
-        await again.send("persona", name="Dan", voice="quiet")
+        await again.send("persona", name="Sam", voice="quiet")
         await again.get("persona")
         third = await hello(connect)
         await third.none("persona_ask")
@@ -275,12 +275,12 @@ async def test_a_bar_that_says_hello_twice_is_asked_and_greeted_once(clock):
         await bar.send("bar", idle=False)
         first = await bar.get("welcome")
         await bar.none("welcome")   # the second hello found one outstanding
-        assert first["text"] == "Good morning, Daniel. Where to today?"
+        assert first["text"] == "Good morning, Morgan. Where to today?"
 
 
 @pytest.mark.parametrize("name", [
-    "x" * 25, "a b c d", "!bang", "/etc", "Dan\nInjected", 'Dan"', "Dan; rm", "9lives", "Dan <b>",
-    "Dan" + chr(0x202E), ["Dan"], 5, "a" * 40_000,
+    "x" * 25, "a b c d", "!bang", "/etc", "Sam\nInjected", 'Sam"', "Sam; rm", "9lives", "Sam <b>",
+    "Sam" + chr(0x202E), ["Sam"], 5, "a" * 40_000,
 ])
 @pytest.mark.asyncio
 async def test_a_bad_name_is_refused_to_its_sender_and_the_card_stays(clock, name):
@@ -300,7 +300,7 @@ async def test_a_bad_name_is_refused_to_its_sender_and_the_card_stays(clock, nam
         await b.none("event", kind="error")
         assert d.voice.asking is not None
         # The card still works afterwards.
-        await a.send("persona", name="Dan", voice="plain")
+        await a.send("persona", name="Sam", voice="plain")
         await a.get("persona")
 
 
@@ -310,13 +310,13 @@ async def test_a_bad_voice_is_refused_and_so_is_a_disk_that_cannot_save(clock, m
     async with running(d) as connect:
         bar = await hello(connect)
         await bar.get("persona_ask")
-        await bar.send("persona", name="Dan", voice="loud")
+        await bar.send("persona", name="Sam", voice="loud")
         assert (await bar.get("event", kind="error"))["text"] == voice.BAD_VOICE
 
         def broken(*a, **k):
             raise PermissionError(13, "Permission denied")
         monkeypatch.setattr(persona, "save", broken)
-        await bar.send("persona", name="Dan", voice="plain")
+        await bar.send("persona", name="Sam", voice="plain")
         assert (await bar.get("event", kind="error"))["text"] == "Could not save that: Permission denied"
         assert d.voice.asking is not None and d.notes == []
 
@@ -335,7 +335,7 @@ async def test_real_names_pass_and_an_empty_name_is_no_name(clock, name):
 
 @pytest.mark.asyncio
 async def test_the_answer_without_a_voice_keeps_the_saved_one_and_greeting_off_stays_off(clock):
-    known("Dan", "plain", greet_=False)
+    known("Sam", "plain", greet_=False)
     d = make(clock)
     async with running(d) as connect:
         bar = await hello(connect)
@@ -373,12 +373,12 @@ async def test_an_answer_while_a_turn_runs_blocks_nothing(clock):
         await bar.get("persona_ask")
         await bar.send("prompt", text="tell me a joke")
         await bar.get("event", kind="turn_start")
-        await bar.send("persona", name="Dan", voice="plain")
+        await bar.send("persona", name="Sam", voice="plain")
         await bar.get("persona")
         assert d.current is not None   # the turn is still running, and nothing waited for it
         await bar.none("welcome", wait=0.1)   # no hello over a running turn
         await bar.get("event", kind="turn_end", timeout=6)
-        assert persona.load().name == "Dan"
+        assert persona.load().name == "Sam"
 
 
 # -- asking from outside (the sign-in) --
@@ -471,7 +471,7 @@ async def test_the_boot_line_counts_only_once_the_bar_showed_it(clock):
     async with running(d) as connect:
         bar = await hello(connect)
         welcome = await bar.get("welcome")
-        assert welcome["text"] == "Good morning, Daniel. Where to today?" and welcome["first"] is False
+        assert welcome["text"] == "Good morning, Morgan. Where to today?" and welcome["first"] is False
         assert isinstance(welcome["id"], int)
         await asyncio.sleep(0.1)
         assert not paths.greeted_marker().exists() and boot_rows() == []
@@ -586,7 +586,7 @@ async def test_a_bar_that_starts_while_the_user_is_away_greets_when_they_are_bac
         assert not paths.greeted_marker().exists()
         clock.advance(5 * 60)
         await bar.send("presence", idle=False)
-        assert (await bar.get("welcome"))["text"].startswith("Good morning, Daniel.")
+        assert (await bar.get("welcome"))["text"].startswith("Good morning, Morgan.")
 
 
 @pytest.mark.asyncio
@@ -650,7 +650,7 @@ async def test_the_window_can_be_set(clock, monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("p", [("Dan", "quiet", True), ("Dan", "plain", False), ("Dan", "merry", False)])
+@pytest.mark.parametrize("p", [("Sam", "quiet", True), ("Sam", "plain", False), ("Sam", "merry", False)])
 async def test_nothing_to_say_is_a_boot_all_the_same(clock, p):
     known(*p)
     d = make(clock)
@@ -750,13 +750,13 @@ async def test_the_boot_line_carries_the_updates_once(clock, home):
     async with running(d) as connect:
         bar = await hello(connect)
         welcome = await bar.get("welcome")
-        assert welcome["text"] == "Good morning, Daniel. 214 updates are waiting, 4 of them security fixes."
+        assert welcome["text"] == "Good morning, Morgan. 214 updates are waiting, 4 of them security fixes."
         await bar.send("welcomed", id=welcome["id"])
         await asyncio.sleep(0.1)
     paths.greeted_marker().unlink()   # the next login, the same day and the same count
     async with running(make(clock)) as connect:
         bar = await hello(connect)
-        assert (await bar.get("welcome"))["text"] == "Welcome, Daniel. Where to today?"
+        assert (await bar.get("welcome"))["text"] == "Welcome, Morgan. Where to today?"
 
 
 @pytest.mark.asyncio
@@ -816,7 +816,7 @@ async def test_a_restart_that_cut_a_session_off_is_said_at_boot(clock):
     ]}))
     async with running(make(clock)) as connect:
         bar = await hello(connect)
-        assert (await bar.get("welcome"))["text"] == "Welcome, Daniel. batch was stopped by the restart at 14 of 20."
+        assert (await bar.get("welcome"))["text"] == "Welcome, Morgan. batch was stopped by the restart at 14 of 20."
 
 
 @pytest.mark.asyncio
@@ -827,7 +827,7 @@ async def test_a_corrupt_ledger_or_persona_file_is_no_reason_for_silence_or_a_cr
     async with running(d) as connect:
         bar = await hello(connect)
         welcome = await bar.get("welcome")
-        assert welcome["text"] == "Good morning, Daniel. Let's go for a walk!"   # no setup day: day 0
+        assert welcome["text"] == "Good morning, Morgan. Let's go for a walk!"   # no setup day: day 0
         await bar.send("welcomed", id=welcome["id"])
         await asyncio.sleep(0.1)
         assert json.loads(paths.ledger_file().read_text())["last_boot_day"] == "2026-09-30"
@@ -842,11 +842,11 @@ async def test_a_corrupt_ledger_or_persona_file_is_no_reason_for_silence_or_a_cr
 @pytest.mark.asyncio
 async def test_the_first_boot_of_an_installed_system_says_so_once(clock, monkeypatch):
     monkeypatch.setenv("BOMBADIL_LIVE", "0")
-    persona.save("Daniel", "merry")   # copied over by the installer; the ledger is not
+    persona.save("Morgan", "merry")   # copied over by the installer; the ledger is not
     async with running(make(clock, undo=True)) as connect:
         bar = await hello(connect)
         welcome = await bar.get("welcome")
-        assert welcome["text"] == "Welcome home, Daniel. Undo works from here."
+        assert welcome["text"] == "Welcome home, Morgan. Undo works from here."
         await bar.send("welcomed", id=welcome["id"])
         await asyncio.sleep(0.1)
         ledger = greet.load_ledger()
@@ -860,11 +860,11 @@ async def test_the_first_boot_of_an_installed_system_says_so_once(clock, monkeyp
 @pytest.mark.asyncio
 async def test_an_installed_system_without_snapshots_is_not_told_that_undo_works(clock, monkeypatch):
     monkeypatch.setenv("BOMBADIL_LIVE", "0")
-    persona.save("Daniel", "merry")
+    persona.save("Morgan", "merry")
     async with running(make(clock)) as connect:   # no snapper, or its config failed: undo is not there
         bar = await hello(connect)
         welcome = await bar.get("welcome")
-        assert welcome["text"].startswith("Good morning, Daniel.")
+        assert welcome["text"].startswith("Good morning, Morgan.")
         assert "home" not in welcome["text"] and "Undo" not in welcome["text"]
         await bar.send("welcomed", id=welcome["id"])
         await asyncio.sleep(0.1)
@@ -874,7 +874,7 @@ async def test_an_installed_system_without_snapshots_is_not_told_that_undo_works
 
 @pytest.mark.asyncio
 async def test_a_live_system_is_never_welcomed_home(clock):
-    persona.save("Daniel", "merry")
+    persona.save("Morgan", "merry")
     async with running(make(clock)) as connect:
         assert "home" not in (await (await hello(connect)).get("welcome"))["text"]
 
@@ -885,7 +885,7 @@ async def test_the_card_on_an_installed_system_is_its_welcome(clock, monkeypatch
     async with running(make(clock)) as connect:
         bar = await hello(connect)
         await bar.get("persona_ask")
-        await bar.send("persona", name="Daniel", voice="merry")
+        await bar.send("persona", name="Morgan", voice="merry")
         await bar.send("welcomed", id=(await bar.get("welcome"))["id"])
         await asyncio.sleep(0.1)
         assert "installed" in greet.load_ledger().said   # so "Welcome home" does not come a day late
@@ -957,7 +957,7 @@ async def test_back_after_the_night_says_hello_and_no_news_or_a_short_break_says
         clock.advance(5 * 3600)
         turn_row(clock, 2 * 3600)
         await bar.send("presence", idle=False)
-        assert (await bar.get("welcome"))["text"] == "Welcome back, Daniel. While you were away: installed ffmpeg."
+        assert (await bar.get("welcome"))["text"] == "Welcome back, Morgan. While you were away: installed ffmpeg."
 
 
 @pytest.mark.asyncio
@@ -969,7 +969,7 @@ async def test_a_week_away_brings_the_updates_with_the_return(clock, home):
         bar = await away(connect, clock, 4 * 86400)
         await bar.send("presence", idle=False)
         assert (await bar.get("welcome"))["text"] == \
-            "Welcome back, Daniel. 214 updates are waiting, 4 of them security fixes."
+            "Welcome back, Morgan. 214 updates are waiting, 4 of them security fixes."
 
 
 @pytest.mark.asyncio
@@ -1124,16 +1124,16 @@ async def shut_down(connect):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("voice_, hour, session, text", [
-    ("merry", 22, True, "Good night, Dan. batch stops at 14 of 20 and waits for you."),
+    ("merry", 22, True, "Good night, Sam. batch stops at 14 of 20 and waits for you."),
     ("plain", 22, True, "Shutting down. batch stops at 14 of 20."),
     ("quiet", 22, True, "Shutting down."),
-    ("merry", 9, False, "See you, Dan."),
+    ("merry", 9, False, "See you, Sam."),
     ("plain", 9, False, "Shutting down."),
-    ("merry", 9, True, "See you, Dan. batch stops at 14 of 20 and waits for you."),
+    ("merry", 9, True, "See you, Sam. batch stops at 14 of 20 and waits for you."),
 ])
 async def test_shutdown_says_goodbye_in_the_start_text_and_again_in_the_done_text(
         clock, monkeypatch, voice_, hour, session, text):
-    known("Dan", voice_)
+    known("Sam", voice_)
     greeted()
     clock.start = clock.start.replace(hour=hour)
     if session:
@@ -1149,12 +1149,12 @@ async def test_shutdown_says_goodbye_in_the_start_text_and_again_in_the_done_tex
 
 @pytest.mark.asyncio
 async def test_a_failed_shutdown_says_why_and_a_restart_and_an_unknown_user_keep_their_words(clock, monkeypatch):
-    known("Dan")
+    known("Sam")
     d = make(clock)
     shutdown_with(monkeypatch, d, ok=False, text="Could not shut down: busy")
     async with running(d) as connect:
         _, start, done = await shut_down(connect)
-        assert start["text"] == "See you, Dan." and done["text"] == "Could not shut down: busy"
+        assert start["text"] == "See you, Sam." and done["text"] == "Could not shut down: busy"
         bar = await connect()
         await bar.send("prompt", text="restart")
         assert (await bar.get("event", kind="local", phase="start", action="restart"))["text"] == "Restarting"
@@ -1191,7 +1191,7 @@ async def boots_after(clock, expect):
 @pytest.mark.asyncio
 async def test_a_restart_the_user_asked_for_gets_no_hello_at_the_next_boot_and_the_one_after_does(
         clock, monkeypatch):
-    known("Dan")
+    known("Sam")
     greeted()
     d = make(clock)
     seen = restart_note(d, monkeypatch)
@@ -1217,7 +1217,7 @@ async def test_a_restart_the_user_asked_for_gets_no_hello_at_the_next_boot_and_t
 @pytest.mark.asyncio
 @pytest.mark.parametrize("note", ["not a time", "", "nan"])
 async def test_an_unreadable_restart_note_is_no_reason_for_silence(clock, note):
-    known("Dan")
+    known("Sam")
     (paths.state_dir() / RESTARTING).write_text(note)
 
     async def welcomed(bar):
@@ -1229,7 +1229,7 @@ async def test_an_unreadable_restart_note_is_no_reason_for_silence(clock, note):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("ago", [16 * 60, 3 * 86400])
 async def test_a_restart_note_from_long_ago_is_one_that_never_happened(clock, ago):
-    known("Dan")
+    known("Sam")
     (paths.state_dir() / RESTARTING).write_text(f"{clock() - ago:.0f}\n")
 
     async def welcomed(bar):
@@ -1240,7 +1240,7 @@ async def test_a_restart_note_from_long_ago_is_one_that_never_happened(clock, ag
 
 @pytest.mark.asyncio
 async def test_a_restart_that_failed_leaves_no_note_and_only_a_restart_writes_one(clock, monkeypatch):
-    known("Dan")
+    known("Sam")
     d = make(clock)
     seen = restart_note(d, monkeypatch, ok=False)
     async with running(d) as connect:
@@ -1257,7 +1257,7 @@ async def test_a_restart_that_failed_leaves_no_note_and_only_a_restart_writes_on
 
 @pytest.mark.asyncio
 async def test_a_hostile_session_title_cannot_make_a_long_goodbye(clock):
-    known("Dan")
+    known("Sam")
     at_night(clock)
     sessions({"title": "x" * 500 + "\n" + "y" * 500, "state": "working", "alive": True,
               "progress": {"done": 1, "total": 2}}, BATCH, {"state": "working", "title": ""})
@@ -1269,7 +1269,7 @@ async def test_a_hostile_session_title_cannot_make_a_long_goodbye(clock):
 
 @pytest.mark.asyncio
 async def test_every_working_session_reaches_the_goodbye_to_be_counted(clock):
-    known("Dan")
+    known("Sam")
     at_night(clock)
     sessions(*({"title": f"job {n}", "state": "working", "alive": True, "progress": {"done": n, "total": 9}}
                for n in range(1, 8)))
@@ -1283,7 +1283,7 @@ async def test_every_working_session_reaches_the_goodbye_to_be_counted(clock):
 async def test_the_goodbye_names_a_working_session_as_the_registry_agentd_writes_it(clock):
     """The file comes from dev.Dev as it saves it (the project's folder name and the role, no title)."""
     from bombadil import dev
-    known("Dan")
+    known("Sam")
     at_night(clock)
     d = dev.Dev(runner=lambda *a, **k: None, spawn=lambda *a, **k: None, load=False)
     s = dev.Session(project="myapp", role="reviewer", tool="claude", folder="/x", state="working", alive=True)
@@ -1296,14 +1296,14 @@ async def test_the_goodbye_names_a_working_session_as_the_registry_agentd_writes
 
 @pytest.mark.asyncio
 async def test_a_session_registry_nested_too_deep_leaves_a_plain_goodbye(clock):
-    known("Dan")
+    known("Sam")
     at_night(clock)
     registry = paths.state_dir() / "dev" / "sessions.json"
     registry.parent.mkdir(parents=True, exist_ok=True)
     registry.write_text("[" * 200000 + "]" * 200000)
     d = make(clock)
     assert d.voice._stopping() == []
-    assert await d.voice.goodbye() == "Good night, Dan."   # the words, not the launcher's fallback
+    assert await d.voice.goodbye() == "Good night, Sam."   # the words, not the launcher's fallback
 
 
 @pytest.mark.asyncio
@@ -1317,7 +1317,7 @@ async def test_a_missing_words_table_is_not_a_boot_that_was_spoken(clock, monkey
         assert greet.load_ledger().last_boot_day == ""
         monkeypatch.delenv("BOMBADIL_VOICE_LINES")   # the table is back: the day's greeting was not used up
         bar = await hello(connect)
-        assert (await bar.get("welcome"))["text"] == "Good morning, Daniel. Where to today?"
+        assert (await bar.get("welcome"))["text"] == "Good morning, Morgan. Where to today?"
 
 
 @pytest.mark.asyncio
@@ -1344,7 +1344,7 @@ async def test_the_drain_before_power_off_is_bounded_and_does_not_wait_for_nothi
 
 @pytest.mark.asyncio
 async def test_a_client_that_never_reads_cannot_hold_up_a_shutdown(clock, monkeypatch):
-    known("Dan")
+    known("Sam")
     greeted()
 
     class Stuck:
@@ -1360,7 +1360,7 @@ async def test_a_client_that_never_reads_cannot_hold_up_a_shutdown(clock, monkey
         loop = asyncio.get_running_loop()
         t0 = loop.time()
         _, start, _ = await shut_down(connect)
-        assert start["text"] == "See you, Dan." and ran == ["shutdown"]
+        assert start["text"] == "See you, Sam." and ran == ["shutdown"]
         assert loop.time() - t0 < voice.DRAIN + 1.5
 
 
@@ -1368,7 +1368,7 @@ async def test_a_client_that_never_reads_cannot_hold_up_a_shutdown(clock, monkey
 
 @pytest.mark.asyncio
 async def test_the_word_voice_reopens_the_card_with_what_is_saved(clock):
-    known("Dan", "plain")
+    known("Sam", "plain")
     greeted()
     d = make(clock)
     async with running(d) as connect:
@@ -1377,7 +1377,7 @@ async def test_the_word_voice_reopens_the_card_with_what_is_saved(clock):
         assert await bar.get("local") == {"type": "local", "action": "voice"}
         assert (await bar.get("event", kind="local", phase="start"))["text"] == "Opening the voice card"
         ask = await bar.get("persona_ask")
-        assert (ask["current"], ask["name"], ask["voice"]) == (True, "Dan", "plain")
+        assert (ask["current"], ask["name"], ask["voice"]) == (True, "Sam", "plain")
         assert ask["line"] == voice.CARD_LINE and [v["id"] for v in ask["voices"]] == ["merry", "plain", "quiet"]
         done = await bar.get("event", kind="local", phase="done")
         # Still true once the card has closed, which is when the history and the pill's last line are read.
@@ -1394,7 +1394,7 @@ async def test_the_word_voice_reopens_the_card_with_what_is_saved(clock):
 
 @pytest.mark.asyncio
 async def test_the_voice_card_goes_to_every_bar_and_the_first_answer_folds_the_other(clock):
-    known("Dan")
+    known("Sam")
     greeted()
     d = make(clock)
     async with running(d) as connect:
@@ -1402,14 +1402,14 @@ async def test_the_voice_card_goes_to_every_bar_and_the_first_answer_folds_the_o
         await a.send("prompt", text="open voice")
         await a.get("persona_ask", current=True)
         await b.get("persona_ask", current=True)
-        await b.send("persona", name="Dan", voice="quiet")
+        await b.send("persona", name="Sam", voice="quiet")
         assert (await a.get("persona"))["voice"] == "quiet"
         await b.none("welcome")
 
 
 @pytest.mark.asyncio
 async def test_the_voice_button_and_a_card_nobody_answered(clock):
-    known("Dan")
+    known("Sam")
     greeted()
     d = make(clock)
     async with running(d) as connect:
@@ -1419,7 +1419,7 @@ async def test_the_voice_button_and_a_card_nobody_answered(clock):
         await bar.send("persona_skip")
         await bar.get("persona")
         await bar.none("welcome")
-        assert persona.load().name == "Dan" and d.notes == []
+        assert persona.load().name == "Sam" and d.notes == []
         await bar.send("prompt", text="voice")
         await bar.get("persona_ask", current=True, timeout=1)
         bar.close()
@@ -1431,7 +1431,7 @@ async def test_the_voice_button_and_a_card_nobody_answered(clock):
 
 @pytest.mark.asyncio
 async def test_bombadil_ask_voice_with_no_bar_gets_its_done_event_and_it_says_nothing_opened(clock):
-    known("Dan")
+    known("Sam")
     d = make(clock)
     async with running(d) as connect:
         ask = await connect()   # `bombadil ask voice`: a client that is not a bar
@@ -1506,7 +1506,7 @@ async def test_changing_an_app_that_exists_is_a_change_but_not_a_new_app(clock):
 
 @pytest.mark.asyncio
 async def test_editing_persona_toml_is_no_change_to_the_system(clock):
-    known("Dan")
+    known("Sam")
     edit = tool("Edit", file_path=str(paths.persona_file()), old_string="merry", new_string="plain")
     d = make(clock, Scripted(edit, RESULT))
     async with running(d) as connect:

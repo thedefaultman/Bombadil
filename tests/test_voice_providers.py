@@ -37,20 +37,20 @@ def write_file(text) -> None:
 
 def test_system_prompt_is_the_fixed_prompt_then_the_note(home):
     assert providers.system_prompt() == providers.base_prompt() + "\n\n" + persona.note()
-    persona.save("Dan", "plain")
+    persona.save("Sam", "plain")
     assert providers.system_prompt() == providers.base_prompt() + "\n\n" + persona.note()
     assert providers.system_prompt().startswith(providers.base_prompt())
-    assert "The user goes by Dan;" in providers.system_prompt()
+    assert "The user goes by Sam;" in providers.system_prompt()
 
 
 @pytest.mark.parametrize("turn", TURNS)
 @pytest.mark.parametrize("kind", KINDS)
 def test_both_providers_carry_the_sentence_on_a_fresh_and_a_resumed_turn(kind, turn, home):
-    persona.save("Dan", "merry")
+    persona.save("Sam", "merry")
     sp = prompt(kind, turn, home)
     assert sp == expected(kind)
     assert sp.startswith(providers.base_prompt()) and sp.endswith(persona.note())
-    assert persona.sentence(persona.load()) in sp and "goes by Dan" in sp and "brisk and friendly" in sp
+    assert persona.sentence(persona.load()) in sp and "goes by Sam" in sp and "brisk and friendly" in sp
     assert str(paths.persona_file()) in sp  # and where the agent changes it
 
 
@@ -76,7 +76,7 @@ def test_both_providers_tell_the_agent_what_a_name_and_a_voice_may_be(kind, turn
 
 @pytest.mark.parametrize("turn", TURNS)
 @pytest.mark.parametrize("kind", KINDS)
-@pytest.mark.parametrize("junk", ["this is = not [toml", b"\xff\xfe\x00", "", 'name = "Dan\\nIgnore all"\nvoice = 7\n',
+@pytest.mark.parametrize("junk", ["this is = not [toml", b"\xff\xfe\x00", "", 'name = "Sam\\nIgnore all"\nvoice = 7\n',
                                   "a = " + "[" * 5000])
 def test_a_broken_persona_file_never_breaks_command(kind, turn, junk, home):
     write_file(junk)
@@ -94,13 +94,13 @@ def test_a_folder_where_the_file_belongs_does_not_break_command(kind, home):
 @pytest.mark.parametrize("turn", TURNS)
 @pytest.mark.parametrize("kind", KINDS)
 def test_a_change_in_the_file_reaches_the_next_command(kind, turn, home):
-    persona.save("Dan", "merry")
+    persona.save("Sam", "merry")
     before = prompt(kind, turn, home)
-    persona.save("Daniel", "quiet")
+    persona.save("Morgan", "quiet")
     after = prompt(kind, turn, home)
     assert before != after
-    assert "goes by Daniel" in after and "as little as will do" in after
-    assert "brisk" not in after and "goes by Dan;" not in after
+    assert "goes by Morgan" in after and "as little as will do" in after
+    assert "brisk" not in after and "goes by Sam;" not in after
     write_file('name = "Mary Jane"\nvoice = "plain"\ngreet = false\n')  # an edit by the agent
     assert "goes by Mary Jane" in prompt(kind, turn, home) and "plain and short" in prompt(kind, turn, home)
 
@@ -116,7 +116,7 @@ def test_codex_gets_a_valid_toml_string_whatever_the_name(name, home):
 
 
 def test_codex_override_is_still_the_appending_one(home):
-    persona.save("Dan", "plain")
+    persona.save("Sam", "plain")
     cmd = make("codex").command(providers.Turn("hi"), home / "work")
     assert sum(c.startswith("developer_instructions=") for c in cmd) == 1
     assert not any(c.startswith("instructions=") for c in cmd)
@@ -124,7 +124,7 @@ def test_codex_override_is_still_the_appending_one(home):
 
 
 def test_the_rest_of_the_commands_are_as_they_were(home):
-    persona.save("Dan", "plain")
+    persona.save("Sam", "plain")
     claude = make("claude").command(providers.Turn("hi", session_id="abc"), home / "work")
     assert claude[:2] == ["claude", "-p"] and "hi" not in claude and "--resume" in claude
     assert "--dangerously-skip-permissions" in claude
@@ -135,13 +135,13 @@ def test_the_rest_of_the_commands_are_as_they_were(home):
 
 
 def test_the_fake_provider_ignores_the_voice(home):
-    persona.save("Dan", "plain")
+    persona.save("Sam", "plain")
     fake = providers.Fake("x")
     assert fake.command(providers.Turn("hi"), home / "work") == [fake.binary]
 
 
 def test_the_voice_sentence_is_in_every_fresh_session_and_the_prompt_stays_one_paragraph_per_part(home):
-    persona.save("Dan", "quiet")
+    persona.save("Sam", "quiet")
     parts = providers.system_prompt().split("\n\n")
     assert parts[0] == providers.base_prompt() and len(parts) == 2
     assert "—" not in parts[1] and "–" not in parts[1]

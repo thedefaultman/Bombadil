@@ -26,11 +26,11 @@ def _tree(home):
     files = {
         "Documents/Lease/lease-2026.pdf": "%PDF",
         "Documents/Lease/notes/call.txt": "called the landlord",
-        "Projects/latchkey/.gitignore": "build/\n*.log\n",
-        "Projects/latchkey/src/main.py": "print('hi')\n",
-        "Projects/latchkey/debug.log": "noise",
-        "Projects/latchkey/build/out/app.o": "obj",
-        "Projects/latchkey/node_modules/left-pad/index.js": "x",
+        "Projects/lantern/.gitignore": "build/\n*.log\n",
+        "Projects/lantern/src/main.py": "print('hi')\n",
+        "Projects/lantern/debug.log": "noise",
+        "Projects/lantern/build/out/app.o": "obj",
+        "Projects/lantern/node_modules/left-pad/index.js": "x",
         ".cache/thumbs/a.png": "png",
         ".config/hypr/hyprland.conf": "monitor=,preferred,auto,1",
         ".config/other-app/settings.json": "{}",
@@ -42,7 +42,7 @@ def _tree(home):
         p = home / rel
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(text)
-    subprocess.run(["git", "init", "-q", str(home / "Projects" / "latchkey")], check=True)
+    subprocess.run(["git", "init", "-q", str(home / "Projects" / "lantern")], check=True)
     data = home / "data"
     data.mkdir()
     for i in range(25):
@@ -70,17 +70,17 @@ def test_first_index_finds_what_a_person_would_call_a_thing(home, monkeypatch):
     assert result["stopped"] is False and result["found"] > 0
     got = _paths(w)
     h = str(home)
-    for rel in ("Documents/Lease/lease-2026.pdf", "Documents/Lease/notes/call.txt", "Projects/latchkey",
-                "Projects/latchkey/src/main.py", ".config/hypr/hyprland.conf",
+    for rel in ("Documents/Lease/lease-2026.pdf", "Documents/Lease/notes/call.txt", "Projects/lantern",
+                "Projects/lantern/src/main.py", ".config/hypr/hyprland.conf",
                 ".ssh/id_ed25519", "café ☕/menu.txt", "setup-wg.sh", "data"):
         assert f"{h}/{rel}" in got, rel
-    for rel in ("Projects/latchkey/debug.log", "Projects/latchkey/build", "Projects/latchkey/build/out/app.o",
-                "Projects/latchkey/node_modules/left-pad/index.js", ".cache/thumbs/a.png",
+    for rel in ("Projects/lantern/debug.log", "Projects/lantern/build", "Projects/lantern/build/out/app.o",
+                "Projects/lantern/node_modules/left-pad/index.js", ".cache/thumbs/a.png",
                 ".config/other-app/settings.json", "a-pipe", "link-to-lease", "data/sample-0.csv",
                 ".local/state/bombadil/brain.db"):
         assert f"{h}/{rel}" not in got, rel
     assert not any("bad-" in p for p in got)
-    assert w.store.by_path(f"{h}/Projects/latchkey")["kind"] == "project"
+    assert w.store.by_path(f"{h}/Projects/lantern")["kind"] == "project"
     assert w.store.by_path(f"{h}/.ssh/id_ed25519")["private"] == 1
     assert w.store.by_path(f"{h}/data")["meta"] == {"files": 25}
     lease = w.store.by_path(f"{h}/Documents/Lease/lease-2026.pdf")
@@ -149,14 +149,14 @@ def test_reconcile_sees_renames_by_inode_deletions_and_new_files(home):
     _tree(home)
     h = str(home)
     now = time.time()
-    os.utime(f"{h}/Projects/latchkey/src/main.py", (now - 7200, now - 7200))
+    os.utime(f"{h}/Projects/lantern/src/main.py", (now - 7200, now - 7200))
     w = Walker(_db(home), str(home))
     w.first_index()
     lease = w.store.by_path(f"{h}/Documents/Lease/lease-2026.pdf")
     notes = w.store.by_path(f"{h}/Documents/Lease/notes")
     call = w.store.by_path(f"{h}/Documents/Lease/notes/call.txt")
     menu = w.store.by_path(f"{h}/café ☕/menu.txt")
-    main = w.store.by_path(f"{h}/Projects/latchkey/src/main.py")
+    main = w.store.by_path(f"{h}/Projects/lantern/src/main.py")
 
     os.rename(f"{h}/Documents/Lease/lease-2026.pdf", f"{h}/Documents/Lease/lease-signed.pdf")
     os.rename(f"{h}/Documents/Lease/notes", f"{h}/Documents/Lease/phone notes")
@@ -164,7 +164,7 @@ def test_reconcile_sees_renames_by_inode_deletions_and_new_files(home):
     (home / "Documents" / "Lease" / "phone notes" / "second-call.txt").write_text("again")
     (home / "Downloads").mkdir()
     (home / "Downloads" / "new.pdf").write_text("%PDF")
-    os.utime(f"{h}/Projects/latchkey/src/main.py", (now - 3600, now - 3600))  # saved while nobody watched
+    os.utime(f"{h}/Projects/lantern/src/main.py", (now - 3600, now - 3600))  # saved while nobody watched
 
     counts = w.reconcile()
     assert counts == {"found": 3, "moved": 2, "gone": 1, "changed": 1, "stopped": False}
@@ -277,7 +277,7 @@ def test_moves_to_where_the_brain_does_not_look_are_deletions(home):
     w = Walker(_db(home), str(home))
     w.first_index()
     call = w.store.by_path(f"{home}/Documents/Lease/notes/call.txt")
-    os.rename(f"{home}/Documents/Lease/notes/call.txt", f"{home}/Projects/latchkey/build/call.txt")
+    os.rename(f"{home}/Documents/Lease/notes/call.txt", f"{home}/Projects/lantern/build/call.txt")
     assert w.reconcile()["gone"] == 1
     assert w.store.get(call["id"])["deleted"] is not None
     w.close()
