@@ -229,10 +229,14 @@ def test_the_host_picks_the_entry_whose_mode_it_means():
         "refresh": "refresh",
         "update": "install-update",
     }.items():
-        downs = re.findall(r"MENU_DOWN=(\d+) (?:RAM=\S+ )?boot (?:live-install|refresh) ", by_name[branch])
+        downs = re.findall(
+            r"MENU_DOWN=(\d+) WANT_START=(\S+) (?:RAM=\S+ )?boot (?:live-install|refresh) ", by_name[branch]
+        )
         assert len(downs) == 1, branch
-        assert modes[int(downs[0])] == word, (branch, downs)
-    assert modes[1] == "" and "MENU_DOWN=1 boot live " in by_name["live"]
+        assert modes[int(downs[0][0])] == word, (branch, downs)
+        # ...and the host checks the START line of the entry it picked against the same word (a lost key press is seen there).
+        assert downs[0][1] == word, (branch, downs)
+    assert modes[1] == "" and "MENU_DOWN=1 WANT_START=live boot live " in by_name["live"]
 
 
 # -- the package checks in the smoke ------------------------------------------
@@ -1029,6 +1033,15 @@ log=""
 for a in "$@"; do [[ "$a" == *logfile=* ]] && log="${a##*logfile=}"; done
 if [[ " $* " == *usb-storage* ]]; then
   printf '%s\n' "Boot in 3s" >> "$log"
+  # A menu that took one key press too few starts the entry before the one meant: STUB_WRONG_TIMES boots do that.
+  wrong=$(cat "$STUB/wrong.count" 2>/dev/null || echo 0)
+  if (( wrong < ${STUB_WRONG_TIMES:-0} )); then
+    echo $((wrong + 1)) > "$STUB/wrong.count"
+    printf '%s\n' "BOMBADIL-SMOKE: START mode=refresh" "BOMBADIL-SMOKE: DONE pass=1 fail=2" >> "$log"
+    exit 0
+  fi
+  entry="$MODE"; [[ "$MODE" != update ]] || entry=install-update
+  printf '%s\n' "BOMBADIL-SMOKE: START mode=$entry" >> "$log"
   # The smoke test's own line for the keys the image trusts, with the carriage return a serial console ends its lines with.
   [[ -z "${STUB_TRUSTS:-}" ]] || printf 'BOMBADIL-SMOKE: NOTE the image trusts %s \r\n' "$STUB_TRUSTS" >> "$log"
   printf '%s\n' "BOMBADIL-SMOKE: PASS install" "BOMBADIL-SMOKE: DONE pass=1 fail=0" >> "$log"
@@ -1224,6 +1237,27 @@ def test_mode_update_stops_before_the_build_when_the_image_trusts_another_key(tm
     host = Host(tmp_path / "again")
     r = host.run("update", STUB_TRUSTS=f"{OTHER_KEY} {DEV_KEY}")
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+@pytest.mark.skipif(not port_free(8123), reason="port 8123 is in use here")
+def test_a_menu_that_lost_a_key_press_is_started_again_before_the_smoke_test_has_touched_the_disk(tmp_path):
+    # One Down too few picks the entry before the one meant (the refresh test where the update was meant), which is seen on
+    # the smoke test's START line. The boot is started again, up to three times, and the run goes on with the right entry.
+    host = Host(tmp_path)
+    r = host.run("update", STUB_WRONG_TIMES="2")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert r.stdout.count("a key press was lost") == 2
+    assert "started mode=refresh and not mode=install-update" in r.stdout and "try 2 of 3" in r.stdout
+    qemu = host.calls("qemu.calls")
+    assert len(qemu) == 4 and sum("usb-storage" in q for q in qemu) == 3  # three installs started, one installed disk
+    assert host.calls("qemu-img.calls") and len(host.calls("qemu-img.calls")) == 1  # the disk is made once
+    # A menu that never takes the key ends the run; it does not go on with the wrong entry.
+    host = Host(tmp_path / "never")
+    r = host.run("update", STUB_WRONG_TIMES="9")
+    assert r.returncode == 1
+    assert "the menu never started mode=install-update" in r.stdout
+    assert len(host.calls("qemu.calls")) == 3 and not (host.stub / "docker.args").exists()
+    assert wait_closed(8123)
 
 
 @pytest.mark.skipif(not port_free(8123), reason="port 8123 is in use here")
