@@ -202,3 +202,58 @@ def test_choose_prints_the_id_and_the_reason_goes_to_the_other_stream(repo, tmp_
     assert r.returncode == 0
     assert r.stdout.strip() == "2026.12.21-2"
     assert "3 days" in r.stderr or "testing for" in r.stderr
+
+
+def aged(ident, age_days):
+    return build(ident, age_days=age_days)
+
+
+def test_pruning_keeps_the_newest_build_that_is_old_enough_to_promote_besides_the_newest_ones():
+    data = {"builds": [aged("2026.12.25-5", 0.1), aged("2026.12.25-4", 0.5), aged("2026.12.25-3", 1.0),
+                       aged("2026.12.25-2", 2.0), aged("2026.12.25-1", 4.0), aged("2026.12.24-9", 6.0)]}
+    kept, gone = channels.prune(data, 2, NOW, 3)
+    assert [b["id"] for b in kept["builds"]] == ["2026.12.25-5", "2026.12.25-4", "2026.12.25-1"]
+    assert "bombadil-2026.12.25-1-any.pkg.tar.zst" not in gone and "bombadil-2026.12.24-9-any.pkg.tar.zst" in gone
+    assert "bombadil-2026.12.25-3-any.pkg.tar.zst" in gone
+    # and the rule can then pick it
+    stable = {"builds": [aged("2026.12.24-9", 6.0)]}
+    assert channels.order("2026.12.25-1") > channels.order("2026.12.24-9")
+    assert kept["builds"][-1]["id"] == "2026.12.25-1" and (NOW - channels.parse_time(kept["builds"][-1]["built_at"])).days >= 3
+    assert stable["builds"]
+
+
+def test_pruning_keeps_nothing_extra_when_a_kept_build_is_already_old_enough_or_none_is():
+    old = {"builds": [aged("2026.12.25-3", 5.0), aged("2026.12.25-2", 6.0), aged("2026.12.25-1", 7.0)]}
+    assert [b["id"] for b in channels.prune(old, 2, NOW, 3)[0]["builds"]] == ["2026.12.25-3", "2026.12.25-2"]
+    young = {"builds": [aged("2026.12.25-3", 0.1), aged("2026.12.25-2", 0.2), aged("2026.12.25-1", 0.3)]}
+    assert [b["id"] for b in channels.prune(young, 2, NOW, 3)[0]["builds"]] == ["2026.12.25-3", "2026.12.25-2"]
+    # without a clock it is the count and nothing else
+    assert [b["id"] for b in channels.prune(old, 1)[0]["builds"]] == ["2026.12.25-3"]
+
+
+def run_cli(*args):
+    return subprocess.run(["python3", str(SCRIPT), *args], capture_output=True, text=True)
+
+
+def test_a_file_that_cannot_be_read_is_status_2_and_a_later_build_is_status_1(tmp_path):
+    f = tmp_path / "builds.json"
+    f.write_text(json.dumps({"builds": [build("2026.12.25-132")]}))
+    assert run_cli("newer", str(f), "2026.12.25-131").returncode == 1
+    assert run_cli("newer", str(f), "2026.12.25-133").returncode == 0
+    f.write_text("{not json")
+    r = run_cli("newer", str(f), "2026.12.25-131")
+    assert r.returncode == 2 and r.stderr.startswith("Error:") and "Traceback" not in r.stderr
+    f.write_text(json.dumps({"builds": [{"id": "nonsense"}]}))
+    assert run_cli("newer", str(f), "2026.12.25-131").returncode == 2
+    assert run_cli("newer", str(tmp_path / "missing.json"), "2026.12.25-131").returncode == 0   # no file: no builds yet
+
+
+def test_has_and_newest_read_a_channels_builds(tmp_path):
+    f = tmp_path / "builds.json"
+    f.write_text(json.dumps({"builds": [build("2026.12.25-132"), build("2026.12.25-131")]}))
+    assert run_cli("has", str(f), "2026.12.25-131").returncode == 0
+    assert run_cli("has", str(f), "2026.12.25-130").returncode == 1
+    assert run_cli("newest", str(f)).stdout == "2026.12.25-132\n"
+    empty = tmp_path / "empty.json"
+    assert run_cli("newest", str(empty)).stdout == "" and run_cli("newest", str(empty)).returncode == 0
+    assert run_cli("prune", str(f), "--keep", "1", "--now", "2026-12-25T12:00:00Z").returncode == 2   # --now needs --soak-days
