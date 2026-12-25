@@ -331,7 +331,7 @@ def test_the_chip_is_not_there_over_a_full_screen_window(bar):
     assert bar.shown("noticedChip")
     shell = (SHELL / "shell.qml").read_text()
     assert "quiet: win.capsule" in shell
-    assert "onCapsuleChanged: if (capsule && loopState.cardScreen === modelData.name) loopState.closeCard()" in shell
+    assert "onCapsuleChanged: if (capsule && loopState.cardScreen === modelData.name) {" in shell
 
 
 def test_the_chip_sits_right_of_the_pill_and_centred_on_it(bar):

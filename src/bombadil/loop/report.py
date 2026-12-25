@@ -39,7 +39,7 @@ from pathlib import Path
 from .. import browser, hypr, paths
 from . import db
 from .findings import evidence_dir
-from .probes import path_end, sub_paths
+from .probes import PATH_START, bare_home, path_end, plain_paths, sub_paths
 
 DEFAULT_REPO = "thedefaultman/Bombadil"
 LABELS = "found-by-bombadil"
@@ -67,13 +67,13 @@ _OTHER = ("other window", "other", "o")
 _PRIVATE_KEYS = frozenset({"title", "initialTitle", "prompt", "result", "summary", "details", "word",
                            "target", "text", "session", "cmdline", "address", "screenshot", "file", "path",
                            "line"})
+_MOUNTED = re.compile(r"/run/(?:media|user/\d+/(?:gvfs|doc))/")     # what they plug in, or reach over the network
 _SYSTEM = ("/usr/", "/opt/", "/etc/", "/lib/", "/lib64/", "/bin/", "/sbin/", "/dev/", "/proc/", "/sys/",
            "/run/")
 _GENERIC_NAMES = frozenset({"user", "root", "arch", "admin", "bombadil", "localhost", "archiso"})
 # Under a home (theirs or another's), and any other path. Where one ends is path_end()'s to say.
-_HOME = re.compile(r"(?:/home/[^/\s'\"`<>()\[\]:,]+|/Users/[^/\s'\"`<>()\[\]:,]+|/root(?![\w.-])|~(?=/|\s|$))")
-_PATH = re.compile(r"(?<![\w/.])(?<!\bqrc:)(?:/[\w.@+%=,-]+)+")
-_FILE_URL = re.compile(r"\bfile://(?=/)")
+_HOME = re.compile(r"(?:/home/[^/\s'\"`<>()\[\]:,]+|/Users/[^/\s'\"`<>()\[\]:,]+|/root(?![\w.-])|~[\w.-]*(?=/)|~(?=\s|$))")
+_PATH = re.compile(PATH_START + r"(?:/[\w.@+%=,-]+)+")
 # The last resort for a line that is kept, in the shapes such things take. It cannot know a title or a
 # name in a sentence: that is why an app's log is left out, and this is not instead of that.
 _LOOSE = (
@@ -186,8 +186,8 @@ def _home_paths(s: str) -> str:
 
 
 def _path_label(m: re.Match) -> str | None:
-    """None keeps it: a path of the system's says what broke. What they plug in is mounted under /run/media."""
-    return None if m.group().startswith(_SYSTEM) and not m.group().startswith("/run/media/") else "<path>"
+    """None keeps it: a path of the system's says what broke."""
+    return None if m.group().startswith(_SYSTEM) and not _MOUNTED.match(m.group()) else "<path>"
 
 
 def _first_line(text) -> str:
@@ -201,11 +201,11 @@ def _line(text, private: Iterable[str] = (), limit: int = 160) -> str:
     """One line of free text: its first line, what is private taken out, every path collapsed (under
     home to "~", the rest to "<path>" except the system's own), links, addresses, emails and keys
     taken out, their name and their machine's taken out, and cut."""
-    s = _FILE_URL.sub("", _first_line(text))
+    s = plain_paths(_first_line(text))
     for secret in private:
         s = s.replace(secret, "…")
     for home in _homes():
-        s = s.replace(home, "~")
+        s = bare_home(home, s)
     s = sub_paths(_PATH, _path_label, _home_paths(s))
     for loose, label in _LOOSE:
         s = loose.sub(label, s)

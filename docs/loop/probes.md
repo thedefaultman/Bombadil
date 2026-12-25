@@ -42,7 +42,8 @@ attach_words(finding, prompts, fired=None) -> list[str]   # the one function tha
   what may not: Bombadil's own windows by name (`bombadil-details`, `-browser`, `-terminal`, `-bar`),
   `bombadil-app` and `bombadil-session` for a class that ends in their words, `bombadil` for any other of
   Bombadil's, else `panel` or `other`. `special_kind` does the same for a special workspace: its own panels by
-  name, `special:app`, `special:other`. A new kind of window is unnamed until it is put on that list.
+  name, `special:app -90`, `special:other -91`. The number is the compositor's for that workspace: without it every
+  app would seem to be on the one that shows. A new kind of window is unnamed until it is put on that list.
 
 ### What each probe checks
 

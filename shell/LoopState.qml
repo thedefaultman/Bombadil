@@ -13,8 +13,8 @@ QtObject {
     signal outgoing(var msg)
     // They said "noticed": the card is kept up, and shell.qml picks the screen and takes the keyboard.
     signal opened()
-    // The kept card went without a press of theirs on it (nothing waits any more, a turn started, it was hidden):
-    // shell.qml gives back the keyboard the pill was holding for its Esc.
+    // The kept card went without a press of theirs on it (nothing waits any more, a turn started, it was hidden,
+    // agentd went away): shell.qml gives back the keyboard the pill was holding for its Esc.
     signal wentAway(string screen)
     // Just connected: every bar window reports where its parts are.
     signal announce()
@@ -334,8 +334,7 @@ QtObject {
             // Nobody to answer a tap: the card goes with the chip, so it is never up with buttons that do nothing.
             _hello.stop()
             pending = ""
-            kept = false
-            peeked = false
+            _drop()
             focusedRow = ""
             result = null
         }

@@ -155,7 +155,10 @@ def test_a_card_does_not_stay_up_with_buttons_that_do_nothing_when_agentd_goes(b
     bar.loop_send(type="noticed_result", op="preview", id="a1", ok=True, text="", preview="Seen 4 times.")
     bar.drain()
     assert bar.shown("noticedCard") and bar.shown("noticedResult")
+    screens: list = []
+    bar.loop.wentAway.connect(screens.append)
     bar.set(linked=False)
+    assert screens == ["Virtual-1"]                   # so that shell.qml gives back the keyboard it held for the card
     assert not bar.shown("noticedCard") and not bar.shown("noticedChip")
     assert bar.prop("kept") is False and bar.prop("peeked") is False
     assert bar.prop("focusedRow") == "" and bar.prop("result") is None and bar.prop("pending") == ""
@@ -298,15 +301,24 @@ def test_a_summon_over_a_full_screen_window_is_called_off_and_not_left_open():
     summoned = body(code, "onSummonedChanged:", "grab.active = summoned")
     assert summoned.index("input.forceActiveFocus()") < summoned.index("if (win.capsule) loopState.summonCancelled()") \
         < summoned.index("else if (input.activeFocus) loopState.inputFocused()")
+    words = body(code, "function takeDraft()", "\n            }")      # words sent to a pill that is up already
+    assert words.index("if (win.capsule) loopState.summonCancelled()") < words.index("loopState.inputFocused()")
     opened = body(code, "function noticedOpened()", "\n    }")
     assert opened.index("deskState.capsule && screen === root.deskScreen") < opened.index("loopState.closeCard(); return") \
-        < opened.index("root.takeKeyboard()")
+        < opened.index("root.takeKeyboard()") < opened.index("pillState.focusPill()")    # (from a box on a card too)
+
+
+def test_a_window_that_goes_full_screen_takes_the_card_and_the_keyboard_it_held():
+    """The pill has no field under a full-screen window, so nothing would hear the Esc that gives the keys back."""
+    covered = body(shell_code(), "onCapsuleChanged:", "\n            }")
+    assert covered.index("const held = loopState.kept && summoned") < covered.index("loopState.closeCard()") \
+        < covered.index("if (held) root.release()")
 
 
 def test_a_click_on_the_chip_puts_the_other_cards_away():
     clicked = body(shell_code(), "taken: stripsRight.shown", "NoticedCard {")
     assert clicked.index("if (loopState.kept)") < clicked.index("pillState.closeAi()") \
-        < clicked.index("deskState.closeWidgets()") < clicked.index("win.summonHere()")
+        < clicked.index("deskState.closeWidgets()") < clicked.index("win.focusPill()")
 
 
 def test_a_kept_card_puts_the_picture_away_and_a_peek_does_not():

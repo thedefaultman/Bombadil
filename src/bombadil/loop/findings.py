@@ -47,6 +47,7 @@ from .probes import (
     Observation,
     Result,
     attach_words,
+    bare_home,
     scrub_text,
     special_kind,
     strip_line,
@@ -243,7 +244,7 @@ def _redact(text, secrets: list[str], limit: int = 300) -> str:
         s = s.replace(secret, "…") if len(secret) >= WHOLE_WORD else _whole_word(secret).sub("…", s)
     s = scrub_text(s)
     for home in _homes():    # what the path pattern cannot see: a bare home folder
-        s = s.replace(home, "~")
+        s = bare_home(home, s)
     return s[:limit]
 
 
@@ -267,7 +268,7 @@ def _window(c: dict) -> dict:
     return {"class": window_kind(c), "at": _pair(c.get("at")), "size": _pair(c.get("size")),
             "floating": c.get("floating") is True, "mapped": c.get("mapped") is not False,
             "hidden": c.get("hidden") is True, "fullscreen": _num(c.get("fullscreen")),
-            "workspace": special_kind(ws["name"]) if special else _num(ws.get("id")), "monitor": _num(c.get("monitor"))}
+            "workspace": special_kind(ws) if special else _num(ws.get("id")), "monitor": _num(c.get("monitor"))}
 
 
 def _monitor(m: dict) -> dict:
@@ -276,7 +277,7 @@ def _monitor(m: dict) -> dict:
     return {"name": m.get("name"), "width": _num(m.get("width")), "height": _num(m.get("height")),
             "x": _num(m.get("x")), "y": _num(m.get("y")), "scale": _num(m.get("scale")),
             "transform": _num(m.get("transform")), "disabled": m.get("disabled") is True,
-            "workspace": _num(active.get("id")), "special": special_kind(special.get("name"))}
+            "workspace": _num(active.get("id")), "special": special_kind(special)}
 
 
 def _layers(layers) -> list[dict]:

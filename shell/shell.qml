@@ -332,6 +332,7 @@ ShellRoot {
         deskState.closeWidgets()
         loopState.cardScreen = screen
         if (root.hyprland) root.takeKeyboard()
+        pillState.focusPill()   // (from a box on another card too: that card is put away, and it had the keys)
     }
 
     // The screen the card is on was unplugged: a card nobody can see is not up, nor a pill nobody can type in.
@@ -392,7 +393,11 @@ ShellRoot {
             // screen it lives on; the pill on another screen is as it always was.
             readonly property bool onDesk: modelData.name === root.deskScreen
             readonly property bool capsule: onDesk && deskState.capsule
-            onCapsuleChanged: if (capsule && loopState.cardScreen === modelData.name) loopState.closeCard()
+            onCapsuleChanged: if (capsule && loopState.cardScreen === modelData.name) {
+                const held = loopState.kept && summoned   // the pill had the keyboard for the card, and has no field now
+                loopState.closeCard()
+                if (held) root.release()
+            }
             readonly property real pillMax: onDesk ? deskState.pillWidth : Kit.Theme.pillMaxWidth
             // A picture beside a window is wider than the pill (see DeskState.pictureTarget).
             readonly property real pictureMax: onDesk ? deskState.pictureWidth : Kit.Theme.pillMaxWidth
@@ -496,7 +501,8 @@ ShellRoot {
             property string tipWords: ""
             function takeDraft() {
                 if (!summoned || root.draft === "") return
-                if (input.activeFocus) loopState.inputFocused()   // words sent to a pill that had the keyboard already
+                if (win.capsule) loopState.summonCancelled()      // (no field under a full-screen window, see onSummonedChanged)
+                else if (input.activeFocus) loopState.inputFocused()   // words sent to a pill that had the keyboard already
                 // A tip's words wait in an empty pill and leave typed words alone (the person's draft is never lost);
                 // words an earlier tip put there and nobody changed are replaced (PillState.draftFor decides).
                 const taken = pillState.draftFor(input.text, root.draft, root.draftTip, win.tipWords)
@@ -945,7 +951,7 @@ ShellRoot {
                     if (loopState.kept) {
                         pillState.closeAi()
                         deskState.closeWidgets()
-                        win.summonHere()
+                        win.focusPill()    // (the keys may be in a card's box, which goes with its card)
                     } else if (win.summoned) root.release()
                 }
             }

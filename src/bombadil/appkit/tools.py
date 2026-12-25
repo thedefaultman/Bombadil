@@ -129,17 +129,20 @@ def report(name: str, result: dict, **extra) -> Blocks:
 
 
 def _load_result(name: str, since: float, wait: float) -> dict:
-    """Wait for a just-started app to write status.json, then say how its load went."""
+    """Wait for a just-started app to write status.json, then say how its load went. The status that the one
+    before it wrote as it closed (`closed`) can be that new too, and says nothing of this one."""
     from . import runtime
 
     status_file = paths.state_dir() / "apps" / f"{name}.status.json"
+
+    def loaded() -> bool:
+        return (status_file.exists() and status_file.stat().st_mtime >= since
+                and runtime.status(name).get("closed") is not True)
     deadline = time.monotonic() + wait
-    while time.monotonic() < deadline:
-        if status_file.exists() and status_file.stat().st_mtime >= since:
-            break
+    while time.monotonic() < deadline and not loaded():
         time.sleep(0.1)
     st = runtime.status(name)
-    if "ok" not in st or not status_file.exists() or status_file.stat().st_mtime < since:
+    if "ok" not in st or not loaded():
         return {"loaded": "not yet", "log": st.get("log", [])[-10:]}
     return {k: st.get(k) for k in ("ok", "errors", "warnings")}
 

@@ -29,6 +29,7 @@ import os
 import re
 import signal
 import tempfile
+from bisect import bisect_left
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
@@ -305,14 +306,19 @@ def window_kind(c: dict) -> str:
     return "panel" if _str(_ws(c).get("name")).startswith("special:") else "other"
 
 
-def special_kind(name) -> str:
-    """A special workspace's name safe to write down: Bombadil's own panels by name, an app's as
-    `special:app` (its name is their words), any other as `special:other`. "" when it is none."""
-    name = _str(name)
+def special_kind(workspace) -> str:
+    """A special workspace (hyprctl's {"id", "name"}) as it may be written down: Bombadil's own panels by name,
+    an app's as `special:app` (its name is their words), any other as `special:other`. Those two with the
+    compositor's number for it, or every app's window would seem to be on the one that shows. "" when it is none."""
+    workspace = workspace if isinstance(workspace, dict) else {}
+    name = _str(workspace.get("name"))
     if not name.startswith("special:"):
         return ""
-    panel = name.removeprefix("special:")
-    return name if panel in _OWN_PANELS else "special:app" if panel.startswith("app-") else "special:other"
+    panel, number = name.removeprefix("special:"), _num(workspace.get("id"))
+    if panel in _OWN_PANELS:
+        return name
+    kind = "special:app" if panel.startswith("app-") else "special:other"
+    return kind if number is None else f"{kind} {number:g}"
 
 
 def _rect(c: dict) -> tuple | None:
@@ -351,11 +357,15 @@ def _now(obs: Observation) -> float | None:
 
 # What goes in a fingerprint or a report must not carry where they keep things or machine noise. A file name
 # can hold nearly anything, a quote and a bracket too, so where a path ends is not a matter of characters:
-# path_end() looks at how the path was opened. That over-takes a few words after a path, never less.
-_PATH_HEAD = re.compile(r"(?<![\w/.])(?<!\bqrc:)(?:~[\w.@+%:=,-]*|/[\w.][\w.@+%:=,-]*)/")
+# path_end() looks at how the path was opened. Where it cannot tell, it takes a few words too many.
+# Where a path can begin: not in the middle of a word or of another path, but after a flag (`-L/mnt/x`) and
+# after an escape written out (`\n/mnt/x`).
+PATH_START = r"""(?:(?<![\w/.])(?<!\bqrc:)|(?<=[\s"'=]-[A-Za-z])|(?<=\\[nrt]))"""
+_PATH_HEAD = re.compile(PATH_START + r"(?:~[\w.@+%:=,-]*|/[\w.][\w.@+%:=,-]*)/")
 _CLOSES = {"(": ")", "[": "]", "{": "}", "<": ">"}
 _COLON = re.compile(r":(?=[ \t]|$)")
-_FILE_URL = re.compile(r"\bfile://(?=/)")       # file:///home/x is a path with a scheme in front of it
+# What stands between a path and being seen as one: a scheme (file:///home/x), a terminal's colours, a slash too many.
+_IN_THE_WAY = re.compile(r"\bfile://(?=/)|\x1b\[[\d;:?]*[A-Za-z]|(?<![:/\w])/+(?=/[\w.])")
 _UUID = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.IGNORECASE)
 _HEX = re.compile(r"\b0x[0-9a-f]+\b|\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{6,}\b", re.IGNORECASE)
 _OPAQUE = re.compile(r"\b(?=[\w-]*\d)[\w-]{16,}\b")
@@ -364,43 +374,68 @@ _TIME = re.compile(r"\b\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?)?\b"     #
 _NUMBER = re.compile(r"\d+(?:\.\d+)?")
 
 
-def _paired(rest: str, quote: str) -> bool:
-    """Is every `quote` in `rest` one that `rest` opens and closes itself? An apostrophe inside a word is neither."""
-    depth = 0
-    for i, c in enumerate(rest):
-        if c != quote:
+@functools.lru_cache(maxsize=8)
+def _closers(line: str, quote: str) -> tuple[list[int], list[int]]:
+    """Where a `quote` in `line` can end a path: every one with no letter right after it (so not the apostrophe in
+    a word); and of those, the ones after which each quote that closes was opened there too, so that none is left
+    for the path. One pass from the end, for a line can hold a thousand paths."""
+    ends, whole, owed = [], [], 0
+    for i in range(len(line) - 1, -1, -1):
+        if line[i] != quote:
             continue
-        before, after = rest[max(0, i - 1):i], rest[i + 1:i + 2]
-        if before.isalnum() and after.isalnum():
+        before, after = line[max(0, i - 1):i], line[i + 1:i + 2]
+        if not after.isalnum():
+            ends.append(i)
+            if not owed:
+                whole.append(i)
+        elif before.isalnum():
             continue
-        if after and not after.isspace() and (not before or before.isspace() or before in "([{=,:"):
-            depth += 1
-        elif depth == 0:
-            return False
+        opens = after and not after.isspace() and (not before or before.isspace() or before in "([{=,:")
+        owed = max(0, owed - 1 if opens else owed + 1)
+    return ends[::-1], whole[::-1]
+
+
+@functools.lru_cache(maxsize=8)
+def _brackets(line: str, opens: str) -> tuple[dict[int, int], int]:
+    """The place of the bracket that closes each `opens` in `line`, and of the last one that closes none (-1)."""
+    closes, stray, stack = {}, -1, []
+    for m in re.finditer(re.escape(opens) + "|" + re.escape(_CLOSES[opens]), line):
+        if m.group() == opens:
+            stack.append(m.start())
+        elif stack:
+            closes[stack.pop()] = m.start()
         else:
-            depth -= 1
-    return True
+            stray = m.start()
+    return closes, stray
+
+
+def plain_paths(text) -> str:
+    """`text` with nothing in the way of seeing its paths."""
+    return _IN_THE_WAY.sub("", str(text))
 
 
 def path_end(text: str, start: int) -> int:
     """Where the path that starts at `start` ends, by how it was opened. In quotes, it goes on to the quote that
     closes it: not an apostrophe in a name ("Mum's will.odt"), nor a quote after which another has yet to close.
-    In a bracket, to that bracket's own end, brackets in the name included. Else to the next ": " (an error's own
-    words) or the end of the line, whatever is between."""
-    line = text.find("\n", start)
-    line = len(text) if line < 0 else line
-    opened = text[max(0, start - 1):start]
+    In a bracket, to that bracket's own end, brackets in the name included, or to a later one that closes nothing
+    else ("(~/1) Will.odt)"). Else to the next ": " (an error's own words) or the end of the line, whatever is
+    between: a name with a ": " in it is the one that is cut short."""
+    begin, stop = text.rfind("\n", 0, start) + 1, text.find("\n", start)
+    stop = len(text) if stop < 0 else stop
+    opened = text[max(begin, start - 1):start]
     if opened and opened in "'\"`":
-        ends = [i for i in range(start, line) if text[i] == opened and not text[i + 1:i + 2].isalnum()]
-        return next((i for i in ends if _paired(text[i + 1:line], opened)), ends[-1] if ends else line)
+        ends, whole = _closers(text[begin:stop], opened)
+        for found in (whole, ends[-1:]):
+            k = bisect_left(found, start - begin)
+            if k < len(found):
+                return begin + found[k]
+        return stop
     if opened in _CLOSES:
-        depth = 1
-        for i in range(start, line):
-            depth += (text[i] == opened) - (text[i] == _CLOSES[opened])
-            if depth == 0:
-                return i
-    colon = _COLON.search(text, start, line)
-    return colon.start() if colon else line
+        closes, stray = _brackets(text[begin:stop], opened)
+        if start - 1 - begin in closes:
+            return begin + max(closes[start - 1 - begin], stray)
+    colon = _COLON.search(text, start, stop)
+    return colon.start() if colon else stop
 
 
 def sub_paths(head: re.Pattern, label: Callable[[re.Match], str | None], text: str) -> str:
@@ -418,13 +453,18 @@ def sub_paths(head: re.Pattern, label: Callable[[re.Match], str | None], text: s
 
 def scrub_text(text) -> str:
     """Where they keep things removed: a path (absolute, or under ~) becomes <path>."""
-    return sub_paths(_PATH_HEAD, lambda m: "<path>", _FILE_URL.sub("", str(text)))
+    return sub_paths(_PATH_HEAD, lambda m: "<path>", plain_paths(text))
+
+
+def bare_home(home: str, text: str) -> str:
+    """Their home folder as "~", and not the beginning of a folder beside it (/home/ada-backup)."""
+    return re.sub(re.escape(home) + r"(?![\w.-])", "~", text)
 
 
 def strip_line(text) -> str:
     """A line as the same problem always reads: no paths, pids, times, numbers, hex ids, uuids or
     request ids, one space between words. What a fingerprint is made of."""
-    s = sub_paths(_PATH_HEAD, lambda m: "", _FILE_URL.sub("", str(text)))
+    s = sub_paths(_PATH_HEAD, lambda m: "", plain_paths(text))
     s = _UUID.sub("", s)
     s = _HEX.sub("", s)
     s = _OPAQUE.sub("", s)

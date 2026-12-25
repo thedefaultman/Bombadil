@@ -73,8 +73,8 @@ Actions: `press(row)`, `choose(row, way)`, `notNow(row)`, `never(row)`, `toggleW
 - `focus_cancel {id}` when no keyboard was meant to come: a second tap on Super toggles the pill off, and under
   a full-screen window the pill is a dot and a clock with no field to type in. shell.qml's `summon()` calls
   `loopState.summonCancelled()` when the tap leaves `summonedOn` empty, and the window's `onSummonedChanged`
-  calls it in the capsule; it says it once, for the summon
-  that was just answered, and an earlier summon that never got the keyboard stays unanswered.
+  calls it in the capsule, as `takeDraft()` does for a summon with words. It says it once, for the summon that was
+  just answered, and an earlier summon that never got the keyboard stays unanswered.
 - `friction {what:"esc", count:3, seconds:10, drawer, card}` once per burst: a burst starts with an Esc
   while a drawer (as far as the bar knows) or the card is up, and every Esc within 10 s of the last belongs
   to it. `drawer` and `card` say what was up when the burst began (a kept card is put away by the first
@@ -98,9 +98,10 @@ its own), and the line shows that instead of the receipt.
   card away. If opening the Noticed window takes Hyprland's focus and clears the grab, the card goes at
   once; that is checked only on a real Hyprland.
 - The pill holds the keyboard for a kept card's Esc, and the idle timer waits while the card is drawn. So when the
-  card goes by itself (`wentAway(screen)`: nothing waits any more, a turn started, it was hidden) shell.qml gives
-  the keyboard back, unless there are words in the field or another card is up. Without that, the next Esc would
-  stop a turn they started meanwhile. A new way for the card to go must do one or the other.
+  card goes by itself (`wentAway(screen)`: nothing waits any more, a turn started, it was hidden, agentd went away)
+  or a full-screen window takes the pill's field (`onCapsuleChanged`, which closes the card itself), shell.qml gives
+  the keyboard back (when it goes by itself, not if there are words in the field or another card is up). Without
+  that, the next Esc would stop a turn they started meanwhile. A new way for the card to go must do one or the other.
 - A screen that is unplugged takes its card and its summon with it (`onScreensChanged` in shell.qml).
 - `press`, `chip` and `notNow` of the shell's IPC target `loop` do nothing unless the bar was started with
   `BOMBADIL_BAR_INJECT=1`. agentd takes what the bar sends for the person's own press, and any process of
@@ -114,7 +115,8 @@ its own), and the line shows that instead of the receipt.
   it and hides the chip, and shell.qml puts an open card away (`onCapsuleChanged`).
 - One card at a time: opening Noticed, by its word or by a click on the chip, closes the AI card and the Widgets
   card, and opening either of those closes this one (`noticedOpened()`, the chip's `onClicked`, `onAiOpenChanged`
-  and `onWidgetsRequested` in shell.qml). A kept card also puts the picture away until it goes; a peek does not,
+  and `onWidgetsRequested` in shell.qml). Both ways in end with the keys in the pill's own field (`focusPill()`):
+  they may have been in a message card's reply box, which is put away with its card. A kept card also puts the picture away until it goes; a peek does not,
   because a chip that sits on the picture would slip out from under the pointer.
 - Hovering grows the layer for the card (exclusive zone stays 64). The chip and card are zero-sized while
   hidden so the input mask takes no room for them.

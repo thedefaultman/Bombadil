@@ -11,13 +11,15 @@ Files: `src/bombadil/agentd.py`, `providers.py`, `watch.py`, `loop/signals.py`.
 
 `turns.jsonl` rows as in LOOP.md, with these choices:
 
-- **`n`** is on model rows too: the turn number clients see in events (`turn`), the suffix of `id`.
-  It restarts at 1 with every agentd; `id` does not repeat.
+- **`id`** is `<ms>-<turn>`: when the turn started, and the number clients see in its events (`turn`), which
+  restarts at 1 with every agentd. `id` does not repeat. **`n`** is main's other number, the count of turns begun
+  ([the two numbers](../architecture/agentd.md#one-turn)); the loop reads `id` and never `n`.
 - **`origin`** comes from the prompt message (`typed`, `button`, `app`, `session`, `routine`,
   `loop`, `retry`, `cli`; anything else is ignored), else `app` for a text starting `[from app `,
   else `typed`. It follows the queued turn, not the connection.
-- **`requeued`** is written when the turn runs again under the same id: the account's limit stopped it, or it
-  found the login gone and the sign-in brings it back. The row is not how the ask ended, so nothing counts it.
+- **`requeued`** is written when the turn will run again: the account's limit stopped it, or it found the login
+  gone and the sign-in brings it back. The row is not how the ask ended, so nothing counts it. Clients see the
+  second run under the same `turn`, but its row has an `id` and an `n` of its own, so the two do not join by them.
 - **`tools.n`** counts provider `tool` events (a Bash call, an MCP call, a web search, a Codex to-do
   update), never the streamed `tool_start`/`tool_input` pieces. A `!command` is one step, `Bash`.
 - **`model`, `cost`, `usage`, `rate_limit`** are merged from the provider's `meta` events, last one wins.

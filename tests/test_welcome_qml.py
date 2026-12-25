@@ -504,7 +504,8 @@ def test_shell_qml_only_reaches_for_what_pillstate_and_the_line_declare():
     signals |= set(re.findall(r"\bsignal\s+(\w+)", (SHELL / "LoopState.qml").read_text()))   # (and the loop's)
     handlers = set(re.findall(r"\bon([A-Z]\w*)\s*:", _block(shell, "PillState {")))
     handlers |= set(re.findall(r"function\s+on([A-Z]\w*)\s*\(", shell))
-    handlers -= {"RawEvent", "DraftChanged"}   # Hyprland's signal and the shell's own draft, on their own Connections
+    # Hyprland's signal, Quickshell's list of screens and the shell's own draft, on their own Connections.
+    handlers -= {"RawEvent", "ScreensChanged", "DraftChanged"}
     for h in handlers:
         name = h[0].lower() + h[1:]
         assert name in signals or (name.endswith("Changed") and name[:-7] in pill), h
