@@ -4,8 +4,8 @@ systemd-inhibit that is really run and really holds a file for as long as the re
 import asyncio
 import json
 import os
-import signal
 import re
+import signal
 import subprocess
 import sys
 import threading
