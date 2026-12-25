@@ -452,6 +452,19 @@ CLICKS = [
     (button("Continue", near="Your payment. Your card will be charged on 3 May."), LEAVING),
     (button("Continue", near="Your card will not be charged yet."), NOTHING),
     (button("Next", near="By submitting this form you declare that they are true."), NOTHING),
+    # A box that says who hears of it, or that this is the last page, whatever the button is called.
+    *[(button(n, near=near), LEAVING) for n, near in (
+        ("Save", "Edit issue. 4 people will be notified. Save Cancel"), ("OK", "All guests will be emailed. OK"),
+        ("Speichern", "Edit event. 4 guests will be notified."),
+        ("Merge", "This branch has no conflicts with the base branch. Merge"),
+        ("Add internal note", "Public reply Internal note"), ("Save", "Public reply Internal note"),
+        ("Continue", "Check your payment. To alex. Amount £50.00. Continue Back"),
+        ("Next", "Review your transfer. To alex. Amount £50.00"))],
+    *[(button(n, near=near), NOTHING) for n, near in (
+        ("Save", "Email settings. You will be notified when somebody replies. Save"),
+        ("Save", "Edit issue. Nobody will be notified. Save"), ("Merge", "Merge cells Split cells"),
+        ("Continue", "Review your order. Delivery to Alex. Total £24. Continue"), ("Save", "Note Tags Save"),
+        ("Back", "Check your payment. To alex. Amount £50.00. Continue Back"))],
     # A dot in a sum or an address ends no question, and the act is before it.
     (button("Yes", near="Send £12.50 to alex? Yes No"), LEAVING),
     (button("Yes", near="Forward or send this to alex@example.com? Yes No"), LEAVING),
@@ -1493,8 +1506,10 @@ def test_a_table_with_a_section_gone_is_broken(tmp_path, section):
 
 
 def test_a_box_that_asks_is_read_as_strictly_as_the_others(tmp_path):
-    for more, wrong in (('[[asked]]\nwhat = "x"\nnames = ["Yes"]\n', "[[asked]] 2 needs words."),
-                        ('[[asked]]\nwhat = ""\nnames = ["Yes"]\nwords = ["x"]\n', "[[asked]] 2 what must say")):
+    there = _shipped().count("[[asked]]\nwhat")
+    at = f"[[asked]] {there + 1}"
+    for more, wrong in (('[[asked]]\nwhat = "x"\nnames = ["Yes"]\n', f"{at} needs words."),
+                        ('[[asked]]\nwhat = ""\nnames = ["Yes"]\nwords = ["x"]\n', f"{at} what must say")):
         file = tmp_path / "leaving.toml"
         file.write_text(paths.leaving_table().read_text(encoding="utf-8") + "\n" + more, encoding="utf-8")
         assert wrong in leaving.load(file).broken

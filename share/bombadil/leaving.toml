@@ -1517,6 +1517,39 @@ words = ["invited", "invites you", "invitation", "rsvp", "are you going", "are y
 without = ["send invitation", "send invitations", "send an invitation", "send the invitation", "send invites",
            "send an invite", "send updated invitations"]
 
+[[asked]]
+what = "a change that goes into the main branch"
+names = ["Merge", "Confirm merge", "Auto-merge", "Merge now"]
+words = ["pull request", "merge request", "no conflicts", "able to merge", "can be merged", "ready to merge",
+         "base branch", "target branch", "checks have passed", "all checks passed"]
+
+[[asked]]
+what = "a page that says who will hear of it"
+names = ["Save", "Save changes", "Update", "Apply", "OK", "Done", "Add", "Add note", "Confirm", "Continue", "Proceed",
+         "Next"]
+words = ["will be notified", "will be emailed", "will be mailed", "will be sent an email", "will get an email",
+         "will receive an email", "will be told", "notifies everyone", "emails everyone", "notify watchers",
+         "notify subscribers", "will see your changes at once"]
+ignore = ["you will be notified", "you ll be notified", "you will be emailed", "you ll be emailed",
+          "you will be sent an email", "you ll be sent an email", "you will get an email", "you ll get an email",
+          "you will receive an email", "you ll receive an email", "no one will be notified", "nobody will be notified"]
+
+[[asked]]
+what = "a reply on a ticket"
+names = ["Save", "Save changes", "Add", "Add note", "Add internal note", "Update", "Done", "OK"]
+words = ["public reply", "internal note", "reply to customer", "reply to requester", "visible to customer"]
+
+# The last button of a payment is sometimes no more than this. "Review your order" is not here: a shop asks for the card
+# after that.
+[[asked]]
+what = "the last page of a payment or a form"
+names = ["Continue", "Next", "OK", "Proceed", "Done", "Finish"]
+words = ["check your payment", "check the payment", "review your payment", "check your transfer", "check the transfer",
+         "review your transfer", "confirm your payment", "confirm your transfer", "check your answers before sending",
+         "check your answers before submitting", "check your answers before you send",
+         "check your answers before you submit", "überweisung prüfen", "zahlung prüfen", "vérifiez votre virement",
+         "vérifiez votre paiement", "revise su transferencia", "revise su pago"]
+
 
 # -- boxes in which some acts are none --
 #

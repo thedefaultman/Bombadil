@@ -860,11 +860,11 @@ ON["about"] = "function () {\n  " + _ROUND + r"""
       round = round || n;
     }
   }
-  near = near || first;
   if (!near && document.body) {      // a page that is no more than a question and its buttons
     near = plain(document.body.innerText, 601);
     if (near.length > 600) near = '';
   }
+  near = near || first;
   // -- the boxes to write in, of its form and of the page --
   var WRITE = 'textarea, input, [contenteditable=""], [contenteditable=true], [contenteditable=plaintext-only]';
   function lines(n) { return n.localName !== 'input'; }

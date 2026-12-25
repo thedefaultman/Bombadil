@@ -118,6 +118,11 @@ Share my profile with everyone</label></form>""",
 <button onclick="document.title = 'route'">Get directions</button></section></main>""",
     "/bare": f"""<title>Bare</title><p>alex invites you.</p><p>Will you come?</p>
 <button onclick="{SENT}">Yes</button> <button onclick="{SENT}">No</button>""",
+    "/check": f"""<title>Check</title><h1>Check your payment</h1><p>To alex, £50.00</p>
+<form onsubmit="{SENT}; return false"><button type=button onclick="document.title = 'back'">Back</button>
+<button>Continue</button></form>""",
+    "/told": f"""<title>Told</title><main><section><h1>Bread day</h1><label>Place <input id=i></label>
+<p>Your 4 guests will be emailed.</p><button onclick="{SENT}">Save</button></section></main>""",
     "/helpful": """<title>Helpful</title><main><section><h2>Was this page helpful?</h2><div role=group>
 <button onclick="document.title = 'thanks'">Yes</button> <button>No</button></div></section></main>""",
     "/opener": f"""<title>Opener</title><h1>My photos</h1>
@@ -485,6 +490,14 @@ def test_approve_is_ticked_over_a_button_that_is_the_persons(stage):
     write(stage, "Looks good")
     assert click(stage, 'radio "Approve"')["done"] is True and title(stage) == "approve"
     yours(stage, click(stage, 'button "Submit review"'), "Submit review")
+
+
+def test_a_page_that_says_what_its_button_does_is_believed(stage):
+    stage.open("/check")
+    yours(stage, click(stage, 'button "Continue"'), "Continue")
+    assert click(stage, 'button "Back"')["done"] is True and title(stage) == "back"
+    stage.open("/told")
+    yours(stage, click(stage, 'button "Save"'), "Save")
 
 
 @pytest.mark.parametrize("path, first", [("/permit", 'radio "Yes"'), ("/howmuch", "")])
