@@ -411,6 +411,9 @@ The fades, slides and colour changes of the kit's components in `share/qml/Bomba
 | `2` s | How long `send` in `bin/bombadil` waits on agentd's socket: `bombadil stop`, the only key bind that writes to agentd (`Super+Escape`), and `bombadil pill`, which no key runs now. A key bind never hangs | `bin/bombadil:141` |
 | `0.05` s, `15` s | The pager waits this long after `Esc` to tell it from an arrow key, and `bombadil view -- COMMAND` kills a command after `15` s | `src/bombadil/pager.py:25, 109, 136` |
 | `15.0` s (`DONE_STAYS`), `1800` s (`FAILED_STAYS`), `86400` s (`KEEP`), `15.0` s (`CALL_TIMEOUT`) | The jobs table. A finished job's row stays `15.0` s. A failed one stays `1800` s or until dismissed. A record and its log are deleted `86400` s after the job ended. One systemd call may take `15.0` s | `src/bombadil/jobs.py:40-42, 49, 271, 448` |
+| `60` s, `300` s, `15` s to `7` days, `600` s (`EVERY`, `MIN_EVERY`, `MAX_EVERY`, `PATH_EVERY`) | Between two looks of a promise and of a watcher when nobody said, what may be asked for, and how often a watched folder is looked at besides the moment it changes | `src/bombadil/standing.py` |
+| `30` s, `90` s, `45.0` s (`FIRST_LOOK`), `75.0` s (`STANDING_TIMEOUT`) | One look; the whole unit; the look made while it is set up; and how long the agent's tool waits for the answer | `bin/bombadil-check`, `src/bombadil/standing.py`, `src/bombadil/mcp_server.py` |
+| `120.0` s (`LATE`), `600.0` s (`OWN_LATE`), `7` days (`KEEP_LINES`) | A promise for a time says `Late, this was for 17:00: ...` when it is said this long after it; a watcher of Bombadil's own that does not want missed times lets go of one this old; and a line nobody put away is said again when agentd starts for this long | `src/bombadil/standing.py` |
 
 The shell hides a finished row after `12000` ms (`doneStaysMs`) and the table drops it after `15.0` s, so a done row is listed for three seconds without being shown.
 
@@ -571,6 +574,8 @@ A message, task or list card is checked twice, by agentd (`cards.accept`) and by
 | `0.05`, `0.20`, `5`, `0.75` (`CALM_STEP`, `CALM_CPU_STEP`, `CALM_DEGREES`, `CALM_HOLD`) | The calm card of a Machine the person keeps rounds a meter to steps of five points, the processor's share to fifths and heat to fives, and a figure moves only when the reading is `0.75` of a step away from the one it shows | `src/bombadil/vitals.py:40-43, 580-593` |
 | `10000` bytes a second, `1.5` (`CALM_QUIET`, `CALM_RATE_HOLD`) | In the calm card a rate under 10 kB/s reads `0 B/s`, a rate is shown to one figure (`2 MB/s`, `40 kB/s`), and it moves only when the reading is more than `1.5` times, or less than a `1.5`th of, the one shown (a rate already shown goes back to `0 B/s` under `7.5` kB/s) | `src/bombadil/vitals.py:44-45, 548-577` |
 | `20` jobs | Running jobs at once (`MAX_RUNNING`) | `src/bombadil/jobs.py:43, 319-320` |
+| `50`, `40` | Promises and watchers kept at once (`MAX_ITEMS`), and rows on the Autopilot card (`MAX_ROWS`, `cards.MAX_AUTOPILOT_ROWS`) | `src/bombadil/standing.py`, `src/bombadil/autopilot.py`, `src/bombadil/cards.py` |
+| `80`, `160`, `20000` characters | The title of a promise or a watcher, the line it says, and its check or its command (`MAX_TITLE`, `MAX_SAY`, `MAX_SCRIPT`) | `src/bombadil/standing.py` |
 | `80`, `120`, `20000` characters | A job's title, the last line of its output, and its command | `src/bombadil/jobs.py:44, 46-47` |
 | `1` second to `7` days | A timer's length (`MAX_SECONDS`) | `src/bombadil/jobs.py:48, 177-178` |
 
@@ -655,9 +660,10 @@ agentd answers these without a model. A typed line is lowercased, its whitespace
 10. A model word (415-417).
 11. A brain word (418-420).
 12. A Tips word, the whole line and no other: `tips`, `the tips`, `open tips`, `show tips`, `open the tips`, `show the tips`, `what can you do`, `what can I ask` or `help` (421-423, the words at 76-84).
-13. The words of messages and connections: `connect <service>`, and the words that open the unread messages or `Connected here`, bare, with `the` before them or after an open verb (`_connect_action`, 450-463) (424-426).
-14. Each of the open, close and hide verbs, then no verb (427-446). For each, the Mail words come first, then an app, then a panel, then (open only) a utility command.
-15. A widget with a verb: `open`, `show` or `bring up`, `close`, `hide` or `put away`, or `keep`. A line that ends in `?` skips this step (447). The `open` verbs skip `tips`, whose open words are step 12's (`APP_WIDGETS`, 170-174, 495).
+13. An Autopilot word, the whole line: `autopilot`, `what are you watching`, `what runs on its own`, `promises`, `reminders`, `watchers` and their variants (`AUTOPILOT_COMMANDS`). Before it, right after the core commands of step 8, comes `pause`, `resume`, `stop`, `forget`, `cancel` or `stop watching` with the whole name of a promise or a watcher (`_kept_action`).
+14. The words of messages and connections: `connect <service>`, and the words that open the unread messages or `Connected here`, bare, with `the` before them or after an open verb (`_connect_action`, 450-463) (424-426).
+15. Each of the open, close and hide verbs, then no verb (427-446). For each, the Mail words come first, then an app, then a panel, then (open only) a utility command.
+16. A widget with a verb: `open`, `show` or `bring up`, `close`, `hide` or `put away`, or `keep`. A line that ends in `?` skips this step (447). The `open` verbs skip `tips`, whose open words are step 12's (`APP_WIDGETS`, 170-174, 495).
 
 Core commands, checked before app names:
 
@@ -698,6 +704,8 @@ Other words, in the order they are tried:
 | `brain`, `the brain`, `open the brain`, `show the brain`, `open brain`, `show brain` | Opens the Brain on what is in front of the person | `src/bombadil/launcher.py:71-72, 418-420, 798-810` |
 | `why is this here`, `where did this come from`, `where is this from`, `who made this`, `what made this` | Answers in the line from the brain's index, never from a model; says so when the brain is not running | `src/bombadil/launcher.py:73-74, 841-851` |
 | `tips`, `the tips`, `open tips`, `show tips`, `open the tips`, `show the tips`, `what can you do`, `what can I ask`, `help` (a trailing `?` or `.` is dropped first, so `what can you do?` is one) | Opens the Tips app, in the kit's drawer when there is one, else in its own window, brought forward when it is already open. The line says `Opening Tips`, then `Opened Tips.`, or `Could not open Tips` when it fails. Only these whole lines: `help me write a poem` and `what can you do about my disk` go to the agent, and so does `bring up tips`. The words are matched before the person's own apps and the desk's widget words, so an app of yours called `Tips` cannot take them (`apps.create` refuses the name, `apps.RESERVED`), and the desk never answers `tips`, `show tips` or `open tips`. Which tip the app opens on is the app's to read, not the word's | `src/bombadil/launcher.py:76-84, 170-174, 421-423, 825-839, 597, 630`, `src/bombadil/apps.py:56, 116-117` |
+| `autopilot`, `the autopilot`, `open autopilot`, `show autopilot`, `what are you watching`, `what are you watching for me`, `what runs on its own`, `what is running on its own`, `what do you do on your own`, `promises`, `my promises`, `what did you promise`, `reminders`, `my reminders`, `watchers`, `my watchers` | Opens the Autopilot card: every promise, watcher and running job, with Pause and Stop. The line says how many there are | `src/bombadil/launcher.py` (`AUTOPILOT_COMMANDS`), `src/bombadil/autopilot.py` (`Autopilot.show`) |
+| `pause`, `resume` (or `unpause`), `stop` (or `stop watching`, `forget`, `cancel`), then the whole name of a promise or a watcher | Does that to it. Any other words after the verb are for the agent, and so are two that share a name | `src/bombadil/launcher.py` (`KEPT_VERBS`, `_kept_action`) |
 | `open`, `show`, `launch`, `start`, `run`, `bring up`, `go to` or `switch to`, then an app's name or title | Opens the app, or slides its drawer in. A bare name opens it too | `src/bombadil/launcher.py:161, 427-446, 653-681` |
 | `close`, `quit`, `exit` or `kill`, then an app | Quits the app | `src/bombadil/launcher.py:162, 653-681` |
 | `hide` or `put away`, then an app | Slides the app out and keeps it running | `src/bombadil/launcher.py:163, 653-681` |

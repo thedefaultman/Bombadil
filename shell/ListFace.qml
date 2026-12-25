@@ -26,7 +26,19 @@ FocusScope {
 
     property var _rows: []
     readonly property string _sig: JSON.stringify(card ? _list(card.rows) : [])
-    function _refresh() { _rows = card ? _list(card.rows) : [] }
+    // A list drawn again after a press (Pause becomes Resume) makes its rows anew: the keyboard stays where it was.
+    property var _held: null        // {row, index, action}: what has the keyboard, action -1 being the row itself
+    function _refresh() {
+        const held = _held
+        _rows = card ? _list(card.rows) : []
+        if (held) Qt.callLater(face._hold, held)
+    }
+    function _hold(held) {
+        if (!_rows.length) return
+        const same = _rows.findIndex(r => r.id === held.row)
+        const group = groups.itemAt(same >= 0 ? same : Math.min(held.index, _rows.length - 1))
+        if (group) (same >= 0 && held.action >= 0 && group.button(held.action) || group.line).forceActiveFocus()
+    }
     on_SigChanged: _refresh()
     Component.onCompleted: _refresh()
 
@@ -68,9 +80,12 @@ FocusScope {
         spacing: 2
 
         Repeater {
+            id: groups
             model: face._rows
             ColumnLayout {
                 id: group
+                readonly property Item line: row
+                function button(i) { return buttons.itemAt(Math.min(i, buttons.count - 1)) }
                 required property var modelData
                 required property int index
                 readonly property string section: modelData.section || ""
@@ -106,6 +121,8 @@ FocusScope {
                     border.width: activeFocus ? Kit.Theme.focusRing : 0
                     border.color: Kit.Theme.borderActive
                     activeFocusOnTab: openable
+                    onActiveFocusChanged: face._held = activeFocus ? { row: modelData.id, index: group.index, action: -1 }
+                                                                   : null
                     Accessible.role: openable ? Accessible.Button : Accessible.StaticText
                     Accessible.name: modelData.title + (modelData.sub ? ", " + modelData.sub : "")
                                   + (modelData.when ? ", " + modelData.when : "")
@@ -187,9 +204,13 @@ FocusScope {
                             textFormat: Text.PlainText
                         }
                         Repeater {
+                            id: buttons
                             model: face._list(row.modelData.actions)
                             CardButton {
                                 required property var modelData
+                                required property int index
+                                onActiveFocusChanged: face._held = activeFocus
+                                    ? { row: row.modelData.id, index: group.index, action: index } : null
                                 objectName: "rowAction"
                                 Layout.alignment: Qt.AlignVCenter
                                 compact: true

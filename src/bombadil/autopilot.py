@@ -194,6 +194,7 @@ class Autopilot:
         async with self._firing:
             for name, line in (await asyncio.to_thread(self.standing.lines)).items():
                 self._post(name, line["line"], line["open"], await asyncio.to_thread(self.standing.get, name))
+            await asyncio.to_thread(self.standing.overdue)
         await self.fire()
 
     async def fire(self) -> None:

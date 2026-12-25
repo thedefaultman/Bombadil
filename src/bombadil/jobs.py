@@ -260,7 +260,7 @@ class Jobs:
     def _forget(self, rec: dict):
         """Drop a job and everything it left."""
         self._jobs.pop(rec["id"], None)
-        for ext in ("json", "log", "exit"):
+        for ext in ("json", "log", "exit", "out"):
             try:
                 self._file(rec["id"], ext).unlink()
             except OSError:
@@ -284,10 +284,11 @@ class Jobs:
 
     # -- starting --
 
-    def start(self, title, command="", kind="job", seconds=None, cwd=None) -> dict:
+    def start(self, title, command="", kind="job", seconds=None, cwd=None, out="") -> dict:
         """Run `command` as a job (or a watch, a one-shot watcher whose command waits for what it
         watches) or, with `seconds`, count down a timer, which runs `command` when it is up if it
-        has one. Returns the record. Raises JobError, in a plain sentence, when it cannot."""
+        has one. `out` is given to the command as $OUT. Returns the record. Raises JobError, in a plain
+        sentence, when it cannot."""
         if seconds is not None or kind == "timer":
             kind, secs = "timer", _seconds(seconds)
         elif kind in ("job", "watch"):
@@ -322,7 +323,8 @@ class Jobs:
             rec = {"id": job_id, "title": title, "kind": kind, "command": command, "started": now,
                    "deadline": now + secs if kind == "timer" else None, "ended": None, "state": "running",
                    "exit": None, "pct": None, "last": "", "dismissed": False}
-            if not self._save(rec):
+            if not (self._save(rec) and (not out or self._give(job_id, out))):
+                self._forget(rec)
                 raise JobError(f"Could not start {title}: the jobs folder {self.dir} cannot be written.")
             try:
                 r = self._run(self._argv(rec, secs, folder), capture_output=True, text=True,
@@ -343,6 +345,15 @@ class Jobs:
                 return job_id
         raise JobError("Could not find a free job id.")
 
+    def _give(self, job_id: str, out: str) -> bool:
+        """What the command gets as $OUT: a file, as it may be long and holds other people's words."""
+        try:
+            self._file(job_id, "out").write_text(out, encoding="utf-8", errors="replace")
+        except OSError as e:
+            print(f"jobs: could not save what {job_id} is given: {e}", file=sys.stderr)
+            return False
+        return True
+
     def _wrapper(self, rec: dict) -> str:
         """What the unit's shell runs: the command with its output appended to the log, then its exit
         status written to the exit file, and the unit ends with it. The command runs in a shell of
@@ -351,7 +362,9 @@ class Jobs:
         if rec["kind"] == "timer" and not rec["command"]:
             return f"echo 0 > {exit_file}"
         log = shlex.quote(str(self._file(rec["id"], "log")))
-        return f"/bin/sh -c {shlex.quote(rec['command'])} >> {log} 2>&1; s=$?; echo $s > {exit_file}; exit $s"
+        given = self._file(rec["id"], "out")
+        out = f"OUT=$(cat {shlex.quote(str(given))}); export OUT; " if given.exists() else ""
+        return f"{out}/bin/sh -c {shlex.quote(rec['command'])} >> {log} 2>&1; s=$?; echo $s > {exit_file}; exit $s"
 
     def _argv(self, rec: dict, secs: int, folder: Path | None) -> list[str]:
         unit = _unit(rec["kind"], rec["id"])

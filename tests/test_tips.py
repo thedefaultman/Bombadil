@@ -38,10 +38,10 @@ BY_ID = {r.id: r for r in ROWS}
 SEED = ["make-an-app", "picture", "esc", "timer", "machine", "bang",
         "change-app", "open-app",
         "passwords",
-        "whyhere", "draw",
+        "whyhere", "draw", "tell-me-when",
         "toolchain", "tests", "code-picture",
         "disk", "pause", "desk", "keep", "why", "undo"]
-APP_ONLY = {"draw", "tests", "code-picture"}
+APP_ONLY = {"draw", "tell-me-when", "tests", "code-picture"}
 MARKED = {"esc": ["Esc"], "whyhere": ["where did this come from?"], "why": ["why"], "undo": ["undo"]}
 KEYS = {"Esc", "Tab", "Enter", "Super"}
 # Gates whose code is not on main: a tip that needs one is shown nowhere yet, so what it says is not checked
@@ -58,8 +58,8 @@ def test_the_table_loads_clean_and_holds_the_seed():
     assert PROBLEMS == []
     assert [r.id for r in tips.ordered(ROWS)] == SEED
     assert {r.id: r.section for r in ROWS} == {
-        **dict.fromkeys(SEED[:6], "start"), **dict.fromkeys(SEED[6:11], "work"),
-        **dict.fromkeys(SEED[11:14], "code"), **dict.fromkeys(SEED[14:], "machine")}
+        **dict.fromkeys(SEED[:6], "start"), **dict.fromkeys(SEED[6:12], "work"),
+        **dict.fromkeys(SEED[12:15], "code"), **dict.fromkeys(SEED[15:], "machine")}
 
 
 def test_ids_are_unique_kebab_case_and_orders_are_unique_in_a_section():
@@ -395,7 +395,7 @@ def test_three_stage_frames_of_each_start_here_tip_show_the_ask_the_work_and_the
 
 
 def test_the_contact_sheets_of_the_posters_and_the_stage_payoffs_are_saved(drawn, tmp_path):
-    """One picture of the twenty posters and one of the twenty stage payoffs is made on every run, to look at: an
+    """One picture of the twenty-one posters and one of the twenty-one stage payoffs is made on every run, to look at: an
     empty poster, an overflowing one or a stray colour is seen at once. BOMBADIL_SCREENS=<dir> keeps them there."""
     q = drawn.qt
     out = Path(SHEET) if SHEET else tmp_path
@@ -610,7 +610,7 @@ def test_a_machine_with_nothing_backs_only_the_tips_that_need_nothing():
 def test_each_gate_brings_its_tips_and_only_those():
     base = set(_ids(Facts()))
     model = set(_ids(Facts(ai="Claude"))) - base
-    assert model == {"make-an-app", "esc", "timer", "draw", "toolchain", "pause", "why",
+    assert model == {"make-an-app", "esc", "timer", "draw", "tell-me-when", "toolchain", "pause", "why",
                      "passwords"}
     assert set(_ids(Facts(installed=True))) - base == {"undo"}
     assert set(_ids(Facts(app="Tickets"))) - base == {"open-app"}                       # change-app also needs the AI
@@ -623,7 +623,7 @@ def test_each_gate_brings_its_tips_and_only_those():
     assert set(_ids(Facts(sessions=True, mail=True, noticed=True))) == base
 
 
-def test_the_full_machine_backs_all_twenty_in_order():
+def test_the_full_machine_backs_all_twenty_one_in_order():
     assert _ids(Facts(ai="Claude", installed=True, app="Tickets", project="myapp", desk_seen=True, keep=True)) == SEED
 
 

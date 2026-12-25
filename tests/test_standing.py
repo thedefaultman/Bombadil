@@ -1,7 +1,7 @@
 """The registry of promises and watchers: the unit files it writes, the checks they run, what comes true and when.
 
 systemd is a stand-in here, except that a check really runs (bin/bombadil-check is what a unit runs, and what the
-first look runs). The same things on a real systemd: tests/standing/run.sh."""
+first look runs). The same things on a real systemd: tests/standing/on_systemd.py."""
 
 import json
 import os
@@ -66,11 +66,15 @@ def kept(home):
 
 
 def look(s, name):
-    """One look, as the unit makes it: True when the user would be told. ExecStart then leaves `due`."""
+    """One look, as the unit makes it: True when the user would be told, and then `due` is there."""
+    had = (s.folder(name) / "due").exists()
     r = subprocess.run([str(CHECK), str(s.folder(name))], check=False)
     assert r.returncode in (0, 1)
+    due = s.folder(name) / "due"
+    assert due.exists() is (had or r.returncode == 0)
     if r.returncode == 0:
-        assert s.mark_due(name)
+        assert s.fired(name)
+        due.write_text(f"{int(s.now())}\n")       # the look goes by the real clock
     return r.returncode == 0
 
 
@@ -217,6 +221,9 @@ def test_a_check_that_does_not_work_is_refused_while_the_agent_is_there_to_mend_
 def test_the_first_look_runs_as_every_later_one_will(kept):
     kept.add("promise", "Tea", "x", check="exit 1")
     argv = next(c for c in kept.sd.calls if c[0] == "systemd-run")
+    from bombadil import procs
+    named = next(a for a in argv if a.startswith("--unit="))[len("--unit="):]
+    assert named.startswith(procs.AGENT_SCOPES)        # what the agent's script does is not the person's doing
     assert "NoNewPrivileges=yes" in argv and "--wait" in argv and "--user" in argv
     service = unit(kept, "promise-tea")
     assert f'ExecCondition="{CHECK}" "{kept.folder("promise-tea")}"' in service
@@ -259,6 +266,66 @@ def test_a_watcher_speaks_when_it_becomes_so_and_when_the_answer_changes(kept):
     assert told(None) is None
     assert told("12") == "Now 12"      # it was not so in between
     assert kept.get(name).spoke == int(NOON)
+
+
+def test_a_file_that_changes_again_is_told_again(kept):
+    f = paths.home() / "notes"
+    old(f, 90)
+    kept.add("watch", "The notes", "{out} changed", path=str(f))
+    for ago in (80, 70, 60):
+        old(f, ago)
+        assert look(kept, "watch-the-notes")
+        kept.done(kept.take("watch-the-notes"))
+        assert not look(kept, "watch-the-notes")
+
+
+def test_only_the_files_that_were_meant(kept):
+    folder = paths.home() / "Downloads"
+    folder.mkdir()
+    old(folder / "old.pdf")
+    item = kept.add("watch", "New PDFs", "{out} landed", path="~/Downloads/*.pdf").item
+    assert f"PathChanged={folder}\n" in unit(kept, item.name, "path")       # systemd watches the folder
+    old(folder / "photo.jpg")
+    assert not look(kept, item.name)
+    old(folder / "NEW [1] +(x).PDF")
+    assert look(kept, item.name)
+    assert kept.take(item.name).line(NOON) == "NEW [1] +(x).PDF landed"
+    kept.done(kept.take(item.name))
+    one = kept.add("watch", "Scans", "{out}", path=f"{folder}/scan[1]?.pdf").item
+    old(folder / "scan1x.pdf")
+    assert not look(kept, one.name)
+    old(folder / "scan[1]x.pdf")
+    assert look(kept, one.name)
+    with pytest.raises(StandingError, match="Only the last part"):
+        kept.add("watch", "x", "x", path="~/*/a.pdf")
+
+
+def test_many_files_at_once_are_all_told(kept):
+    """More than one look can carry: the rest is the next look's, and none is lost or cut in half."""
+    folder = paths.home() / ("a long name for a folder " * 8).strip()
+    folder.mkdir()
+    kept.add("watch", "Photos", "{out}", path=str(folder))
+    names = {f"holiday photo {n}.jpg" for n in range(500)}
+    for n in names:
+        old(folder / n)
+    got = []
+    while look(kept, "watch-photos"):
+        firing = kept.take("watch-photos")
+        got += firing.out.splitlines()
+        kept.done(firing)
+    assert len(got) == 500 and {Path(x).name for x in got} == names and all(x.startswith(f"{folder}/") for x in got)
+    assert firing.line(NOON).endswith(" more")
+
+
+def test_a_folder_that_goes_away_and_comes_back_is_not_all_new(kept):
+    folder = paths.home() / "stick"
+    folder.mkdir()
+    old(folder / "a")
+    kept.add("watch", "x", "{out}", path=str(folder))
+    folder.rename(paths.home() / "away")
+    assert not look(kept, "watch-x")
+    (paths.home() / "away").rename(folder)
+    assert not look(kept, "watch-x")
 
 
 def test_a_watcher_that_is_already_so_waits_for_a_change(kept):
@@ -345,6 +412,8 @@ def test_a_check_that_cannot_look_is_tried_quietly_and_told_once(kept):
     assert kept.get(name).failing is not None
     n, _ = (kept.folder(name) / "fails").read_text().split()
     assert n == "5"
+    (kept.folder(name) / "fails").write_text(f"1 {int(time.time()) - 90_000}\n")
+    assert not look(kept, name)              # a weekend with the lid shut, and two looks: that is not a day of trying
     (kept.folder(name) / "fails").write_text(f"5 {int(time.time()) - 90_000}\n")      # for more than a day
     assert look(kept, name)
     firing = kept.take(name)
@@ -376,7 +445,94 @@ def test_a_check_prints_at_most_so_much_and_leaves_no_litter(kept):
     firing = kept.take("watch-noise")
     assert len(firing.out) <= standing.MAX_OUT and firing.line(NOON) == "end"
     kept.done(firing)
-    assert sorted(p.name for p in kept.folder("watch-noise").iterdir()) == ["check", "last.json", "said", "was"]
+    assert sorted(p.name for p in kept.folder("watch-noise").iterdir()) == \
+        ["check", "last.json", "said", "was", "work"]
+
+
+def test_a_cut_starts_at_a_line(kept):
+    kept.add("watch", "Many", "{out}", check="exit 1")
+    (kept.folder("watch-many") / "check").write_text("#!/bin/bash\nfor i in {10000..30000}; do echo \"/a/$i\"; done\n")
+    assert look(kept, "watch-many")
+    lines = kept.take("watch-many").out.splitlines()
+    assert all(len(x) == 8 for x in lines) and lines[-1] == "/a/30000" and len(lines) > 6000
+
+
+def test_a_check_may_write_files_and_none_is_taken_for_ours(kept):
+    page = paths.home() / "page"
+    page.write_text("queued")
+    kept.add("promise", "The build is done", "Done",
+             check=f"for f in run paused due broken said was fails check last.json; do cp {page} $f; done; "
+                   "mkdir -p sub/deep; grep -q completed run")
+    name = "promise-the-build-is-done"
+    assert not look(kept, name) and not kept.get(name).paused
+    page.write_text("completed $(touch oops)")
+    assert look(kept, name)
+    firing = kept.take(name)
+    assert firing.item.run == "" and firing.broken is None
+    kept.done(firing)
+    assert not kept.folder(name).exists()        # what it left goes with it, folders too
+
+
+def test_the_command_is_kept_to_the_letter(kept):
+    long = "cd /safe || exit 1\n" + "echo 'a  b\\'\r\n" * 1000 + "\trm -rf ./*  \n"
+    for n, run in enumerate((long, "sed -i 's/a  b/c/' \"/home/alex/My  File\"", "printf '%s' \"$OUT\" 100%")):
+        item = kept.add("watch", f"x {n}", "x", check="exit 1", run=run).item
+        assert kept.get(item.name).run == run == item.run
+        kept.mark_due(item.name)
+        assert kept.take(item.name).item.run == run
+        assert "rm -rf" not in unit(kept, item.name)
+    (kept.folder("watch-x-0") / "run").write_bytes(b"\xff")
+    assert kept.get("watch-x-0").run == ""
+
+
+def test_what_was_found_is_safe_before_it_counts_as_seen(kept):
+    """A power cut between the look and agentd: the word is on the disk, and the next look wakes agentd again."""
+    flag = paths.home() / "flag"
+    kept.add("watch", "The flag", "Up", check=f"[ -e {flag} ]")
+    flag.touch()
+    assert look(kept, "watch-the-flag")
+    assert not look(kept, "watch-the-flag")
+    due = kept.folder("watch-the-flag") / "due"
+    os.utime(due, (time.time() - 90, time.time() - 90))
+    before = (kept.folder("watch-the-flag") / "said").stat().st_mtime_ns
+    assert look(kept, "watch-the-flag")                        # nobody took it
+    assert (kept.folder("watch-the-flag") / "said").stat().st_mtime_ns == before      # and it did not look again
+
+
+def test_the_word_of_a_check_is_not_left_twice(kept):
+    kept.add("watch", "x", "x", check="exit 1")
+    (kept.folder("watch-x") / "check").write_text("#!/bin/sh\nexit 0\n")
+    assert look(kept, "watch-x")
+    kept.done(kept.take("watch-x"))              # agentd was quicker than the unit
+    assert kept.fired("watch-x") and kept.due() == []
+    at = kept.add("promise", "Tea", "x", at="17:00").item.name
+    assert kept.fired(at) and kept.due() == [at]
+
+
+def test_nothing_is_kept_when_the_turn_ended_during_the_first_look(kept):
+    asked = []
+
+    def still():
+        asked.append(len(list(kept.units.glob("*"))))
+        return len(asked) < 2
+    for kind in ("watch", "promise"):
+        asked.clear()
+        with pytest.raises(StandingError, match="turn is over"):
+            kept.add(kind, "x", "x", check="exit 1", still=still)
+        assert asked == [0, 0]
+    assert kept.items() == [] and not list(kept.units.glob("*")) and not list(kept.state.glob("*"))
+
+
+def test_a_zone_set_while_agentd_runs_is_followed(kept, monkeypatch):
+    try:
+        monkeypatch.setenv("TZ", "UTC")
+        at = standing.parse_at("17:00", NOON)
+        monkeypatch.setenv("TZ", "Asia/Tokyo")
+        assert standing.parse_at("17:00", NOON) != at
+        assert standing.clock(standing.parse_at("17:00", NOON), NOON).endswith("17:00")
+    finally:
+        monkeypatch.undo()
+        time.tzset()
 
 
 # -- late, and lines nobody has seen --
@@ -558,6 +714,11 @@ def test_many_times_keep_the_nearest(kept):
 
 @pytest.mark.parametrize("item, words", [
     (Item("promise", "x", "x", due=NOON), "tells you once, no AI"),
+    (Item("promise", "x", "x", due=NOON, run="ls"), "tells you once and runs a command, no AI"),
+    (Item("promise", "x", "x", every=60, checked=True, run="ls"),
+     "looks every 1 min and tells you once and runs a command, no AI"),
+    (Item("watch", "x", "x", every=600, path="/home/alex/Downloads/*.pdf", checked=True, run="ls"),
+     "looks for *.pdf in Downloads and runs a command, no AI"),
     (Item("promise", "x", "x", every=60, checked=True), "looks every 1 min and tells you once, no AI"),
     (Item("watch", "x", "x", every=3600, checked=True), "looks every 1 h, no AI"),
     (Item("watch", "x", "x", every=600, path="/home/alex/Downloads", checked=True), "looks when Downloads changes, no AI"),
@@ -571,7 +732,8 @@ def test_how_it_looks_in_words(item, words):
 def test_the_checks_are_clean_shell(kept, tmp_path):
     f = tmp_path / "f"
     f.touch()
-    for n, text in enumerate((CHECK.read_text(), standing.path_check(str(tmp_path)), standing.path_check(str(f)))):
+    for n, text in enumerate((CHECK.read_text(), standing.path_check(str(tmp_path)), standing.path_check(str(f)),
+                              standing.path_check(f"{tmp_path}/*.p[d]f"))):
         script = tmp_path / f"s{n}.sh"
         script.write_text(text)
         r = subprocess.run(["shellcheck", str(script)], capture_output=True, text=True, check=False)

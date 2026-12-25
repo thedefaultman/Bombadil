@@ -1155,6 +1155,54 @@ def test_twelve_rows_scroll_inside_the_card_and_the_card_keeps_its_limit(bar):
     assert flick.property("contentHeight") > flick.property("height")
 
 
+def autopilot_card(paused=False):
+    """The card autopilot.py makes, with two groups."""
+    row = {"sub": "Looks when Downloads changes, no AI", "when": "", "state": "active"}
+    both = [{"id": "pause", "label": "Pause"}, {"id": "stop", "label": "Stop"}]
+    rows = [{**row, "id": "promise-iso", "title": "The ISO is done", "section": "Promises", "actions": both, "when": "17:00",
+             "opens": {"kind": "card", "value": "promise-iso"}},
+            {**row, "id": "watch-pdfs", "title": "New PDFs", "section": "Watching", "actions": both,
+             "opens": {"kind": "card", "value": "watch-pdfs"}},
+            {**row, "id": "watch-site", "title": "The site", "section": "Watching",
+             "opens": {"kind": "card", "value": "watch-site"}, "state": "gone" if paused else "warn",
+             "when": "paused" if paused else "",
+             "actions": [{"id": "resume", "label": "Resume", "style": "primary"} if paused else both[0], both[1]]}]
+    return list_card(id="autopilot", title="Autopilot", source="autopilot", rows=rows, say="This runs on its own.")
+
+
+def test_a_list_in_groups_says_each_group_once(bar):
+    bar.card(autopilot_card())
+    assert bar.texts("rowSection") == ["Promises", "Watching"]
+    assert bar.texts("rowTitle") == ["The ISO is done", "New PDFs", "The site"]
+    heads = {i.property("text"): bar.where(i)[1] for i in bar.items("rowSection")}
+    at = {i.property("text"): bar.where(i)[1] for i in bar.items("rowTitle")}
+    assert heads["Promises"] < at["The ISO is done"] < heads["Watching"] < at["New PDFs"] < at["The site"]
+    bar.snap("list-autopilot")
+    bar.card(list_card())
+    assert bar.texts("rowSection") == []          # the other lists have no groups
+    assert not bar.warnings
+
+
+def test_pausing_with_the_keyboard_leaves_the_keyboard_there(bar):
+    bar.card(autopilot_card())
+    pause = sorted((b for b in bar.items("rowAction") if b.property("label") == "Pause"), key=lambda b: bar.where(b)[1])[-1]
+    pause.forceActiveFocus()
+    bar.forget()
+    bar.key(QtCore.Qt.Key_Return)
+    assert bar.sent == [{"type": "card_action", "card": "autopilot", "row": "watch-site", "action": "pause"}]
+    bar.card(autopilot_card(paused=True))
+    bar.forget()
+    bar.key(QtCore.Qt.Key_Return)
+    assert bar.sent == [{"type": "card_action", "card": "autopilot", "row": "watch-site", "action": "resume"}]
+    row = sorted(bar.items("listRow"), key=lambda r: bar.where(r)[1])[1]
+    row.forceActiveFocus()
+    bar.card(autopilot_card())
+    bar.forget()
+    bar.key(QtCore.Qt.Key_Return)
+    assert bar.sent == [{"type": "card_action", "card": "autopilot", "row": "watch-pdfs", "action": "open"}]
+    assert not bar.warnings
+
+
 def owner(bar):
     """The nearest named thing around whatever has the keyboard (the box, a button, the cross)."""
     it = bar.win.activeFocusItem()

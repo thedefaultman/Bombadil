@@ -14,15 +14,16 @@ ignores X- sections), so there is no second list to disagree with what really ru
 item in ~/.local/state/bombadil/standing/ keeps what the units themselves cannot:
 
     check        the script that looks (none for a plain time)
+    work/        where it runs, so that a file it writes there is never taken for one of these
     was, said    what it found the last time, so a watcher speaks when something becomes so and not all the time
     fails        how often in a row the check could not look, and since when; `broken` when the user is to be told
     due          it has come true and agentd has not read it yet
-    run          a command of several lines (one line is in the unit)
+    run          the command that starts when it comes true, exactly as it was given
     paused       the person paused it
     last.json    when it last spoke
 
 A check is a script and never the AI. `bin/bombadil-check` runs it as the unit's ExecCondition, so a check that
-finds nothing costs one small process. When it finds something, ExecStart leaves `due` in the folder and wakes
+finds nothing costs one small process. When it finds something it leaves `due` in the folder, and ExecStart wakes
 agentd, which reads the folders once more whenever it starts: what came true while agentd was not there is said
 when it is.
 
@@ -36,6 +37,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import threading
@@ -61,13 +63,14 @@ MAX_TITLE = 80
 MAX_SAY = 160                # with the words around it, a line still fits a notice
 MAX_WORDS = 400
 MAX_SCRIPT = 20_000
-MAX_OUT = 4000               # of what a check printed, that a command is given
+MAX_OUT = 64_000             # of what a check printed (bin/bombadil-check cuts it there, at the start of a line)
 MIN_EVERY, MAX_EVERY = 15, 7 * 24 * 3600
 EVERY = {"promise": 60, "watch": 300}      # seconds between two looks when nobody said
 PATH_EVERY = 600             # a folder is also looked at this often: a change while the check ran is not seen
 FARTHEST = 2 * 366 * 24 * 3600             # a promise for a time further off than this is a mistake
 LATE = 120.0                 # seconds after its time that a promise says it is late
 OWN_LATE = 600.0             # a watcher of Bombadil's own that does not want missed times: older than this is missed
+OVER = "That turn is over, so nothing was kept."
 MAX_TIMES = 64               # times a watcher of Bombadil's own may hold; the nearest are kept
 FIRST_LOOK = 45.0            # seconds the first look may take (the check itself gets 30, see bin/bombadil-check)
 KEEP_LINES = 7 * 24 * 3600.0               # a line nobody has seen is said again for this long
@@ -88,11 +91,18 @@ def clean(text, limit: int) -> str:
 
 def clock(epoch: float, now: float) -> str:
     """A time as the pill says it: "17:00" today, "Tue 17:00" within a week, "3 Jan 17:00" beyond."""
+    _zone()
     then, today = datetime.fromtimestamp(epoch), datetime.fromtimestamp(now)
     days = abs((then.date() - today.date()).days)
     if days == 0:
         return f"{then:%H:%M}"
     return f"{then:%a %H:%M}" if days < 7 else f"{then.day} {then:%b %H:%M}"
+
+
+def _zone():
+    """Follow a time zone that was set while agentd runs: the C library reads it once, and "at five" is five here."""
+    if hasattr(time, "tzset"):
+        time.tzset()
 
 
 def slug_of(title: str) -> str:
@@ -105,6 +115,7 @@ def parse_at(text, now: float) -> float:
     """When, from what the agent wrote: "17:00" (the next one), "2026-12-31 09:00" (this machine's time; an
     offset is honoured), or "+90m", "+2h", "+3d" from now. Raises StandingError for anything else and for a time
     that is past."""
+    _zone()
     s = " ".join(str(text if text is not None else "").split())
     m = re.fullmatch(r"\+\s?(\d{1,6})\s?([smhd])\w*", s)
     if m:
@@ -142,12 +153,24 @@ def how(item: "Item") -> str:
     if item.own:
         return item.note
     if item.due is not None:
-        return "tells you once, no AI"
-    if item.path:
-        looks = f"looks when {item.path.rstrip('/').rsplit('/', 1)[-1] or '/'} changes"
-    else:
-        looks = f"looks every {span(item.every or 0)}"
-    return looks + (" and tells you once" if item.kind == "promise" else "") + ", no AI"
+        return "tells you once" + (" and runs a command" if item.run else "") + ", no AI"
+    looks = f"looks {when_path(item.path)}" if item.path else f"looks every {span(item.every or 0)}"
+    then = ["tells you once"] if item.kind == "promise" else []
+    if item.run:
+        then.append("runs a command")
+    return looks + (" and " + " and ".join(then) if then else "") + ", no AI"
+
+
+def when_path(path: str) -> str:
+    """The moment a path is about, in words: "when Downloads changes", "for *.pdf in Downloads"."""
+    parent, _, last = path.rstrip("/").rpartition("/")
+    if is_pattern(last):
+        return f"for {last} in {parent.rsplit('/', 1)[-1] or '/'}"
+    return f"when {last or '/'} changes"
+
+
+def is_pattern(name: str) -> bool:
+    return "*" in name or "?" in name
 
 
 # -- unit files --
@@ -193,10 +216,10 @@ class Item:
     made: float = 0.0
     due: float | None = None     # a promise for a time: that time
     every: int | None = None     # seconds between two looks
-    path: str = ""               # the folder or file whose changes start a look
+    path: str = ""               # the folder, the files (~/Downloads/*.pdf) or the file whose changes start a look
     checked: bool = False        # a script decides; else the time alone does
     script: bool = False         # the agent wrote that script (else it is ours, for a path)
-    run: str = ""                # a command started as a background job when it comes true
+    run: str = ""                # a command started as a background job when it comes true, as it was given
     own: bool = False            # ships with Bombadil: it has a function in agentd, no words, and no Stop
     note: str = ""               # an own watcher's one line about itself
     late: bool = True            # a time missed while the machine was off still counts
@@ -239,37 +262,49 @@ class Firing:
 
 
 # -- the check for a path --
-# Ours, so "tell me when something lands in Downloads" needs no script from the agent. Each prints the full path of
-# what it found, one a line. A file still being written (its time is a moment ago, or a browser's half download)
-# waits a little and is otherwise left for the next look: closing the file starts one.
+# Ours, so "tell me when a PDF lands in Downloads" needs no script from the agent. Each prints the full path of what it
+# found, one a line, and leaves what it has seen in .seen-next, which bin/bombadil-check keeps once the user is as good
+# as told. A file still being written (its time is a moment ago, or it is a browser's half download) waits a little and
+# is otherwise left for the next look. So is what is more than one look can carry, and what came while this one ran is
+# looked at before it ends.
 
 _LAND = """#!/bin/bash
 # What is new in a folder, since the last look. Written by Bombadil.
+export LC_ALL=C
+shopt -s nocasematch
 folder={folder}
-list() {{
-    cd -- "$folder" 2>/dev/null || return 0
+files={files}
+[ -d "$folder" ] || exit 1
+list() (
+    cd -- "$folder" 2>/dev/null || exit 0
     for f in *; do
-        [ -e "$f" ] || continue
-        case $f in *.part | *.crdownload | *.download | *.tmp | *.partial) continue ;; esac
-        printf '%s\\n' "$f"
+        case $f in *$'\\n'* | *.part | *.crdownload | *.download | *.tmp | *.partial) continue ;; esac
+        # shellcheck disable=SC2053  # a pattern on purpose
+        [[ $f == $files ]] && [ -e "$f" ] && printf '%s\\n' "$f"
     done
-}}
+    exit 0
+)
 fresh() {{ [ $(($(date +%s) - $(stat -c %Y -- "$folder/$1" 2>/dev/null || echo 0))) -lt 2 ]; }}
-here=$PWD
-if [ ! -e seen ]; then list | LC_ALL=C sort > seen; exit 1; fi
-found=1
-now=$(list | LC_ALL=C sort)
-: > next
-while IFS= read -r f; do
-    [ -n "$f" ] || continue
-    if LC_ALL=C grep -Fxq -- "$f" "$here/seen"; then printf '%s\\n' "$f" >> next; continue; fi
-    for _ in 1 2 3 4; do fresh "$f" || break; sleep 1; done
-    fresh "$f" && continue
-    printf '%s\\n' "$f" >> next
-    printf '%s\\n' "$folder/$f"
-    found=0
-done <<< "$now"
-mv -f next seen
+list | sort > .now
+if [ ! -e seen ]; then mv -f .now .seen-next; exit 1; fi
+comm -12 seen .now > .seen-next
+found=1 size=0 waits=0
+for _ in 1 2 3; do
+    left=
+    while IFS= read -r f; do
+        while fresh "$f" && [ $waits -lt 8 ]; do sleep 1; waits=$((waits + 1)); done
+        if fresh "$f"; then left=1; continue; fi
+        [ -e "$folder/$f" ] || continue
+        size=$((size + ${{#folder}} + ${{#f}} + 2))
+        [ $size -le 60000 ] || break 2
+        printf '%s\\n' "$f" >> .seen-next
+        printf '%s\\n' "$folder/$f"
+        found=0
+    done < <(sort .seen-next | comm -13 - .now)
+    list | sort > .now
+    [ -n "$left" ] || [ -n "$(sort .seen-next | comm -13 - .now)" ] || break
+done
+sort -o .seen-next .seen-next
 exit $found
 """
 
@@ -278,23 +313,27 @@ _FILE = """#!/bin/bash
 file={file}
 mark() {{ stat -c '%Y %s %i' -- "$file" 2>/dev/null || echo none; }}
 now=$(mark)
-if [ ! -e seen ]; then printf '%s\\n' "$now" > seen; exit 1; fi
+if [ ! -e seen ]; then printf '%s\\n' "$now" > .seen-next; exit 1; fi
 [ "$now" = "$(cat seen)" ] && exit 1
 for _ in 1 2 3 4 5; do
     [ $(($(date +%s) - $(stat -c %Y -- "$file" 2>/dev/null || echo 0))) -lt 2 ] || break
     sleep 1
 done
 now=$(mark)
-printf '%s\\n' "$now" > seen
+printf '%s\\n' "$now" > .seen-next
 [ "$now" != none ] || exit 1
 printf '%s\\n' "$file"
 """
 
 
 def path_check(path: str) -> str:
-    """The script that looks at a folder for new files, or at a file for a change."""
+    """The script that looks at a folder for new files (any, or the ones ~/Downloads/*.pdf means), or at a file for a
+    change."""
     if os.path.isdir(path):
-        return _LAND.format(folder=shlex.quote(path))
+        return _LAND.format(folder=shlex.quote(path), files="'*'")
+    parent, name = os.path.split(path)
+    if is_pattern(name):       # only * and ? are signs in it
+        return _LAND.format(folder=shlex.quote(parent), files=shlex.quote(re.sub(r"([^\w*?])", r"\\\1", name)))
     return _FILE.format(file=shlex.quote(path))
 
 
@@ -376,14 +415,24 @@ class Standing:
                 return None
         kind, _, slug = name.partition("-")
         folder = self.folder(name)
+        run = self._kept_run(folder) if text("Runs") == "yes" else ""
         every, turn = number("Every"), number("Turn")
         return Item(kind=kind, slug=slug, title=clean(text("Title"), MAX_TITLE) or slug, say=text("Say"),
                     words=text("Words"), turn=int(turn) if turn is not None else None, made=number("Made") or 0.0,
                     due=number("Due"), every=int(every) if every is not None else None, path=text("Path"),
-                    checked=text("Checks") == "yes", script=text("Script") == "yes", run=text("Run"),
+                    checked=text("Checks") == "yes", script=text("Script") == "yes", run=run,
                     own=text("Own") == "yes", note=text("Note"), late=text("Late") != "no",
                     times=tuple(float(t) for t in text("Times").split() if t.isdigit()),
                     paused=(folder / "paused").exists(), spoke=self._spoke(folder), failing=self._failing(folder))
+
+    @staticmethod
+    def _kept_run(folder: Path) -> str:
+        """The command, exactly as it was given. It is only read when the unit says there is one: a file that is there
+        for another reason is never run."""
+        try:
+            return (folder / "run").read_bytes().decode("utf-8")
+        except (OSError, ValueError):
+            return ""
 
     @staticmethod
     def _spoke(folder: Path) -> float | None:
@@ -418,12 +467,14 @@ class Standing:
     # -- making --
 
     def add(self, kind: str, title, say="", *, at=None, check=None, every=None, path=None, run=None, words="",
-            turn: int | None = None) -> Added:
-        """Keep a promise or a watcher. Raises StandingError, in a plain sentence, when it cannot."""
+            turn: int | None = None, still: Callable[[], bool] = lambda: True) -> Added:
+        """Keep a promise or a watcher. Raises StandingError, in a plain sentence, when it cannot. `still` is asked
+        after the first look, which may take a while: False means that nobody wants it any more."""
         if kind not in KINDS:
             raise StandingError(f"There is no {str(kind)[:20]!r} to keep. It is a promise or a watcher.")
         now = self.now()
-        title, say, run = clean(title, MAX_TITLE), clean(say, MAX_SAY), str(run or "").strip()
+        title, say, run = clean(title, MAX_TITLE), clean(say, MAX_SAY), str(run or "")
+        run = run if run.strip() else ""
         if not title:
             raise StandingError("Give it a short name for the user's list, like “The ISO is done”.")
         if len(run) > MAX_SCRIPT or "\x00" in run:
@@ -431,6 +482,10 @@ class Standing:
         script = str(check or "").strip()
         if len(script) > MAX_SCRIPT or "\x00" in script:
             raise StandingError("The check is too long; put it in a script and call that.")
+        try:
+            (run + script).encode()
+        except UnicodeError:
+            raise StandingError("There is a character in it that cannot be written down.") from None
         due = None
         if at not in (None, ""):
             if kind == "watch":
@@ -463,11 +518,15 @@ class Standing:
         try:
             # Without the lock: a look may take half a minute, and other items come true meanwhile.
             true, out = self._first(item) if item.checked else (False, "")
+            if not still():
+                raise StandingError(OVER)
             if true and kind == "promise":
                 with self._lock:
                     self._forget(item.name)
                 return Added(None, True, out)
             with self._lock:
+                if not still():
+                    raise StandingError(OVER)
                 self._install(item)
         except StandingError:
             with self._lock:
@@ -479,9 +538,11 @@ class Standing:
         p = Path(str(path)).expanduser()
         if not p.is_absolute():
             raise StandingError(f"{str(path)[:80]} is not a full path.")
-        text = str(p)
+        text = os.path.normpath(p)
         if any(not c.isprintable() for c in text):
             raise StandingError("That path has characters in it that cannot be watched.")
+        if is_pattern(str(Path(text).parent)):
+            raise StandingError("Only the last part of the path can have a * or a ? in it, like ~/Downloads/*.pdf.")
         return text
 
     @staticmethod
@@ -509,6 +570,7 @@ class Standing:
         """Look once while it is set up, in a unit of its own as every later look will be: is it already so? A
         check that does not work is the agent's to mend now, not something to find out at night."""
         argv = ["systemd-run", "--user", "--quiet", "--wait", "--pipe", "--collect", "-p", "NoNewPrivileges=yes",
+                f"--unit=bombadil-{item.name}-first",      # (procs.AGENT_SCOPES knows the name: it is not the person)
                 _bin("bombadil-check"), "--first", str(self.folder(item.name))]
         try:
             r = self._run(argv, capture_output=True, text=True, timeout=FIRST_LOOK, check=False,
@@ -544,7 +606,7 @@ class Standing:
                 ("Turn", item.turn), ("Made", int(item.made)),
                 ("Due", int(item.due) if item.due is not None else None), ("Every", item.every), ("Path", item.path),
                 ("Checks", "yes" if item.checked else None), ("Script", "yes" if item.script else None),
-                ("Run", " ".join(item.run.split()) if item.run and "\n" not in item.run else None),
+                ("Runs", "yes" if item.run else None),
                 ("Own", "yes" if item.own else None), ("Late", "no" if not item.late else None),
                 ("Times", " ".join(str(int(t)) for t in item.times) or None), ("Model", "no")]
         what = {"promise": "tell the user once", "watch": "watch for the user"}[item.kind]
@@ -557,7 +619,9 @@ class Standing:
                  "Type=oneshot",
                  "TimeoutStartSec=90",
                  "NoNewPrivileges=yes",
-                 "Nice=10"]
+                 "Nice=10",
+                 "Restart=on-failure",       # the disk was full or the machine went down: the word is left again
+                 "RestartSec=60"]
         # A checkout or a test keeps its things elsewhere, and what the unit starts has to know where.
         for var in ("BOMBADIL_RUNTIME", "BOMBADIL_SOCKET", "BOMBADIL_STATE", "BOMBADIL_UNITS"):
             if os.environ.get(var):
@@ -585,7 +649,8 @@ class Standing:
             out["timer"] = head + f"[Timer]\nOnActiveSec={soon}\nOnUnitInactiveSec={item.every}\n" \
                 + f"AccuracySec={slack}s\n\n[Install]\nWantedBy=timers.target\n"
         if item.path:
-            out["path"] = head + f"[Path]\nPathChanged={item.path.replace('%', '%%')}\n\n" \
+            watched = str(Path(item.path).parent) if is_pattern(Path(item.path).name) else item.path
+            out["path"] = head + f"[Path]\nPathChanged={watched.replace('%', '%%')}\n\n" \
                                  "[Install]\nWantedBy=paths.target\n"
         return out
 
@@ -605,9 +670,9 @@ class Standing:
     def _install(self, item: Item, start: bool = True):
         """Write the units and start waiting. Anything half made is the caller's to forget."""
         texts = self.trigger_texts(item)
-        if item.run and "\n" in item.run:
-            self._write(self.folder(item.name) / "run", item.run + "\n", 0o600)
         try:
+            if item.run:
+                self._write(self.folder(item.name) / "run", item.run, 0o600)
             self._write(self._unit(item.name, "service"), self.service_text(item))
             for ext in _TRIGGERS:
                 if ext in texts:
@@ -640,13 +705,11 @@ class Standing:
             self._systemctl("daemon-reload")
             self._systemctl("reset-failed", f"bombadil-{name}.service")   # says no when nothing failed: fine
         folder = self.folder(name)
-        try:
-            for f in folder.iterdir():
-                f.unlink()
-            folder.rmdir()
-        except OSError as e:
-            if folder.exists():
-                print(f"standing: could not clear {folder}: {e}", file=sys.stderr)
+        for _ in range(3):       # a look that is still running may leave a file behind us
+            shutil.rmtree(folder, ignore_errors=True)
+            if not folder.exists():
+                return
+        print(f"standing: could not clear {folder}", file=sys.stderr)
 
     # -- pausing and stopping --
 
@@ -672,7 +735,7 @@ class Standing:
                 return item
             folder = self.folder(item.name)
             # Files that came while a watcher was paused are not news; what a promise is for still is.
-            for f in ("fails", "broken", *(("seen",) if item.kind == "watch" else ()), "paused"):
+            for f in ("fails", "broken", *(("work/seen",) if item.kind == "watch" else ()), "paused"):
                 (folder / f).unlink(missing_ok=True)
             triggers = self._triggers(item.name)
             if triggers:
@@ -734,13 +797,32 @@ class Standing:
 
     # -- coming true --
 
+    def fired(self, name) -> bool:
+        """`bombadil autopilot fire`, which the unit runs: is there something to wake agentd for? What a check found is
+        on the disk already (bin/bombadil-check wrote `due`, and agentd may even have told it by now), so only a time
+        that has come is written down here."""
+        item = self.get(name)
+        return item is not None and (item.checked or self.mark_due(name))
+
     def mark_due(self, name) -> bool:
-        """`bombadil autopilot fire`: leave word that this has come true. agentd takes it from there, now or when it
-        starts."""
+        """Leave word that this has come true. agentd takes it from there, now or when it starts."""
         if self.get(name) is None:
             return False
-        self._write(self.folder(name) / "due", f"{int(self.now())}\n", 0o600)
+        if not (self.folder(name) / "due").exists():
+            self._write(self.folder(name) / "due", f"{int(self.now())}\n", 0o600)
         return True
+
+    def overdue(self) -> list[str]:
+        """Promises whose time has gone by and that nothing has fired: they are due now. systemd catches up with a
+        time it missed by when the timer last ran, which it does not know after a copy of the home folder to another
+        disk, and a promise must not die of that."""
+        with self._lock:
+            now, found = self.now(), []
+            for item in self.items():
+                if item.due is not None and now - item.due > LATE and not item.paused \
+                        and not (self.folder(item.name) / "due").exists() and self.mark_due(item.name):
+                    found.append(item.name)
+            return found
 
     def due(self) -> list[str]:
         """The names of the items that have come true and that nobody has taken yet, oldest first."""
@@ -771,15 +853,13 @@ class Standing:
 
             def read(f: str) -> str | None:
                 try:
-                    return (folder / f).read_text(encoding="utf-8", errors="replace")[-MAX_OUT:]
+                    return (folder / f).read_text(encoding="utf-8", errors="replace")
                 except OSError:
                     return None
             times = ()
             if item.own:
                 since = item.spoke or item.made
                 times = tuple(t for t in item.times if since < t <= at + 1 and (item.late or at - t <= OWN_LATE))
-            if item.run == "" and (run := read("run")):
-                item = replace(item, run=run.strip())
             broken = read("broken")
             return Firing(item, at, out=(read("said") or "").strip() if item.checked else "",
                           broken=clean(broken, 200) if broken is not None else None, times=times)

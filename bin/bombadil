@@ -425,7 +425,7 @@ def autopilot(args: list[str]) -> int:
     sub, rest = (args[0], " ".join(args[1:])) if args else ("list", "")
     kept = Standing()
     if sub == "fire" and rest:
-        if not kept.mark_due(rest):
+        if not kept.fired(rest):
             print(f"{rest} is not kept any more.", file=sys.stderr)
             return 1
         send({"type": "standing-fire"})   # agentd not running is no failure: it reads the folders when it starts

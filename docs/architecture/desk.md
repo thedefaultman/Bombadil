@@ -438,6 +438,7 @@ A row is 56 px: the widget's name and, at the right, the three-part control (Kee
 ### The jobs registry
 
 A job is a command the agent started with the `job` tool, a watcher on something already running, or a timer. Each is a transient `systemd-run --user` unit, so it outlives the turn that started it and stopping the turn never reaches it.
+A job is gone after a restart, and it says something only once, when it ends. What has to outlive a restart ("tell me when", "tell me whenever") is a promise or a watcher and has its own units and its own page, [autopilot](autopilot.md). The list there shows the running jobs too.
 
 | Kind | Made by | Unit | Ends when |
 |---|---|---|---|

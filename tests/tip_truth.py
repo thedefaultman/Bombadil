@@ -19,6 +19,7 @@ from types import SimpleNamespace
 from bombadil import (
     agentd,
     apps,
+    autopilot,
     desk,
     jobs,
     launcher,
@@ -27,6 +28,7 @@ from bombadil import (
     providers,
     rest,
     snapshots,
+    standing,
     sysmap,
     vitals,
 )
@@ -96,6 +98,7 @@ def narrated(said, home):
     step(said, os_tool + "create_app", {"title": "Tickets", "qml": "\n".join(["line"] * 180) + "\n"})
     step(said, os_tool + "job", {"op": "start", "seconds": 1500})
     step(said, os_tool + "job", {"op": "start", "title": "Shop tests", "command": "make test"})
+    step(said, os_tool + "promise", {"title": "New file in Downloads", "say": "{out} is in Downloads."})
     step(said, os_tool + "show_card", {"title": "How a VPN works"})
     step(said, os_tool + "show_card", {"title": "How the shop modules fit"})
     for command in ("sudo pacman -S --noconfirm docker", "sudo pacman -S --noconfirm htop",
@@ -181,6 +184,27 @@ class _Snaps(snapshots.Snapshots):
     def rollback(self, number):
         self.rolled.append(number)
         return True
+
+
+def kept(said):
+    """What a promise says when it comes true, through agentd's own part, and the button beside it."""
+    item = standing.Item("promise", "new-file-in-downloads", "New file in Downloads", say="{out} is in Downloads.",
+                         path="/home/alex/Downloads", checked=True)
+    firing = standing.Firing(item, 100.0, out="/home/alex/Downloads/lease.pdf")
+    posted = []
+
+    async def none(*a, **k):
+        return True
+    notices = SimpleNamespace(post=lambda *a, **k: posted.append(a) or 1, replace=lambda *a, **k: False)
+    registry = SimpleNamespace(now=lambda: 101.0, keep_line=lambda *a: None, done=lambda f: None)
+    pilot = autopilot.Autopilot(registry, None, notices, card=none, is_open=lambda i: False, say=none,
+                                note=lambda t: None, log=lambda r: None, ask=none, open_path=none, job=none,
+                                stop_job=none, view=none, why_job=none)
+    asyncio.run(pilot._came_true(firing))
+    (_source, line, _tone, actions), = posted
+    said.add("line", line, "autopilot.Autopilot._came_true")
+    for a in actions:
+        said.add("button", a["label"], "autopilot.Autopilot._post")
 
 
 def rested(said):

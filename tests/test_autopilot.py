@@ -135,6 +135,22 @@ async def test_what_came_true_while_agentd_was_away_is_said_when_it_starts(perso
     await off(server, w)
 
 
+@pytest.mark.asyncio
+async def test_a_promise_whose_timer_never_fired_is_said_all_the_same(person):
+    """systemd does not catch up with a time it has no record of waiting for (a home folder copied to a new disk)."""
+    kept = registry()
+    for title, at in (("Call home", "17:00"), ("Paused", "17:00"), ("Not yet", "23:00")):
+        kept.add("promise", title, f"{title}.", at=at)
+    kept.pause("promise-paused")
+    kept.now.t = kept.get("promise-call-home").due + 3600
+    d, _ = make(kept)
+    server, _, w = await _start(d)
+    await _until(lambda: len(d.notices) == 1)
+    assert [n["line"] for n in d.notices.live()] == ["Late, this was for 17:00: Call home."]
+    assert {i.name for i in kept.items()} == {"promise-paused", "promise-not-yet"}
+    await off(server, w)
+
+
 async def _until(pred, timeout=5.0):
     for _ in range(int(timeout / 0.02)):
         if pred():

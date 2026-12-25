@@ -11,6 +11,9 @@
 # again on the disk. The log of turns and the conversation stay with the live session.
 .local/state/bombadil/desk.toml
 .local/state/bombadil/tips.json
+# Promises and watchers: their systemd units, and the folder that holds each one's check (standing.py).
+.config/systemd/user
+.local/state/bombadil/standing
 # The apps made on the stick.
 Apps
 # The browser's own profile.
