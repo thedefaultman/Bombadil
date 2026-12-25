@@ -106,14 +106,15 @@ def count_of(value, default: int = 0) -> int:
 
 def capture(cmd: list[str], timeout: float = 120, **kw) -> subprocess.CompletedProcess:
     """A program's answer as text in the C locale, so what is read back is not translated. Never raises for a
-    failing program or a missing one: 127 is "not there" and 124 is "took too long"."""
+    failing program or a missing one: 127 is "not there" and 124 is "took too long" (also for a program of root's, which
+    may not be ended from here and has then ended by itself)."""
     env = {**os.environ, "LC_ALL": "C", **kw.pop("env", {})}
     try:
         return subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=timeout, env=env,
                               stdin=subprocess.DEVNULL, check=False, **kw)
     except FileNotFoundError as e:
         return subprocess.CompletedProcess(cmd, 127, "", str(e))
-    except subprocess.TimeoutExpired:
+    except (subprocess.TimeoutExpired, PermissionError):
         return subprocess.CompletedProcess(cmd, 124, "", "took too long")
 
 

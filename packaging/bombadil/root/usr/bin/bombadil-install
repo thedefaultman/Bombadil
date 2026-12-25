@@ -1001,11 +1001,12 @@ record() {
     [[ -z "${recovery:-}" ]] || (umask 077; printf '%s\n' "$recovery" >"$keydir/recovery-key")
   fi
   INSTALL_JSON="$target/var/lib/bombadil/install.json" LAYOUT="$LAYOUT" VERSION_TEXT="$version" MODE="$mode" \
+    UPDATED_JSON="$target/var/lib/bombadil/updated.json" PACKAGES="${image:+$image/var/lib/pacman/local}" \
     ENCRYPTED="$encrypt" KIND="${kind:-internal}" ZONE="$zone" ZONE_SOURCE="$zone_source" \
     DRIVERS_ADDED="${drivers_added[*]:-}" \
     RECOVERY_PENDING="$([[ -s "$keydir/recovery-key" ]] && echo 1 || echo 0)" BROUGHT="$(printf '%s\n' "${stick_brought[@]:-}")" \
     KEPT_ASIDE="${old:-}" OLD_RECORD="$([[ "$mode" == refresh && -n "${old:-}" ]] && echo "$work/top/$old/var/lib/bombadil/install.json")" python3 - <<'PY'
-import json, os, time
+import glob, json, os, time
 e = os.environ
 now = time.strftime("%Y-%m-%dT%H:%M:%S%z")
 # `date` is this install or refresh; `first_installed` is the first install of this home, kept through refreshes.
@@ -1036,6 +1037,18 @@ rec = {
 with open(e["INSTALL_JSON"], "w") as f:
     json.dump(rec, f, indent=2)
     f.write("\n")
+# The packages are as old as the image, whatever day this is: the first update has to show what Arch asked for since
+# then (updates/news.py). pacman's log cannot say it: it begins with this install, or is the old system's. The day is
+# the image's own, because what the stick brought is already in the target. A copy of a running system has its mark.
+try:
+    with open(glob.glob(e["PACKAGES"] + "/filesystem-*/desc")[0]) as f:
+        lines = f.read().split("\n")
+    built = int(lines[lines.index("%INSTALLDATE%") + 1])
+    with open(e["UPDATED_JSON"], "w") as f:
+        json.dump({"updated": built}, f)
+    os.chmod(e["UPDATED_JSON"], 0o644)
+except (OSError, ValueError, IndexError):
+    pass
 PY
   chmod 644 "$target/var/lib/bombadil/install.json"
   rm -f "$target/$INCOMPLETE"
