@@ -36,7 +36,7 @@ from test_agentd import (
 from test_agentd_connect import Panel, until
 from test_mail_agentd import _call, _files_under, _result, _says
 
-from bombadil import agentd, paths, procs
+from bombadil import agentd, mcp_server, paths, procs, rest, watch
 from bombadil.browserd import tools as browser_tools
 
 # A CLI that says what it was asked and waits: until the test wants the turn to end, or Stop comes.
@@ -71,6 +71,17 @@ def person(monkeypatch):
 def agent(monkeypatch):
     """Everything the test does is, as far as agentd can tell, a process of an agent's turn."""
     monkeypatch.setattr(procs, "cgroup_of", lambda pid: Path("/sys/fs/cgroup/user.slice/bombadil-turn-1-2-3.scope"))
+
+
+@pytest.fixture
+def scope(monkeypatch):
+    """Whose process the test is, as far as agentd can tell: the person's, until it names another scope."""
+    now = [None]
+    monkeypatch.setattr(procs, "cgroup_of", lambda pid: now[0] and Path("/sys/fs/cgroup/user.slice", now[0]))
+    return lambda name: now.__setitem__(0, name)
+
+
+TURNS, JOBS, CODING = "bombadil-turn-1-2-3.scope", "bombadil-job-7.scope", "bombadil-dev-builder.scope"
 
 
 class Bar:
@@ -425,6 +436,376 @@ async def test_a_turn_that_is_not_about_what_they_are_doing_leaves_the_browser_w
         await bar.end()
 
 
+def _go_on(bar, turn=None):
+    """The turn's CLI may end."""
+    (paths.home() / f"end-{turn or bar.turn}").write_text("")
+
+
+async def _next(bar) -> str:
+    """The turn that begins by itself: what its CLI was told."""
+    said = (await bar.hears(lambda m: m.get("kind") == "text"))["text"]
+    bar.turn = bar.d.current
+    return said
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("theirs", ["took", "button"])
+async def test_an_ask_from_before_they_had_it_leaves_it_with_them_and_the_next_one_gives_it_back(browserd, person,
+                                                                                                theirs):
+    async with Bar() as bar:
+        await bar.ask("make me a token on example.com")
+        await bar.tool("look")
+        await _ask(bar.w, "then open example.org")
+        await bar.hears(lambda m: m.get("kind") == "queued")
+        if theirs == "took":
+            browserd.takes("signin")
+        else:
+            browserd.stop_at("hands_click", "leaving", "Send")
+            await bar.tool("click", ref="e1")
+        row = await bar.hears(lambda m: m.get("type") == "wheel")
+        first, begun = browserd.hand.name, len(browserd.asked("hands_begin"))
+        _go_on(bar)
+        assert await _next(bar) == "then open example.org"          # nothing about what they do there
+        for op, args in (("open", {"url": "https://example.org/"}), ("look", {})):
+            ok, text = await bar.tool(op, **args)
+            assert not ok and "example.com" in text, text
+        await bar.end()
+        # What they are in the middle of was not touched, and the row never went.
+        assert browserd.hand.name == first and len(browserd.asked("hands_begin")) == begun
+        assert bar.d.hands.wheel == {k: v for k, v in row.items() if k != "type"}
+        assert NO_ROW not in bar.said(type="wheel")
+        assert "[The browser:" in await bar.ask("continue") and bar.said(type="wheel")[-1] == NO_ROW
+        assert (await bar.tool("open", url="https://example.com/"))[0]
+        await bar.end()
+
+
+@pytest.mark.asyncio
+async def test_the_bar_hears_again_whose_it_is_when_an_older_ask_begins(browserd, person):
+    """It takes a "continue" that starts for the one that gives the browser back, and offers no other meanwhile."""
+    async with Bar() as bar:
+        await bar.ask("look at this page")
+        await bar.tool("look")
+        await _ask(bar.w, "continue")
+        await bar.hears(lambda m: m.get("kind") == "queued")
+        browserd.takes()
+        await bar.hears(lambda m: m == ROW)
+        _go_on(bar)
+        await bar.hears(lambda m: m.get("kind") == "turn_start")
+        assert await bar.hears(lambda m: m.get("type") == "wheel") == ROW
+        await _next(bar)
+        await bar.end()
+
+
+# As WAITS, but a turn that ends while the file "mode" is there was refused by the plan's limit, which lifts at once.
+LIMIT = WAITS.replace("out({'type': 'result', 'result': 'done', 'session_id': 's1'})\n", """
+mode = Path(os.environ['HOME'], 'mode')
+if mode.exists():
+    mode.unlink()
+    end.unlink()
+    text = "You've hit your 5-hour limit"
+    code = {'api_error': 'usage_limit_reached'}
+    out({'type': 'rate_limit_event', 'rate_limit_info': {'status': 'rejected', 'resetsAt': time.time() + 1.5,
+         'rateLimitType': 'five_hour', 'isUsingOverage': False}})
+    out({'type': 'assistant', 'error': 'rate_limit', 'is_api_error_message': True, 'api_error_status': 429, **code,
+         'message': {'role': 'assistant', 'content': [{'type': 'text', 'text': text}]}})
+    out({'type': 'result', 'subtype': 'success', 'is_error': True, 'num_turns': 1, 'result': text,
+         'api_error_status': 429, 'terminal_reason': 'api_error', 'session_id': 's-refused', **code})
+    sys.exit(0)
+out({'type': 'result', 'result': 'done', 'session_id': 's1'})
+""")
+
+
+@pytest.mark.asyncio
+async def test_a_turn_that_a_limit_cut_off_runs_again_without_the_browser_they_took_from_it(browserd, person, home,
+                                                                                           monkeypatch):
+    monkeypatch.setattr(rest, "RESET_GRACE", 0.0)
+    async with Bar(Scripted(LIMIT)) as bar:
+        await bar.ask("make me a token on example.com")
+        await bar.tool("look")
+        (home / "mode").write_text("x")
+        browserd.takes("signin")
+        await bar.hears(lambda m: m == ROW)
+        _go_on(bar)
+        await bar.hears(lambda m: m.get("kind") == "turn_end" and m.get("requeued"))
+        first = browserd.hand.name
+        await bar.hears(lambda m: m.get("kind") == "turn_start")
+        await _next(bar)                                            # nobody said continue
+        ok, text = await bar.tool("open", url="https://example.com/other")
+        assert not ok and "at example.com" in text and browserd.hand.name == first and bar.d.hands.wheel["on"]
+        await bar.end()
+        assert NO_ROW not in bar.said(type="wheel")
+
+
+@pytest.mark.asyncio
+async def test_a_turn_that_a_lost_login_cut_off_runs_again_without_the_browser_too(browserd, person, home, monkeypatch):
+    class Gone(Scripted):
+        def signed_out(self, text):
+            return "logged out" in str(text)
+    script = WAITS.replace("out({'type': 'result', 'result': 'done'", "mode = Path(os.environ['HOME'], 'mode')\n"
+                           "if mode.exists():\n    mode.unlink()\n    end.unlink()\n"
+                           "    print('logged out', file=sys.stderr)\n    sys.exit(1)\n"
+                           "out({'type': 'result', 'result': 'done'")
+    async with Bar(Gone(script)) as bar:
+        async def signed_in_again():
+            await bar.d._set_access("ready")
+            bar.d._wake.set()
+        monkeypatch.setattr(bar.d, "start_signin", signed_in_again)
+        await bar.ask("make me a token on example.com")
+        await bar.tool("look")
+        (home / "mode").write_text("x")
+        browserd.takes()
+        await bar.hears(lambda m: m == ROW)
+        _go_on(bar)
+        await bar.hears(lambda m: m.get("kind") == "turn_start")
+        await _next(bar)
+        ok, text = await bar.tool("look")
+        assert not ok and "at example.com" in text and bar.d.hands.wheel["on"]
+        await bar.end()
+
+
+async def _asked_by_a_tap(bar):
+    """An offer of the loop's was tapped: an app is asked for."""
+    await bar.d.handle({"type": "prompt", "text": "Make me an app for that.", "origin": "loop"}, None)
+
+
+async def _asked_by_fix(bar):
+    """Fix was pressed on something of Autopilot's that stopped."""
+    await bar.d._ask_as("autopilot", "The routine failed twice. Mend it.", mends="routine-x")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("asks", [_asked_by_a_tap, _asked_by_fix])
+async def test_a_turn_that_a_press_asked_for_leaves_the_browser_with_them(browserd, person, asks):
+    """Whatever they pressed, its words are not theirs and say nothing about the page they are on."""
+    async with Bar() as bar:
+        await bar.ask("look at this page")
+        await bar.tool("look")
+        browserd.takes()
+        await bar.hears(lambda m: m == ROW)
+        await bar.end()
+        first = browserd.hand.name
+        await asks(bar)
+        assert "[The browser:" not in await _next(bar)
+        ok, text = await bar.tool("look")
+        assert not ok and text.startswith("The user has the browser at example.com.")
+        await bar.end()
+        assert browserd.hand.name == first and bar.said(type="wheel") == [ROW]
+        assert "the user had it at example.com" in await bar.ask("continue")
+        await bar.end()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("theirs", [True, False])
+async def test_a_routine_never_has_the_browser_whoever_has_it(browserd, home, scope, monkeypatch, theirs):
+    from test_routines import NIGHTLY, registry
+    monkeypatch.setenv("BOMBADIL_IDLE_SECONDS", "1")
+    kept = registry()
+    name = kept.add_routine("Read the news", NIGHTLY, do="Look at the news.", exact=True, words="the news").name
+    async with Bar(standing=kept) as bar:
+        bar.d._reachable = lambda: True
+        if theirs:
+            await bar.ask("look at this page")
+            await bar.tool("look")
+            browserd.takes()
+            await bar.hears(lambda m: m == ROW)
+            await bar.end()
+        before = browserd.ops()
+        await _say(bar.w, {"type": "presence", "idle": True})
+        assert await asyncio.to_thread(kept.mark_due, name)
+        await _say(bar.w, {"type": "standing-fire"})
+        assert "[The browser:" not in await _next(bar) and bar.d._routines[bar.turn].name == name
+        for op, args in (("open", {"url": "https://example.com/"}), ("look", {}), ("over", {"why": "signin"})):
+            assert await bar.tool(op, **args) == (False, browser_tools.UNWATCHED)
+        # Putting its own panels away is the machine's as ever, but not one with the person in it.
+        assert (await bar.tool("put_away"))[0] is not theirs
+        await bar.end()
+        assert browserd.ops() == before and bar.d.panel.urls == []
+        assert bar.said(type="wheel") == ([ROW] if theirs else [])
+        if theirs:
+            assert bar.d.hands.wheel["on"]
+            assert "the user had it at example.com" in await bar.ask("continue")    # and it heard nothing of theirs
+            await bar.end()
+
+
+# -- what the machine may not do to a browser they have --
+
+class Hypr:
+    available = True
+
+    def __init__(self):
+        self.calls = []
+
+    def panel(self, name, show=True, wait=20.0):
+        self.calls.append((name, show))
+        return f"panel {name} {'shown' if show else 'hidden'}"
+
+
+async def _hide_panel(bar, monkeypatch, name="browser"):
+    """What the real os-mcp server of this turn says to hide_panel, and what it did to the panels."""
+    monkeypatch.setenv("BOMBADIL_TURN", str(bar.turn))
+    monkeypatch.setenv("BOMBADIL_SOCKET", str(bar.d.socket_path))
+    tools = mcp_server.OsTools(hypr := Hypr(), None)
+    got = await asyncio.to_thread(tools.handle, {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+        "name": "hide_panel", "arguments": {"name": name}}})
+    return got["result"].get("isError", False), got["result"]["content"][0]["text"], hypr.calls
+
+
+@pytest.mark.asyncio
+async def test_hide_panel_does_not_put_the_browser_away_while_the_person_is_in_it(browserd, person, monkeypatch):
+    async with Bar() as bar:
+        await bar.ask("make me a token on example.com")
+        assert await _hide_panel(bar, monkeypatch) == (False, "panel browser hidden", [("browser", False)])
+        await bar.tool("look")
+        browserd.takes("signin")
+        await bar.hears(lambda m: m == ROW)
+        refused, text, did = await _hide_panel(bar, monkeypatch)
+        assert refused and did == [] and browserd.hand is not None
+        assert (False, text) == await bar.tool("look")              # the one sentence every browser tool answers with
+        assert (await _hide_panel(bar, monkeypatch, "files"))[2] == [("files", False)]
+        await bar.end()
+        await bar.ask("tidy the screen", asked_by="builder")
+        assert (await _hide_panel(bar, monkeypatch))[2] == [] and bar.d.hands.wheel["on"]
+        await bar.end()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("whose", [TURNS, JOBS])
+async def test_a_link_of_the_machines_is_not_opened_over_the_persons_page(browserd, scope, monkeypatch, whose):
+    async with Bar() as bar:
+        opened = []
+        monkeypatch.setattr(bar.d.launcher, "open_thing", lambda kind, value: opened.append(value) or (True, "Opened."))
+        await bar.ask("make me a token on example.com")
+        await bar.tool("look")
+        browserd.takes("signin")
+        await bar.hears(lambda m: m == ROW)
+        url, r_w = "https://example.org/x", (bar.tool_r, bar.tool_w)
+
+        async def says(msg):
+            await _say(r_w[1], msg)
+            return (await _events_until(r_w[0], lambda m: m.get("type") == "open-result"))[-1]
+        scope(whose)
+        for msg in ({"type": "open_url", "url": url}, {"type": "open", "kind": "url", "value": url}):
+            got = await says(msg)
+            assert got["ok"] is False
+            assert got["text"].startswith("The user has the browser at example.com, so that link was not opened")
+        assert bar.d.panel.urls == [] and opened == []
+        # A folder in the drawer is not in their way.
+        await _say(bar.tool_w, {"type": "open", "kind": "path", "value": str(paths.home())})
+        await until(lambda: opened == [str(paths.home())])
+        # Their own links open, and so do those of a coding session in a terminal in front of them.
+        for i, mine in enumerate((None, CODING), 1):
+            scope(mine)
+            await _say(bar.tool_w, {"type": "open_url", "url": url})
+            await until(lambda n=i: len(bar.d.panel.urls) == n)
+            await _say(bar.tool_w, {"type": "open", "kind": "url", "value": url})
+            await until(lambda n=i: len(opened) == 1 + n)
+        scope(None)
+        await bar.end()
+        # The row is up and no turn runs: a job that one left behind is the machine's all the same.
+        scope(whose)
+        assert (await says({"type": "open_url", "url": url}))["ok"] is False
+        scope(None)
+        await _say(bar.w, {"type": "wheel", "op": "done"})
+        await bar.hears(lambda m: m == NO_ROW)
+        scope(whose)
+        await _say(bar.tool_w, {"type": "open_url", "url": url})
+        await until(lambda: len(bar.d.panel.urls) == 3)
+        scope(None)
+
+
+@pytest.mark.asyncio
+async def test_a_link_the_turn_opens_takes_its_own_hand_off_the_page_first(browserd, scope):
+    """The service sees a tab of nobody's come in front of the hand's, and would give the person the browser."""
+    async with Bar() as bar:
+        held = []
+        bar.d.panel.open = lambda url, abandon=None: held.append((url, browserd.hand))
+        await bar.ask("write the page and open it")
+        await bar.tool("look")
+        first = browserd.hand.name
+        scope(TURNS)
+        await _say(bar.tool_w, {"type": "open_url", "url": "https://example.org/x"})
+        await until(lambda: held)
+        assert held == [("https://example.org/x", None)] and browserd.ended == [first]
+        ok, text = await bar.tool("click", ref="e1")                # its refs were the other page's
+        assert not ok and text == browser_tools.LOOK_FIRST
+        assert (await bar.tool("look"))[0] and browserd.hand.name != first
+        scope(None)
+        await bar.end()
+        assert bar.said(type="wheel") == []
+
+
+@pytest.mark.asyncio
+async def test_the_persons_own_link_does_not_take_the_hand_off_the_page(browserd, person):
+    async with Bar() as bar:
+        await bar.ask("look at this page")
+        await bar.tool("look")
+        await _say(bar.tool_w, {"type": "open_url", "url": "https://example.org/x"})
+        await until(lambda: bar.d.panel.urls)
+        assert browserd.hand is not None and browserd.ended == []
+        await bar.end()
+
+
+@pytest.mark.asyncio
+async def test_whoever_ran_the_link_is_told_why_it_was_not_opened(browserd, scope):
+    """The command itself, as a turn's shell or xdg-open runs it. Not a failure: those would try another browser."""
+    command = Path(__file__).resolve().parents[1] / "bin" / "bombadil-browser"
+
+    async def runs(bar):
+        env = {**os.environ, "BOMBADIL_SOCKET": str(bar.d.socket_path)}
+        return await asyncio.to_thread(subprocess.run, [sys.executable, str(command), "https://example.org/x"], env=env,
+                                       capture_output=True, text=True, timeout=30)
+    async with Bar() as bar:
+        await bar.ask("make me a token on example.com")
+        await bar.tool("look")
+        browserd.takes()
+        await bar.hears(lambda m: m == ROW)
+        scope(TURNS)
+        got = await runs(bar)
+        assert got.returncode == 0 and got.stdout == "" and bar.d.panel.urls == []
+        assert got.stderr == ("bombadil-browser: The user has the browser at example.com, so that link was not opened "
+                              "over their page. Leave the browser alone, and give them the address in your closing "
+                              "line if they need it.\n")
+        scope(None)
+        got = await runs(bar)
+        assert (got.returncode, got.stderr) == (0, "")
+        await until(lambda: bar.d.panel.urls == ["https://example.org/x"])
+        await bar.end()
+
+
+@pytest.mark.asyncio
+async def test_a_button_they_pressed_during_the_turn_leaves_no_row_after_it(browserd, person):
+    async with Bar() as bar:
+        await bar.ask("write to alex")
+        await bar.tool("look")
+        browserd.stop_at("hands_click", "leaving", "Send")
+        await bar.tool("click", ref="e1")
+        await bar.hears(lambda m: m.get("line") == "Yours: Send")
+        browserd.presses()
+        await bar.hears(lambda m: m == ROW)
+        await bar.end()
+        assert await bar.hears(lambda m: m.get("type") == "wheel") == NO_ROW
+        await until(lambda: browserd.hand is None)
+        assert "The user pressed “Send” themselves." in await bar.ask("thanks")
+        await bar.end()
+
+
+@pytest.mark.asyncio
+async def test_a_button_that_waits_too_long_gives_the_browser_back_and_the_next_turn_hears_it(browserd, person,
+                                                                                             monkeypatch):
+    monkeypatch.setattr(browser_tools, "WHEEL_S", 0.4)
+    async with Bar() as bar:
+        await bar.ask("write to alex")
+        await bar.tool("look")
+        browserd.stop_at("hands_click", "leaving", "Send")
+        await bar.tool("click", ref="e1")
+        await bar.end()
+        assert bar.d.hands.wheel["on"]
+        assert await bar.hears(lambda m: m == NO_ROW)
+        await until(lambda: browserd.hand is None)
+        assert "“Send” was not pressed." in await bar.ask("and now?")
+        await bar.end()
+
+
 @pytest.mark.asyncio
 async def test_a_button_that_waits_is_on_the_row_after_the_turn_until_they_press_it(browserd, person):
     async with Bar() as bar:
@@ -496,6 +877,41 @@ async def test_stop_in_the_middle_of_a_click_lets_go_at_once_and_says_what_it_wa
         await until(lambda: bar.d.current is None)
     assert [e["line"] for e in _log() if e.get("kind") == "turn_end"] == ["Stopped while clicking on example.com."]
     assert _kept_anywhere("Generate token") == []
+
+
+@pytest.mark.asyncio
+async def test_stop_from_an_agents_process_stops_a_turn_and_leaves_the_row(browserd, scope):
+    async with Bar() as bar:
+        await bar.ask("look at this page")
+        await bar.tool("look")
+        browserd.takes()
+        await bar.hears(lambda m: m == ROW)
+        scope(TURNS)
+        assert (await bar.stop())["stopped"]                        # open to all, as it always was
+        for msg in ({"type": "stop"}, {"type": "cancel"}, {"type": "local", "action": "stop"},
+                    {"type": "prompt", "text": "stop"}):
+            await _say(bar.w, msg)
+        for _ in range(2):
+            done = await bar.hears(lambda m: m.get("kind") == "local" and m.get("phase") == "done")
+            assert done["text"] == "Nothing is running."
+        await asyncio.sleep(0.2)
+        assert bar.d.hands.wheel["on"] and browserd.hand is not None and bar.said(type="wheel") == [ROW]
+        scope(None)
+
+
+@pytest.mark.asyncio
+async def test_stop_typed_with_only_the_row_up_does_not_say_that_something_is_stopping(browserd, person):
+    async with Bar() as bar:
+        await bar.ask("look at this page")
+        await bar.tool("look")
+        browserd.takes()
+        await bar.hears(lambda m: m == ROW)
+        await bar.end()
+        for words in ("Nothing is running. The browser is yours.", "Nothing is running."):
+            await _ask(bar.w, "stop")
+            done = await bar.hears(lambda m: m.get("kind") == "local" and m.get("phase") == "done")
+            assert done["text"] == words and not bar.d.hands.wheel["on"]
+        assert bar.said(type="wheel")[-1] == NO_ROW
 
 
 @pytest.mark.asyncio
@@ -635,7 +1051,7 @@ async def test_what_claude_types_is_in_no_message_and_no_file(browserd):
         assert calls["t3"] == {"key": "[typed text not kept]"} and calls["t5"] == {"ref": "e1"}
         assert {m["id"]: m["output"] for m in bar.said(kind="tool_result")} == {
             "t1": "[page not kept]", "t2": "[page not kept]", "t3": "key is one of Enter.", "t4": "[page not kept]",
-            "t5": "[page not kept]"}
+            "t5": "[left for you]"}
         assert "Typing on the page" in bar.lines()
     assert _kept_anywhere(SECRET) == [] and _kept_anywhere("Pay Alex") == []
 
@@ -673,6 +1089,73 @@ def test_a_line_of_the_cli_about_the_browser_that_cannot_be_read_is_not_repeated
     assert SECRET not in (err := capsys.readouterr().err) and "could not read" in err
     assert list(agentd._safely(broken(), Source(), '{"type": "other"}')) == []
     assert "other" in capsys.readouterr().err
+
+
+@pytest.mark.asyncio
+async def test_no_line_of_a_turn_that_used_the_browser_is_repeated_when_it_cannot_be_read(browserd, capsys):
+    """The answer of a browser tool does not name it, and the exception can quote what it could not read."""
+    class Trips(Scripted):
+        def parse(self, line):
+            if "trip" in line:
+                raise ValueError(f"what is {line}")
+            yield from super().parse(line)
+
+    def script(tool):
+        return _says(_call("t1", tool), _result("t1", f"trip {SECRET}"))
+    async with Bar(Trips(script("mcp__bombadil-os__browser_read"))) as bar:
+        for tool, repeated in (("mcp__bombadil-os__browser_read", False), ("Bash", True)):
+            bar.d.provider.script = script(tool)
+            await _ask(bar.w, "go on")
+            await bar.hears(lambda m: m.get("kind") == "turn_end")
+            await until(lambda: bar.d.current is None)
+            err = capsys.readouterr().err
+            assert "skipped a claude line it could not read (ValueError" in err and (SECRET in err) is repeated
+
+
+@pytest.mark.asyncio
+async def test_what_is_left_for_the_person_is_no_failure_in_details_or_for_the_loop(browserd):
+    os_mcp = "mcp__bombadil-os__"
+    theirs = f"The user has the browser at bank.test. {browser_tools.LEAVE_IT}Say continue."
+
+    def hides(tool_id, panel):
+        return {"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "id": tool_id, "name": os_mcp + "hide_panel", "input": {"name": panel}}]}}
+    script = _says(
+        _call("t1", os_mcp + "browser_click", ref="e1"),
+        _result("t1", "“Pay Alex 12” reaches other people, so it is the user's to press. The pointer is on it.", True),
+        _call("t2", os_mcp + "browser_look"), _result("t2", theirs, True),
+        hides("t3", "browser"), _result("t3", theirs, True),
+        _call("t4", os_mcp + "browser_key", key="F13"), _result("t4", "key is one of Enter.", True),
+        hides("t5", "files"), _result("t5", "panel files hidden"),
+        hides("t6", "nope"), _result("t6", "ValueError: no such panel", True))
+    async with Bar(Scripted(script)) as bar:
+        await _ask(bar.w, "pay alex")
+        await bar.hears(lambda m: m.get("kind") == "turn_end")
+        await until(lambda: bar.d.current is None)
+        left = ("[left for you]", False)
+        assert {m["id"]: (m["output"], m["error"]) for m in bar.said(kind="tool_result")} == {
+            "t1": left, "t2": left, "t3": left, "t4": ("key is one of Enter.", True),
+            "t5": ("panel files hidden", False), "t6": ("ValueError: no such panel", True)}
+    shown = list(watch.Renderer().lines(_log()))
+    assert shown.count("  │ left for you") == 3 and sum("failed" in line for line in shown) == 2
+    assert _kept_anywhere("Pay Alex") == [] and _kept_anywhere("bank.test") == []
+
+
+@pytest.mark.asyncio
+async def test_what_an_address_carries_is_in_no_message_and_no_file(browserd):
+    name = "mcp__bombadil-os__browser_open"
+    address = "https://alex:hunter2@example.com:8443/reset?token=s3cr3t-t0ken&next=/home#also-s3cr3t"
+    script = _says(*_streamed(name, {"url": address}), _result("t1", f"Opened it. Address: {address}"),
+                   _call("t2", name, url="example.com/in#s3cr3t-t0ken"), _result("t2", "Opened it."))
+    async with Bar(Scripted(script)) as bar:
+        await _ask(bar.w, "open the link")
+        await bar.hears(lambda m: m.get("kind") == "turn_end")
+        await until(lambda: bar.d.current is None)
+        calls = {m["id"]: m["input"] for m in bar.said(kind="tool")}
+        assert calls["t1"] == {"url": "https://example.com:8443/reset"} and calls["t2"] == {"url": "example.com/in"}
+        said = json.dumps(bar.heard)
+    for secret in ("s3cr3t", "hunter2"):
+        assert secret not in said and _kept_anywhere(secret) == []
 
 
 # -- a turn that runs twice --
@@ -780,6 +1263,47 @@ async def test_the_whole_way_from_the_turn_to_a_real_page_and_back(monkeypatch):
             await until(lambda: stage.service.hands.hand is None)
             assert await asyncio.to_thread(mouse.evaluate, hands_stage.HOSTS) == 0      # nothing of ours is left on it
         assert _kept_anywhere("Generate token") == [] and _kept_anywhere("Hello Alex") == []
+    finally:
+        await asyncio.to_thread(stage.close)
+        await asyncio.to_thread(proc.stop)
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("browserd_paths")
+async def test_a_link_of_the_turns_own_on_a_real_page_is_no_takeover_and_none_comes_over_a_persons(scope):
+    """A tab that covers the hands' looks to the service like the person going to another."""
+    from browserd_fakes import chromium, hands_stage
+    proc = chromium.Chromium()
+    try:
+        await asyncio.to_thread(proc.start)
+    except chromium.ChromiumUnavailable as e:
+        pytest.skip(str(e))
+    stage = hands_stage.Stage(proc, lambda path, query: (200, f"<!doctype html><html lang=en>{PAGES.get(path, '')}"))
+    try:
+        async with Bar() as bar:
+            bar.d.panel.open = lambda url, abandon=None: stage._opener(url, proc.devtools)
+
+            async def link(path):
+                scope(TURNS)
+                await _say(bar.tool_w, {"type": "open_url", "url": stage.site.base + path})
+            await bar.ask("fill in the form, then write to alex")
+            assert (await bar.tool("open", url=stage.site.base + "/tokens", timeout=60))[0]
+            assert "Generate token" in (await bar.tool("look", timeout=60))[1]
+            await link("/write")
+            await until(lambda: len(stage.urls) == 2)
+            await asyncio.sleep(1.0)                                # as long as it takes to notice a covered tab
+            ok, look = await bar.tool("look", timeout=60)
+            assert ok and "Message" in look and bar.said(type="wheel") == []
+
+            mouse = await asyncio.to_thread(stage.person)
+            await asyncio.to_thread(mouse.click, 300, 400)
+            await until(lambda: bar.d.hands.wheel["on"])
+            await link("/")
+            got = (await _events_until(bar.tool_r, lambda m: m.get("type") == "open-result"))[-1]
+            assert got["ok"] is False and len(stage.urls) == 2
+            assert await asyncio.to_thread(mouse.evaluate, "document.visibilityState") == "visible"
+            scope(None)
+            await bar.end()
     finally:
         await asyncio.to_thread(stage.close)
         await asyncio.to_thread(proc.stop)

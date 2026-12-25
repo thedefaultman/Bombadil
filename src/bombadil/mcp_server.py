@@ -67,11 +67,12 @@ class OsTools:
         def show_panel(a):
             return self.hypr.panel(a["name"], show=True)
 
-        @t("hide_panel", "Slide a panel back out.", {"name": {"type": "string", "enum": panel_names}}, ["name"])
+        @t("hide_panel", "Slide a panel back out. The browser stays while the user has it.",
+           {"name": {"type": "string", "enum": panel_names}}, ["name"])
         def hide_panel(a):
             if a["name"] == "browser":
                 from .browserd import tools as browser_tools
-                browser_tools.put_away()   # the machine's own doing, not the person putting it away
+                browser_tools.put_away()   # the machine's own doing, not the person's; no when they have it
             return self.hypr.panel(a["name"], show=False)
 
         @t("create_app",
@@ -236,8 +237,9 @@ class OsTools:
            "knows nothing of this one, so write everything it needs, with full paths. Move files to the trash with "
            "`gio trash` and do not delete them. It waits until the user is away from the computer; `exact` true runs "
            "it at that very time, when they named an hour that matters. `tell` true puts its answer above the bar "
-           "each time, for what they want to read. Each run has its own restore point, and two failures in a row "
-           "pause it. When you were asked to fix a paused one, the same title puts the new one in its place.",
+           "each time, for what they want to read. The browser_* tools do not work in one: they need the user "
+           "there to watch. Each run has its own restore point, and two failures in a row pause it. When you were "
+           "asked to fix a paused one, the same title puts the new one in its place.",
            {"title": {"type": "string"}, "when": {"type": "string"}, "do": {"type": "string"},
             "run": {"type": "string"}, "exact": {"type": "boolean"}, "tell": {"type": "boolean"}}, ["title", "when"])
         def set_routine(a):

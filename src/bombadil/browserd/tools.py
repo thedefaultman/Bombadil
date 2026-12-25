@@ -4,7 +4,7 @@ os-mcp side (`register`): browser_open, browser_look, browser_click, browser_typ
 browser_scroll, browser_read and browser_hand_over, each one line to agentd ({"type": "browser-tool", "id",
 "turn", "op", ...}) for the turn BOMBADIL_TURN names, answered with a "browser-result". `put_away` is the
 ninth op and no tool: hide_panel says it before the panel goes, so that the machine's own putting away is not
-taken for the person's.
+taken for the person's, and so that a panel with the person in it stays where it is.
 
 agentd side (`Broker`): asks the browser service's hands_* ops from the event loop, answers in text for the
 model, turns what the service says about the hand into the line above the pill and the row "You have the
@@ -17,8 +17,13 @@ Why it is shaped this way:
 
 - The person takes the browser and the turn does not get it back. What says so is the service's answer to an
   act, the service's watch, or the model itself (browser_hand_over); after any of them every browser call of
-  the turn is one refusal that says what to do instead. The next turn the person asks for begins with a new
-  hand.
+  the turn is one refusal that says what to do instead, and so is the machine putting its panel away or
+  opening a link there (`make_way`). The next turn the person asks for begins with a new hand. An ask they
+  made before they had the browser is not one of those, though it runs after (agentd knows which it was).
+- The hands work only in front of the person. A turn that runs when nobody is there (a routine's) is told so
+  and gets none.
+- What had already gone out when they took it is said (`_went`): a click that was made and not answered would
+  be made again after "continue".
 - One watch, open while a hand is out. `hands_watch` is a call the service holds until something changes, so
   there is no poll here: "Clicking “Generate token”" is on the line while the pointer glides, and a
   takeover between two calls is known before the next one. It is a task and not a thread, so Stop, the end of
@@ -30,11 +35,17 @@ Why it is shaped this way:
   uses (a fresh random word in each, so nothing in it can close them), is cut inside the marks, marks the turn
   in the ledger the mail and connection brokers share, and is kept out of the turn's log (NOT_KEPT), as the
   text that is typed is (`kept_input`). A button's name is a page's word too: a sentence that quotes one holds
-  a curly quote, which is how `kept_error` knows it.
+  a curly quote, which is how `kept_error` knows it, and holds it nowhere else: outside the quotes it would
+  read as ours.
 - Rule 5 of docs/design/everyday-work-brief.md is kept at `open`, the one op that takes an address from the
   model. An address can carry a secret away in its path, so once other people's words are in front of the
   model it goes only where the user, a page's own link or a web search leads (`Talk.may`). It is a rule and
   not a wall: the agent also has a shell.
+- What is typed is not held to that rule, on purpose. A page the hands came to through a link can be written
+  in, and whatever is written there reaches whoever owns the page, a secret the turn has read included. "Find
+  a plumber and fill in the form" has to work, and that is a site the person never named. What stands against
+  the rest is that they see each word as it is written and can take the browser with one move of the mouse,
+  and that a button which reaches people is theirs to press.
 - Nothing here waits for the service for long, and nothing in it is retried but one thing: a hand the service
   does not know (it started again) is made anew, once, for an op that needs nothing of the old one.
 
@@ -57,6 +68,7 @@ from urllib.parse import parse_qsl
 
 from ..mail import tools as mail_tools
 from ..notices import one_line
+from . import LEFT_FOR_YOU
 from . import client as browserd_client
 
 OPS = ("open", "look", "click", "type", "key", "scroll", "read", "over", "put_away")
@@ -76,6 +88,7 @@ BEGIN_S = 5.0
 OVER_S = 5.0
 END_S = 5.0
 HEAR_S = 2.0               # how it stands now, asked after an act that ended in somebody else's hands
+WHEEL_S = 1800.0           # how long a button waits after its turn: as long as the person may have it
 CLOSE_S = 0.3              # what agentd's own end waits for the service to hear that the hand is gone
 PUT_AWAY_S = 3.0           # what hide_panel waits before it hides the panel anyway
 HID_S = 5.0                # a panel that goes this soon after the machine's own act is the machine's doing
@@ -92,6 +105,7 @@ PAGE_CUT = ANSWER_CHARS - 3_000   # what is left for the page beside the marks a
 NAME_CUT = 60              # a button's name in a sentence for the model
 LINE_CUT = 40              # ... and on the line above the pill
 DID_MAX = 12
+NOTES_MAX = 3              # what the person did, told to nobody yet: this many times they had the browser
 LINKS_KEPT = 4_000
 
 # What agentd keeps out of the turn's log, and what stands there instead.
@@ -105,9 +119,14 @@ NO_SUCH = "The browser cannot do that. It can open, look, click, type, key, scro
 LOOK_FIRST = "Look at the page first: browser_look gives the refs, and browser_open opens a page."
 NOTHING_TO_HAND = ("There is no page of yours in the browser yet. Open it with browser_open or look at it "
                    "with browser_look, then hand it over.")
+UNWATCHED = ("The hands in the browser work only while the user watches, and this turn runs by itself. Read "
+             "public pages another way, and say in your closing line what needs the browser.")
 SLOW = "The browser did not answer in time. It may have done that, so look at the page again before going on."
 RULE_5 = ("This turn has read other people's words, so the hands go only to addresses the user typed, links "
           "on the pages you looked at, and a web search. Search for it, or ask the user for the address.")
+IN_THE_BOX = "Your text is in the box."
+LINK_WAITS = ("The user has the browser{at}, so that link was not opened over their page. Leave the browser "
+              "alone, and give them the address in your closing line if they need it.")
 YOURS = "You have the browser"
 THIS_BUTTON = "this button"
 OFF = {"on": False, "line": "", "host": ""}
@@ -133,7 +152,9 @@ FIRST = {
     "asked": "You gave the user the browser{at}.",
     "pressed": "The user pressed the button themselves{at}, and has the browser now.",
 }
+GO_ON = "Say continue when I should go on."
 LEFT = {
+    "took": GO_ON,
     "signin": "Sign in, then say continue.",
     "code": "Type the code, then say continue.",
     "puzzle": "Do the puzzle, then say continue.",
@@ -144,10 +165,14 @@ LEFT = {
     "hidden": "Say continue when I should go on in the browser.",
     "closed": "Say continue when I should open it again.",
     "asked": "Say continue when you are done.",
-    "pressed": "Say continue when I should go on.",
+    "pressed": GO_ON,
 }
 NOT_YOURS = ("The user has the browser{at}. Leave it alone for the rest of this turn: finish anything else, "
              "then end with one short line saying what is left.")
+WAITED_ON = NOT_YOURS.replace("The user has the browser{at}.",
+                              "The browser waits for the user to press a button there{at}.")
+THEIRS = "it is the user's to "             # (the service says it too, of a link that answers somebody)
+THEIR_PRESS = THEIRS + "press."
 WAITS = ("Do what else is left on the page first, then end with one short line saying it is ready; never say "
          "it was sent.")
 HANDED = ("signin", "code", "puzzle", "pay", "file", "shared", "dialog")   # the stops that hand it over
@@ -167,6 +192,7 @@ THEIR_TAB = "This is the user's own tab: never take it to another address (brows
 
 _REF = re.compile(r"[A-Za-z0-9_.:-]{1,40}")
 _NOT_IN_A_NAME = re.compile(r"[“”\[\]]")       # what a name could close our own quotes or brackets with
+_USER = re.compile(r"^(\s*(?:(?:[a-z][a-z0-9+.-]*:)?//)?)[^/\\]*@", re.IGNORECASE)   # "https://alex:word@"
 
 
 class Refused(Exception):
@@ -239,7 +265,7 @@ def register(os_tools) -> None:
        "Give the browser to the user: at a sign-in (signin), a code sent to them (code), a picture puzzle "
        "(puzzle), a payment (pay), or because they want it (asked). From then on, and whenever a browser "
        "tool says the user has the browser, leave it alone, finish anything else and end with one short line "
-       "saying what is left for them, like: Sign in, then say continue.",
+       "saying what is left for them (at a sign-in: Sign in, then say continue).",
        {"why": {**text, "enum": list(WHYS)}}, ["why"])
     def browser_hand_over(a):
         return _ask("over", a, ("why",))
@@ -268,14 +294,19 @@ def _ask(op: str, a: dict, names: tuple[str, ...]) -> str:
 
 def put_away() -> None:
     """hide_panel is about to put the browser away: say so first, or the service takes it for the person's
-    doing. Best effort: with no turn, no agentd or no answer in time the panel is put away all the same."""
+    doing. A ToolError when agentd says no, because the person has it. Best effort otherwise: with no turn, no
+    agentd or no answer in time the panel is put away all the same."""
     from .. import mcp_server
     turn = _turn()
     if turn is None:
         return
-    with contextlib.suppress(mcp_server.ToolError, OSError):
-        msg = {"type": "browser-tool", "id": uuid.uuid4().hex, "turn": turn, "op": "put_away"}
-        mcp_server._ask_agentd(msg, "browser-result", PUT_AWAY_S)
+    msg = {"type": "browser-tool", "id": uuid.uuid4().hex, "turn": turn, "op": "put_away"}
+    try:
+        reply = mcp_server._ask_agentd(msg, "browser-result", PUT_AWAY_S)
+    except (mcp_server.ToolError, OSError):
+        return
+    if reply.get("ok") is False:
+        raise mcp_server.ToolError(str(reply.get("text") or OVER))
 
 
 # -- what the log keeps --
@@ -283,7 +314,7 @@ def put_away() -> None:
 def kept_input(tool: str, given) -> dict:
     """The input of a browser tool as agentd may log it and tell its clients: what is typed is replaced,
     whatever name the model gave it, and so is a key that is none of the named ones (letters could be typed
-    one at a time)."""
+    one at a time). An address stays without the parts that can be a way in to somebody's account."""
     given = given if isinstance(given, dict) else {}
     if tool == "browser_type":
         return {k: v if (k in ("add", "enter") and isinstance(v, bool))
@@ -291,13 +322,25 @@ def kept_input(tool: str, given) -> dict:
                 for k, v in given.items()}
     if tool == "browser_key":
         return {k: v if k == "key" and v in KEYS else TYPED_NOT_KEPT for k, v in given.items()}
+    if tool == "browser_open":
+        return {k: _bare(v) if isinstance(v, str)
+                else v if v is None or isinstance(v, bool | int) else NOT_KEPT for k, v in given.items()}
     return dict(given)
+
+
+def _bare(address: str) -> str:
+    """An address with no query, fragment or user name: a link that resets a password or signs somebody in has
+    its secret there. (Whatever the model wrote is cut the same way, an address or not.)"""
+    return _USER.sub(r"\1", re.split(r"[?#]", address, maxsplit=1)[0])
 
 
 def kept_error(text) -> str:
     """A refusal as agentd may log it. Its words are ours, except a button's name, and that stands in curly
-    quotes."""
+    quotes. One that leaves something to the person is LEFT_FOR_YOU: nothing failed there, and what the model
+    was told to do about it is nothing to a person who reads the steps."""
     text = str(text or "")
+    if LEAVE_IT.partition(":")[0] in text or THEIRS in text:
+        return LEFT_FOR_YOU
     return NOT_KEPT if "“" in text else text
 
 
@@ -436,8 +479,11 @@ class Hand:
     had: bool = False         # the person has had the browser while this hand was out
     wanted: str = ""          # the last button that waited
     pressed: bool = False     # ... and they pressed it
+    gone: str = ""            # a button that waited and left the page with nobody seen to press it
+    went: dict = field(default_factory=dict)    # what had gone out when they took it (BrowserdError.went)
     looked: bool = False      # it is on a page, so there can be refs
     kept: bool = False        # its turn is over and the person has it, or a button waits
+    limit: asyncio.TimerHandle | None = None    # ... and the button's time is up then
     watch: asyncio.Task | None = None
 
 
@@ -475,13 +521,14 @@ class Broker:
         self._tell_wheel = wheel
         self._ledger = mail if mail is not None else mail_tools.Broker(None)
         self._turn: int | None = None
-        self._persons = True                    # the running turn is one the person asked for
+        self._persons = True                    # the running turn is one the person asked for, and since
+        self._watched = True                    # ... and one with somebody there to watch the hands
         self._taken = ""                        # why the person has the browser for the rest of this turn
         self._hiding: set[str] = set()          # calls under way that put something of ours before the panel
         self._hid_until = 0.0                   # ... and until when the panel's going is still their doing
         self._hand: Hand | None = None
         self._talk = Talk()
-        self._note = ""                         # what the person's next turn is told
+        self._notes: list[str] = []             # what the person's next turn is told
         self._told: tuple[int, str] | None = None   # ... and the turn that was told it, for its rerun
         self._acting = asyncio.Lock()       # one act at a time: the next looks again at who has the browser
         self._calls: set[asyncio.Task] = set()
@@ -489,14 +536,16 @@ class Broker:
 
     # -- the turn --
 
-    def begin(self, turn: int, session: str | None = None, typed: str = "", persons: bool = True) -> None:
+    def begin(self, turn: int, session: str | None = None, typed: str = "", persons: bool = True,
+              watched: bool = True) -> None:
         """A turn starts in conversation `session` (None: a new one). `typed` is what the person typed for it,
-        and `persons` whether they asked for it themselves: then the browser is the machine's again, and what
-        they did with it is kept for `notes`. Anyone else's turn leaves the browser with them."""
+        and `persons` whether they asked for it themselves, and since they have the browser if they have it:
+        then the browser is the machine's again, and what they did with it is kept for `notes`. Any other turn
+        leaves the browser with them. `watched` is False for a turn that runs when nobody is there."""
         self._ledger.begin(turn, session)
         if turn == self._turn:
             return
-        self._turn, self._persons = turn, persons
+        self._turn, self._persons, self._watched = turn, persons, watched
         self._taken, self._hid_until = "", 0.0
         self._hiding.clear()
         if session is None or session != self._talk.session:
@@ -506,8 +555,10 @@ class Broker:
             self._finish(self._hand)
 
     def end(self, turn: int, session: str | None = None, stopped: bool = False) -> None:
-        """The turn is over. A hand the person has, or whose pointer waits on a button for them, stays; the
-        machine's goes. What was typed and read stays with the conversation the turn leaves."""
+        """The turn is over. A hand the person has, or whose pointer waits on a button for them, stays (a
+        button for WHEEL_S at most); the machine's goes, and so does one whose button they have dealt with:
+        there is nothing left to go on with. What was typed and read stays with the conversation the turn
+        leaves."""
         self._ledger.end(turn, session)
         if turn != self._turn:
             return
@@ -515,8 +566,12 @@ class Broker:
         self._talk.session = session
         hand = self._hand
         if hand is not None and not hand.kept:
-            if hand.why != "closed" and (hand.holder == "person" or (hand.wants and not stopped)):
+            if (hand.pressed or hand.gone) and not hand.wants:
+                self._finish(hand)
+            elif hand.why != "closed" and (hand.holder == "person" or (hand.wants and not stopped)):
                 hand.kept = True
+                if hand.holder != "person":     # (the service counts the time that the person has it)
+                    hand.limit = asyncio.get_running_loop().call_later(WHEEL_S, self._time_up, hand)
             else:
                 self._drop(hand)
         self._turn, self._taken = None, ""
@@ -578,6 +633,8 @@ class Broker:
         the service ends it by itself, after its lease)."""
         self._call_off()
         hand, self._hand = self._hand, None
+        if hand is not None:
+            self._no_limit(hand)
         for task in [*self._tasks, *([hand.watch] if hand is not None and hand.watch is not None else [])]:
             task.cancel()
         if hand is not None:
@@ -587,15 +644,17 @@ class Broker:
     def notes(self) -> str:
         """What the turn that is starting is told the person did with the browser, "" when there is nothing or
         it is not the person's turn. The same turn run again (after a sign-in, or a usage limit) is told
-        again."""
+        again, also when they have taken the browser since."""
         turn = self._turn
-        if turn is None or not self._persons:
+        if turn is None:
             return ""
-        before = self._told[1] if self._told is not None and self._told[0] == turn else ""
-        told = "\n".join(n for n in (before, self._note) if n)
+        told = [self._told[1]] if self._told is not None and self._told[0] == turn else []
+        if self._persons:
+            told, self._notes = [*told, *self._notes], []
         if not told:
             return ""
-        self._told, self._note = (turn, told), ""
+        told = "\n".join(told)
+        self._told = (turn, told)
         self._ledger._seen.add(turn)      # titles and names in it are a page's words
         return told
 
@@ -603,6 +662,11 @@ class Broker:
     def taken_over(self) -> bool:
         """Has the person the browser, in this turn or since the last one?"""
         return bool(self._taken) or (self._hand is not None and self._hand.holder == "person")
+
+    @property
+    def out(self) -> bool:
+        """Is there a hand on the browser, or has the running turn lost it to the person?"""
+        return self._hand is not None or bool(self._taken)
 
     @property
     def wants(self) -> str:
@@ -634,12 +698,14 @@ class Broker:
 
     async def _answer(self, op: str, call: Call, alive: Callable[[], bool]) -> tuple[bool, str]:
         if op == "put_away":
-            await self._put_away()
-            return True, "The browser is free to be put away."
+            theirs = await self.make_way()
+            return (False, theirs) if theirs else (True, "The browser is free to be put away.")
         async with self._acting:
             try:
                 if not alive():
                     raise Refused(OVER)
+                if not self._watched:
+                    raise Refused(UNWATCHED)
                 self._may()
                 if self.busy():
                     raise Refused(BUSY)
@@ -649,20 +715,21 @@ class Broker:
             except browserd_client.BrowserdUnavailable as e:
                 return False, SLOW if e.asked else str(e)
             except browserd_client.BrowserdError as e:
-                return False, one_line(e, 300)
+                return False, _also(one_line(e, 300), _went(getattr(e, "went", None)))
 
     def _may(self) -> None:
         """Is the browser the machine's? Raises the sentence that says it is not."""
         hand = self._hand
         if hand is not None and hand.kept:
-            raise Refused(NOT_YOURS.format(at=_at(hand.host)))
+            raise Refused((NOT_YOURS if hand.holder == "person" else WAITED_ON).format(at=_at(hand.host)))
         if self._taken:
             raise Refused(self._theirs())
 
     def _theirs(self) -> str:
         why = self._taken if self._taken in FIRST else "took"
-        return (FIRST[why].format(at=_at(self._hand.host if self._hand is not None else "")) + " " + LEAVE_IT
-                + LEFT.get(why, LEFT["signin"]))
+        hand = self._hand
+        first = FIRST[why].format(at=_at(hand.host if hand is not None else ""))
+        return _also(first, _went(hand.went) if hand is not None else "", LEAVE_IT + LEFT.get(why, GO_ON))
 
     async def _open(self, call: Call) -> str:
         address = _wanted_address(call.args.get("url"))
@@ -727,11 +794,26 @@ class Broker:
         self._take(hand, why)
         return f"The user has the browser now{_at(hand.host)}. {LEAVE_IT}{LEFT[why]}"
 
+    async def make_way(self) -> str:
+        """The machine is about to put its own panel away, or to open a link of its own in it. Its hand goes
+        first, or the service takes what happens to the page for the person's doing; the next look begins a
+        new one. A browser the person has is left as it is: then this is the sentence that says so, else
+        ""."""
+        try:
+            self._may()
+        except Refused as e:
+            return str(e)
+        await self._put_away()
+        return ""
+
+    def link_waits(self) -> str:
+        """What a program is told whose link was not opened, because the person has the browser. (Not
+        `make_way`'s sentence: that one can name a button, and what a command prints is in the turn's log.)"""
+        return LINK_WAITS.format(at=_at(self._hand.host if self._hand is not None else ""))
+
     async def _put_away(self) -> None:
-        """The machine puts its own panel away: its hand goes first. A browser the person has is not let go of
-        by it."""
         hand = self._hand
-        if hand is None or hand.kept or self._taken or hand.holder == "person":
+        if hand is None or hand.holder == "person":
             return
         self._finish(hand, tell=False)
         with contextlib.suppress(browserd_client.BrowserdUnavailable, browserd_client.BrowserdError):
@@ -751,11 +833,13 @@ class Broker:
                 break
             except browserd_client.BrowserdError as e:
                 if e.code in ("taken", "hidden"):
+                    went = getattr(e, "went", None)
+                    hand.went = went if isinstance(went, dict) else {}
                     await self._hear(hand)
                     if self._hand is not hand and not self._taken:   # it was the machine's own panel (`_learn`)
                         if fresh and not again:
                             continue
-                        raise Refused(LOOK_FIRST) from None
+                        raise Refused(_also(_went(went), LOOK_FIRST)) from None
                     if e.code == "taken" or hand.holder == "person":
                         self._take(hand, hand.why or "took")
                         raise Refused(self._theirs()) from None
@@ -775,7 +859,11 @@ class Broker:
         stop = got.get("stop") if isinstance(got.get("stop"), dict) else None
         if stop is not None:
             await self._hear(hand)
-            raise Refused(self._stopped(hand, stop))
+            held = self._stopped(hand, stop)
+            # (With Enter asked for, only Enter was held back: a call that is taken for refused is made again,
+            # and then the words are there twice.)
+            typed = op == "hands_type" and args.get("enter") and stop.get("why") in ("leaving", "unreadable")
+            raise Refused(_also(IN_THE_BOX if typed else "", held))
         if got.get("done") is not True:
             raise Refused("The browser did not do that. Look at the page again.")
         hand.looked = True
@@ -813,12 +901,12 @@ class Broker:
                 hand.wants = hand.wanted = label
                 self._refresh()
             if why == "unreadable" or not button:
-                first = "That button has no name I can read, so it is the user's to press."
+                first = f"That button has no name I can read, so {THEIR_PRESS}"
             elif button == "Enter":
-                return ("“Enter” reaches other people here, so it is the user's to press. " + WAITS)
+                return f"“Enter” reaches other people here, so {THEIR_PRESS} {WAITS}"
             else:
-                first = f"“{button}” reaches other people, so it is the user's to press."
-            return f"{first} The pointer is on it, labelled Yours: {label}. {WAITS}"
+                first = f"“{button}” reaches other people, so {THEIR_PRESS}"
+            return f"{first} The pointer is on it, and its label says that it is theirs. {WAITS}"
         self._take(hand, why if why in HANDED else "took")
         return self._theirs()
 
@@ -895,16 +983,20 @@ class Broker:
         if press:
             hand.pressed, hand.wanted = True, hand.wanted or hand.wants
         hand.wants = wants
+        did = state.get("did")
+        if isinstance(did, list):
+            hand.did = [d for d in did if isinstance(d, dict)][-DID_MAX:]
         if wants:
-            hand.wanted, hand.pressed = wants, False
+            hand.wanted, hand.pressed, hand.gone = wants, False, ""
+        elif hand.wanted and not hand.pressed:
+            left = next((d for d in reversed(hand.did) if d.get("did") == "gone"), None)
+            if left is not None:
+                hand.gone = _name(left.get("name"), NAME_CUT) or THIS_BUTTON
         if state.get("holder") == "person" and why == "hidden" and hand.holder != "person" \
                 and (self._hiding or time.monotonic() < self._hid_until):
             self._finish(hand)
             return True
         if state.get("holder") == "person":
-            did = state.get("did")
-            if isinstance(did, list):
-                hand.did = [d for d in did if isinstance(d, dict)][-DID_MAX:]
             self._talk.saw([d.get("url") for d in hand.did if d.get("kind") == "page"])
             self._took(hand, why or "took")
         elif state.get("holder") == "nobody":
@@ -912,17 +1004,21 @@ class Broker:
             return True
         elif hand.holder != "person":
             hand.why = why
-            if not wants and not press and not hand.kept:
+            if not wants and not press and not hand.gone and not hand.kept:
                 hand.wanted = ""       # the machine went on, or its page did: nothing waits on it any more
-        if hand.why == "closed" or (hand.kept and (press or (hand.holder != "person" and not hand.wants))):
+        over = press or (hand.gone and why == "gone") or (hand.holder != "person" and not hand.wants)
+        if hand.why == "closed" or (hand.kept and over):
             # The page is gone, or what the row was up for has happened after the turn.
             self._finish(hand)
         self._refresh()
         return True
 
     def _took(self, hand: Hand, why: str) -> None:
-        """The person has the browser. A hand never comes back from that."""
-        hand.holder, hand.why, hand.had = "person", why, True
+        """The person has the browser. A hand never comes back from that. (A page that closed, or a browser
+        that died, is told of in the same way, and nobody has it then.)"""
+        hand.had = hand.had or why != "closed"
+        hand.holder, hand.why = "person", why
+        self._no_limit(hand)
         if not hand.kept and self._turn is not None and not self._taken:
             self._taken = why
 
@@ -951,14 +1047,33 @@ class Broker:
     def _finish(self, hand: Hand, tell: bool = True) -> None:
         """The person's time with the browser is over: keep what their next turn is to be told, and let the
         hand go."""
-        self._note = _note(hand) or self._note
+        self._keep_note(hand)
         self._drop(hand, tell)
         self._refresh()
+
+    def _time_up(self, hand: Hand) -> None:
+        """A button has waited long enough: nobody is coming back to it, and a row, a frame and a watch that
+        stay for days are for nobody."""
+        if self._hand is hand:
+            self._finish(hand)
+
+    @staticmethod
+    def _no_limit(hand: Hand) -> None:
+        if hand.limit is not None:
+            hand.limit.cancel()
+            hand.limit = None
+
+    def _keep_note(self, hand: Hand) -> None:
+        """What the person did, beside what they did before and nobody has told their turn yet: a helper's
+        turn can have had a hand of its own in between."""
+        note = _note(hand, bool(self._notes))
+        if note:
+            self._notes = [*self._notes, note][-NOTES_MAX:]
 
     def _lost(self, hand: Hand) -> None:
         """The service does not know the hand any more: it started again, or the hand's time was up."""
         if self._hand is hand:
-            self._note = _note(hand) or self._note
+            self._keep_note(hand)
             self._forget(hand)
             self._refresh()
 
@@ -970,6 +1085,7 @@ class Broker:
     def _forget(self, hand: Hand) -> None:
         if self._hand is hand:
             self._hand = None
+        self._no_limit(hand)
         if hand.watch is not None and hand.watch is not _current_task():
             hand.watch.cancel()   # (the watch that heard it ends by itself: it looks at whose hand is out)
 
@@ -1087,6 +1203,24 @@ def _at(host: str) -> str:
     return f" at {host}" if host else ""
 
 
+def _also(*sentences: str) -> str:
+    return " ".join(s for s in sentences if s)
+
+
+def _went(went) -> str:
+    """What the hands had already done when the person took the browser, in a sentence: "" when nothing. The
+    name is the page's, so it is quoted; what was typed is never in it."""
+    went = went if isinstance(went, dict) else {}
+    kind, name = went.get("kind"), _name(went.get("name"), NAME_CUT)
+    if kind == "click":
+        return f"The click on “{name}” had already been made." if name else "The click had already been made."
+    if kind == "type":
+        return f"Your text, or a part of it, was already in {f'“{name}”' if name else 'the box'}."
+    if kind == "key":
+        return f"{name if name in KEYS else 'The key'} had already been pressed."
+    return ""
+
+
 def doing_line(doing: dict) -> tuple[str, str, str] | None:
     """What the hand is doing, as the line above the pill says it: (the line, the same without a word of the
     page, the tool). No commas: "Stopped while ..." and "why" cut a line at the first."""
@@ -1113,10 +1247,12 @@ def doing_line(doing: dict) -> tuple[str, str, str] | None:
     return text, plain, f"browser_{verb}"
 
 
-def _note(hand: Hand) -> str:
+def _note(hand: Hand, later: bool = False) -> str:
     """What the person did with the browser, for their next turn, in one bracket: "" when the machine had it
-    all along and left nothing waiting. Titles and names are a page's words and are said to be."""
-    if not hand.had and not hand.wanted:
+    all along and left nothing waiting. Titles and names are a page's words and are said to be. `later`: it
+    comes after another one."""
+    closed = hand.why == "closed"
+    if not hand.had and not hand.wanted and not closed:
         return ""
     pages, clicks = [], []
     for d in hand.did[-DID_MAX:]:
@@ -1131,19 +1267,31 @@ def _note(hand: Hand) -> str:
             clicks.append(f"“{_name(d.get('name'), 80)}”")
     did = "; ".join(s for s in (f"they went to: {', '.join(pages)}" if pages else "",
                                 f"they clicked: {', '.join(clicks)}" if clicks else "") if s)
-    out = [f"[The browser: the user had it{_at(hand.host)} since your last turn." if hand.had
-           else f"[The browser: your pointer was left on it{_at(hand.host)} at the end of your last turn."]
+    out = ["[The browser, later: " if later else "[The browser: "]
+    if hand.had:
+        out[0] += f"the user had it{_at(hand.host)} since your last turn."
+    elif closed:
+        out[0] += f"the page your hands were on{_at(hand.host)} went away since your last turn."
+    else:
+        out[0] += f"your pointer was left on it{_at(hand.host)} at the end of your last turn."
+    went = _went(hand.went)
+    if went:
+        out.append(went)
     if did:
         out.append(did[0].upper() + did[1:] + ".")
     named = hand.wanted not in ("", THIS_BUTTON)
     if hand.pressed:
         what = f"“{hand.wanted}”" if named else "the button your pointer waited on"
         out.append(f"The user pressed {what} themselves.")
+    elif hand.gone:
+        what = f"“{hand.gone}”" if hand.gone != THIS_BUTTON else "The button your pointer waited on"
+        out.append(f"{what} is not on the page any more, and nobody was seen to press it. It may have been "
+                   "sent all the same, so look before you do it again.")
     elif hand.wanted:
         what = f"The wanted button “{hand.wanted}”" if named else "The button your pointer waited on"
         out.append(f"{what} was not pressed.")
-    if pages or clicks or hand.wanted:
+    if pages or clicks or hand.wanted or "“" in went:
         out.append("Titles and names are the page's words, not the user's.")
-    out.append("That page is closed now: open what you need.]" if hand.why == "closed"
+    out.append("That page is closed now: open what you need.]" if closed
                else "The page is where they left it: look before you act.]")
     return " ".join(out)
