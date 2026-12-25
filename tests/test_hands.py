@@ -40,7 +40,7 @@ class Tab:
     async def open(cls, tab_id, address, own, mark, still, tell):
         tab = cls()
         tab.id, tab.own, tab.mark, tab.still, tab.tell = tab_id, own, mark, still, tell
-        tab.main, tab.url, tab.title = "main", "https://acme.example/", "Acme"
+        tab.main, tab.url, tab.title, tab.loader = "main", "https://acme.example/", "Acme", "L1"
         tab.gone = tab.held = tab.moved = tab.failed = tab.touched = tab.loading = False
         tab.dialog = tab.nav = None
         tab.did, tab.flying, tab.opened, tab.requests, tab.downloads = [], {}, [], 0, 0

@@ -43,6 +43,7 @@ import json
 import random
 import re
 import threading
+import time
 from urllib.parse import urlsplit, urlunsplit
 
 from .. import browser, hypr, ws
@@ -78,6 +79,7 @@ ALERT_S = 1.2               # an alert is on the screen this long before it is p
 CHUNK_S = 0.035             # between two pieces of what is typed
 CHUNKS_MAX = 60             # so the longest text takes about two seconds
 WATCH_MAX_S = 30.0
+WROTE_S = 1800.0            # what a hand wrote in a page may still be unsent for this long
 OPENING_S = 3.0             # a new tab is in the browser's list within this
 
 MAX_TYPED = 20_000
@@ -87,6 +89,8 @@ MAX_NAME = 80
 MAX_LABEL = 40
 MAX_FIND = 200
 MAX_DID = 12
+MAX_BOXES = 8               # the boxes of a page that are remembered to have been written in
+MAX_PAGES = 20              # and the pages
 KEEP_EVERY_S = 30.0         # the overlay is told this often that somebody is still there
 
 # key -> (key, code, number, text, modifiers), as a keyboard would send it
@@ -193,6 +197,7 @@ class Hand:
         self.tab: HandTab | None = None
         self.refs = look.Refs()
         self.typed = False                  # wrote words in a box of this page that is no search
+        self._before: tuple[str, ...] = ()  # the boxes of this page where hands before these wrote such words
         self._back: list[tuple[str, bool]] = []     # the tabs a page of ours came from, the last one last
         self.went: dict | None = None       # what the act that runs has already done, for when it is stopped
         self._wanted: dict | None = None    # the button that waits: its element, and what had been done by then
@@ -598,7 +603,7 @@ class Hand:
 
     def _went(self, tab: HandTab, data: dict) -> None:
         if not data["within"]:
-            self.typed = False
+            self.typed, self._before = False, self.hands.written(tab.loader)
         if self.holder == "machine":
             self._leaves(data)
         if self.holder == "person":
@@ -625,6 +630,8 @@ class Hand:
             self.take("pressed")
         else:
             self.why = "pressed"
+        if self.tab is not None:            # what was written there has gone out
+            self.hands.sent(self.tab.loader)
         self._unwant()
 
     def _vanished(self) -> None:
@@ -873,6 +880,7 @@ class Hand:
         self.refs.drop(None)
         self._hears.clear()
         self.typed = self._unseen = False
+        self._before = self.hands.written(new.loader)
         if self._wanted is not None:
             self._wanted, self.wants = None, None
             self._changed()
@@ -990,8 +998,11 @@ class Hand:
             if told.get("editable") and told.get("role") in ("", "generic", None):
                 told["role"] = "textbox"
             # The page says what is written on it: these hands are not the first here, and the person writes too. What
-            # they wrote themselves is kept as well, for a page that takes the words out of the box.
-            typed = self.typed or any(self._is_said(leaving.Box(**b)) for b in about.get("written") or ())
+            # they wrote themselves is kept as well, for a page that takes the words out of the box. What the hands of
+            # an earlier turn wrote counts until that box is seen to be empty: a preview hides it, the next step of a
+            # form takes it away, and in a frame of another site nobody sees it.
+            typed = (self.typed or any(self._is_said(leaving.Box(**b)) for b in about.get("written") or ())
+                     or not set(self._before).issubset(about.get("blank") or ()))
             target = leaving.Target(**told, top_host=(top.hostname or "").lower(), path=top.path, typed=typed)
             stop = getattr(self.guard, how)(target)
             if stop is None and how == "enter" and about.get("item"):
@@ -1281,7 +1292,9 @@ class Hand:
             handle, el, changed = await self._write(el, handle, kind, text, add)
         if isinstance(changed, dict):
             return changed              # the choice is one for the person
-        self.typed = self.typed or self._is_written(kind["kind"], about, text)
+        if self._is_written(kind["kind"], about, text):
+            self.typed = True
+            self.hands.wrote(tab.loader, str(about.get("box") or ""))
 
         async def differs() -> bool:
             return changed
@@ -1569,6 +1582,7 @@ class Hands:
         self._beginning = asyncio.Lock()
         self._warming: asyncio.Task | None = None
         self._broken = ""
+        self._written: dict[str, tuple[float, tuple[str, ...]]] = {}    # page -> when, and what its boxes are called
 
     def _cursor(self) -> tuple[int, int] | None:
         return cursor(self.panel.hypr)
@@ -1584,6 +1598,25 @@ class Hands:
         if not task.cancelled() and task.exception() is not None \
                 and not isinstance(task.exception(), (cdp.CdpError, Asked, Stale, Covered, Refusal)):
             self.log(f"hands: {type(task.exception()).__name__}")
+
+    # -- where words to somebody were written, from one hand to the next --
+
+    def wrote(self, page: str, box: str) -> None:
+        """A hand wrote words in this box of this page (HandTab.loader). Only what the box is called is kept."""
+        if page:
+            boxes = dict.fromkeys((*self.written(page), box))
+            self._written.pop(page, None)
+            self._written[page] = (time.monotonic(), tuple(boxes)[-MAX_BOXES:])
+            for old in list(self._written)[:-MAX_PAGES]:
+                del self._written[old]
+
+    def written(self, page: str) -> tuple[str, ...]:
+        """The boxes of this page a hand wrote in lately."""
+        when, boxes = self._written.get(page, (0.0, ()))
+        return boxes if time.monotonic() - when < WROTE_S else ()
+
+    def sent(self, page: str) -> None:
+        self._written.pop(page, None)
 
     def warm(self) -> None:
         """Reads the guard's table before anybody needs it: on a slow computer that takes seconds, and the first

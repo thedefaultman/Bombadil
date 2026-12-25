@@ -22,9 +22,9 @@ PAGES = {
     # -- words in the page --
     "/video": f"""<title>Video</title><h1>A video</h1>
 <div contenteditable id=i aria-label="Add a comment..." style="border:1px solid;min-height:30px"></div>
-<button onclick="open('/preview', 'w', 'width=300,height=200')">Preview</button> <button>Cancel</button>
+<button onclick="open('/window', 'w', 'width=300,height=200')">Preview</button> <button>Cancel</button>
 <button id=send onclick="{SENT}">Comment</button>""",
-    "/preview": "<title>Preview</title><p>looks like this</p><button onclick='window.close()'>Close</button>",
+    "/window": "<title>Preview</title><p>looks like this</p><button onclick='window.close()'>Close</button>",
     "/oneline": f"""<title>Post</title><h1>A post</h1><input id=i placeholder="Join the discussion">
 <button onclick="{SENT}">Comment</button>""",
     "/framed": f"""<title>Framed</title>
@@ -38,6 +38,14 @@ PAGES = {
 class extends HTMLElement {{ constructor() {{ super(); var r = this.attachShadow({{mode: 'closed'}});
 r.innerHTML = '<textarea aria-label="Your words">hello there</textarea><button>Reply</button>';
 r.querySelector('button').onclick = function () {{ {SENT}; }}; }} }});</script>""",
+
+    "/preview": f"""<title>Preview</title><div id=w><textarea id=i aria-label="Add a comment"></textarea></div>
+<div id=p></div><button onclick="p.textContent = i.value; w.hidden = true">Look at it</button>
+<button id=send onclick="{SENT}">Comment</button>""",
+    "/steps": f"""<title>Steps</title><div id=w><input id=i aria-label="What is wrong"></div>
+<button onclick="w.remove()">Next</button> <button id=send onclick="{SENT}">Finish</button>""",
+    "/elsewhere": f"""<title>Elsewhere</title><iframe id=f title=Text style="width:400px;height:90px"></iframe>
+<button id=send onclick="{SENT}">Reply</button>""",
 
     # -- a box in no form --
     "/chat": f"""<title>Help</title><div class=chat><p>Example: how can I help?</p>
@@ -247,6 +255,41 @@ def test_words_in_a_frame_of_the_same_site_and_in_a_closed_part_of_the_page_coun
     yours(stage, click(stage, '"Reply"'), "Reply")
     stage.open("/closed")
     yours(stage, click(stage, '"Reply"'), "Reply")
+
+
+@pytest.mark.parametrize("path, then, button", [
+    ("/preview", "Look at it", "Comment"), ("/steps", "Next", "Finish"), ("/elsewhere", "", "Reply")])
+def test_words_that_are_out_of_sight_by_the_next_turn_still_count(stage, path, then, button):
+    stage.open(path)
+    if path == "/elsewhere":                # an editor in a frame of another site
+        stage.js(f"f.src = '{stage.site.base.replace('127.0.0.1', 'localhost')}/editor'")
+        until(lambda: "Editor" in stage.look(), 5, "the editor")
+    write(stage, "Nobody answered me") if then else stage.hand("type", ref=stage.ref("Editor"), text="Thanks")
+    if then:
+        click(stage, f'"{then}"')
+    again(stage)
+    yours(stage, click(stage, f'"{button}"'), button)
+    stage.person().press("#send")           # sent by the person: then nothing waits there any more
+    until(lambda: title(stage) == "SENT", 3, "the person's press")
+    stage.js("document.title = 'Sent before'")
+    again(stage)
+    assert click(stage, f'"{button}"')["done"] is True
+
+
+def test_what_was_written_long_ago_or_on_the_page_before_does_not_count(stage, monkeypatch):
+    stage.open("/steps")
+    write(stage, "Nobody answered me")
+    click(stage, '"Next"')
+    stage.js("location.reload()")
+    until(lambda: "What is wrong" in stage.look(), 5, "the page again")
+    again(stage)
+    assert click(stage, '"Finish"')["done"] is True
+    stage.open("/steps")
+    write(stage, "Nobody answered me")
+    click(stage, '"Next"')
+    monkeypatch.setattr(hands, "WROTE_S", 0.0)
+    again(stage)
+    assert click(stage, '"Finish"')["done"] is True
 
 
 def test_a_line_typed_in_a_box_that_looks_for_nothing_counts_and_a_search_does_not(stage):

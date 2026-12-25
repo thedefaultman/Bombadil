@@ -854,6 +854,8 @@ ON["about"] = "function () {\n  " + _ROUND + r"""
       search: !!n.closest('[role~=search], search'),
       much: /\p{L}/u.test(holds || '') || String(holds || '').replace(/\D/g, '').length > 5};
   }
+  // What a box is known by from one hand to the next: what it is called, and never what it holds.
+  function known(n) { var b = box(n); return b.name + '|' + b.ident; }
   function ident(n) {
     return plain([n.getAttribute('name'), n.id, n.getAttribute('placeholder')].filter(Boolean).join(' '), 200);
   }
@@ -864,9 +866,9 @@ ON["about"] = "function () {\n  " + _ROUND + r"""
       n.getAttribute('placeholder'), 200) ? '' : words;
   }
   // Every box that holds something, in this document and in the ones it can reach: the pages of its own site round it
-  // and in it, and the closed part of a page it is in itself. Boxes of several lines first.
+  // and in it, and the closed part of a page it is in itself. Boxes of several lines first. And those that are empty.
   function written() {
-    var out = [], roots = [], w = window;
+    var out = [], blank = [], roots = [], w = window;
     try { while (w.parent !== w && w.parent.document) w = w.parent; } catch (e) {}
     (function go(at) {
       var d = null;
@@ -881,12 +883,14 @@ ON["about"] = "function () {\n  " + _ROUND + r"""
         return;
       }
       every(root, WRITE).forEach(function (n) {
-        var holds = writable(n) ? held(n) : '';
+        if (!writable(n)) return;
+        var holds = held(n);
         if (holds) out.push({n: n, holds: holds});
+        else if (blank.length < 40) blank.push(known(n));
       });
     });
     out.sort(function (a, b) { return lines(b.n) - lines(a.n); });
-    return out.slice(0, 12).map(function (o) { return box(o.n, o.holds); });
+    return {full: out.slice(0, 12).map(function (o) { return box(o.n, o.holds); }), blank: blank};
   }
   var mates = form ? Array.prototype.filter.call(form.elements, writable).concat(
     Array.prototype.filter.call(form.querySelectorAll('[contenteditable]'), writable)) : [];
@@ -912,7 +916,7 @@ ON["about"] = "function () {\n  " + _ROUND + r"""
     var c = form.elements[i];
     if (c.type === 'submit') button = c;
   }
-  var host = location.hostname;
+  var boxes = written(), host = location.hostname;
   if (!host) try { host = new URL(document.baseURI).hostname; } catch (e) {}
   return {host: host.toLowerCase(),
     lang: plain(document.documentElement.lang, 20).toLowerCase().split(/[-_]/)[0],
@@ -931,7 +935,8 @@ ON["about"] = "function () {\n  " + _ROUND + r"""
     form_writes: mates.length > 0 || (!!form && String(form.method).toLowerCase() === 'post'),
     only_box: mates.length === 1 ? box(mates[0]) : null, list_box: owner && owner !== el ? box(owner) : null,
     beside: (pushes[0] || []).map(called), beyond: (pushes[1] || []).map(called),
-    deed: deed(link), written: written(), item: !!el.getAttribute('aria-activedescendant'),
+    deed: deed(link), written: boxes.full, blank: boxes.blank, box: editable ? known(el) : '',
+    item: !!el.getAttribute('aria-activedescendant'),
     text: editable ? '' : called(el)};
 }"""
 # The button beside a box in no form that has this name: what a script presses for Enter there.

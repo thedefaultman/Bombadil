@@ -183,6 +183,7 @@ class HandTab:
         self.gone = False
         self.stuck: set[str | None] = set()     # the sessions whose last question had no answer in time
         self.url = self.title = ""
+        self.loader = ""                    # the browser's own number of the page that is there, new for each
         self.dialog: dict | None = None
         self.touched = False                # something was pressed, typed or turned (hands.py sets it back)
         self.kin: set[str] = set()          # pages opened from this one
@@ -218,6 +219,7 @@ class HandTab:
         tree = await self.ask("Page.getFrameTree")
         frame = tree["frameTree"]["frame"]
         self.main, self.url = frame["id"], str(frame.get("unreachableUrl") or frame.get("url") or "")
+        self.loader = str(frame.get("loaderId") or "")
         await self._frames(None)
         for method, params in (("Network.enable", {"maxTotalBufferSize": 0, "maxResourceBufferSize": 0}),
                                ("Target.setDiscoverTargets",
@@ -447,6 +449,7 @@ class HandTab:
             return
         self.main = str(frame.get("id") or self.main)
         self.url = str(frame.get("unreachableUrl") or frame.get("url") or "")
+        self.loader = str(frame.get("loaderId") or "")
         self.failed = bool(frame.get("unreachableUrl"))
         self.title = ""
         restored = p.get("type") == "BackForwardCacheRestore"
