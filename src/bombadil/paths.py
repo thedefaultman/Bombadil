@@ -67,6 +67,10 @@ def data_dir() -> Path:
     return _env_path("BOMBADIL_DATA", Path(base) / "bombadil")
 
 
+def notes_dir() -> Path:
+    return _env_path("BOMBADIL_NOTES", home() / "Notes")
+
+
 def apps_dir() -> Path:
     return _env_path("BOMBADIL_APPS", home() / "Apps")
 

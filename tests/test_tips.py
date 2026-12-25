@@ -34,11 +34,11 @@ TABLE = paths.tips_table()
 ROWS, PROBLEMS = load_rows(TABLE.read_text(encoding="utf-8"))
 BY_ID = {r.id: r for r in ROWS}
 # The table by section, in its order: the brief's seed (docs/design/tips-and-desk-defaults-brief.md, "The seed") and
-# the tips that came after it, each with the piece that made it true (`today` with the calendar, the last three with the
-# machine's own words). The rows that wait for their pieces (a coding session by name, mail, noticed) are not here:
+# the tips that came after it, each with the piece that made it true (`today` with the calendar, `note` with the notes,
+# the last three with the machine's own words). The rows that wait for their pieces (a coding session by name, mail, noticed) are not here:
 # they ship with those PRs.
 SECTION = {"start": ["make-an-app", "picture", "esc", "timer", "machine", "bang"],
-           "work": ["change-app", "open-app", "passwords", "whyhere", "draw", "tell-me-when", "today"],
+           "work": ["change-app", "open-app", "passwords", "whyhere", "draw", "tell-me-when", "today", "note"],
            "code": ["toolchain", "tests", "code-picture"],
            "machine": ["disk", "pause", "desk", "keep", "why", "undo", "computer", "lock", "bluetooth"]}
 SEED = [i for ids in SECTION.values() for i in ids]
@@ -524,7 +524,7 @@ def test_the_esc_tip_is_counted_by_a_turn_that_is_stopped():
 
 def test_every_local_evidence_names_an_action_the_launcher_has():
     kinds = {k for table in (launcher.CORE_COMMANDS, launcher.BRAIN_COMMANDS, launcher.UTILITY_COMMANDS) for k in table}
-    kinds |= {"picture", "widget", "app", "panel", "mail", "rest", "provider", "signin", "model", "why", "messages"}
+    kinds |= {"picture", "widget", "app", "panel", "mail", "rest", "provider", "signin", "model", "why", "messages", "note"}
     for row in ROWS:
         for e in row.tried_when:
             if e.startswith("local:"):
@@ -607,7 +607,7 @@ def _ids(facts):
 
 
 def test_a_machine_with_nothing_backs_only_the_tips_that_need_nothing():
-    assert _ids(Facts()) == ["picture", "machine", "bang", "whyhere", "today", "disk", "computer"]
+    assert _ids(Facts()) == ["picture", "machine", "bang", "whyhere", "today", "note", "disk", "computer"]
 
 
 def test_each_gate_brings_its_tips_and_only_those():
@@ -1089,7 +1089,7 @@ def test_the_list_holds_only_what_the_machine_can_back_with_what_the_app_draws_f
     t.ready()
     t.tried(["picture"])
     rows = t.listing()
-    assert [r["id"] for r in rows] == ["picture", "machine", "bang", "whyhere", "today", "disk", "computer"]
+    assert [r["id"] for r in rows] == ["picture", "machine", "bang", "whyhere", "today", "note", "disk", "computer"]
     assert rows[0] == {"id": "picture", "section": "start", "order": 2, "line": "Ask for a picture, not a paragraph.",
                        "words": "How am I connected?", "marks": [], "card": True, "tried": True, "new": False,
                        "captions": ["You ask", "It works", "You have it"],

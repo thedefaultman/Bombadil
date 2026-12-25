@@ -137,7 +137,9 @@ Rectangle {
         onTriggered: {
             bar.now = Date.now()
             if (unread) bar.pill.readNotice(bar.now)
-            if (bar.pill.flash && bar.now - bar.pill.flashAt > bar.pill.flashFor) bar.pill.flash = ""
+            // One with a button stays while the mouse is on the line.
+            if (bar.pill.flash && bar.now - bar.pill.flashAt > bar.pill.flashFor
+                    && !(bar.pill.flashUndo !== null && bar.pill.hovers > 0)) bar.pill.flash = ""
             // The line shows on every screen; hovering it on any of them keeps it. A line that stays until
             // the next prompt (a turn that changed something, with Undo) gives way when a notice waits:
             // that is the one place the news and the warnings can be seen, and typing "undo" still works.
@@ -362,9 +364,11 @@ Rectangle {
             readonly property real room: bar.width - 34 - (buttons ? acts.implicitWidth + columnSpacing : 0)
             readonly property bool apart: buttons && (keptChips.count > 1 || room < 190)
             Layout.fillWidth: true
+            // Over a running turn, the Undo of the note that was just taken.
+            readonly property bool flashed: bar.pill.mode === "working" && bar.pill.flashUndo !== null
             visible: bar.notice === null
                      && ((bar.pill.mode === "closing" && (buttons || keptChips.count > 0 || bar.pill.offers.length > 0))
-                         || (bar.pill.mode === "local" && bar.pill.undoMsg !== null))
+                         || (bar.pill.mode === "local" && bar.pill.undoMsg !== null) || flashed)
             columns: apart ? 1 : 2
             columnSpacing: 8
             rowSpacing: 6
@@ -389,7 +393,7 @@ Rectangle {
                 spacing: 8
                 Text {
                     font.family: Kit.Theme.fontFamily
-                    visible: bar.pill.irreversible
+                    visible: bar.pill.irreversible && !closingRow.flashed
                     text: "can’t be undone"
                     color: Kit.Theme.badInk
                     font.pixelSize: Kit.Theme.captionSize
@@ -407,9 +411,10 @@ Rectangle {
                 }
                 LineButton {
                     objectName: "undoButton"
-                    visible: bar.pill.sticky && (bar.pill.mode === "local" || (bar.pill.changed && !bar.pill.stopped))
+                    visible: closingRow.flashed
+                             || (bar.pill.sticky && (bar.pill.mode === "local" || (bar.pill.changed && !bar.pill.stopped)))
                     label: "Undo"
-                    onClicked: bar.pill.undo()
+                    onClicked: closingRow.flashed ? bar.pill.undoFlash() : bar.pill.undo()
                 }
                 LineButton {
                     objectName: "detailsButton"

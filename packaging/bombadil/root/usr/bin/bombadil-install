@@ -691,6 +691,23 @@ prepare_home() {
   for rel in "${HOME_SUBVOLS[@]}"; do make_subvolume "$h/$rel"; done
 }
 
+# A refresh keeps this computer's notes. The stick's join them: one whose name is taken comes beside it.
+carry_notes() {
+  local src=$1 dst=$2 f name ext
+  for f in "$src"/*; do
+    [[ -e "$f" || -L "$f" ]] || continue
+    name=${f##*/}
+    if [[ -e "$dst/$name" || -L "$dst/$name" ]]; then
+      [[ -f "$f" ]] || continue
+      cmp -s -- "$f" "$dst/$name" && continue
+      ext=""; [[ "$name" == *.* ]] && ext=".${name##*.}"
+      name="${name%.*} (from the USB stick)$ext"
+      [[ -e "$dst/$name" || -L "$dst/$name" ]] && continue
+    fi
+    cp -a -- "$f" "$dst/$name"
+  done
+}
+
 # What comes from the stick's own home folder: the paths the carry list names that exist there.
 carry() {
   step "Bringing your things along"
@@ -702,6 +719,7 @@ carry() {
     [[ "$mode" == refresh && ( -e "$dst" || -L "$dst" ) && ! -d "$dst" ]] && continue
     mkdir -p "$(dirname "$dst")"
     if [[ -d "$src" ]]; then
+      if [[ "$mode" == refresh && "$rel" == Notes && -d "$dst" ]]; then carry_notes "$src" "$dst"; continue; fi
       if [[ "$mode" == refresh && -d "$dst" && -n "$(ls -A "$dst" 2>/dev/null)" ]]; then continue; fi
       mkdir -p "$dst"; cp -aT "$src" "$dst"
     else
