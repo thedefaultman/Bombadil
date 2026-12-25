@@ -349,6 +349,8 @@ Rule 5 of the everyday work brief says that other people's words are read and ne
 - a web search at Google, Bing or DuckDuckGo;
 - the front page or the day of Google Calendar and Outlook, letter for letter (`CALENDARS`, `src/bombadil/browserd/tools.py`). The `calendar` tool gives the words of whoever wrote the invitations, and moving or answering a meeting is done on that page. These addresses are written in the code and carry nothing away.
 
+An open's own page does not count against it. Claude Code and Codex both print a tool call before they make it, so agentd can read the step of `browser_open` before the call arrives. The page's words come with the answer, and `AgentD._browser_tool` counts them then: the next address takes the person's words, a link or a search (`tests/test_agentd_browser.py`).
+
 Anything else is refused with a sentence that says so and what to do: search for it, or ask the person for the address. What was typed and seen is kept in memory with the conversation and nowhere else (`Talk`, `src/bombadil/browserd/tools.py:447`). What the turn has read is the same ledger that mail and connections use, so a mail read before a page counts too. What the conversation read in any other way counts as well, also after agentd started again: a page fetched in an earlier turn, a screenshot, a downloaded file, a note made after reading (`AgentD._tainted`, the measure the [memory](memory.md) uses). This is a rule and not a wall as well: clicking a link on a page is still possible, and the agent's shell can reach the network.
 
 Typing is not held to this rule, on purpose. What is written into a page reaches whoever owns the page, a secret the turn has read included, and the page may be one the hands came to through a link. But "find a plumber and fill in the form" has to work, and that is a site the person never named. What stands against misuse there is that the person sees each word as it is written, that one move of the mouse stops it, and that the button which sends the form is theirs. The docstring of `src/bombadil/browserd/tools.py` holds the same reason for whoever changes the code.
@@ -380,7 +382,7 @@ Each limit is inside the next one out, so that the innermost gives up first and 
 | agentd, for one act of the service | 45 s | `ACT_S`, `src/bombadil/browserd/tools.py:87` |
 | agentd, for one whole tool call with a hand to make first | 50 s | `CALL_S`, `src/bombadil/browserd/tools.py:86` |
 | os-mcp, for agentd | 55 s | `BROWSER_TIMEOUT`, `src/bombadil/browserd/tools.py:85` |
-| Codex, for os-mcp | 120 s | `TOOL_TIMEOUT_SEC`, `src/bombadil/providers.py:639` |
+| Codex, for os-mcp | 120 s | `TOOL_TIMEOUT_SEC`, `src/bombadil/providers.py:717` |
 
 | What ends by itself | After | Why |
 |---|---|---|
@@ -510,7 +512,7 @@ The service is the user unit `bombadil-browserd.service` ([session services](ses
 | `tests/test_hands_guard.py` | 52 | The guard on real pages, in Chromium: words written in a page, also by an earlier hand, Enter beside a box and on a menu, keys that choose, choices, links, searches, Delete |
 | `tests/test_leaving.py` | 1767 | The guard's table alone: names, languages, sites, links, sums, dialogs, questions, invitations, menus, switches, Enter, boxes, hundreds of everyday names that must pass, broken tables. One case needs Chromium |
 | `tests/test_browser_tools.py` | 177 | The tools and the broker against a stand-in for the service: refusals, rule 5, what the model is told, the notes, what is kept |
-| `tests/test_agentd_browser.py` | 79 | agentd: whose turn it is, which ask gives the browser back, routines and unattended turns, links of the machine's, Done, Stop and the press on the row's words, what a cut-off turn is told, the turn's file without page words |
+| `tests/test_agentd_browser.py` | 80 | agentd: whose turn it is, which ask gives the browser back, routines and unattended turns, links of the machine's, Done, Stop and the press on the row's words, what a cut-off turn is told, the turn's file without page words |
 | `tests/test_wheel_qml.py` | 46 | The row in the bar. Needs PySide6 |
 | `tests/test_smoke_hands.py` | 3 | The VM smoke test's own lines for the hands, run against the real service and a headless Chromium, with a stand-in for Hyprland |
 
@@ -538,7 +540,7 @@ The VM smoke test (`packaging/bombadil/root/usr/bin/bombadil-smoke`, [VM testing
 
 - Real hardware. The try of 2026-12-25 ran in an emulated virtual machine, so nothing was timed there, and whether the slide-in stays inside the 1.2 s on a slow machine is not known.
 - The names of buttons on live sites, and all languages but English by somebody who speaks them. The names marked `(docs)` in the table are from the sites' help pages, read in 2026-12. The rest is general knowledge of the sites.
-- A turn with a live Claude or Codex, and whether Codex honours `tool_timeout_sec`.
+- A turn with a live Claude or Codex. The real Codex 0.180.0 has driven open, look, type, click and read in a headless Chromium with a scripted API standing in for the model, and it ends a tool call that outlasts `tool_timeout_sec`.
 - A touchscreen, a touchpad and its pinch, several monitors, and the distribution's own build of Chromium.
 - Editors such as TinyMCE and CKEditor and a large mailbox on a real site. Everything was tried on made-up pages.
 

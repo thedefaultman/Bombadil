@@ -464,6 +464,7 @@ CLOCK_MOVED = 60.0
 MAIL_WINDOW_DEBOUNCE = 2.0
 DRAFT_CHECK_SECONDS = 1.0   # how long "send it" waits to learn whether a draft is waiting
 MAIL_ANSWER_CHARS = 60_000  # the most text one mail tool answers with
+BROWSER_OPEN = "mcp__bombadil-os__browser_open"
 # The longest line a client may send. A mail draft is a few hundred kilobytes at most (100 000 characters,
 # up to six bytes each when a language is written as \u escapes), so a line over this is not one.
 LINE_LIMIT = 4 << 20
@@ -2354,13 +2355,16 @@ class AgentD:
 
         def alive() -> bool:
             return self.current == turn and not self.stopping
+        op = str(msg.get("op", ""))
         try:
             # (What the conversation read in an earlier turn, or before agentd started again, is still in it.)
-            ok, text = await self.hands.call(turn, str(msg.get("op", "")), msg, typed, alive, self.session_id,
-                                             self._tainted(turn))
+            ok, text = await self.hands.call(turn, op, msg, typed, alive, self.session_id, self._tainted(turn))
         except Exception as e:  # noqa: BLE001 - a tool call is always answered
             print(f"agentd: browser-tool: {type(e).__name__}", file=sys.stderr)
             return result(False, "The browser did not do that.")
+        finally:
+            if op == "open" and alive():          # (whatever it answered: a page that did load says its own words)
+                self._glimpse = self._glimpse or narrate.A_PAGE
         return result(ok, text[:browser_tools.ANSWER_CHARS])
 
     async def _hands_say(self, text: str, plain: str, tool: str):
@@ -5127,7 +5131,10 @@ class AgentD:
         if name not in CANNOT_WRITE:
             self._could_write = True
         try:
-            self._glimpse = narrate.glimpsed(name, ev.get("input"), self._shell_at) or self._glimpse
+            # Not an open: its page's words come with its answer, and both CLIs print a call before they make it. Read
+            # here, an open would be held to known addresses by itself. `_browser_tool` counts it once answered.
+            if name != BROWSER_OPEN:
+                self._glimpse = narrate.glimpsed(name, ev.get("input"), self._shell_at) or self._glimpse
             if name == "Bash":
                 self._shell_at = narrate.shell_cwd(ev.get("input"), self._shell_at)
         except Exception as e:  # noqa: BLE001 - odd input costs a line, never the turn
