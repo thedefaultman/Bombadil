@@ -203,7 +203,7 @@ A turn the account's limit stopped at once leaves an empty restore point, which 
 | `agentd` takes a `pre` and a `post` round every turn, after a Stop has ended its processes, and `undo` and `redo` reach the files; `redo` never stops a turn | `tests/test_agentd.py`: `test_every_turn_gets_a_restore_point_of_home_before_and_after_and_undo_puts_the_files_back`, `test_a_stopped_turn_still_gets_its_second_restore_point_of_home`, `test_the_second_restore_point_waits_for_what_stop_is_still_ending`, `test_redo_waits_for_a_running_turn_and_never_stops_it` |
 | The Redo button, and a long line in full | `tests/test_pill_qml.py`: `test_an_undo_that_can_be_taken_back_has_a_redo_button`, `test_what_undo_says_is_never_cut_short` |
 | Which deletions count as irreversible | `tests/test_narrate.py`: `test_with_restore_points_of_home_only_what_undo_cannot_bring_back_is_irreversible` |
-| An installed VM: a home file changed by a turn is back after `bombadil undo` | the `undo` smoke (`undo-put-the-home-file-back`) |
+| An installed VM, with a turn through `agentd`: its edits, removals, new files and a renamed folder go back with `undo`, what the person changed since stays, `redo` puts the turn back, and both hold across the restart that takes the system back | the `undo` smoke ([VM testing](../contributing/vm-testing.md)) |
 
 ## Extending
 
