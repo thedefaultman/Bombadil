@@ -184,6 +184,10 @@ and only from prompts within 5 minutes of a probe firing.
   `_RAISED`.
 - **Coredumps** come as `coredumpctl list --json=short`: `time` in microseconds, `sig`, `exe`. The runner
   adds `comm` and `cmdline` when it has them; without them the program is read from `exe`.
+  systemd takes a dump in one of two ways, and `coredumpctl` lists both: the kernel starts `systemd-coredump` for
+  each (`kernel.core_pattern` begins with `|`), or it writes to a socket of `systemd-coredumpd.service`
+  (`@@/run/systemd/coredumpd/kernel`, from systemd 263). The stick has the second, since a first boot turns on what
+  systemd's presets name, and an installed system the first. The smoke's `coredump-handler` takes either.
 - **`details_at`** is when the drawer last opened (from Hyprland's `activespecial` event), so the 2 s grace is
   honest. Without it the probe judges an open drawer at once, and a just-opened one can flicker red for a
   moment (the retry catches that).

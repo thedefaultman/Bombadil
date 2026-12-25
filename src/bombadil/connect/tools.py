@@ -180,6 +180,9 @@ class Broker:
         """The turn is over: what it read stays with the conversation it leaves, and with no other."""
         self._ledger.end(turn, session)
 
+    def forget(self, turn: int) -> None:
+        self._ledger.forget(turn)
+
     def tainted(self, turn: int) -> bool:
         """Has this turn, or the conversation it continues, had other people's words put in front of it?"""
         return self._ledger.tainted(turn)

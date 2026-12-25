@@ -89,6 +89,10 @@ QtObject {
     property bool stopped: false
     property bool sticky: false      // a closing line that stays until the next prompt
     property var undoMsg: null       // a local receipt's own Undo: the message the button sends, not the machine's undo
+    // What the turn kept in Autopilot ({name, title, when}): a chip beside its closing line, for a while.
+    property var kept: []
+    property double keptAt: 0
+    readonly property int keptFor: 10000
     property double lineAt: 0        // when the closing or local line appeared
     property int fadeAfter: 12000    // how long a closing or local line stays (ms)
     property bool lineRead: false    // a line kept by its picture has been there that long (StatusLine keeps the time)
@@ -477,7 +481,7 @@ QtObject {
             optimistic = false
             mode = "working"; turn = ev.turn; busy = true
             line = "On it"; source = "step"; risk = ""; command = ""; because = ""; after = ""
-            changed = false; irreversible = false; stopped = false; sticky = false; undoMsg = null
+            changed = false; irreversible = false; stopped = false; sticky = false; undoMsg = null; kept = []
             _result = ""; _resultOk = true; _error = ""
             break
         case "status":
@@ -527,6 +531,9 @@ QtObject {
             else { line = "Done."; source = "step" }
             // A turn that changed something keeps its line, with Undo, until the next prompt.
             sticky = changed && !stopped
+            kept = (Array.isArray(ev.kept) ? ev.kept : []).filter(k => k && typeof k === "object" && typeof k.name === "string"
+                                                                  && typeof k.title === "string").slice(0, 2)
+            keptAt = _now()
             mode = "closing"; lineAt = _now(); fadeAfter = 12000
             break
         case "local":
@@ -842,7 +849,7 @@ QtObject {
     // What the line is saying, for `quickshell ipc call line state` (the VM smoke test and the desktop test).
     function snapshot() {
         const r = _replyOf(card)
-        return { mode: mode, line: line, flash: flash, noticeShown: noticeShown, notices: notices,
+        return { mode: mode, line: line, flash: flash, noticeShown: noticeShown, notices: notices, kept: kept,
                  card: card ? { id: card.id, type: card.type, title: card.title,
                                 draft: r ? { proposal: r.proposal || "", state: r.state, ready: r.ready === true } : null }
                             : null }
@@ -981,8 +988,17 @@ QtObject {
         // A receipt with its own Undo puts back only what it made; the machine's undo is for turns.
         if (mode === "local" && undoMsg !== null) { outgoing(undoMsg); undoMsg = null }
         else outgoing({ type: "local", action: "undo" })
-        sticky = false
+        sticky = false; kept = []     // (undo takes those back too)
     }
+
+    // Stop on the chip of something the turn kept: the same press as Stop on its row in Autopilot.
+    function stopKept(name) {
+        if (_offline()) return
+        outgoing({ type: "card_action", card: "autopilot", row: name, action: "stop" })
+        dropKept(name)
+    }
+    function dropKept(name) { kept = kept.filter(k => k.name !== name) }
+    function keptWent() { kept = [] }
 
     // Details opens the drawer, and closes it when it already shows this turn.
     function details() {

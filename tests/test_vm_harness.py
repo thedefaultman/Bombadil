@@ -8,6 +8,7 @@ stood in for. A real run is MODE=update (and the others) of scripts/test-vm.sh, 
 
 import os
 import re
+import shlex
 import shutil
 import socket
 import stat
@@ -22,6 +23,7 @@ SMOKE = PAYLOAD / "usr/bin/bombadil-smoke"
 TEST_VM = ROOT / "scripts/test-vm.sh"
 WSL_VM = ROOT / "scripts/wsl-vm.sh"
 IN_CONTAINER = ROOT / "scripts/build-in-container.sh"
+SMOKE_SIGNING = ROOT / "tests/repo/smoke-signing.sh"
 BUILD_ISO = ROOT / "scripts/build-iso.sh"
 ENTRIES = ROOT / "iso/efiboot/loader/entries"
 VM_TOOLS = ROOT / "scripts/vm-tools"
@@ -54,6 +56,39 @@ def test_the_scripts_have_no_shellcheck_warnings(script):
     # newest file) stay; build-in-container.sh has none at all.
     severity = [] if script == IN_CONTAINER else ["-S", "warning"]
     subprocess.run(["shellcheck", "-x", *severity, str(script)], check=True)
+
+
+def test_the_signed_image_lab_script_parses_and_is_executable():
+    # tests/repo/smoke-signing.sh runs the smoke script's signing checks against real pacman, in a throwaway container.
+    subprocess.run(["bash", "-n", str(SMOKE_SIGNING)], check=True)
+    assert git_mode(SMOKE_SIGNING) == "100755"
+
+
+@pytest.mark.skipif(not shutil.which("shellcheck"), reason="shellcheck is not installed")
+def test_the_signed_image_lab_script_has_no_shellcheck_warnings():
+    subprocess.run(["shellcheck", "-x", str(SMOKE_SIGNING)], check=True)
+
+
+def test_the_signed_image_lab_script_runs_functions_the_smoke_script_has_and_only_in_a_container():
+    text = SMOKE_SIGNING.read_text()
+    wanted = re.search(r"^wanted=\(([^)]*)\)", text, re.MULTILINE).group(1).split()
+    assert len(wanted) >= 10
+    for name in wanted:
+        assert smoke_function(name), name
+    # Each of the checks the smoke test makes of a signed image is tried by it, passing and failing.
+    for name in (
+        "repo_requires_signatures",
+        "keyring_is_loaded",
+        "signed_copy_verifies",
+        "unsigned_is_refused",
+    ):
+        assert name in wanted
+        assert text.count(f" {name} ") + text.count(f" {name}\n") >= 2, name
+    assert "passes_on_the_machine" in text and "fails_when" in text
+    # It installs into the machine it runs on: it will not run anywhere but in a container.
+    assert "/.dockerenv" in text and "/run/.containerenv" in text and "exit 2" in text
+    # The smoke script's own file is the one it reads; no copy of its checks lives here.
+    assert 'smoke="$root/packaging/bombadil/root/usr/bin/bombadil-smoke"' in text
 
 
 # -- the boot entries and the modes -------------------------------------------
@@ -215,10 +250,14 @@ def test_the_host_picks_the_entry_whose_mode_it_means():
         "refresh": "refresh",
         "update": "install-update",
     }.items():
-        downs = re.findall(r"MENU_DOWN=(\d+) (?:RAM=\S+ )?boot (?:live-install|refresh) ", by_name[branch])
+        downs = re.findall(
+            r"MENU_DOWN=(\d+) WANT_START=(\S+) (?:RAM=\S+ )?boot (?:live-install|refresh) ", by_name[branch]
+        )
         assert len(downs) == 1, branch
-        assert modes[int(downs[0])] == word, (branch, downs)
-    assert modes[1] == "" and "MENU_DOWN=1 boot live " in by_name["live"]
+        assert modes[int(downs[0][0])] == word, (branch, downs)
+        # ...and the host checks the START line of the entry it picked against the same word (a lost key press is seen there).
+        assert downs[0][1] == word, (branch, downs)
+    assert modes[1] == "" and "MENU_DOWN=1 WANT_START=live boot live " in by_name["live"]
 
 
 # -- the package checks in the smoke ------------------------------------------
@@ -526,6 +565,413 @@ def test_the_refresh_plants_a_line_of_the_persons_in_the_old_hyprland_lua_and_th
     assert refreshed.index("check refresh-homefix-hypr-config-ok") < refreshed.index("check refresh-undo")
 
 
+# -- what a signed image has: the smoke's checks of the keys, the signatures and the channel ---------------------------
+
+
+def smoke_line(prefix: str) -> str:
+    """The one line of the smoke script that starts with PREFIX (indent left out), as written."""
+    found = [ln.strip() for ln in SMOKE.read_text().splitlines() if ln.strip().startswith(prefix)]
+    assert len(found) == 1, (prefix, found)
+    return found[0]
+
+
+def pacman_conf_says(*lines: str) -> str:
+    """A bash function that stands in for pacman-conf and prints LINES, one to a line."""
+    return "pacman-conf() { printf '%s\\n' " + " ".join(f"'{ln}'" for ln in lines) + "; }\n"
+
+
+SIGNED = ["PackageRequired", "PackageTrustedOnly", "DatabaseRequired", "DatabaseTrustedOnly"]
+
+
+@pytest.mark.parametrize(
+    "lines,ok",
+    [
+        (SIGNED, True),
+        (["PackageRequired", "PackageTrustedOnly", "DatabaseOptional", "DatabaseTrustedOnly"], False),
+        (
+            ["PackageOptional", "PackageTrustAll", "DatabaseOptional", "DatabaseTrustAll"],
+            False,
+        ),  # the old file
+        (["PackageRequired", "PackageTrustAll", "DatabaseRequired", "DatabaseTrustAll"], False),
+        (["PackageRequired", "PackageTrustedOnly"], False),
+        ([], False),
+    ],
+)
+def test_the_signature_check_reads_the_sig_level_pacman_reports_for_the_repository(lines, ok):
+    r = run_functions(["repo_requires_signatures"], pacman_conf_says(*lines) + "repo_requires_signatures")
+    assert (r.returncode == 0) == ok, r.stdout
+    assert "pacman-conf -r bombadil SigLevel" in smoke_function("repo_requires_signatures")
+
+
+HOST, COPY, CHANNEL = (
+    "http://10.0.2.2:8123",
+    "file:///var/lib/bombadil/repo",
+    "https://example.com/releases/stable",
+)
+
+
+@pytest.mark.parametrize(
+    "lines,ok",
+    [
+        ([HOST, COPY], True),
+        ([HOST, CHANNEL, COPY], True),  # a build given an address for releases
+        ([COPY], False),  # no host of the VM: the smoke runs in test builds only, and they list it
+        ([COPY, HOST], False),  # the copy on the image is the last resort, not the first
+        ([HOST], False),
+        ([], False),
+    ],
+)
+def test_the_server_check_wants_the_vms_host_first_and_the_copy_on_the_image_last(lines, ok):
+    r = run_functions(["repo_has_its_servers"], pacman_conf_says(*lines) + "repo_has_its_servers")
+    assert (r.returncode == 0) == ok, r.stdout
+
+
+NO_RELEASES = "This computer takes no releases from the internet: this build of Bombadil was made with no address for them."
+
+
+@pytest.mark.parametrize(
+    "file_text,says,rc,ok",
+    [
+        ("# no server in this build\n", NO_RELEASES, 0, True),
+        ("# no server in this build\n", "stable", 0, False),
+        ("Server = https://example.com/releases/stable\n", "stable", 0, True),
+        ("Server = https://example.com/releases/testing\n", "testing", 0, True),
+        (
+            "Server = https://example.com/releases/testing\n",
+            "stable",
+            0,
+            False,
+        ),  # the command read another file
+        ("Server = https://example.com/releases/stable\n", NO_RELEASES, 0, False),
+        ("Server = https://example.com/releases/stable\n", "stable", 1, False),
+    ],
+)
+def test_the_channel_check_wants_the_command_to_agree_with_the_file(tmp_path, file_text, says, rc, ok):
+    chan = tmp_path / "bombadil-channel"
+    chan.write_text(file_text)
+    script = f"bombadil-channel() {{ printf '%s\\n' '{says}'; return {rc}; }}\nchannel_answers"
+    r = run_functions(["channel_answers"], script, replace={"/etc/pacman.d/bombadil-channel": str(chan)})
+    assert (r.returncode == 0) == ok, r.stdout
+
+
+def test_the_channel_command_says_what_the_check_expects_of_a_build_with_no_address():
+    # The check reads the words of the real command: a test build's channel file has no server, and the command says so.
+    cmd = (PAYLOAD / "usr/bin/bombadil-channel").read_text()
+    assert NO_RELEASES in cmd.replace("\n", " ")
+
+
+@pytest.mark.parametrize(
+    "package,says,ok",
+    [
+        ("bombadil-keyring", "bombadil-keyring", True),
+        ("bombadil-keyring", "bombadil", False),
+        ("bombadil-keyring", "", False),
+    ],
+)
+def test_the_keyring_owns_its_three_files(package, says, ok):
+    r = run_functions(
+        ["owned_by_keyring", "keyring_owns_its_files"],
+        f"keyring_dir=/keys\npacman() {{ echo '{says}'; }}\nkeyring_owns_its_files",
+    )
+    assert (r.returncode == 0) == ok, r.stdout
+    assert r.stdout.count("/keys/") == (3 if ok else 1)  # a file that is not the keyring's ends the loop
+    text = smoke_function("keyring_owns_its_files")
+    assert all(name in text for name in ("bombadil.gpg", "bombadil-trusted", "bombadil-revoked"))
+
+
+@pytest.mark.parametrize(
+    "says,rc,ok",
+    [
+        ("bombadil-keyring: 7 total files, 0 missing files", 0, True),
+        ("bombadil-keyring: 7 total files, 1 missing file", 1, False),
+        ("error: package 'bombadil-keyring' was not found", 1, False),
+    ],
+)
+def test_the_keyring_check_counts_missing_files_like_the_packages(says, rc, ok):
+    r = run_functions(["keyring_complete"], f"pacman() {{ echo '{says}'; return {rc}; }}\nkeyring_complete")
+    assert (r.returncode == 0) == ok, r.stdout
+
+
+FPR = "ABCDEF0123456789ABCDEF0123456789ABCDEF01"
+
+
+@pytest.mark.parametrize(
+    "trusted,listed,validity,ok",
+    [
+        (f"{FPR}:4:\n", True, "f", True),
+        (f"{FPR}:4:\n", True, "u", True),
+        (f"{FPR}:4:\n", True, "m", False),  # marginal: pacman will not take a signature from it
+        (f"{FPR}:4:\n", True, "e", False),
+        (f"{FPR}:4:\n", True, "-", False),  # in the ring, never signed locally: nothing vouches for it
+        (f"{FPR}:4:\n", True, "", False),
+        (f"{FPR}:4:\n", False, "f", False),  # populate has not run
+        ("", True, "f", False),  # a keyring that trusts nothing
+        (None, True, "f", False),  # no keyring file
+    ],
+)
+def test_the_key_check_wants_every_trusted_key_in_pacmans_keyring_and_valid_there(
+    tmp_path, trusted, listed, validity, ok
+):
+    if trusted is not None:
+        (tmp_path / "bombadil-trusted").write_text(trusted)
+    script = f"""keyring_dir={tmp_path}
+pacman-conf() {{ echo /nowhere/gnupg; }}
+pacman-key() {{ {"true" if listed else "false"}; }}
+gpg() {{ printf 'pub:{validity}:255:22:AAAA:1:::m:::scSC:::::ed25519:::0:\\nfpr:::::::::{FPR}:\\n'; }}
+keyring_is_loaded"""
+    r = run_functions(["keyring_is_loaded"], script)
+    assert (r.returncode == 0) == ok, r.stdout
+
+
+def fake_repo(tmp_path: Path, *, drop: tuple[str, ...] = (), bad: tuple[str, ...] = ()) -> Path:
+    """A copy of the repository on the image: what build-package.sh leaves (two packages, two databases, links)."""
+    repo = tmp_path / "repo"
+    repo.mkdir(parents=True)
+    for name in (
+        "bombadil-2026.11.30-1-any.pkg.tar.zst",
+        "bombadil-keyring-20261130-1-any.pkg.tar.zst",
+        "bombadil.db.tar.zst",
+        "bombadil.files.tar.zst",
+    ):
+        (repo / name).write_bytes(b"data")
+        (repo / f"{name}.sig").write_bytes(b"BAD" if name in bad else b"good")
+    for link in ("bombadil.db", "bombadil.files"):
+        (repo / link).symlink_to(f"{link}.tar.zst")
+        (repo / f"{link}.sig").symlink_to(f"{link}.tar.zst.sig")
+    for name in drop:
+        (repo / name).unlink()
+    return repo
+
+
+@pytest.mark.parametrize(
+    "drop,bad,ok",
+    [
+        ((), (), True),
+        (("bombadil-keyring-20261130-1-any.pkg.tar.zst.sig",), (), False),
+        (("bombadil.db.sig", "bombadil.db.tar.zst.sig"), (), False),
+        ((), ("bombadil.db.tar.zst",), False),  # a signature the machine's keyring does not accept
+        ((), ("bombadil-2026.11.30-1-any.pkg.tar.zst",), False),
+        (
+            (
+                "bombadil-keyring-20261130-1-any.pkg.tar.zst",
+                "bombadil-keyring-20261130-1-any.pkg.tar.zst.sig",
+            ),
+            (),
+            False,
+        ),
+        (("bombadil.files", "bombadil.files.sig"), (), False),
+    ],
+)
+def test_the_signed_copy_check_wants_a_signature_that_verifies_on_every_file_pacman_reads(
+    tmp_path, drop, bad, ok
+):
+    repo = fake_repo(tmp_path, drop=drop, bad=bad)
+    # The machine's keyring stands in as a function that accepts the signature files that say "good".
+    script = 'pacman-key() { [[ "$1" == --verify ]] && grep -q good "$2"; }\nsigned_copy_verifies'
+    r = run_functions(["signed_copy_verifies"], script, replace={"/var/lib/bombadil/repo": str(repo)})
+    assert (r.returncode == 0) == ok, r.stdout
+
+
+def test_the_refusals_are_pacmans_and_the_keyrings_with_a_control_before_them(tmp_path):
+    """The scratch repository is read with the machine's rules: the control passes, each thing that is not signed is refused."""
+    repo = fake_repo(tmp_path / "image")
+    (tmp_path / "bombadil.conf").write_text(
+        "# the repository file\nSigLevel = Required DatabaseRequired\nInclude = /etc/pacman.d/bombadil-channel\n"
+        "Server = file:///var/lib/bombadil/repo\n"
+    )
+    (tmp_path / "pacman.conf").write_text("[options]\nSigLevel = Required\n[core]\nInclude = m\n")
+    scratch = tmp_path / "scratch"
+
+    def run(*, accepts_everything: bool, foreign_verifies: bool = False):
+        # A pacman that wants a signature file beside what it reads (SigLevel Required), or reads anything.
+        pacman = f"""pacman() {{
+  local arg want=""
+  for arg in "$@"; do case "$arg" in -Sy) want=db ;; -Sw) want=package ;; esac; done
+  {"return 0" if accepts_everything else ""}
+  [[ "$want" == db ]] && {{ [[ -e "$scratch/repo/bombadil.db.sig" ]] || {{ echo "error: no bombadil.db.sig"; return 1; }}; return 0; }}
+  compgen -G "$scratch/repo/bombadil-keyring-*.sig" >/dev/null || {{ echo "error: failed retrieving .sig"; return 1; }}
+}}
+gpg() {{ local a out="" prev=""; for a in "$@"; do [[ "$prev" == --output ]] && out=$a; prev=$a; done; [[ -z "$out" ]] || echo foreign > "$out"; }}
+gpgconf() {{ :; }}
+pacman-key() {{ {"true" if foreign_verifies else 'grep -q foreign "$2" && return 1; true'}; }}
+"""
+        script = f"scratch={scratch}\n{pacman}\nunsigned_is_refused"
+        return run_functions(
+            ["scratch_pac", "scratch_repo", "refusals", "unsigned_is_refused"],
+            script,
+            replace={
+                "/var/lib/bombadil/repo": str(repo),
+                "/etc/pacman.d/bombadil.conf": str(tmp_path / "bombadil.conf"),
+                "/etc/pacman.conf": str(tmp_path / "pacman.conf"),
+            },
+        )
+
+    r = run(accepts_everything=False)
+    assert r.returncode == 0, r.stdout + r.stderr
+    lines = r.stdout.splitlines()
+    assert lines[0].startswith("control: "), lines
+    assert [ln.split(" is refused")[0].split(":")[0] for ln in lines[1:-1]] == [
+        "a package with no signature",
+        "a database with no signature",
+        "a signature by a key this machine does not hold",
+    ]
+    assert lines[-1].startswith("took ") and lines[-1].endswith(" s")
+    assert not scratch.exists()  # nothing is left behind
+    # A machine that takes what is not signed fails the check, in the first place it does.
+    r = run(accepts_everything=True)
+    assert r.returncode != 0 and "was taken" in r.stdout
+    # So does one whose keyring accepts a signature by a key it does not hold.
+    r = run(accepts_everything=False, foreign_verifies=True)
+    assert r.returncode != 0 and "does not hold verified" in r.stdout
+    # The scratch repository's own SigLevel is the machine's: the function never writes one.
+    code = [
+        ln
+        for ln in (smoke_function("scratch_repo") + smoke_function("refusals")).splitlines()
+        if not ln.lstrip().startswith("#")
+    ]
+    assert not [ln for ln in code if "SigLevel" in ln]
+    assert "/etc/pacman.d/bombadil.conf" in smoke_function("scratch_repo")
+
+
+def test_the_refusal_check_is_cheap_and_leaves_the_machine_alone():
+    text = smoke_function("scratch_pac") + smoke_function("refusals") + smoke_function("scratch_repo")
+    # pacman -U would take an unsigned local file (LocalFileSigLevel is Optional): the sync path is the one that asks.
+    assert "-Sy" in text and "-Sw" in text and not re.search(r"pacman[^\n]* -U\b|scratch_pac -U", text)
+    # Its own database, cache and log, and a keyring read and never written (nothing imports a key).
+    for option in (
+        '--dbpath "$scratch/db"',
+        '--cachedir "$scratch/cache"',
+        '--logfile "$scratch/pacman.log"',
+    ):
+        assert option in smoke_function("scratch_pac"), option
+    assert "pacman-key --add" not in text and "--recv" not in text and "--populate" not in text
+    # The foreign key's signature goes to the machine's keyring, not to pacman (which would look the key up on a keyserver).
+    assert 'pacman-key --verify "$scratch/foreign.pkg.sig"' in text
+    # The time it took is in the log of the check, and the host's log gets it as a NOTE line.
+    assert 'echo "took $((SECONDS - t0)) s"' in text
+    assert (
+        'say "NOTE $(tr' in SMOKE.read_text() and "smoke.package-unsigned-is-refused.log" in SMOKE.read_text()
+    )
+
+
+def test_the_signing_checks_are_package_checks_in_every_mode_and_the_old_server_check_is_gone():
+    text = SMOKE.read_text()
+    first, last = text.index("check package-owns-share-agentd"), text.index("check package-hypr-config-clean")
+    block = text[first:last]
+    names = [
+        "package-repo-has-its-servers",
+        "package-repo-requires-signatures",
+        "package-owns-channel",
+        "package-channel-answers",
+        "package-keyring-owns-its-files",
+        "package-keyring-no-missing-files",
+        "package-keyring-is-loaded",
+        "package-signed-copy-verifies",
+        "package-unsigned-is-refused",
+    ]
+    at = [block.index(f"check {n} ") for n in names]
+    assert at[1] > at[0] and at[4:] == sorted(at[4:]) and at[4] > at[3]
+    assert "$mode" not in block
+    # The old check only looked for the copy on the image: it lets a repository that asks for nothing pass.
+    assert "grep -qx 'file:///var/lib/bombadil/repo'" not in text
+    assert "TrustAll" not in text.replace("Optional|TrustAll", "")
+
+
+def test_the_trusted_keys_are_printed_in_the_words_the_host_reads_them_by():
+    # scripts/test-vm.sh (MODE=update) reads the keys the image trusts from the install's log before it builds the update.
+    smoke, host = SMOKE.read_text(), TEST_VM.read_text()
+    said = re.search(r'say "NOTE (the image trusts )\$\(cut -d: -f1 "\$keyring_dir/bombadil-trusted"', smoke)
+    assert said, "the smoke does not print what the image trusts"
+    read = re.search(r"sed -n 's/\^BOMBADIL-SMOKE: NOTE ([^/]+)//p'", host)
+    assert read and read.group(1) == said.group(1)
+    assert "$out/live-install.serial.log" in host
+
+
+GOOD_UPDATE_LOG = """:: Synchronizing package databases...
+ bombadil downloading...
+:: Starting full system upgrade...
+resolving dependencies...
+looking for conflicting packages...
+
+Package (1)        Old Version   New Version   Net Change  Download Size
+
+bombadil/bombadil  2026.11.30-1  2026.11.30-2    0.01 MiB       3.40 MiB
+
+Total Download Size:   3.40 MiB
+Total Installed Size:  6.16 MiB
+Net Upgrade Size:      0.01 MiB
+
+:: Proceed with installation? [Y/n]
+:: Retrieving packages...
+ bombadil-2026.11.30-2-any downloading...
+checking keyring...
+checking package integrity...
+loading package files...
+checking for file conflicts...
+:: Processing package changes...
+upgrading bombadil...
+:: Running post-transaction hooks...
+"""
+# What pacman 7 printed on a machine given a repository signed by a key it does not hold (a real run).
+UNKNOWN_KEY_LOG = """:: Synchronizing package databases...
+ bombadil downloading...
+error: bombadil: key "EC1DBAE8D4593A683A86A75104FC3F9AD31A263A" is unknown
+:: Import PGP key EC1DBAE8D4593A683A86A75104FC3F9AD31A263A? [Y/n] error: key "EC1DBAE8D4593A683A86A75104FC3F9AD31A263A" could not be looked up remotely
+error: failed to synchronize all databases (invalid or corrupted database (PGP signature))
+"""
+
+
+@pytest.mark.parametrize(
+    "log,ok",
+    [
+        (GOOD_UPDATE_LOG, True),
+        (UNKNOWN_KEY_LOG, False),
+        (GOOD_UPDATE_LOG + 'warning: signature from "x" is unknown trust\n', False),
+        (GOOD_UPDATE_LOG.replace("checking package integrity...\n", ""), False),  # nothing was checked
+        (
+            GOOD_UPDATE_LOG.replace(" bombadil downloading...\n", "").replace(
+                "bombadil/bombadil ", "core/other "
+            ),
+            False,
+        ),
+        (
+            GOOD_UPDATE_LOG.replace(
+                "checking keyring...", "error: bombadil: signature from someone is unknown trust"
+            ),
+            False,
+        ),
+        ("", False),
+    ],
+)
+def test_the_update_check_wants_pacman_to_have_checked_what_it_installed_and_to_say_nothing_of_trust(
+    tmp_path, log, ok
+):
+    path = tmp_path / "update.log"
+    path.write_text(log)
+    script = f"{smoke_line('signature_trouble=')}\nsignature_was_checked"
+    r = run_functions(["signature_was_checked"], script, replace={"/tmp/update-pacman.log": str(path)})
+    assert (r.returncode == 0) == ok, r.stdout
+
+
+def test_a_refused_update_says_which_key_it_wants_and_only_for_a_refused_signature(tmp_path):
+    path = tmp_path / "update.log"
+
+    def run(log: str, rc: int):
+        script = (
+            f"{smoke_line('signature_trouble=')}\nupdate_conf=/x\n"
+            f"pacman() {{ printf '%s' {shlex.quote(log)}; return {rc}; }}\nupdate_package"
+        )
+        return run_functions(["update_package"], script, replace={"/tmp/update-pacman.log": str(path)})
+
+    # pacman writes the log itself; the stand-in prints it, which the function sends to the file.
+    r = run(UNKNOWN_KEY_LOG, 1)
+    assert r.returncode == 1 and "out/dev-signing" in r.stdout
+    r = run("error: failed to commit transaction (conflicting files)\n", 1)
+    assert r.returncode == 1 and "out/dev-signing" not in r.stdout
+    r = run(GOOD_UPDATE_LOG, 0)
+    assert r.returncode == 0 and "out/dev-signing" not in r.stdout
+
+
 def test_the_update_block_does_what_the_brief_says_in_the_order_it_says():
     text = SMOKE.read_text()
     block = text[
@@ -535,12 +981,17 @@ def test_the_update_block_does_what_the_brief_says_in_the_order_it_says():
         "update-restore-point",
         "update-turn-a-unit-off",
         "update-host-serves-the-package",
+        "update-host-serves-a-signature",
         "update-conf-written",
         "update-pacman-runs",
+        "update-signature-was-checked",
         "update-version-is-the-served-build",
         "update-package-version-changed",
         "update-package-owns-agentd",
         "update-package-no-missing-files",
+        "update-repo-requires-signatures",
+        "update-repo-has-its-servers",
+        "update-keyring-is-loaded",
         "update-migrate-log-clean",
         "update-hyprland-runs",
         "update-hypr-config-ok",
@@ -567,6 +1018,14 @@ def test_the_update_block_does_what_the_brief_says_in_the_order_it_says():
         and 'pacman --config "$update_conf" -Syu --noconfirm' in block
     )
     assert "+update)" in block and "10.0.2.2:8123" in block
+    # And the repository file's own SigLevel (Required) is what judges the served package: the update's pacman.conf sets none,
+    # and the run does not loosen one for itself.
+    assert not [ln for ln in block.splitlines() if "SigLevel" in ln and not ln.lstrip().startswith("#")]
+    assert (
+        "--force" not in block
+        and "--overwrite" not in block
+        and "SigLevel" not in smoke_function("write_update_conf")
+    )
     # The first boot hands what it saw to the second through the home folder, which an undo does not roll
     # back.
     assert "/home/user/.bombadil-smoke-update-was" in block and 'rm -f "$phase" "$was_file"' in block
@@ -595,7 +1054,19 @@ echo "$*" >> "$STUB/qemu.calls"
 log=""
 for a in "$@"; do [[ "$a" == *logfile=* ]] && log="${a##*logfile=}"; done
 if [[ " $* " == *usb-storage* ]]; then
-  printf '%s\n' "Boot in 3s" "BOMBADIL-SMOKE: PASS install" "BOMBADIL-SMOKE: PASS install-recover" \
+  printf '%s\n' "Boot in 3s" >> "$log"
+  # A menu that took one key press too few starts the entry before the one meant: STUB_WRONG_TIMES boots do that.
+  wrong=$(cat "$STUB/wrong.count" 2>/dev/null || echo 0)
+  if (( wrong < ${STUB_WRONG_TIMES:-0} )); then
+    echo $((wrong + 1)) > "$STUB/wrong.count"
+    printf '%s\n' "BOMBADIL-SMOKE: START mode=refresh" "BOMBADIL-SMOKE: DONE pass=1 fail=2" >> "$log"
+    exit 0
+  fi
+  entry="$MODE"; [[ "$MODE" != update ]] || entry=install-update; [[ "$MODE" != recover ]] || entry=install-recover
+  printf '%s\n' "BOMBADIL-SMOKE: START mode=$entry" >> "$log"
+  # The smoke test's own line for the keys the image trusts, with the carriage return a serial console ends its lines with.
+  [[ -z "${STUB_TRUSTS:-}" ]] || printf 'BOMBADIL-SMOKE: NOTE the image trusts %s \r\n' "$STUB_TRUSTS" >> "$log"
+  printf '%s\n' "BOMBADIL-SMOKE: PASS install" "BOMBADIL-SMOKE: PASS install-recover" \
     "BOMBADIL-SMOKE: DONE pass=1 fail=0" >> "$log"
 elif [[ "$MODE" == recover ]]; then
   [[ -z "${STUB_NO_MENU:-}" ]] && echo "  Go back to before: break the desktop" >> "$log"
@@ -623,6 +1094,9 @@ mkdir -p "$src/out/repo"; echo db > "$src/out/repo/bombadil.db"
 """
 ENTRY_TEXT = b"options archisobasedir=%INSTALL_DIR% console=ttyS0,115200 bombadil.smoke=install-update\n"
 ISO_NAME = "bombadil-2026.01.02-x86_64.iso"
+# Fingerprints are 40 capital hex digits: the development key in out/dev-signing, and one that signed some other image.
+DEV_KEY = "0123456789ABCDEF0123456789ABCDEF01234567"
+OTHER_KEY = "FEDCBA9876543210FEDCBA9876543210FEDCBA98"
 
 
 def port_free(port: int) -> bool:
@@ -651,7 +1125,7 @@ def wait_closed(port: int) -> bool:
 class Host:
     """A copy of the host scripts with stand-ins for QEMU, qemu-img and the container runtime on the path."""
 
-    def __init__(self, tmp_path: Path, *, entry: bool = True):
+    def __init__(self, tmp_path: Path, *, entry: bool = True, key: bool = True):
         self.tree = tmp_path / "tree"
         self.stub = tmp_path / "stub"
         (self.tree / "scripts").mkdir(parents=True)
@@ -697,6 +1171,12 @@ class Host:
         self.firmware = tmp_path / "OVMF_CODE.fd"
         self.firmware.write_bytes(b"\0")
         self.disk = self.tree / "out/test/disk.qcow2"
+        # What the build of the ISO left (scripts/build-package.sh makes the development key on a first build and keeps it).
+        self.signing = self.tree / "out/dev-signing"
+        if key:
+            self.signing.mkdir(parents=True)
+            (self.signing / "fingerprint").write_text(DEV_KEY + "\n")
+            (self.signing / "public.asc").write_text("a public key\n")
 
     def run(self, mode: str, **env: str) -> subprocess.CompletedProcess:
         full = {
@@ -708,6 +1188,7 @@ class Host:
             "OVMF_CODE": str(self.firmware),
             "TIMEOUT": "60",
             "CONTAINER_RUNTIME": str(self.stub / "bin/docker"),
+            "STUB_TRUSTS": DEV_KEY,  # the keys the image says it trusts: the one in out/dev-signing
             **env,
         }
         return subprocess.run(
@@ -748,6 +1229,90 @@ def test_mode_update_with_reuse_disk_needs_the_disk_an_earlier_run_left(tmp_path
     assert host.calls("qemu-img.calls") == [] and host.calls("qemu.calls") == []
 
 
+def test_mode_update_needs_the_development_key_before_anything_is_touched(tmp_path):
+    # The package is signed with the key in out/dev-signing, which the build of the ISO made. A folder that is gone would be
+    # made anew by the build with a key no image trusts, so the run stops before the install, and says why.
+    host = Host(tmp_path, key=False)
+    host.disk.parent.mkdir(parents=True)
+    host.disk.write_bytes(b"a disk someone cares about")
+    r = host.run("update")
+    assert r.returncode == 2
+    assert "out/dev-signing holds no key" in r.stdout and "scripts/build-in-container.sh" in r.stdout
+    assert host.disk.read_bytes() == b"a disk someone cares about"
+    assert host.calls("qemu-img.calls") == [] and host.calls("qemu.calls") == []
+    assert not (host.stub / "docker.args").exists()
+    # A key file with nothing in it is no key either.
+    host.signing.mkdir(parents=True)
+    (host.signing / "fingerprint").write_text("")
+    assert host.run("update").returncode == 2
+
+
+@pytest.mark.skipif(not port_free(8123), reason="port 8123 is in use here")
+def test_mode_update_stops_before_the_build_when_the_image_trusts_another_key(tmp_path):
+    # The install's smoke test printed the keys the image trusts. The update is signed with out/dev-signing, so it has to be one of
+    # them, and a run that finds it is not does not wait for a VM to say "unknown trust" at the end of a long boot.
+    host = Host(tmp_path)
+    r = host.run("update", STUB_TRUSTS=OTHER_KEY)
+    assert r.returncode == 2
+    assert OTHER_KEY in r.stdout and DEV_KEY in r.stdout and "another development key" in r.stdout
+    assert not (host.stub / "docker.args").exists(), "the package was built all the same"
+    qemu = host.calls("qemu.calls")
+    assert len(qemu) == 1 and "usb-storage" in qemu[0]  # the install ran, the installed disk never booted
+    assert wait_closed(8123)
+    # An image that trusts several keys (a replaced key rides along with the new one) is fine when ours is one of them.
+    host = Host(tmp_path / "again")
+    r = host.run("update", STUB_TRUSTS=f"{OTHER_KEY} {DEV_KEY}")
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+@pytest.mark.skipif(not port_free(8123), reason="port 8123 is in use here")
+def test_a_menu_that_lost_a_key_press_is_started_again_before_the_smoke_test_has_touched_the_disk(tmp_path):
+    # One Down too few picks the entry before the one meant (the refresh test where the update was meant), which is seen on
+    # the smoke test's START line. The boot is started again, up to three times, and the run goes on with the right entry.
+    host = Host(tmp_path)
+    r = host.run("update", STUB_WRONG_TIMES="2")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert r.stdout.count("a key press was lost") == 2
+    assert "started mode=refresh and not mode=install-update" in r.stdout and "try 2 of 3" in r.stdout
+    qemu = host.calls("qemu.calls")
+    assert len(qemu) == 4 and sum("usb-storage" in q for q in qemu) == 3  # three installs started, one installed disk
+    assert host.calls("qemu-img.calls") and len(host.calls("qemu-img.calls")) == 1  # the disk is made once
+    # A menu that never takes the key ends the run; it does not go on with the wrong entry.
+    host = Host(tmp_path / "never")
+    r = host.run("update", STUB_WRONG_TIMES="9")
+    assert r.returncode == 1
+    assert "the menu never started mode=install-update" in r.stdout
+    assert len(host.calls("qemu.calls")) == 3 and not (host.stub / "docker.args").exists()
+    assert wait_closed(8123)
+
+
+@pytest.mark.skipif(not port_free(8123), reason="port 8123 is in use here")
+def test_mode_update_goes_on_when_the_image_did_not_say_what_it_trusts(tmp_path):
+    # An ISO whose smoke test does not print the line (or a reused disk, whose install log is gone) has nothing to compare.
+    host = Host(tmp_path)
+    r = host.run("update", STUB_TRUSTS="")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert (host.stub / "docker.args").exists()
+
+
+def test_the_host_script_signs_with_the_folder_the_container_keeps_and_names_no_other():
+    # build-in-container.sh refuses BOMBADIL_DEV_KEY_DIR (it is not passed into the container): the key lives in out/dev-signing.
+    code = "\n".join(ln for ln in TEST_VM.read_text().splitlines() if not ln.lstrip().startswith("#"))
+    assert "BOMBADIL_DEV_KEY_DIR" not in code and "BOMBADIL_SIGN_KEY" not in code and "gnupg" not in code
+    assert 'dev_key_file="$root/out/dev-signing/fingerprint"' in code
+    header = TEST_VM.read_text().split("set -euo pipefail")[0]
+    assert "out/dev-signing" in header and "signed" in header
+    assert "trusted without a signature" not in TEST_VM.read_text()
+    assert "Optional TrustAll" not in TEST_VM.read_text()
+    # The key is looked for before the first thing that changes anything, and the images' keys are compared before the build.
+    text = TEST_VM.read_text()
+    assert text.index("need_dev_key\n    if") < text.index(
+        'rm -f "$disk"; qemu-img create', text.index("  update)\n")
+    )
+    serve = text[text.index("serve_update() {") : text.index("\n}\n", text.index("serve_update() {"))]
+    assert serve.index("dev_key_is_the_images || exit 2") < serve.index("build-in-container.sh")
+
+
 @pytest.mark.skipif(not port_free(8123), reason="port 8123 is in use here")
 @pytest.mark.parametrize("reuse", [False, True], ids=["install-then-update", "reuse-the-disk"])
 def test_mode_update_builds_a_newer_package_serves_it_while_the_vm_runs_and_stops_the_server(tmp_path, reuse):
@@ -771,6 +1336,15 @@ def test_mode_update_builds_a_newer_package_serves_it_while_the_vm_runs_and_stop
     joined = "\n".join(args)
     assert "pacman -Syu --noconfirm --needed fakeroot binutils" in joined
     assert "build-package.sh /src/out/repo" in joined and "build-iso.sh" not in joined
+    # It is signed by the build, with the development key in out/dev-signing (the folder the checkout shares with the container),
+    # and the run says which. The settings of a release are not the harness's, and no key folder is handed to the container.
+    assert f"signed with the development key {DEV_KEY}" in r.stdout
+    assert (
+        "-v" in args and f"{host.tree}:/src" in args and not [a for a in args if "BOMBADIL_DEV_KEY_DIR" in a]
+    )
+    assert not [
+        a for a in args if a.startswith(("BOMBADIL_SIGN_KEY", "BOMBADIL_RELEASE", "BOMBADIL_GNUPGHOME"))
+    ]
     # The installed disk starts with the server up (the guest's own request in the stand-in succeeded), the
     # install before it only when the disk is not reused, and the server is gone when the script is.
     qemu = host.calls("qemu.calls")
@@ -915,6 +1489,46 @@ def test_build_in_container_hands_on_the_switch_that_leaves_the_driver_sets_out(
         assert ("BOMBADIL_NO_DRIVERS=1" in host.calls("docker.args")) is want
 
 
+def test_build_in_container_builds_a_release_image_from_signed_packages_with_no_key_in_the_container(tmp_path):
+    # The key is in the container that builds and signs the packages, and never in the one that installs npm packages as root.
+    host = Host(tmp_path)
+    env = {
+        "PATH": f"{host.stub / 'bin'}:{os.environ['PATH']}",
+        "STUB": str(host.stub),
+        "HOME": str(host.stub),
+        "CONTAINER_RUNTIME": str(host.stub / "bin/docker"),
+        "BOMBADIL_RELEASE": "1",
+        "BOMBADIL_SIGN_KEY": "A" * 40,
+        "BOMBADIL_RELEASES_URL": "https://example.com/releases/download",
+    }
+    script = host.tree / "scripts/build-in-container.sh"
+    repo = host.tree / "out/repo"
+    repo.mkdir(parents=True)
+
+    def call(*argv: str, **extra: str) -> subprocess.CompletedProcess:
+        (host.stub / "docker.args").unlink(missing_ok=True)
+        return subprocess.run(["bash", str(script), *argv], env={**env, **extra}, capture_output=True, text=True, check=False)
+
+    r = call(BOMBADIL_PREBUILT_REPO=str(repo))
+    assert r.returncode == 0, r.stderr
+    args = host.calls("docker.args")
+    assert "BOMBADIL_PREBUILT_REPO=/src/out/repo" in args and "build-iso.sh" in "\n".join(args)
+    assert not [a for a in args if "bombadil-gnupg" in a or a.startswith("BOMBADIL_GNUPGHOME")]
+
+    keyring = tmp_path / "gnupg"
+    keyring.mkdir()
+    r = call(BOMBADIL_PREBUILT_REPO=str(repo), BOMBADIL_GNUPGHOME=str(keyring))
+    assert r.returncode == 2 and "built with no key" in r.stderr
+    r = call("package", BOMBADIL_PREBUILT_REPO=str(repo))
+    assert r.returncode == 2 and "for the image build" in r.stderr
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    r = call(BOMBADIL_PREBUILT_REPO=str(elsewhere))
+    assert r.returncode == 2 and "out/" in r.stderr
+    r = call(BOMBADIL_PREBUILT_REPO=str(tmp_path / "missing"))
+    assert r.returncode == 2 and "is not a folder" in r.stderr
+
+
 def test_the_host_script_names_the_new_mode_and_the_reuse_switch_in_its_header():
     header = TEST_VM.read_text().split("set -euo pipefail")[0]
     assert (
@@ -998,15 +1612,327 @@ def test_wsl_vm_builds_serves_and_refreshes_the_way_the_laptop_flow_is_documente
 
 def test_the_isos_key_names_every_script_that_the_iso_build_runs():
     # A commit that changes a script the ISO build runs must not reuse the last ISO. The scripts are the ones build-iso.sh
-    # (and build-package.sh, which it runs) call from scripts/, comments left out.
-    key = re.search(r"^iso_key\(\) \{.*\}$", WSL_VM.read_text(), re.M).group(0)
-    keyed = set(re.findall(r"\bHEAD:(scripts/[\w.-]+\.sh)\b", key))
+    # (and build-package.sh, which it runs) call from scripts/, in folders of it too, comments left out.
+    key = re.search(r"^iso_key\(\) \{.*\}$", WSL_VM.read_text(), re.MULTILINE).group(0)
+    keyed = set(re.findall(r"\bHEAD:([\w./-]+)", key))
     called = {"scripts/build-iso.sh"}
     for script in (BUILD_ISO, ROOT / "scripts/build-package.sh"):
         code = [ln for ln in script.read_text().splitlines() if not ln.lstrip().startswith("#")]
-        called |= set(re.findall(r"\$root/(scripts/[\w.-]+\.sh)\b", "\n".join(code)))
-    assert {"scripts/build-package.sh", "scripts/pacman-conf-with-repo.sh"} <= called, called
-    assert called - keyed == set(), sorted(called - keyed)
+        called |= set(re.findall(r"\$root/(scripts/[\w./-]+\.sh)\b", "\n".join(code)))
+    assert {
+        "scripts/build-package.sh",
+        "scripts/driver-sets.sh",
+        "scripts/pacman-conf-with-repo.sh",
+        "scripts/release/dev-key.sh",
+        "scripts/release/verify-repo.sh",
+    } <= called, called
+    # A name in the key covers what is under it: scripts/release is the folder of the signing scripts.
+    uncovered = {c for c in called if not any(c == k or c.startswith(k + "/") for k in keyed)}
+    assert uncovered == set(), sorted(uncovered)
+
+
+def test_the_isos_key_covers_what_the_two_packages_and_their_signing_are_made_from():
+    key = re.search(r"^iso_key\(\) \{.*\}$", WSL_VM.read_text(), re.MULTILINE).group(0)
+    keyed = set(re.findall(r"\bHEAD:([\w./-]+)", key))
+    for path in (
+        "bin",
+        "src",
+        "shell",
+        "share",
+        "iso",
+        "install",
+        "scripts/build-package.sh",
+        "scripts/build-iso.sh",
+        "scripts/driver-sets.sh",
+        "scripts/pacman-conf-with-repo.sh",
+        "scripts/release/make-signing-key.sh",
+        "scripts/release/dev-key.sh",
+        "scripts/release/verify-repo.sh",
+        "packaging/bombadil/PKGBUILD",
+        "packaging/bombadil-keyring/PKGBUILD",
+        "packaging/bombadil-keyring/bombadil-keyring.install",
+        "packaging/bombadil-keyring/revoked",
+    ):
+        assert (ROOT / path).exists(), path
+        assert any(path == k or path.startswith(k + "/") for k in keyed), path
+
+
+def wsl_function(name: str) -> str:
+    """One function of scripts/wsl-vm.sh as written: a one-liner, or up to the closing brace in the first column."""
+    lines = WSL_VM.read_text().splitlines()
+    for i, line in enumerate(lines):
+        if not line.startswith(f"{name}() {{"):
+            continue
+        if line.rstrip().endswith("}"):
+            return line + "\n"
+        end = lines.index("}", i)
+        return "\n".join(lines[i : end + 1]) + "\n"
+    raise AssertionError(f"no function {name} in scripts/wsl-vm.sh")
+
+
+STUB_DEV_KEY = r"""#!/usr/bin/env bash
+# Stands in for scripts/release/dev-key.sh: makes DIR/fingerprint once, and prints it.
+mkdir -p "$1"
+[[ -s "$1/fingerprint" ]] || head -c 20 /dev/urandom | od -An -tx1 | tr -d ' \n' | tr a-f A-F > "$1/fingerprint"
+cat "$1/fingerprint"
+"""
+STUB_BUILD_ISO = r"""#!/usr/bin/env bash
+# Stands in for scripts/build-iso.sh: says what it was given, and whether the key was there already.
+[[ -s "${BOMBADIL_DEV_KEY_DIR:-/none}/fingerprint" ]] && present=yes || present=no
+echo "key_dir=${BOMBADIL_DEV_KEY_DIR:-} key_present=$present test_entries=${BOMBADIL_TEST_ENTRIES:-} dev_server=${BOMBADIL_DEV_SERVER:-}" >> "$STUB/build-iso.calls"
+mkdir -p out; touch out/bombadil-2026.01.02-x86_64.iso
+"""
+STUB_BUILD_PACKAGE = r"""#!/usr/bin/env bash
+echo "repo=$1 key_dir=${BOMBADIL_DEV_KEY_DIR:-} dev_server=${BOMBADIL_DEV_SERVER:-}" >> "$STUB/build-package.calls"
+"""
+
+
+class WslTree:
+    """A git checkout with the paths scripts/wsl-vm.sh keys the ISO on, stand-ins for the scripts the builds run and an out/."""
+
+    def __init__(self, tmp_path: Path):
+        self.root = tmp_path
+        self.tree = tmp_path / "tree"
+        self.out = self.tree / "out"
+        self.signing = self.out / "dev-signing"
+        self.stub = tmp_path / "stub"
+        self.stub.mkdir()
+        for path in (
+            "bin/agentd",
+            "src/bombadil/x.py",
+            "shell/Bar.qml",
+            "share/a",
+            "iso/packages.x86_64",
+            "install/carry.list",
+            "packaging/bombadil/PKGBUILD",
+            "packaging/bombadil-keyring/PKGBUILD",
+            "packaging/bombadil-keyring/revoked",
+            "scripts/build-package.sh",
+            "scripts/driver-sets.sh",
+            "scripts/pacman-conf-with-repo.sh",
+            "scripts/release/verify-repo.sh",
+            "docs/page.md",
+        ):
+            self.write(path, "first\n")
+        self.write("scripts/build-iso.sh", STUB_BUILD_ISO)
+        self.write("scripts/release/dev-key.sh", STUB_DEV_KEY, executable=True)
+        (self.tree / "scripts/build-iso.sh").chmod(0o755)
+        self.git("init", "-q")
+        self.commit("first")
+
+    def write(self, path: str, text: str, *, executable: bool = False):
+        f = self.tree / path
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(text)
+        if executable:
+            f.chmod(0o755)
+
+    def git(self, *args: str) -> str:
+        r = subprocess.run(
+            ["git", "-C", str(self.tree), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return r.stdout
+
+    def commit(self, message: str):
+        self.git("add", "-A", ":!out")
+        self.git("commit", "-q", "--allow-empty", "-m", message)
+
+    def run(self, functions: list[str], call: str, *, replace: dict[str, str] | None = None):
+        """The named functions of wsl-vm.sh, then CALL, in bash set as the script sets it, with the script's own variables."""
+        body = "".join(wsl_function(n) for n in functions)
+        for old, new in (replace or {}).items():
+            assert old in body, old
+            body = body.replace(old, new)
+        script = f"""set -euo pipefail
+tree={self.tree}; out=$tree/out; vm=$out/vm; disk=$out/bombadil.qcow2; signing=$out/dev-signing
+export BOMBADIL_DEV_KEY_DIR="$signing" STUB={self.stub}
+{body}
+{call}
+"""
+        return subprocess.run(
+            ["bash", "-c", script], capture_output=True, text=True, env=dict(os.environ), check=False
+        )
+
+    def builds(self) -> list[str]:
+        f = self.stub / "build-iso.calls"
+        return f.read_text().splitlines() if f.exists() else []
+
+    def build(self):
+        return self.run(
+            ["iso_key", "dev_key", "build"],
+            "build",
+            replace={"/var/tmp/bombadil-work": str(self.root / "work")},
+        )
+
+
+def test_the_iso_is_built_after_the_key_with_the_key_folder_and_reused_only_while_both_are_the_same(tmp_path):
+    t = WslTree(tmp_path)
+    r = t.build()
+    assert r.returncode == 0, r.stdout + r.stderr
+    fpr = (t.signing / "fingerprint").read_text().strip()
+    # The key was made before the image, in out/dev-signing, which the build is told (BOMBADIL_DEV_KEY_DIR) as the one place,
+    # and the image is a test one that lists the host of the VM.
+    assert t.builds() == [f"key_dir={t.signing} key_present=yes test_entries=1 dev_server=1"]
+    assert f"signed with the development key {fpr}" in r.stdout
+    assert (t.out / ".iso-signing").read_text().strip() == fpr and (t.out / ".iso-key").is_file()
+    # Nothing changed: the ISO is reused.
+    assert t.build().returncode == 0 and len(t.builds()) == 1
+    # A commit that touches only a page of the docs: reused. One that touches what the image or the signing is made of: not.
+    t.write("docs/page.md", "second\n")
+    t.commit("docs")
+    assert t.build().returncode == 0 and len(t.builds()) == 1
+    for n, path in enumerate(
+        (
+            "scripts/release/dev-key.sh",
+            "scripts/release/verify-repo.sh",
+            "scripts/build-package.sh",
+            "packaging/bombadil-keyring/PKGBUILD",
+            "packaging/bombadil-keyring/revoked",
+            "packaging/bombadil/PKGBUILD",
+            "scripts/build-iso.sh",
+            "scripts/driver-sets.sh",
+            "scripts/pacman-conf-with-repo.sh",
+        ),
+        start=2,
+    ):
+        if path == "scripts/release/dev-key.sh":
+            t.write(path, STUB_DEV_KEY + f"# change {n}\n", executable=True)
+        elif path == "scripts/build-iso.sh":
+            t.write(path, STUB_BUILD_ISO + f"# change {n}\n")
+            (t.tree / path).chmod(0o755)
+        else:
+            t.write(path, f"change {n}\n")
+        t.commit(path)
+        assert t.build().returncode == 0 and len(t.builds()) == n, path
+    assert (t.signing / "fingerprint").read_text().strip() == fpr  # the key stayed through all of that
+
+
+def test_a_key_folder_that_was_removed_makes_a_new_key_and_the_iso_built_with_the_old_one_is_built_again(
+    tmp_path,
+):
+    t = WslTree(tmp_path)
+    assert t.build().returncode == 0
+    first = (t.signing / "fingerprint").read_text().strip()
+    shutil.rmtree(t.signing)
+    assert t.build().returncode == 0
+    second = (t.signing / "fingerprint").read_text().strip()
+    assert second != first and len(t.builds()) == 2
+    assert (t.out / ".iso-signing").read_text().strip() == second
+    # An ISO from before the key was recorded has no .iso-signing: it is built again too.
+    (t.out / ".iso-signing").unlink()
+    assert t.build().returncode == 0 and len(t.builds()) == 3
+
+
+def signing_problem_in(t: WslTree) -> subprocess.CompletedProcess:
+    return t.run(["signing_problem"], "signing_problem")
+
+
+def test_the_update_says_in_one_line_why_a_disk_would_refuse_it(tmp_path):
+    t = WslTree(tmp_path)
+    t.out.mkdir(exist_ok=True)
+    key = "A" * 40
+    # A disk installed before the repository was signed has no record of a key.
+    r = signing_problem_in(t)
+    assert r.returncode == 0 and r.stdout.count("\n") == 1 and "before the repository was signed" in r.stdout
+    assert "'refresh'" in r.stdout
+    # The disk trusts a key, and the folder that holds it was removed since: said so, and the disk's key is named.
+    (t.out / ".installed-signing").write_text(key + "\n")
+    r = signing_problem_in(t)
+    assert r.stdout.count("\n") == 1 and "removed" in r.stdout and key in r.stdout and "'refresh'" in r.stdout
+    # The folder is there with another key.
+    t.signing.mkdir()
+    (t.signing / "fingerprint").write_text("B" * 40 + "\n")
+    r = signing_problem_in(t)
+    assert r.stdout.count("\n") == 1 and "B" * 40 in r.stdout and key in r.stdout and "'refresh'" in r.stdout
+    # The same key: nothing to say.
+    (t.signing / "fingerprint").write_text(key + "\n")
+    r = signing_problem_in(t)
+    assert r.returncode == 0 and r.stdout == ""
+
+
+def update_in(t: WslTree) -> subprocess.CompletedProcess:
+    """update() of wsl-vm.sh on an installed disk (stand-ins for the VM, the web server and the window)."""
+    t.write("scripts/build-package.sh", STUB_BUILD_PACKAGE, executable=True)
+    t.commit("stand-in")
+    t.out.mkdir(exist_ok=True)
+    for name in (".installed", ".installed-packaged", "bombadil.qcow2"):
+        (t.out / name).write_text("x\n")
+    return t.run(
+        ["iso_key", "signing_problem", "update"],
+        'vm_running() { return 1; }\nrun() { echo "run $*"; }\npython3() { sleep 3; }\nupdate',
+        replace={"/var/tmp/bombadil-pkg-work": str(t.root / "pkgwork")},
+    )
+
+
+def test_update_signs_with_the_disks_key_or_stops_before_it_builds(tmp_path):
+    t = WslTree(tmp_path)
+    key = "C" * 40
+    t.signing.mkdir(parents=True)
+    (t.signing / "fingerprint").write_text(key + "\n")
+    # The disk's image was built with the key in the folder: the package is built with BOMBADIL_DEV_KEY_DIR at that folder,
+    # as a package for a test VM, and served.
+    (t.out).mkdir(exist_ok=True)
+    (t.out / ".installed-signing").write_text(key + "\n")
+    r = update_in(t)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert f"signed with the development key {key}" in r.stdout and "run --installed" in r.stdout
+    assert (t.stub / "build-package.calls").read_text().splitlines() == [
+        f"repo={t.out}/repo key_dir={t.signing} dev_server=1"
+    ]
+    # The key folder was removed since: one line, exit 1, nothing built.
+    (t.stub / "build-package.calls").unlink()
+    shutil.rmtree(t.signing)
+    r = update_in(t)
+    assert (
+        r.returncode == 1 and "removed" in r.stderr and "'refresh'" in r.stderr and r.stderr.count("\n") == 1
+    )
+    assert not (t.stub / "build-package.calls").exists() and "run" not in r.stdout
+    # A disk with no record of a key (installed before the repository was signed): the same.
+    t.signing.mkdir()
+    (t.signing / "fingerprint").write_text(key + "\n")
+    (t.out / ".installed-signing").unlink()
+    r = update_in(t)
+    assert r.returncode == 1 and "before the repository was signed" in r.stderr
+    assert not (t.stub / "build-package.calls").exists()
+
+
+def test_wsl_vm_keeps_one_development_key_for_the_image_and_for_the_packages_after_it():
+    text = WSL_VM.read_text()
+    code = "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("#"))
+    # The folder is under the checkout's out/, which a later checkout of a commit leaves, and every build here reads it from one place.
+    assert 'signing="$out/dev-signing"' in code and 'export BOMBADIL_DEV_KEY_DIR="$signing"' in code
+    # A release's settings in the shell do not sign a VM's builds.
+    unset = re.search(r"^unset (.*)$", code, re.MULTILINE).group(1).split()
+    assert {"BOMBADIL_RELEASE", "BOMBADIL_SIGN_KEY", "BOMBADIL_GNUPGHOME", "BOMBADIL_KEYRING_ASC"} <= set(
+        unset
+    )
+    # The key is made before the image is built, and the image's key is written down when it has been.
+    build = text[text.index("\nbuild() {") : text.index("\n}\n", text.index("\nbuild() {"))]
+    assert (
+        build.index("fpr=$(dev_key)")
+        < build.index("scripts/build-iso.sh")
+        < build.index('echo "$fpr" > "$out/.iso-signing"')
+    )
+    assert '"$(cat "$out/.iso-signing" 2>/dev/null)" == "$fpr"' in build
+    # Install and refresh record the key of the image they put on the disk; install forgets the old one first.
+    install = text[text.index("\ninstall() {") : text.index("\n}\n", text.index("\ninstall() {"))]
+    refresh = text[text.index("\nrefresh() {") : text.index("\n}\n", text.index("\nrefresh() {"))]
+    assert 'rm -f "$out/.installed" "$out/.installed-packaged" "$out/.installed-signing"' in install
+    for fn in (install, refresh):
+        assert 'cp "$out/.iso-signing" "$out/.installed-signing"' in fn
+    # update checks before it builds, and says it signs with the key.
+    update = text[text.index("\nupdate() {") : text.index("\n}\n", text.index("\nupdate() {"))]
+    assert update.index("signing_problem") < update.index("scripts/build-package.sh")
+    assert 'signed with the development key $(cat "$signing/fingerprint")' in update
+    # A plain start tells a person whose disk cannot take the update.
+    assert 'elif [[ -n "$(signing_problem)" ]]; then' in text
+    # No comment still says the old thing.
+    assert "trusted without a signature" not in text and "TrustAll" not in text
+    header = text.split("set -euo pipefail")[0]
+    assert "out/dev-signing" in header and "refresh" in header
 
 
 def test_the_installs_monitor_pin_is_a_line_of_the_persons_under_the_stub():
@@ -1076,3 +2002,55 @@ def test_no_file_in_the_repo_names_the_retired_updater():
         if name and path.is_file() and RETIRED.encode() in path.read_bytes():
             found.append(name.decode())
     assert found == []
+
+
+# -- nothing that runs or is shipped still says the repository is unsigned ---------------------------------------
+
+
+UNSIGNED_WORDS = ("trusted without a signature", "Optional TrustAll")
+# The one place that writes "SigLevel = Never": the pacman.conf mkarchiso reads while the image is built, whose repository is a
+# directory the same build has just made and verified (scripts/build-package.sh runs scripts/release/verify-repo.sh on it), and
+# whose key is a development key that the build container's pacman keyring has never heard of. The image's own file
+# (packaging/bombadil/root/etc/pacman.d/bombadil.conf) requires the signature.
+BUILD_TIME_ONLY = ROOT / "scripts/pacman-conf-with-repo.sh"
+
+
+def text_files_under(*folders: str) -> list[Path]:
+    found = []
+    for folder in folders:
+        for path in sorted((ROOT / folder).rglob("*")):
+            if path.is_file() and "__pycache__" not in path.parts and path.stat().st_size < 2_000_000:
+                found.append(path)
+    return found
+
+
+def test_no_script_or_packaged_file_says_the_repository_is_trusted_unsigned():
+    said = {}
+    for path in text_files_under("scripts", "packaging", "iso"):
+        try:
+            text = path.read_text()
+        except UnicodeDecodeError:
+            continue
+        for words in UNSIGNED_WORDS:
+            if words in text:
+                said.setdefault(path.relative_to(ROOT).as_posix(), []).append(words)
+    assert said == {}
+
+
+def test_the_build_time_pacman_conf_is_the_only_place_that_skips_the_signature():
+    # It is read by mkarchiso on the build machine and never reaches the image: the build removes nothing, it just never copies it.
+    text = BUILD_TIME_ONLY.read_text()
+    assert 'print "SigLevel = Never"' in text
+    assert "/etc/pacman.d" not in text.split("awk", 1)[0]
+    found = []
+    for path in text_files_under("scripts", "packaging", "iso"):
+        try:
+            if "SigLevel = Never" in path.read_text():
+                found.append(path.relative_to(ROOT).as_posix())
+        except UnicodeDecodeError:
+            continue
+    assert found == [BUILD_TIME_ONLY.relative_to(ROOT).as_posix()]
+    conf = (PAYLOAD / "etc/pacman.d/bombadil.conf").read_text()
+    assert (
+        "SigLevel = Required DatabaseRequired" in conf and "Optional" not in conf and "TrustAll" not in conf
+    )

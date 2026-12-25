@@ -105,8 +105,12 @@ AUTOPILOT_COMMANDS = {
 }
 # (the words, what they do, whether they can only mean something in that list)
 AUTOPILOT_CLAIMED = frozenset({"autopilot"})       # apps.CLAIMED has it too: no app of yours can be called that
+# "hold everything" lets nothing start by itself until "resume everything" (autopilot.Autopilot.hold).
+HOLD_WORDS = {"hold": ["hold everything", "pause everything", "put everything on hold", "hold all"],
+              "release": ["resume everything", "unpause everything", "release everything", "resume all"]}
 KEPT_VERBS = ((("stop watching", "forget"), "stop", True), (("pause",), "pause", False),
-              (("resume", "unpause"), "resume", False), (("stop", "cancel"), "stop", False))
+              (("resume", "unpause"), "resume", False), (("stop", "cancel"), "stop", False),
+              (("run",), "run", False))           # a routine, now
 # Signing in to the AI, and switching which AI runs the machine; agentd does these itself.
 SIGNIN_WORDS = ["sign in", "log in", "login", "signin", "sign in again", "log in again", "sign me in",
                 "log me in"]
@@ -474,16 +478,22 @@ def _fixed_word(t: str) -> bool:
 
 def _kept_action(t: str, kept, app_list: list, dev_names) -> Action | None:
     """"stop watching new PDFs", "pause iso download" -> that promise or watcher, by its whole name. `kept` is
-    (name, title) of each and of each running job (autopilot.Autopilot.names). Two with one title are for the agent
+    (name, title) of everything in the list (autopilot.Autopilot.names), or what gives them: asking systemd takes a
+    moment, so only when one of these verbs was typed. Two with one title are for the agent
     to ask about, and so is "stop" with what is an app's, a project's or a session's name as well."""
     for verbs, verb, sure in KEPT_VERBS:
         word = _strip_verb(t, verbs)
         if not word:
             continue
+        if verb == "run":
+            word = word.removesuffix(" now")
         key = _title_key(word)       # without its "the", so a title loses its own too
-        found = [(name, title) for name, title in kept
-                 if key in (_title_key(normalize(title)).removeprefix("the "), name)]
-        if len(found) != 1 or (found[0][0].startswith("job:") and (sure or verb != "stop")):
+        kept = kept() if callable(kept) else kept
+        found = {name: title for name, title in reversed(kept)
+                 if key in (_title_key(normalize(title)).removeprefix("the "), name)}
+        found = list(found.items())
+        if len(found) != 1 or (found[0][0].startswith("job:") and (sure or verb != "stop")) \
+                or (verb == "run" and not found[0][0].startswith("routine-")):
             return None
         if not sure and (_find_app(word, app_list) is not None
                          or (dev_names is not None and (dev_names.project(word) or dev_names.named(word)))):
@@ -553,6 +563,9 @@ def match(text: str, app_list: list | None = None, dev_names=None, busy: bool = 
     if tips:
         return Action(tips, title="Tips")
     # An app of yours called Reminders opens for "reminders"; only the list's own name is always the list.
+    hold = _lookup(t, HOLD_WORDS) if plain else None
+    if hold:
+        return Action("hold", verb=hold, title="everything")
     if plain and _lookup(t, AUTOPILOT_COMMANDS) and (_key(t) in AUTOPILOT_CLAIMED or _find_app(t, app_list) is None):
         return Action("autopilot", title="Autopilot")
     connect = _connect_action(apostrophe) if apostrophe.isascii() else None
@@ -707,6 +720,17 @@ def entries(app_list: list | None = None, dev_names=None) -> list[dict]:
     if _find_app(NOTICED, app_list) is None:   # an app called Noticed is listed above already
         out.append({"name": NOTICED, "title": "Noticed", "kind": "command", "words": [NOTICED]})
     return out
+
+
+def _snapshot_turn(desc: str) -> int | None:
+    """'turn:12: install docker' -> 12."""
+    m = re.match(r"turn:(\d+):", desc)
+    return int(m[1]) if m else None
+
+
+def _turns_of(snaps: list) -> list[tuple[int, float | None]]:
+    """The turns these restore points were taken for, and when: [[12, 1767052800.0]]."""
+    return [(n, s.at) for s in snaps if (n := _snapshot_turn(s.description)) is not None]
 
 
 def _snapshot_prompt(desc: str) -> str:
@@ -1103,13 +1127,47 @@ class Launcher:
         Undo must go past that empty point rather than say "Undone" and change nothing: put back
         the marker the turn cleared (`before`), or, with none, mark the point itself as already
         undone, which is how the next undo knows to start below it. An undo still waiting for its
-        restart already covers this point: it has nothing to add, so it is not "newer" (see _undo)."""
+        restart already covers this point: it has nothing to add, so it is not "newer" (see _undo). A turn that nobody
+        has taken back keeps its place: one that waits below this point for that undo to say so, and one above it that
+        began meanwhile (a coding session has restore points of its own)."""
+        try:
+            turns = [s.number for s in self.snaps.list(limit=200) if s.description.startswith("turn:")] \
+                if snapshot is not None else []
+        except Exception as e:  # noqa: BLE001 - it ends a turn, whatever snapper says
+            print(f"undo: {type(e).__name__}: {e}", file=sys.stderr)
+            turns = []
+        if any(n > snapshot for n in turns):
+            return
         if before is not None:
-            if self._pending(before) and snapshot is not None:
+            seen = max(int(before["snapshot"]), int(before.get("covered") or 0))
+            if self._pending(before) and snapshot is not None and not any(seen < n < snapshot for n in turns):
                 before = {**before, "covered": max(int(before.get("covered") or 0), int(snapshot))}
             self._write_marker(before)
         elif snapshot is not None:
             self._write_marker({"snapshot": int(snapshot), "what": "", "boot": None, "t": time.time()})
+
+    def undone_turns(self) -> list[tuple[int, float | None]]:
+        """The turns that the last "undo" took back, and when each began: the one it went back to before, or those it
+        found covered already."""
+        turns = (self._marker() or {}).get("turns")
+        return [(t[0], t[1]) for t in turns if isinstance(t, list) and len(t) == 2] if isinstance(turns, list) else []
+
+    def undo_waits(self) -> bool:
+        """Has the last undo yet to be applied by a restart?"""
+        return self._pending(self._marker())
+
+    def undoes(self) -> int | None:
+        """The number of the turn that "undo" takes back now, None when there is none (or one waits for its restart).
+        Blocking."""
+        if not self.snaps.available:
+            return None
+        m = self._marker()
+        if self._pending(m):
+            return None
+        for snap in reversed(self.snaps.list(limit=200)):
+            if snap.description.startswith("turn:") and (m is None or snap.number < int(m["snapshot"])):
+                return _snapshot_turn(snap.description)
+        return None
 
     def _undo(self, _a: Action) -> tuple[bool, str]:
         if not self.snaps.available:
@@ -1122,10 +1180,10 @@ class Launcher:
         if m is not None and self._pending(m):
             # Turns since that undo run on the old root, which the restart replaces: they are
             # already covered. Say so once; the undo after that goes one turn further back.
-            newest = max((s.number for s in snaps if s.number > before and s.description.startswith("turn:")),
-                         default=0)
-            if newest > int(m.get("covered") or 0):
-                m["covered"] = newest
+            since = [s for s in snaps if s.number > max(before, int(m.get("covered") or 0))
+                     and s.description.startswith("turn:")]
+            if since:
+                m.update(covered=max(s.number for s in since), turns=_turns_of(since))
                 self._write_marker(m)
                 return True, (f"Already undone: when you restart, system files go back to before “{m.get('what', '')}”, "
                               "and that takes back everything since too.")
@@ -1141,7 +1199,8 @@ class Launcher:
             return False, "Nothing to undo yet."
         self.snaps.rollback(target.number)
         what = _snapshot_prompt(target.description)
-        self._write_marker({"snapshot": target.number, "what": what, "boot": _boot_id(), "t": time.time()})
+        self._write_marker({"snapshot": target.number, "what": what, "turns": _turns_of([target]),
+                            "boot": _boot_id(), "t": time.time()})
         return True, (f"Undone. System files go back to before “{what}” when you restart. "
                       "Your home folder and apps stay as they are.")
 

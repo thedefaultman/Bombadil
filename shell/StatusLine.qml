@@ -290,33 +290,63 @@ Rectangle {
         }
 
         // A turn that changed something: take it back, or see exactly what ran. A receipt that
-        // carries its own Undo (a word the loop made) gets the button and nothing else.
-        RowLayout {
+        // carries its own Undo (a word the loop made) gets the button and nothing else. A turn that kept a
+        // promise, a watcher or a routine shows it here for a moment, on its way into the dot.
+        GridLayout {
+            id: closingRow
+            objectName: "closingRow"
+            // The chips stand beside the buttons where they fit, else on a line of their own: a button never leaves
+            // the pill for them.
+            readonly property bool buttons: bar.pill.changed || bar.pill.irreversible
+            readonly property real room: bar.width - 34 - (buttons ? acts.implicitWidth + columnSpacing : 0)
+            readonly property bool apart: buttons && (keptChips.count > 1 || room < 190)
             Layout.fillWidth: true
             visible: bar.notice === null
-                     && ((bar.pill.mode === "closing" && (bar.pill.changed || bar.pill.irreversible))
+                     && ((bar.pill.mode === "closing" && (buttons || keptChips.count > 0))
                          || (bar.pill.mode === "local" && bar.pill.undoMsg !== null))
-            spacing: 8
+            columns: apart ? 1 : 2
+            columnSpacing: 8
+            rowSpacing: 6
 
-            Text {
-                font.family: Kit.Theme.fontFamily
-                visible: bar.pill.irreversible
-                text: "can’t be undone"
-                color: Kit.Theme.badInk
-                font.pixelSize: Kit.Theme.captionSize
+            RowLayout {
+                visible: keptChips.count > 0
+                spacing: 8
+                Repeater {
+                    id: keptChips
+                    model: bar.pill.mode === "closing" ? bar.pill.kept : []
+                    KeptChip {
+                        pill: bar.pill
+                        held: bar.pill.hovers > 0
+                        Layout.maximumWidth: ((closingRow.apart ? bar.width - 34 : closingRow.room)
+                                              - 8 * (keptChips.count - 1)) / Math.max(1, keptChips.count)
+                    }
+                }
             }
-            Item { Layout.fillWidth: true }
-            LineButton {
-                objectName: "undoButton"
-                visible: bar.pill.sticky
-                label: "Undo"
-                onClicked: bar.pill.undo()
-            }
-            LineButton {
-                objectName: "detailsButton"
-                visible: bar.pill.mode === "closing"   // a receipt has no turn to show
-                label: "Details"
-                onClicked: bar.pill.details()
+            RowLayout {
+                id: acts
+                Layout.fillWidth: true
+                spacing: 8
+                Text {
+                    font.family: Kit.Theme.fontFamily
+                    visible: bar.pill.irreversible
+                    text: "can’t be undone"
+                    color: Kit.Theme.badInk
+                    font.pixelSize: Kit.Theme.captionSize
+                }
+                Item { Layout.fillWidth: true }
+                LineButton {
+                    objectName: "undoButton"
+                    visible: bar.pill.sticky
+                    label: "Undo"
+                    onClicked: bar.pill.undo()
+                }
+                LineButton {
+                    objectName: "detailsButton"
+                    // (a receipt has no turn to show)
+                    visible: bar.pill.mode === "closing" && closingRow.buttons
+                    label: "Details"
+                    onClicked: bar.pill.details()
+                }
             }
         }
     }

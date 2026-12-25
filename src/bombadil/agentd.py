@@ -305,7 +305,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from . import (autopilot, browser, cards, config, dev, finder, homefix, hypr, launcher, narrate, notifications, outbox,
-               paths, procs, providers, recovery_card, rest, signin, snapshots, sysmap, version, voice, watch)
+               paths, procs, providers, recovery_card, rest, routines, signin, snapshots, sysmap, version, voice, watch)
 from .autopilot import Autopilot
 from .awake import Awake, jobs_work, sessions_work
 from .away import Away
@@ -322,7 +322,7 @@ from .mail import tools as mail_tools
 from .mail import watch as mail_watch
 from .notices import Notices, one_line
 from .proposals import ProposalError, is_empty
-from .standing import Standing
+from .standing import Item, Run, Standing
 from .tips import BANG, Tips, job_keys, local_keys, read_facts, tool_keys
 from .vitals import Vitals
 
@@ -371,6 +371,7 @@ RATE_WORDS = ("rate limit", "rate_limit", "too many requests", "not your usage l
 RATE_TEXT = "The provider is rate limiting requests; try again in a minute."
 OFFLINE_POLL = 5.0   # while there is no way to the sign-in page, look again this often
 REST_POLL = 60.0     # while a limit lasts, compare the wall clock with its time this often
+ROUTINE_RETRY = 600.0    # a routine that needs the AI and finds no network is tried again this much later
 AI_SIGNED_TTL = 30.0   # how long the AI card trusts "is the other AI signed in" (it asks the CLI)
 _FROM_APP = re.compile(r"\[from app ([^\]\s]+)\]")
 READY_LINE_SECONDS = 120.0   # how long "Signed in to Claude" is worth saying
@@ -559,7 +560,23 @@ class AgentD:
             say=self._autopilot_say, note=self._tell, log=self._log_line,
             ask=functools.partial(self._ask_as, "autopilot"), open_path=functools.partial(self.open_thing, "path"),
             job=self._autopilot_job, stop_job=self._autopilot_stop_job, view=self._autopilot_view,
-            why_job=self._jobs_why)
+            why_job=self._jobs_why, steps=self._routine_steps, due=self._routines_soon)
+        # Routines: the turns that are one (queued or running), what the last turn came to, and whether the person is
+        # there, which the bar says (voice.py). A routine waits until they are not, unless they named its hour.
+        self._routines: dict[int, Item] = {}
+        self._run: Run | None = None                # the running routine's, to make it due again when it is cut off
+        self._routine_notes: dict[tuple, list[str]] = {}   # routine (_run_of) -> what its cut-off tries had done
+        self._routines_retried: set[str] = set()    # routines that ran again after a sign-in, until a run ends
+        self._mends: dict[int, str] = {}            # queued or running turn -> the item its Fix was pressed for
+        self._reachable = self._provider_online      # (a test has no network)
+        self._routines_again = self._routines_looking = False
+        self._routines_timer: asyncio.TimerHandle | None = None
+        self._outcome: tuple[bool | None, str, str] = (None, "", "")     # how the last turn ended: ok, words, log
+        self._overran = False                       # the running routine took too long and is being ended for it
+        self._away_since: float | None = None       # when the person left, while they are away
+        self._routine_ran = 0.0                     # when the last run of a routine ended
+        self._kept: list[Item] = []                 # what the running turn has kept in Autopilot
+        self._followed = False                      # the running turn has made something that will wake somebody
         # The machine's readings. BOMBADIL_VITALS=0 turns the card off (the tests do, so nothing reads /proc).
         self.vitals = vitals if vitals is not None else (Vitals() if os.environ.get("BOMBADIL_VITALS") != "0"
                                                          else None)
@@ -871,6 +888,8 @@ class AgentD:
             await self._card_message(msg, writer)
         elif isinstance(t, str) and t in voice.TYPES:
             await self.voice.handle(t, msg, writer)
+            if t in ("bar", "presence"):
+                self._presence()
             if t == "bar" and await self._persons(writer):
                 await self.keycard.on_bar(writer)
         elif t == "desk":
@@ -955,7 +974,7 @@ class AgentD:
         resting = self._rest_msg()
         queue = []
         for i, p in self.pending:
-            entry = {"turn": i, "prompt": p}
+            entry = {"turn": i, "prompt": self._shown(i, p)}
             if resting is not None and not self._runnable(p):
                 entry["wait"] = resting["wait"]   # the chip says when it will run, not "next"
             queue.append(entry)
@@ -992,7 +1011,7 @@ class AgentD:
         try:
             # "why" is a launcher word only while a turn runs: then it asks about the step in front of you.
             busy = self.current is not None
-            return await asyncio.to_thread(lambda: launcher.match(text, None, self.dev, busy, self.autopilot.names()))
+            return await asyncio.to_thread(lambda: launcher.match(text, None, self.dev, busy, self.autopilot.names))
         except Exception as e:  # noqa: BLE001 - when in doubt the agent gets the text
             print(f"agentd: launcher match: {type(e).__name__}: {e}", file=sys.stderr)
             return None
@@ -1289,7 +1308,8 @@ class AgentD:
             pass   # the loop is closed: agentd is stopping
 
     async def _away_show(self):
-        msg = await asyncio.to_thread(self.away.ask, self._away_sessions(), self._typed_before)
+        msg = await asyncio.to_thread(
+            lambda: self.away.ask(self._away_sessions(), self._typed_before, undoes=self.launcher.undoes()))
         await self.broadcast(msg)
 
     async def _typed(self, msg: dict, writer: asyncio.StreamWriter):
@@ -1312,6 +1332,28 @@ class AgentD:
             await self._send(writer, self.away.message())
         elif op == "seen" and self.away.seen():
             await self.broadcast(self.away.message())
+        elif op == "undo" and await self._persons(writer):
+            self._background(self._away_undo(str(msg.get("key") or "")))
+
+    async def _away_back(self, since: float):
+        """The person is back, and a routine ran while they were gone: the card says what happened."""
+        msg = await asyncio.to_thread(self._away_card, since)
+        if msg["rows"]:
+            await self.broadcast(msg)
+
+    def _away_card(self, since: float) -> dict:
+        return self.away.back(since, self._away_sessions(), undoes=self.launcher.undoes())
+
+    async def _away_undo(self, key: str):
+        """Undo on a row of the card. It takes back that turn or nothing: "undo" always means the last one, and
+        something may have run since the card was drawn."""
+        last = await asyncio.to_thread(self.launcher.undoes)
+        if last is None or key != f"turn:{last}":
+            await self.event("local", turn=None, action="undo", phase="done", ok=False, teaches=False,
+                             text="That is undone already, once you restart." if self.launcher.undo_waits() else
+                             "Something else ran after it. “undo” takes back the last thing first.")
+            return
+        await self.local(launcher.Action("undo"), "undo")
 
     def _vitals_asked(self, widget: str):
         """Desk.on_ask, from a worker thread: "show machine" raises the card even when nothing is wrong."""
@@ -1609,6 +1651,7 @@ class AgentD:
                                               msg.get("kind") or "job", msg.get("seconds"))
                 self._jobs_kick()
                 self._jobs_soon()
+                self._followed = True
                 self._tips_saw(*job_keys(rec["kind"]))
                 return result(True, started_text(rec, await asyncio.to_thread(self.jobs.log_path, rec["id"])))
             if op == "list":
@@ -1629,22 +1672,177 @@ class AgentD:
     # -- promises, watchers and Autopilot (autopilot.py) --
 
     async def _standing_tool(self, msg: dict) -> dict:
-        """The os-mcp `promise`, `set_watcher` and `autopilot` tools, answered to the one client that asked. Keeping
-        something needs the running turn, whose own words are kept beside it; listing and stopping need none."""
+        """The os-mcp `promise`, `set_watcher`, `set_routine` and `autopilot` tools, answered to the one client that
+        asked. Keeping something needs the running turn, whose own words are kept beside it; listing and stopping need
+        none. "followed" is bombadil-promise-check's: has this turn made anything that will wake somebody?"""
         turn = msg.get("turn")
         mine = turn if self.current is not None and not isinstance(turn, bool) and turn == self.current else None
+        if msg.get("op") == "followed":
+            return {"type": "standing-result", "id": msg.get("id"), "ok": mine is None or self._followed, "text": ""}
 
         def alive() -> bool:
             return self.current == mine and not self.stopping
+        prompt = self.turn_prompt or ""
+        words = "" if _app_of(prompt) is not None else mail_tools.typed_words(prompt)     # (an app's ask is not theirs)
         try:
-            ok, text = await self.autopilot.tool(msg, mail_tools.typed_words(self.turn_prompt or ""), mine, alive)
+            ok, text = await self.autopilot.tool(msg, words, self.turns if mine is not None else None, alive,
+                                                 self._has_kept, self._mends.get(mine, ""))
         except Exception as e:  # noqa: BLE001 - a tool call is always answered
             print(f"agentd: standing-tool: {type(e).__name__}: {e}", file=sys.stderr)
             ok, text = False, f"Autopilot failed: {launcher._reason(e)}"
         return {"type": "standing-result", "id": msg.get("id"), "ok": ok, "text": text}
 
+    def _has_kept(self, item: Item | None):
+        """The running turn kept something in Autopilot, or found that it was so already (None)."""
+        self._followed = True
+        if item is not None:
+            self._kept.append(item)
+
+    # -- routines: turns that nobody typed (routines.py) --
+
+    def _shown(self, turn: int | None, prompt: str) -> str:
+        """A turn's words where a person sees them."""
+        routine = self._routines.get(turn) if turn is not None else None
+        return routines.shown(routine) if routine is not None else prompt
+
+    def _is_away(self) -> bool:
+        """Nobody has touched anything for five minutes, on any screen. No bar: nobody can say, so they are there."""
+        bars = list(self.voice.bars.values())
+        return bool(bars) and all(b.idle for b in bars)
+
+    def _presence(self):
+        """The bar said whether the person is there."""
+        if self._is_away():
+            if self._away_since is None:
+                self._away_since = time.time() - voice._seconds("BOMBADIL_IDLE_SECONDS", voice.IDLE_SECONDS)
+                self._routines_soon()
+        elif self._away_since is not None:
+            since, self._away_since = self._away_since, None
+            if self._routine_ran >= since:
+                self._background(self._away_back(since))
+
+    def _routines_soon(self):
+        """A routine may be able to run now: its time came, the person left, a turn ended, the AI is back."""
+        if self._routines_looking:
+            self._routines_again = True
+        elif self._loop is not None and not self._loop.is_closed():
+            self._routines_looking = True
+            self._background(self._routines_look())
+
+    async def _routines_look(self):
+        try:
+            while True:
+                self._routines_again = False
+                await self._routine_start()
+                if not self._routines_again:
+                    return
+        finally:
+            self._routines_looking = False
+
+    def _free(self) -> bool:
+        """Nothing runs and nothing that could run waits."""
+        return self.current is None and not self._hold and not any(self._runnable(p) for _, p in self.pending)
+
+    async def _routine_start(self):
+        self._routines = {i: r for i, r in self._routines.items()
+                          if i == self.current or any(i == t for t, _ in self.pending)}
+        if not self._free():
+            return           # one at a time, and after what the person asked
+        item = await self.autopilot.next_routine(self._is_away(), self.access == "ready")
+        if item is not None and item.model and not await self._ai_reachable():
+            # A laptop that is offline is no failure of the routine's, and one that needs no AI goes first.
+            self._routines_later()
+            item = await self.autopilot.next_routine(self._is_away(), False)
+        if item is None or not self._free() or self._routines:
+            return
+        self.next_id += 1            # (nothing is awaited from here on: what is asked now comes after it)
+        self._routines[self.next_id] = item
+        self.pending.append((self.next_id, routines.prompt_of(item)))
+        self._wake.set()
+
+    def _routines_later(self):
+        """What keeps a routine from running does not say when it is over: look again in a while."""
+        if self._routines_timer is not None:
+            self._routines_timer.cancel()
+        self._routines_timer = asyncio.get_running_loop().call_later(ROUTINE_RETRY, self._routines_soon)
+
+    async def _routine_begin(self, turn: int) -> bool:
+        """The worker has taken a routine's turn. It begins only if it still may: since it was picked it can have been
+        stopped, paused or held, and the person can be back or have asked something. Else it stays due."""
+        begun, again = None, self._routines_soon
+        if not any(self._runnable(p) for _, p in self.pending):
+            try:
+                begun = await self.autopilot.begin(self._routines[turn].name, self._is_away())
+            except Exception as e:  # noqa: BLE001 - a disk nobody can write to: the worker goes on for the person
+                print(f"agentd: routine {self._routines[turn].name}: {type(e).__name__}: {e}", file=sys.stderr)
+                again = self._routines_later
+        if begun is None:
+            self._routines.pop(turn, None)
+            again()
+            return False
+        item, self._run = begun
+        self._routines[turn] = item
+        if notes := self._routine_notes.get(_run_of(item)):
+            self._resume_notes[turn] = notes
+        return True
+
+    async def _routine_again(self, turn: int):
+        """A routine's turn was cut off by the plan's limit or a sign-in that was gone. It does not wait in the queue,
+        where nothing would look at it again: it is due once more, and runs when a routine may."""
+        self._routines.pop(turn, None)
+        run, self._run = self._run, None
+        if run is None:
+            return
+        try:
+            await self.autopilot.again(run)
+        except Exception as e:  # noqa: BLE001 - its next time is still to come
+            print(f"agentd: routine {run.item.name}: {type(e).__name__}: {e}", file=sys.stderr)
+
+    def _provider_online(self) -> bool:
+        host = self.provider.signin_host
+        return host is None or signin.reachable(*host)
+
+    async def _ai_reachable(self) -> bool:
+        try:
+            return await asyncio.to_thread(self._reachable)
+        except Exception:  # noqa: BLE001 - cannot tell: let the turn find out
+            return True
+
+    def _routine_overran(self, turn: int):
+        if self.current == turn and not self.stopping:
+            self._overran = True
+            self._background(self.stop())
+
+    async def _routine_over(self, turn: int):
+        """A turn is over. When it was a routine's, and is not to run again (_routine_again), how it went is kept."""
+        item = self._routines.pop(turn, None)
+        if item is None:
+            return
+        self._run = None
+        self._routine_notes.pop(_run_of(item), None)
+        self._routines_retried.discard(item.name)
+        self._routine_ran = time.time()
+        ok, text, log = self._outcome
+        if self._overran:
+            ok, text = False, routines.OVERRAN
+        try:
+            await self.autopilot.ended(item, ok, routines.closing(item, text), log)
+        except Exception as e:  # noqa: BLE001 - its next time is still to come
+            print(f"agentd: routine {item.name}: {type(e).__name__}: {e}", file=sys.stderr)
+
+    async def _routine_steps(self, log: str):
+        """"Steps" beside a routine's answer: the turn it came from, in the drawer."""
+        path = _own_turn_log(log)
+        if path is None:
+            await self._autopilot_say("That run's steps are not on this computer any more.", False)
+        else:
+            await self._details_file(path)
+
     async def _autopilot_word(self, action: launcher.Action, typed: str):
         """"autopilot", or "pause", "resume" and "stop" with the name of something in it: no model, no turn."""
+        if action.kind == "hold":
+            await self.autopilot.hold(action.verb == "hold")
+            return
         if action.kind == "kept":
             await self.autopilot.act(action.target, action.verb)
             return
@@ -1672,10 +1870,10 @@ class AgentD:
         await asyncio.to_thread(self.jobs.stop, job_id)
         self._jobs_soon()
 
-    async def _autopilot_view(self, item):
+    async def _autopilot_view(self, name: str):
         """What a row is, in the drawer: the person's words, its check, and what that last found."""
         try:
-            await asyncio.to_thread(self.launcher.details, [launcher._bombadil(), "autopilot", "show", item.name], True)
+            await asyncio.to_thread(self.launcher.details, [launcher._bombadil(), "autopilot", "show", name], True)
         except Exception as e:  # noqa: BLE001
             await self._autopilot_say(f"Could not show it: {launcher._reason(e)}", False)
 
@@ -1683,12 +1881,15 @@ class AgentD:
         """What the next turn's prompt says happened without it."""
         self.notes = [*self.notes, note][-10:]
 
-    async def _ask_as(self, who: str, text: str):
+    async def _ask_as(self, who: str, text: str, mends: str = ""):
         """Queue a turn that a press asked for. Its words are agentd's and not typed by the person, and `who` says
-        so (`asked_by`): nothing in it counts as their word for the desk or for an address."""
+        so (`asked_by`): nothing in it counts as their word for the desk or for an address. `mends` is the one item of
+        Autopilot that the turn may make again or resume, because Fix was pressed for it."""
         self.next_id += 1
         turn_id = self.next_id
         self.asked_by[turn_id] = who
+        if mends:
+            self._mends[turn_id] = mends
         waits = not self._runnable(text)
         self.pending.append((turn_id, text))
         self._wake.set()
@@ -2040,7 +2241,7 @@ class AgentD:
         if action.kind in ("messages", "connect"):
             await self._connect_word(action, typed, via)
             return
-        if action.kind in ("autopilot", "kept"):
+        if action.kind in ("autopilot", "kept", "hold"):
             await self._autopilot_word(action, typed)
             return
         if action.kind in ("newkey", "showkey"):
@@ -2076,6 +2277,7 @@ class AgentD:
             finally:
                 self._hold -= 1
                 self._wake.set()
+                self._routines_soon()      # one that came due meanwhile found the machine busy
             return
         await self._local(action, typed, via)
 
@@ -2096,6 +2298,13 @@ class AgentD:
         ok, text = await self._run_action(action)
         if action.kind == "restart" and not ok:
             self.voice.forget_restart()
+        if ok and action.kind == "undo":
+            # What those turns had kept lives in the home folder, where no restore point reaches.
+            gone = await self.autopilot.undone(self.launcher.undone_turns())
+            if gone:
+                text += f" Gone from Autopilot: {', '.join(gone)}."
+            if self.away.up and self.away.undoes(await asyncio.to_thread(self.launcher.undoes)):
+                await self.broadcast(self.away.message())
         if ok and bye:
             text = bye
         await self.event("local", turn=None, action=action.kind, target=action.target, verb=action.verb,
@@ -2338,7 +2547,7 @@ class AgentD:
     def _signed_out_text(self, said: str) -> str:
         """What the pill says when the running turn found its login gone. On the rerun after a
         sign-in it is the CLI's own words: the login is not what is wrong."""
-        if self.current in self._retried:
+        if self._ran_again(self.current):
             return said
         tp = self._turn_provider
         return f"{tp.title or tp.name} signed you out."
@@ -2421,6 +2630,7 @@ class AgentD:
             if self.tips is not None:
                 self.tips.ready()   # the day the first week begins, the first time
             self._wake.set()
+            self._routines_soon()
             await self.voice.on_ready(ask or None)   # the card if it is due, else a boot line a bar waits for
         self._tips_soon()       # what Tips can teach follows the setup
 
@@ -2661,14 +2871,17 @@ class AgentD:
     async def _signed_out_turn(self, turn_id: int, prompt: str, stopped: bool = False):
         """The turn found the login gone: sign in again, and run the prompt once more after
         (unless the user had stopped it: that ask is called off)."""
-        if turn_id in self._retried:
+        if self._ran_again(turn_id):
             # It ran again after a sign-in that worked and got the same answer: the login is not
             # what is wrong (a 403, an API key in the environment), and another sign-in would only
             # loop. The turn already showed the CLI's own words.
             self._login_gone = False
             return
         self._login_gone = True
-        if not stopped:
+        if not stopped and (routine := self._routines.get(turn_id)) is not None:
+            self._routines_retried.add(routine.name)
+            await self._routine_again(turn_id)
+        elif not stopped:
             self._retried.add(turn_id)
             self.pending.insert(0, (turn_id, prompt))
             self._keep_asker(turn_id)
@@ -2677,6 +2890,11 @@ class AgentD:
             await self.broadcast({"type": "event", "kind": "queued", "turn": turn_id, "prompt": prompt})
         await self._set_access("signed_out", f"{self._title()} signed you out.", "error")
         await self.start_signin()
+
+    def _ran_again(self, turn_id: int) -> bool:
+        """Is this turn the second try, after a sign-in?"""
+        routine = self._routines.get(turn_id)
+        return routine.name in self._routines_retried if routine is not None else turn_id in self._retried
 
     def _keep_asker(self, turn_id: int):
         """A turn that goes back to the queue is the same ask: who asked stays with it, so a loop's or a
@@ -2782,7 +3000,11 @@ class AgentD:
         cut, self._cut = self._cut, []
         self._limit = self._limit_rest = None
         self._requeued = False
-        if again:
+        if again and (routine := self._routines.get(turn_id)) is not None:
+            before = self._routine_notes.get(_run_of(routine), [])
+            self._routine_notes[_run_of(routine)] = [*before, *(c for c in cut if c not in before)][-6:]
+            await self._routine_again(turn_id)
+        elif again:
             before = self._resume_notes.get(turn_id, [])
             notes = [*before, *(c for c in cut if c not in before)][-6:]
             if notes:
@@ -2791,7 +3013,8 @@ class AgentD:
             # Not heard by the model, if it refused at once: the rerun is told what happened without it.
             self.notes = (self._turn_notes + self.notes)[-10:]
             self.pending.insert(0, (turn_id, prompt))
-            await self.broadcast({"type": "event", "kind": "queued", "turn": turn_id, "prompt": prompt})
+            await self.broadcast({"type": "event", "kind": "queued", "turn": turn_id,
+                                  "prompt": self._shown(turn_id, prompt)})
         if tp is self.provider and self.access in ("ready", "resting"):
             await self._settle()   # says it (the setup line and the queue) to every client
         else:
@@ -3038,8 +3261,16 @@ class AgentD:
             if self._tips_timer is not None:
                 self._tips_timer.cancel()   # the card turns after this turn, not in the middle of it
                 self._tips_timer = None
-            self.mail.begin(turn_id, self.session_id)   # a conversation that has read mail still holds it
-            self.connect.begin(turn_id, self.session_id)   # ... or messages (one ledger, so a second say changes nothing)
+            if turn_id in self._routines and not await self._routine_begin(turn_id):
+                self.current, self.stopping = None, False
+                continue
+            routine = self._routines.get(turn_id)
+            self._outcome, self._overran, self._kept, self._followed = (None, "", ""), False, [], False
+            talk = None if routine is not None else self.session_id      # a routine starts a conversation of its own
+            self.mail.begin(turn_id, talk)      # a conversation that has read mail still holds it
+            self.connect.begin(turn_id, talk)   # ... or messages (one ledger, so a second say changes nothing)
+            limit = asyncio.get_running_loop().call_later(routines.LONGEST, self._routine_overran, turn_id) \
+                if routine is not None else None
             self._open_card = None   # the bar puts its card away when a turn starts (unless a box is being written in)
             self._limit = self._limit_rest = None
             self._requeued = False
@@ -3054,8 +3285,14 @@ class AgentD:
                 stopped = self.stopping
                 self.current = None
                 self.awake.look()
-                self.mail.end(turn_id, self.session_id)   # what it read stays with the conversation it resumes into
-                self.connect.end(turn_id, self.session_id)
+                if limit is not None:
+                    limit.cancel()
+                if routine is not None:
+                    self.mail.forget(turn_id)
+                    self.connect.forget(turn_id)
+                else:
+                    self.mail.end(turn_id, self.session_id)   # what it read stays with the conversation it resumes into
+                    self.connect.end(turn_id, self.session_id)
                 self.narrator = None
                 self._files = None
                 self.plan_msg = None
@@ -3069,6 +3306,8 @@ class AgentD:
             if self._signed_out and self._turn_provider is self.provider:
                 # (Not when "use codex" came mid-turn: that login was not the one that failed.)
                 await self._signed_out_turn(turn_id, prompt, stopped)
+            await self._routine_over(turn_id)
+            self._routines_soon()
 
     async def event(self, kind: str, *, teaches: bool = True, **fields):
         """Tell every client, and log it in the turn's file. `teaches=False` keeps a local event from counting as
@@ -3088,14 +3327,18 @@ class AgentD:
 
     async def turn(self, prompt: str):
         shell = prompt.startswith("!")
-        asked_by = self._turn_asked_by = self.asked_by.pop(self.current, None)
+        routine = self._routines.get(self.current)
+        asked_by = self.asked_by.pop(self.current, None)
+        # That nobody typed a routine is known by its being one, and by nothing that could get lost on the way.
+        asked_by = self._turn_asked_by = routines.WHO if routine is not None else asked_by
         origin = self._origins.pop(self.current, "typed")
+        shown = self._shown(self.current, prompt)
         # What the person typed. A turn a coding session asked for has none, nor has one the loop wrote for a tap
         # on an offer (it only quotes them): the desk stays as it is.
         self.turn_prompt = None if asked_by or origin == "loop" else prompt
         started = time.time()
         self.narrator = narrator = narrate.Narrator()
-        if not shell:
+        if not shell and routine is None:
             narrator.note_prompt(prompt)   # a [Screen] block or a coding session's request came in with it
         log = paths.state_dir() / "turns" / f"{int(started * 1000)}-{self.current}.jsonl"
         log.parent.mkdir(parents=True, exist_ok=True)
@@ -3107,15 +3350,18 @@ class AgentD:
         waiting = {i for i, _ in self.pending}
         self.asked_by = {i: who for i, who in self.asked_by.items() if i > self.current or i in waiting}
         self._origins = {i: who for i, who in self._origins.items() if i > self.current or i in waiting}
-        self._facts = _Facts(log.stem, self.current, started, "session" if asked_by else origin, asked_by)
+        self._mends = {i: name for i, name in self._mends.items() if i >= self.current or i in waiting}
+        self._facts = _Facts(log.stem, self.current, started,
+                             routines.WHO if routine is not None else "session" if asked_by else origin, asked_by)
         # Something true on screen before snapper, which can take a second.
-        await self.event("turn_start", prompt=prompt, snapshot=None, asked_by=asked_by)
+        await self.event("turn_start", prompt=shown, snapshot=None, asked_by=asked_by)
         await self.broadcast(self._status())
         if shell and not asked_by:
             self._tips_saw(*BANG)   # the person typed it; a helper's "!" teaches nobody
         if not shell and not self.provider.installed:
-            await self.event("error", text=f"{self.provider.binary} is not installed yet: press Super+Return "
-                                           "and run bombadil-setup")
+            missing = f"{self.provider.binary} is not installed yet: press Super+Return and run bombadil-setup"
+            self._outcome = (False, missing, "")
+            await self.event("error", text=missing)
             await self.event("turn_end", seconds=0, summary="", changed=False, irreversible=False,
                              stopped=False, line="")
             return
@@ -3138,7 +3384,7 @@ class AgentD:
         if self.snaps.available:
             await self.event("status", text="Saving a restore point", risk=None, command=None, source="step")
             try:
-                snap = await asyncio.to_thread(self.snaps.create, f"turn:{n}: {prompt[:60]}")
+                snap = await asyncio.to_thread(self.snaps.create, f"turn:{n}: {shown[:60]}")
             except subprocess.CalledProcessError as e:
                 await self.event("error", text=f"no undo point for this turn: snapper failed ({(e.stderr or '').strip()[-200:]})")
             if snap:
@@ -3149,18 +3395,21 @@ class AgentD:
             line = self._stopped_line or "Stopped."
             await self.event("turn_end", seconds=round(time.time() - started, 1), summary="", changed=False,
                              irreversible=False, stopped=True, line=line, read=narrator.read_list())
+            self._outcome = (None, "", str(log))
             self._log(prompt, {"text": "", "ok": None}, snap, [], True, "", narrator.read_list(), n=n,
                       started=started, files=files)
             self._poke(kind="turn_end", n=n)
             return
-        turn = providers.Turn(prompt=prompt, session_id=self.session_id)
+        turn = providers.Turn(prompt=prompt, session_id=None if routine is not None else self.session_id)
         files.cwd = str(turn.cwd)
         self.workdir.mkdir(parents=True, exist_ok=True)
         if shell:
             cmd = ["sh", "-c", prompt[1:]]
             source = providers.Shell()
         else:
-            if self.notes:
+            if routine is not None:
+                turn.prompt = routines.told(routine, time.time(), self._is_away())
+            elif self.notes:
                 # Open, undo and the rest happened without the model; tell it before it acts.
                 turn.prompt = ("[Done by the user without you since your last turn: "
                                + "; ".join(self.notes) + "]\n\n" + prompt)
@@ -3195,7 +3444,7 @@ class AgentD:
             limit=64 * 1024 * 1024)  # a stream-json line can carry a whole screenshot
         # The brain names the turn's writes by its scope; until this note arrives they are
         # "a turn now running", and the row at the end says which files were its own.
-        self._poke(kind="turn_start", n=n, unit=self._unit, prompt=prompt, t=started)
+        self._poke(kind="turn_start", n=n, unit=self._unit, prompt=shown, t=started)
         if self.stopping:
             # Stop came while the CLI was being started.
             self._background(self._stop_proc(proc, self._unit))
@@ -3213,6 +3462,7 @@ class AgentD:
         await self.broadcast(self._status())
 
         result = {"text": "", "ok": None}
+        went_wrong = ""       # the CLI's own last words, when it ended without a result
         pending_session = None
         reported_error = False
         if shell:
@@ -3293,7 +3543,8 @@ class AgentD:
                 if not shell and (self._signed_out or self._turn_provider.signed_out(err)):
                     self._signed_out = True
                     err = self._signed_out_text(err)
-                await self.event("error", text=err or f"{source.name} exited with {proc.returncode}")
+                went_wrong = err or f"{source.name} exited with {proc.returncode}"
+                await self.event("error", text=went_wrong)
         finally:
             if proc.returncode is None:
                 proc.kill()
@@ -3313,7 +3564,8 @@ class AgentD:
             if self._limit is not None:
                 # The account said no (providers.limit): not a failure of this ask. It waits for the limit
                 # to lift and runs again, and what it changed before that stays (Undo and Details too).
-                again = self._requeued = not stopped and self._turn_provider is self.provider
+                again = self._requeued = not stopped and (self._turn_provider is self.provider
+                                                          or self.current in self._routines)
                 if again:
                     ends = {"requeued": True}
                     line = self._cut_off_line(narrator)
@@ -3323,16 +3575,24 @@ class AgentD:
             # The login was gone and the ask runs again after the sign-in (_signed_out_turn): its row is not how it
             # ended either, though the turn itself closes as one that failed.
             rerun = (self._signed_out and not stopped and self._turn_provider is self.provider
-                     and self.current not in self._retried)
+                     and not self._ran_again(self.current))
+            self._outcome = (None if stopped else result["ok"] is True, result["text"] or went_wrong, str(log))
+            if self._kept:
+                try:                     # as they are now: one can have been stopped, or made again another way
+                    ends = {**ends, "kept": [autopilot.chip(i, time.time())
+                                             for i in await self.autopilot.still(self._kept)]}
+                except OSError as e:
+                    print(f"agentd: autopilot: {e}", file=sys.stderr)
             await self._clear_streams()
             await self.event("turn_end", seconds=round(time.time() - started, 1), summary=summary,
                              changed=bool(narrator.done), irreversible=narrator.irreversible,
                              stopped=stopped, line=line, read=narrator.read_list(), **ends)
-            self._log(prompt, result, snap, cmd, stopped, line if ends else summary, narrator.read_list(), n=n,
-                      unit=self._unit, started=started, files=files, requeued=bool(ends) or rerun)
+            self._log(prompt, result, snap, cmd, stopped, line if "requeued" in ends else summary,
+                      narrator.read_list(), n=n, unit=self._unit, started=started, files=files,
+                      requeued="requeued" in ends or rerun)
             self._poke(kind="turn_end", n=n)   # after the row: the brain reads it from the log
             self._closed_turn = self.current
-            if not ends:
+            if "requeued" not in ends:
                 self._background(self._receipt(self.current, narrator, before, self._befores))
 
     async def _on_event(self, ev, turn, result, pending_session, reported_error):
@@ -3415,7 +3675,8 @@ class AgentD:
             result.update(text=ev.get("text", ""), ok=ev.get("ok", True))
             if ev.get("ok", True):
                 # Adopt a session id only from a turn that worked, so a dead one is not kept.
-                if self._turn_provider in (None, self.provider):   # (not after "use codex" mid-turn)
+                if self._turn_provider in (None, self.provider) and self.current not in self._routines:
+                    # (Not after "use codex" mid-turn, and a routine's conversation ends with its run.)
                     self.session_id = ev.get("session_id") or pending_session or self.session_id
                 self._save_state()
             elif found := self._refusal(turn, ev):
@@ -3466,11 +3727,18 @@ class AgentD:
 
     def _log(self, prompt, result, snap, cmd, stopped=False, summary="", read=None, n=None, unit=None,
              started=None, files=None, requeued=False):
-        self._log_line({"t": time.time(), "prompt": prompt, "result": result["text"], "ok": result["ok"],
+        routine = self._routines.get(self.current)
+        if self._overran:         # it was ended for that, and nobody pressed stop
+            result, stopped = {"text": routines.OVERRAN, "ok": False}, False
+        extra = {"routine": routine.name,
+                 "line": routines.closing(routine, result["text"]),
+                 "undo": snap is not None and bool(getattr(self.narrator, "system", False))} if routine else {}
+        self._log_line({"t": time.time(), "prompt": self._shown(self.current, prompt), "result": result["text"],
+                        "ok": result["ok"], **extra,
                         "snapshot": snap.number if snap else None,
                         "provider": "shell" if prompt.startswith("!") else self.provider.name,
                         "model": None if prompt.startswith("!") else self.provider.model,
-                        "session": self.session_id, "stopped": stopped, "summary": summary,
+                        "session": None if routine else self.session_id, "stopped": stopped, "summary": summary,
                         "changed": bool(summary), "made": list(getattr(self.narrator, "made", ())),
                         # What the turn read, yours or outside.
                         "read": read or [],
@@ -3486,6 +3754,9 @@ class AgentD:
         the resting line itself."""
         tp, r = self._turn_provider, self._limit_rest
         title = tp.title or tp.name
+        routine = self._routines.get(self.current)
+        if routine is not None:              # it is no ask of theirs, and runs again when they are away
+            return f"“{routine.title}” stopped at {title}’s limit. It runs again once that has lifted."
         if not narrator.done:
             return rest.words(r, title)["line"]
         return rest.cut_off(title, r, narrator.touched_text().removesuffix(" so far"))
@@ -3717,6 +3988,11 @@ def _peer_pid(writer: asyncio.StreamWriter) -> int | None:
     except (AttributeError, OSError, struct.error):
         return None
     return pid or None
+
+
+def _run_of(item: Item) -> tuple[str, float, str]:
+    """A routine as it is: made again another way, it is another."""
+    return item.name, item.made, item.run
 
 
 def _own_turn_log(path: str) -> Path | None:

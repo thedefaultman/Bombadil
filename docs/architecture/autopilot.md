@@ -1,13 +1,13 @@
-# Autopilot: promises, watchers and the one list
+# Autopilot: promises, watchers, routines and the one list
 
-> **Status:** Partly shipped. Promises ("tell me when the ISO is done"), watchers ("tell me whenever a PDF lands in Downloads"), the Autopilot list with Pause, Resume and Stop, and the interface for watchers of Bombadil's own are built. Routines ("every night, do this"), "hold everything", the machine's own upkeep in the list, the check that catches a promise made in words alone and the chip that slides into the dot are Designed
-> **Code:** `src/bombadil/standing.py`, `src/bombadil/autopilot.py`, `bin/bombadil-check`, `bin/bombadil` (`autopilot`), `src/bombadil/agentd.py` (`_standing_tool`, `_autopilot_*`, `_ask_as`), `src/bombadil/launcher.py` (`AUTOPILOT_COMMANDS`, `_kept_action`), `src/bombadil/jobs.py` (`start` with `out`), `src/bombadil/procs.py` (`AGENT_SCOPES`), `src/bombadil/mcp_server.py` (`promise`, `set_watcher`, `autopilot`), `src/bombadil/cards.py` (`validate_list`), `src/bombadil/notices.py` (`keep`), `src/bombadil/paths.py` (`standing_dir`, `user_units`), `src/bombadil/providers.py` (`base_prompt`), `src/bombadil/narrate.py`, `shell/ListFace.qml`, `shell/PillState.qml` (`noticeShown`, `_takeCard`)
+> **Status:** Shipped. Promises ("tell me when the ISO is done"), watchers ("tell me whenever a PDF lands in Downloads"), routines ("every night, do this"), the one list with Pause, Resume and Stop, "hold everything", the machine's own care in the list, the check that catches a promise made in words alone, and the interface for watchers of Bombadil's own. What is missing is under [Known gaps](#known-gaps)
+> **Code:** `src/bombadil/standing.py`, `src/bombadil/autopilot.py`, `src/bombadil/routines.py`, `src/bombadil/upkeep.py`, `bin/bombadil-check`, `bin/bombadil-promise-check`, `bin/bombadil` (`autopilot`), `src/bombadil/agentd.py` (`_standing_tool`, `_autopilot_*`, `_routine_*`, `_presence`, `_away_undo`, `_ask_as`), `src/bombadil/launcher.py` (`AUTOPILOT_COMMANDS`, `HOLD_WORDS`, `_kept_action`, `undoes`, `undone_turns`), `src/bombadil/away.py` (`_routine_item`, `undoes`), `src/bombadil/jobs.py` (`start` with `out`), `src/bombadil/procs.py` (`AGENT_SCOPES`), `src/bombadil/mcp_server.py` (`promise`, `set_watcher`, `set_routine`, `autopilot`), `src/bombadil/cards.py` (`validate_list`), `src/bombadil/notices.py` (`keep`), `src/bombadil/paths.py` (`standing_dir`, `user_units`), `src/bombadil/providers.py` (`base_prompt`, `PROMISE_HOOK`, `LATER_TOOLS`), `src/bombadil/narrate.py`, `packaging/bombadil/root/etc/codex/requirements.toml`, `packaging/bombadil/root/usr/lib/systemd/system/timer.d/50-bombadil-hold.conf`, `shell/ListFace.qml`, `shell/KeptChip.qml`, `shell/PillState.qml` (`noticeShown`, `_takeCard`, `kept`), `shell/DeskState.qml` (`_awayAct`)
 > **Design:** [Passenger brief, piece 4](../design/passenger-brief.md#4-promises-that-keep-and-one-autopilot-list), and rule 5 of [its rules](../design/passenger-brief.md#the-rules): nothing runs on its own that is not in one list
-> **Verified:** 2026-12-25 against the change that adds it, on top of `main` at `524ced4`: the tests named under [Tests](#tests), and `tests/standing/on_systemd.py` on systemd 263 in an Arch container with a real user manager. Not yet tried on an installed machine
+> **Verified:** 2026-12-25 against the change that adds it, on top of `main` at `169135e`: the tests named under [Tests](#tests), `tests/standing/on_systemd.py` on systemd 263 in an Arch container with a real user manager, "hold everything" there over a restart, the headless desktop (`tests/desktop/run.sh`), and the promise check with the real Claude Code 2.1.358 against a stand-in for the API. Not yet tried on an installed machine, and the check not with a real Codex
 
 A passenger has to be able to trust "I'll let you know". A model cannot keep that by itself: its process ends with the turn, and nothing wakes it. So a promise in Bombadil is a file that systemd acts on. It waits without `agentd` and without the AI, it is there after a restart, and it stands in one list the person can open with a word and stop with a press. If it is not in that list, it does not exist.
 
-A **promise** speaks once and is gone. A **watcher** stays and speaks every time, until it is stopped.
+A **promise** speaks once and is gone. A **watcher** stays and speaks every time, until it is stopped. A **routine** does something again and again: it is the person's own ask with a time attached.
 
 ## What the person sees
 
@@ -17,7 +17,11 @@ A **promise** speaks once and is gone. A **watcher** stays and speaks every time
 - **There are many.** Four lines are up at once. What had to make room for a newer one is not gone: it comes back when a place is free, the newest first.
 - **It was missed.** When the time went by while the computer was off, the line comes at the next sign-in and says so: "Late, this was for 17:00: Call the dentist". One that was said on time and that nobody put away says what day it is from when it is said again: "From Tue 17:00: Call the dentist".
 - **It cannot look.** A check that stopped working says one line, "I cannot check “The site is up”: curl: command not found", with Fix (a turn that mends the check) and Stop. A laptop that is offline for an evening, or shut for a weekend, is not such a case, and nothing is said.
-- **The list.** `autopilot`, `what are you watching`, `my reminders` or `promises` in the pill opens one card with everything that runs on its own, in groups: Promises, Watching, Running now. Each row says how it looks ("Looks every 5 min, no AI"), whether it runs a command, when it last spoke and, for a time, when it comes. Pause and Stop are on the row; a click on the row opens the drawer with the person's own words, the check and what it last found. `pause new pdfs`, `resume new pdfs` and `stop watching new pdfs` do the same by name, and the answer says what stopped ("Stopped: The ISO is done. You will not be told."). None of this asks the model, so it works when the AI is resting. What could mean two things goes to the agent: a question ("cancel the dentist?"), a name that two rows have, and "stop" with the name of an app, a project or a session. With an app of the person's own called Reminders, `reminders` opens that app.
+- **"Every night, clear old installers out of Downloads."** The agent does it at once, while the person watches, and then says "I'll do this every night at 22:00". Beside that line stands a small chip with a clock, "Clear old installers · Every night at 22:00", and Stop. After ten seconds it slides down into the dot (never under the pointer), so one sees where it went. A promise and a watcher get the same chip.
+- **It runs while nobody is there.** Later runs wait until nobody has touched the computer for five minutes, on any screen, and come one at a time after whatever the person asked. A routine whose hour the person named ("at nine, exactly") runs at that hour. Each run is an ordinary turn, with its own restore point, its steps and its row in the log, under the routine's name. Back at the computer, the desk's Away card says what ran and how it ended, with Undo when the run changed the system and is still the last thing that did. A routine that was asked to report ("every morning, tell me what is new") puts its answer above the pill, with its steps behind Steps.
+- **It does not work.** One failed run is a note in its row. After two in a row the routine is paused and one line says so, with Fix and Stop; it stays until it is pressed or put away, over a restart too, since a routine runs when nobody is there to read it. Fix is a turn that finds out why, and puts a mended routine in the place of the old one or resumes it. Being offline, signed out or out of plan is not a failure: it waits, and runs once when it can. `run clear old installers` tries it at once, and one that is paused runs that once and stays paused.
+- **"Hold everything."** Routines and the machine's care wait until "resume everything", over a restart too. Promises and watchers go on, since they only speak. The first row of the list says that everything is held, and since when, with Resume. What is paused or stopped while everything is held does not start with the rest.
+- **The list.** `autopilot`, `what are you watching`, `my reminders` or `promises` in the pill opens one card with everything that runs on its own, in groups: Routines, Promises, Watching, Running now, The machine's care (telling the disk what is free, clearing old restore points: anything the system has on a timer) and Something else (a timer that somebody made by hand, for the system or for themselves, and a crontab). Each row says how it looks ("Looks every 5 min, no AI"), whether it runs a command, when it last spoke and, for a time, when it comes. Pause and Stop are on the row; a click on the row opens the drawer with the person's own words, the check and what it last found, or for the machine's care its unit files. `pause new pdfs`, `resume new pdfs`, `stop watching new pdfs` and `run clear old installers` do the same by name, and the answer says what stopped ("Stopped: The ISO is done. You will not be told."). None of this asks the model, so it works when the AI is resting. The machine's care answers to its words too (`pause clear old restore points`) and to its unit's name. What could mean two things goes to the agent: a question ("cancel the dentist?"), a name that two rows have, and "stop" with the name of an app, a project or a session. With an app of the person's own called Reminders, `reminders` opens that app.
 - **With the keyboard.** Tab in an empty pill goes to the first row of the open list, Tab walks on through the rows and their buttons, the list scrolls along, and Esc puts it away.
 
 The words are plain and short because the person is reading them days later: the line is the sentence they asked to be told, not a report about a job.
@@ -63,12 +67,63 @@ sequenceDiagram
     A->>P: one line above the pill, until it is put away
 ```
 
+### A routine's run
+
+A routine is a service and an `OnCalendar` timer like a promise for a time, with `When`, `Exact`, `Tell` and `Model` in its `[X-Bombadil]` section, and `run` in its folder: a command, or what the AI is asked each time. The agent is told to prefer a command, which costs no AI. `Persistent=yes` brings a night that was missed at the next sign-in, once.
+
+When its time comes, `due` is left like for a promise, and it *stays* there until `agentd` can run it. `AgentD._routines_soon` looks when something may have changed: a word from a unit, the person leaving, the end of a turn, the AI coming back, "resume everything", `run <name>`. `Standing.next_routine` then picks the one that has waited longest and may run: not paused, nothing held, the person away (or the hour named, or the run asked for), and the AI ready if it needs it. With no way to the AI, one that is a command goes ahead of one that asks it. The worker looks once more, under the lock, when it takes the turn (`Standing.begin`): a routine that was stopped, paused or held in between, or whose person is back, does not begin and stays due.
+
+A run that something else cut off (the plan's limit, a sign-in that was gone) does not wait in the queue, where nothing would look at it again. `Standing.again` makes it due as it was, on the disk, so everything above holds for its next try as well: a stop is a stop, a restart loses nothing, and it runs once, however many of its times went by.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Waiting
+    Waiting --> Due: its time (systemd), or "run it"
+    Due --> Running: nobody there, nothing else runs, nothing held
+    Running --> Waiting: it worked, or the person stopped it
+    Running --> Due: the plan's limit, or a sign-in that is gone
+    Running --> Waiting: the first failure in a row
+    Running --> Paused: the second, and one line says so
+    Paused --> Waiting: resume, or a new one in its place (Fix)
+    Paused --> Running: "run it", once, and it stays paused
+```
+
+- **It is a turn.** `_routine_start` puts it in the queue. That it is a routine is known by its place in `_routines`, and `turn()` marks it `asked_by: "routine"` from that, so nothing in it counts as the person's own word: not for the desk, not for an address, and not for another routine. A command goes the way of `!command`. Everywhere the turn is shown it is called by the routine's title; what it was told is what a click on its row in Autopilot opens.
+- **In a conversation of its own.** The AI starts fresh each time and is told what it is, when it runs, what the person said when they set it up, and that nobody is there to answer (`routines.told`). Its conversation is dropped after the run: the person's own goes on where it was, and does not count as a reader of the mail a routine read ([mail](mail.md)). The person's next turn hears one sentence: that it ran, whether it worked, and where its steps are.
+- **How it went** is the outcome of the turn: the CLI's result, or a command's exit status. A run longer than an hour is ended, and that is a failure. One the person stops is not. One the plan's limit cuts off is no failure: it is due again, and told then what the tries before had done. What the person did meanwhile counts: paused while it ran, it does not come back, and held, it waits with the rest. One that finds the sign-in gone runs once more after it; when that says the same, it has failed.
+- **Two failures** pause it. The line that says so is on the disk before the pause is (`Line.failed` in `lines.json`). Fix begins a turn that may do two things nobody typed: resume that one item, and call `set_routine` under its title, which puts the new one in its place (`Standing._replace_routine`: the person's words, the turn that made it, and `exact` and `tell` where the call leaves them out, stay, and until the new one stands the old one does). The line goes when the routine is resumed or stopped, by a press, a word or the `bombadil` command (`Standing.gave_up`, looked at whenever `agentd` reads what is due). What the run printed is not in the prompt, only where its steps are.
+- **Undo** in the Away card names the turn it means. `agentd` checks at the press that "undo" would still take back exactly that one (`Launcher.undoes`), and otherwise says that something else ran after it. A run counts whatever it seems to have done: what a script changes is not to be seen from outside, and an undo that goes past it would take back more than the person asked for. As everywhere, undo is about the system: files in the home folder stay ([restore points](restore-points.md)), which is why a routine is told to move files to the trash.
+- **A disk that is full or cannot be written** may be what a routine is there to mend, so it runs, and how it went is said and counted in memory (`Standing.ended`). One that cannot be taken off what is due does not begin, as it would run again and again; `agentd` looks again ten minutes later, and goes on with what the person asks.
+- **Undoing the turn that made something** takes it out of the list as well: `[X-Bombadil]` holds the number of that turn, and the answer says what is gone. Turns are counted from one again after an install, so what was made before that turn's restore point was taken is left alone. When undo finds a turn that the waiting restart takes back anyway, what that turn had made goes too.
+
+### Holding everything, and the machine's care
+
+`upkeep.py` asks systemd what else runs on a timer. Where a unit's file is decides what it is:
+
+| The file | In the list | What can be done |
+|---|---|---|
+| in a package's folder (`/usr/lib/systemd`), of the system or of the person's session | The machine's care, in plain words where `WORDS` knows it | Pause (`systemctl mask --now`, which holds over a restart) and Resume |
+| in `/etc/systemd/system` or the person's home folder, or made by `systemd-run` | Something else, by its name | Stop, and the answer says what brings it back |
+| a crontab | Something else, with how many lines it has | nothing here: `crontab -e` |
+
+A timer whose service runs at this moment has no next time, so which timers there are is read from the units (`list-units`) and only when from `list-timers`.
+
+"Hold everything" writes `standing/held.json`, with the system's timers that were on, and then stops those with `sudo`. In that order, so that what was stopped is always known. Said again, it stops what goes on all the same: what `sudo` refused the first time, or what was started since. Stopping lasts until a restart. Over a restart the package's drop-in for every timer of the system holds them: `timer.d/50-bombadil-hold.conf` is one condition, that nobody's `held.json` is there. Without it, each timer that catches up (`Persistent=`) would run its service at the start, before `agentd` is there to say no. Where the drop-in is not installed (a checkout), `agentd` stops the timers again when it starts.
+
+"Resume everything" removes `held.json` and then starts what it named. systemd starts none of several units when one of them cannot be, so then each is started by itself; one that is masked or gone is left, and any other that will not start is named in the answer. It starts by itself at the next restart, since a hold never masks and never disables. A timer that somebody switched on meanwhile starts with the rest: systemd kept it from starting without a word, and its condition says so. If `held.json` were lost, the machine's care would simply run again. If it is there and cannot be read, everything still counts as held, and then what starts with the computer is started (`timers.target`).
+
+One that `systemd-run` made is not held: stopping it is the end of it, and what it was for would never happen.
+
+### The check for a promise in words alone
+
+Both CLIs run `bin/bombadil-promise-check` when a turn is about to end (a Stop hook: `--settings` for Claude Code, `requirements.toml` for Codex, where it does nothing outside the machine's own agent). When the last message says "I'll let you know", "I'll remind you", "I'll keep an eye on it" and the like, outside quotes and code, and `agentd` answers that this turn has kept nothing and started no job, the agent is told so once and goes on: it keeps the promise, or says plainly that it will not. It never asks twice in a turn, and with no `agentd`, or anything else out of the ordinary, the turn just ends. Claude Code's own tools for coming back later (`Claude.LATER_TOOLS`) are switched off for the machine's agent, since they end with its process.
+
 ### Why units and files
 
 - **Not a scheduler in `agentd`.** `agentd` restarts when it is updated and stops when it breaks. A promise must not depend on it.
 - **Not transient units.** What `systemd-run --on-calendar` makes lives in the runtime directory and is gone at a restart. That is right for a background job ([the desk](desk.md)) and wrong for a promise.
 - **Not the vendors' own schedulers.** Those of a `claude -p` run end with its process, and nobody sees them.
-- **No AI in a look.** A check that asked a model every five minutes would spend the person's plan on nothing. What needs judgment is a turn, and that is what a routine is (Designed).
+- **No AI in a look.** A check that asked a model every five minutes would spend the person's plan on nothing. What needs judgment is a turn, and that is what a routine is.
 - **Its doing is the agent's.** The units, the first look and the jobs they start have names `procs.AGENT_SCOPES` knows, so a press, a chip or a `bombadil ask` from a check or a command is never taken for the person's ([who may do what](../security-model.md)).
 
 ## Interfaces other pieces depend on
@@ -77,14 +132,19 @@ sequenceDiagram
 |---|---|
 | `promise(title, say, at? \| path? \| check?, every?, run?)` | os-mcp tool: tell the user once |
 | `set_watcher(title, say, path? and/or check?, every?, run?)` | os-mcp tool: tell the user every time |
-| `autopilot(op, name?)` | os-mcp tool: `list`, `pause`, `resume`, `stop` |
-| `{"type": "standing-tool", "id", "turn", "op", ...}` | the three tools' line to `agentd`, answered with `standing-result` (`id`, `ok`, `text`) to the sender only |
+| `set_routine(title, when, do \| run, exact?, tell?)` | os-mcp tool: do something again and again. `when` is systemd's calendar, `do` what the AI is asked, `run` a command |
+| `autopilot(op, name?)` | os-mcp tool: `list`, `pause`, `resume`, `stop`, `run`, `hold`, `release`. What makes something run (`resume`, `run`, `release`) only in a turn the person typed, or for the one item whose Fix began the turn |
+| `{"type": "standing-tool", "id", "turn", "op", ...}` | the four tools' line to `agentd`, answered with `standing-result` (`id`, `ok`, `text`) to the sender only. `op: "followed"` is the promise check's question |
+| `kept` on `turn_end` | what the turn kept and is still kept when it ends: `[{name, title, when}]`, for the chips |
+| `{"type": "away", "op": "undo", "key": "turn:N"}` | Undo in the Away card |
 | `{"type": "standing-fire"}` | something is due; sent by `bombadil autopilot fire`. It names nothing, so all it can do is have `agentd` read its folders |
 | `keep` on a `notice`, `room` on a `notice_end`, `refresh` on a `card` | a line the person asked for; it only made room for another; the open card's rows again, for a bar that still has it |
-| `bombadil autopilot [list]`, `show NAME`, `pause\|resume\|stop NAME`, `fire NAME` | the same list in a terminal. It reads the units itself, so it works with `agentd` down |
+| `bombadil autopilot [list]`, `show NAME`, `pause\|resume\|stop\|run NAME`, `hold`, `release`, `fire NAME` | the same list in a terminal. It reads the units itself, so it works with `agentd` down |
 | `bombadil-check [--path PATH] [--every SECONDS] FOLDER`, with `--first` or `--after` | a look, and with a path the ones after it while something is on its way; 0 is "tell the user", 1 is "not now" |
 | a `list` card with `id` and `source` `autopilot` | the list, with `section` on each row and the row actions `pause`, `resume` and `stop` ([cards](cards-and-pictures.md)) |
 | `Autopilot.own` and `Autopilot.schedule` | watchers that ship with Bombadil, see [below](#a-watcher-of-bombadils-own) |
+
+`when` is a calendar time as `systemd-analyze calendar` reads it (`*-*-* 22:00`, `Mon..Fri 09:00`, `*-*-01 07:00`), and is kept the way systemd writes it. `standing.in_words` says the common ones as a person would ("every night at 22:00", "on weekdays at 09:00") and shows the others as they are.
 
 A check is a script that ends with 0 when it is so and 1 when it is not. Anything else means it could not look. What it prints is what `{out}` in `say` stands for (the last line; for a folder, the new files' names) and what `run` finds in `$OUT` (for a folder, the full paths, one a line). `run` is kept and started exactly as it was given.
 
@@ -96,11 +156,17 @@ A check is a script that ends with 0 when it is so and 1 when it is not. Anythin
 
 | Limit | Value | Where |
 |---|---|---|
-| Promises and watchers kept at once | 50 | `MAX_ITEMS` |
+| Promises, watchers and routines kept at once | 50 | `MAX_ITEMS` |
 | A look | 30 s, 20 MB written; of what it prints the last 64 KB, from the start of a line | `bin/bombadil-check` |
 | New files in one look | about 60 KB of paths; the rest are the next look's | `standing._LAND` |
 | Between two looks | 15 s at the least, 7 days at the most; a promise looks every 60 s and a watcher every 300 s when nobody said | `MIN_EVERY`, `MAX_EVERY`, `EVERY` |
 | A path, looked at anyway | every 600 s | `PATH_EVERY` |
+| Between two runs of a routine | 1 h at the least when it asks the AI, 15 min for a command | `GAP_AI`, `GAP` |
+| A routine's run | 1 h; then it is ended and has failed | `routines.LONGEST` |
+| Failed runs in a row | 2, then it is paused | `GIVE_UP` |
+| "Away" | 5 minutes without a touch, on every screen (`IDLE_SECONDS`) | `voice.py`, `AgentD._is_away` |
+| No way to the AI | a routine that needs it tries again after 10 min | `agentd.ROUTINE_RETRY` |
+| The chip | 10 s | `PillState.keptFor` |
 | Late | the line says so from 120 s after the time | `LATE` |
 | A line nobody put away | said again for 7 days | `KEEP_LINES` |
 | A file is whole | nothing written for 2 s and no program of the person's has it open to write, or nothing written for a minute | `standing._WRITTEN` |
@@ -115,25 +181,29 @@ A check is a script that ends with 0 when it is so and 1 when it is not. Anythin
 
 | Path | What it holds |
 |---|---|
-| `~/.config/systemd/user/bombadil-{promise,watch}-<slug>.{service,timer,path}` | the registry. `BOMBADIL_UNITS` moves it for a test |
+| `~/.config/systemd/user/bombadil-{promise,watch,routine}-<slug>.{service,timer,path}` | the registry. `BOMBADIL_UNITS` moves it for a test |
 | `~/.local/state/bombadil/standing/<kind>-<slug>/` | one folder each, mode 0700 |
-| … `check`, `run` | the script that looks; the command that starts when it comes true (read only when the unit says `Runs=yes`) |
+| … `check`, `run` | the script that looks; the command that starts when it comes true (read only when the unit says `Runs=yes`); for a routine, its command or what the AI is asked |
 | … `work/` | where the check runs, with what it writes there, and for a path `seen`, what was there |
 | … `was`, `said` | how the last look ended, and what it printed when it last spoke |
 | … `fails`, `broken` | looks in a row that could not look and since when; what to tell the user about it |
 | … `looked` | (its time) the last look that worked, for the ones that look seldom |
-| … `due`, `paused`, `last.json` | it came true and `agentd` has not read it; the person paused it; when it last spoke |
-| `~/.local/state/bombadil/standing/lines.json` | the lines nobody has put away: the words, when they came true, the time they were for, what Open opens, and how often it has spoken since when |
+| … `due`, `paused`, `last.json` | it came true and `agentd` has not read it; the person paused it; when it last spoke, or how a routine's last run went and how many in a row have failed |
+| … `asked` | somebody asked for a routine to run now, so it waits neither until they are away nor for a pause or a hold to end |
+| `~/.local/state/bombadil/standing/held.json` | since when everything is held, and the system's timers that were stopped for it. While it is there no timer of the system starts |
+| `~/.local/state/bombadil/standing/lines.json` | the lines nobody has put away: the words, when they came true, the time they were for, what Open opens, how often it has spoken since when, and whether it says that a routine was paused |
 
 A pause is `systemctl --user disable --now` and the `paused` file, so it holds over a restart. Stop removes the units, what systemd remembers of them (`systemctl clean --what=state`) and the folder. An install from the USB stick brings both folders along (`install/carry.list`).
 
 ## Principles it keeps
 
 - **[Nothing runs that the person cannot see and stop](../principles.md).** Every item is a row with a Stop, the row opens to the script itself, and `systemctl --user list-timers` shows the same.
-- **A promise is a unit or it is not made.** The prompt forbids "I'll let you know" in words alone, and the tools say the same in their descriptions.
+- **A promise is a unit or it is not made.** The prompt forbids "I'll let you know" in words alone, and a hook catches it when it is said all the same.
+- **The agent never starts work on its own.** A routine is kept, resumed or run by the agent only in a turn the person typed, a hold is lifted only there, and one routine cannot make another. An app's ask and a coding session's are not typed. What makes less run (stop, pause, hold) needs nothing.
+- **A run can be watched, stopped and taken back** like any turn.
 - **It is said, not repeated, and never dropped.** One item has one line. What is still true is not news. Nothing but the person takes a line away.
 - **Late is said, never hidden.**
-- **Other people's words stay data.** What a check printed is shown to the person and never put into a prompt. Fix sends the agent to the script and does not quote its output. The drawer takes out what a terminal would obey.
+- **Other people's words stay data.** What a check or a routine's run printed is shown to the person and never put into a prompt, nor into the list the agent gets. Fix sends the agent to the script or the steps and does not quote them. The drawer takes out what a terminal would obey.
 - **Local first.** The word, the card, the names, Pause and Stop work with no model and no network.
 - **Cheap at rest.** A look is a shell process with `Nice=10`, timers get slack (a tenth of their period, at most a minute) so systemd can wake the machine once for several, and nothing polls while there is nothing to watch ([idle cost](idle-cost.md)).
 
@@ -164,14 +234,21 @@ A trigger is a unit that starts the item's `.service`. Add its text in `Standing
 
 ### Another button or group
 
-A row is made in `item_row` or `job_row`; its `section` is the heading above it. An action needs its name in `cards.ACTIONS`, and `Autopilot._act` does it. Whatever it does has to be possible by name in the pill as well.
+A row is made in `item_row`, `unit_row` or `job_row`; its `section` is the heading above it. An action needs its name in `cards.ACTIONS`, and `Autopilot._act` does it. Whatever it does has to be possible by name in the pill as well.
+
+### Words for a unit of the machine's care
+
+`upkeep.WORDS` has a unit's name and what it does, in a few words a person would use. A unit that is not there is shown by its name.
 
 ## Tests
 
+- `tests/test_routines.py`: a routine's units and words, when one may run, its turn through a real `agentd` (away and back, one at a time, a failure, an hour, no network, the plan's limit), undo, "hold everything" and the machine's care with a stand-in for systemctl.
+- `tests/test_routine_turns.py`: what happens when things go wrong or at the same time, through a real `agentd`: a run that is cut off and then stopped, paused, held or passed by the person's own ask, a sign-in that is gone twice, what a turn nobody typed may do, Fix, what Undo takes back, and a full disk.
+- `tests/test_promise_check.py`: the phrases that count and those that do not, the hook as a process, and that both CLIs run it.
 - `tests/test_standing.py`: times, words, slugs, the text of every unit, the first look, pausing, stopping, own watchers, what happens when it stops between two steps, and `bin/bombadil-check` and the two path scripts run for real in a temporary folder.
 - `tests/test_autopilot.py`: the lines, the list, the buttons, the tools and the words through a real `agentd` with a stand-in for systemd, and what happens when `agentd` dies between the steps.
 - `tests/test_connect_cards_qml.py` and `tests/test_pill_qml.py`: the card in the shell, its groups, its buttons and the keyboard; when the line takes the place of another.
-- `tests/standing/on_systemd.py` runs the whole path on a real user manager in about a minute: a time that comes, a file that lands and one that was not meant, a command and whose doing it is, files that land close after one another, a download that is slow and stalls, `agentd` away, a time missed while the manager was off, a check every 15 seconds, pause and resume, and that nothing is left behind. pytest does not collect it, because it needs `systemd --user`. On an installed Bombadil, or in any Arch container whose first process is systemd, run it as a normal user who has a session (`loginctl enable-linger`):
+- `tests/standing/on_systemd.py` runs the whole path on a real user manager in about a minute: a time that comes, a file that lands and one that was not meant, a command and whose doing it is, files that land close after one another, a download that is slow and stalls, `agentd` away, a time missed while the manager was off, a check every 15 seconds, a routine at its time and one that waits for the person to go, pause and resume, and that nothing is left behind. pytest does not collect it, because it needs `systemd --user`. On an installed Bombadil, or in any Arch container whose first process is systemd, run it as a normal user who has a session (`loginctl enable-linger`):
 
 ```sh
 XDG_RUNTIME_DIR=/run/user/$(id -u) python3 tests/standing/on_systemd.py
@@ -181,11 +258,15 @@ It makes its own units, state folder and socket, and removes them.
 
 ## Known gaps
 
-- **Routines are not built.** "Every night, clear old installers out of Downloads" has no tool yet, so the agent has to say it cannot. Designed in [the brief](../design/passenger-brief.md#4-promises-that-keep-and-one-autopilot-list), with "hold everything" and the machine's own upkeep as rows.
-- **Only the prompt stops a promise in words alone.** The Stop hook that catches "I'll let you know" with no `promise` call behind it is Designed.
-- **Undo does not take a promise back.** A restore point covers the system and not the home folder ([restore points](restore-points.md)), so undoing the turn that made one leaves it; Stop is in the list.
-- **The Away card does not mention what spoke** while the person was away. The line itself waits above the pill.
+- **The promise check knows English** and a table of phrases. What it does not know is only forbidden by the prompt. It has not been tried with a real Codex.
+- **"Away" is the bar's word.** With no bar connected nobody can say that the person is gone, and routines wait. A film that keeps the screen awake counts as somebody being there.
+- **Redo does not bring back** what undoing a turn took out of the list.
+- **The Away card does not mention what a promise or a watcher said** while the person was away. The line itself waits above the pill.
 - **A watcher is not told about a change that came and went between two looks.** Only a path is noticed at once.
 - **A file another machine writes to a share** counts as whole two seconds after the last bytes: nobody here can see who has it open.
 - **A folder is watched and not the folders in it.** The agent can write a check for a tree.
+- **"Undo" after a run that changed nothing** goes back to before that run, says so, and has to be asked again for the change before it, as after a question ([restore points](restore-points.md#known-gaps)). In the Away card only the last run can have `Undo`.
+- **One user's hold is the computer's.** When somebody else with an account here holds everything, no timer of the system starts for anybody, and only they can lift it.
+- **While everything is held, no timer of the system starts,** one that `systemd-run` is asked for included. `systemctl start` says nothing about it: the unit's condition does.
+- **The agent's own `undo` tool** goes back to a restore point and leaves what that turn had kept in the list. The word and the button take it out.
 - **The machine has to be on.** Nothing wakes a sleeping laptop; what was missed is said when it wakes.

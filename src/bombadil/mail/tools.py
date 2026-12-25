@@ -172,6 +172,11 @@ class Broker:
             self._inherits.discard(turn)
             self._carried = session
 
+    def forget(self, turn: int) -> None:
+        """The turn is over and leaves no conversation behind (a routine's): the person's own is what it was."""
+        self._seen.discard(turn)
+        self._inherits.discard(turn)
+
     def seen_mail(self, turn: int) -> bool:
         return turn in self._seen
 

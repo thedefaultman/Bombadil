@@ -474,7 +474,7 @@ def test_the_words_that_need_no_model(text, want):
     assert got is not None and (got.kind, got.target, got.verb) == want
 
 
-@pytest.mark.parametrize("text", ["stop the music", "pause everything", "what are you watching on tv", "stop watching",
+@pytest.mark.parametrize("text", ["stop the music", "pause everything on the screen", "what are you watching on tv", "stop watching",
                                   "autopilot the car", "pause site please", "remind me to call home"])
 def test_everything_else_is_for_the_agent(text):
     kept = [("watch-the-site", "The site"), ("promise-call-home", "Call home")]
