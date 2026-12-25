@@ -566,6 +566,9 @@ class Memory:
     def linked(self, name: str) -> bool:
         """Does this AI's own file lead to memory.md?"""
         target = dict(self.targets()).get(name)
+        # Codex reads AGENTS.override.md in place of AGENTS.md when that file says anything (0.180.0).
+        if name == "codex" and target is not None and self._text(target.with_name("AGENTS.override.md")).strip():
+            return False
         try:
             return target is not None and os.path.samefile(target, self.path)
         except OSError:

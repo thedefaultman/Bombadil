@@ -203,6 +203,8 @@ The word `stopped` is for the exit codes -2, -15 and -9. A command's exit code i
 
 A coding session ([coding sessions](coding-sessions.md)) is the vendor's own tool in a zellij session that `agentd` starts. It is not a unit of this page. It has to outlive `agentd`, the bar and the compositor, so it runs in a transient systemd scope of its own.
 
+A `codex` typed into a plain terminal is not one of them and is meant to end with its window. `/etc/codex/config.toml` sets `features.daemon_auto_start = false`, so Codex starts no shared daemon or updater beside it that would outlive the window and go on working with no dot to show it (checked with the Codex CLI 0.180.0 by closing the terminal in the middle of a turn; no test does this).
+
 | Part | What it is | Where |
 |---|---|---|
 | The scope | `Dev._launch_now` runs `systemd-run --user --scope --quiet --collect --expand-environment=no --unit=bombadil-dev-<project>-<role>-<run> --slice=bombadil-dev-<project>.slice -- zellij ... attach --create-background bombadil-<project>-<role> --close-on-exit -- bombadil dev run <key>`. The scope is outside `bombadil-agentd.service`, the bar and the compositor, so a restart of the daemon, of the bar (Super+Ctrl+Esc) or a crash of the compositor is meant to leave the session running. The daemon unit's `KillMode=process` is not what does it. Only a restart of `agentd` has a check, and that one runs with no scope (see [what is checked](#what-is-checked-and-what-is-not)) | `dev.py:423-454`, the flags are `procs.SCOPE` (`procs.py:214`) |
@@ -293,7 +295,7 @@ Claude turns run on Sonnet. `config.DEFAULT_MODELS` has one entry, `claude` = `c
 | The words | `launcher.MODEL_WORDS`: `use opus`, `switch to opus`, `use claude opus`, `opus please`; `use sonnet`, `switch to sonnet`, `use claude sonnet`, `sonnet please`, `back to sonnet`. They must be the whole line, ignoring case and end punctuation: a sentence such as "use opus to write me a poem" goes to the agent. The launcher only recognises them; `agentd` does the switch (`_switch_model`, `agentd.py:777-785`) with no model call and no restore point |
 | The ids | `config.CLAUDE_MODELS`: `opus` is `claude-opus-5-5` and `sonnet` is `claude-sonnet-5-5` |
 | When it applies | from the next message: a turn that is running finishes on the model it started with. The answer is `Using Opus from the next message. Say "use sonnet" to go back.` (for Sonnet, `Using Sonnet from the next message.`) |
-| Codex | refused with a sentence and nothing changes: `Opus is a Claude model; this machine is set to use codex.` (`Sonnet is ...` for the other word) |
+| Codex | refused with a sentence and nothing changes: `Opus is a Claude model; this machine is set to use Codex.` (`Sonnet is ...` for the other word) |
 | How long it lasts | through a restart of the daemon, by the state file above; not through a reboot, nor through a later login where lingering is off ([what a restart keeps](#what-a-restart-keeps-and-loses)). It is never written to `config.toml` |
 
 Picking a provider (`AgentD.choose`) writes the user's `config.toml` through `config.save_user`, which keeps `[models]`, `explain` and the `snapshots` and `recovery` switches and writes a bare `model` only when the provider stays the same and the configuration already names one. When the provider changes, the session's model and conversation id are dropped and the other provider starts on its configured or default model.

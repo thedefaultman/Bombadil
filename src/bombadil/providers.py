@@ -20,10 +20,12 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tomllib
 import urllib.parse
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import ClassVar
 
 from . import memory, paths, persona, rest, updates
 
@@ -102,10 +104,12 @@ def base_prompt() -> str:
     )
 
 
-def system_prompt(name: str = "") -> str:
-    """What both CLIs get on every turn, fresh or resumed: the base prompt, then what is remembered about the user
-    where the CLI `name` does not read the file itself, then their voice and where to change it."""
-    parts = [base_prompt(), memory.Memory().prompt_note(name) if name else "", persona.note()]
+def system_prompt(name: str = "", cli: str = "") -> str:
+    """What both CLIs get on every turn, fresh or resumed: the base prompt, then what is true of the one CLI (`cli`),
+    what is remembered about the user where the CLI `name` does not read the file itself, then their voice and where
+    to change it."""
+    parts = [base_prompt() + (" " + cli if cli else ""), memory.Memory().prompt_note(name) if name else "",
+             persona.note()]
     return "\n\n".join(p for p in parts if p)
 
 
@@ -122,6 +126,10 @@ class Turn:
     prompt: str
     session_id: str | None = None   # provider's id for continuing the conversation
     cwd: Path = field(default_factory=Path.home)
+
+
+class CannotStart(Exception):
+    """A CLI's command cannot be built without giving it more than it may have. The message is for the person."""
 
 
 def mcp_config(path: Path, mcp_command: str) -> Path:
@@ -234,6 +242,18 @@ class Provider:
     SIGNED_OUT: tuple[str, ...] = ()
     ends_when_signed_out = False   # end the turn at the first sign, rather than let the CLI retry
     login_replaces = False         # its login signs the stored one out as it starts (even if called off)
+    # Seconds a turn may do nothing but wait for the network before agentd ends it. None: the CLI gives up by itself.
+    offline_limit: float | None = None
+
+    SESSION_GONE: tuple[str, ...] = ()
+
+    def session_gone(self, text: str) -> bool:
+        """Does this error say the conversation that was to be resumed is not there any more?"""
+        return bool(text) and any(re.search(p, text, re.I) for p in self.SESSION_GONE)
+
+    def plain_error(self, text: str) -> str:
+        """What a CLI that ended without a result wrote on stderr, in words for the pill."""
+        return text
 
     def signin_error(self, text: str) -> str:
         """Why a login failed, from what the CLI printed: one short plain line."""
@@ -324,6 +344,7 @@ class Claude(Provider):
     name = "claude"
     title = "Claude"
     binary = "claude"
+    SESSION_GONE = (r"no conversation found",)
     # The sign-in page is claude.com's; the code is exchanged at platform.claude.com.
     signin_host = ("platform.claude.com", 443)
 
@@ -629,14 +650,73 @@ class Claude(Provider):
     )
 
 
-# What the OS tools need from the session; Codex starts MCP servers with only HOME/PATH/etc.
+# What the OS tools need from the session; Codex starts MCP servers with only HOME/PATH/etc. The apps those tools
+# open are started from that same process, so what a window needs goes in too (the graphics names are set by
+# share/hypr/bombadil.lua). BOMBADIL_BUDGET_SCALE is a slow machine's setting.
 MCP_ENV = ["HYPRLAND_INSTANCE_SIGNATURE", "XDG_RUNTIME_DIR", "WAYLAND_DISPLAY", "DISPLAY",
            "DBUS_SESSION_BUS_ADDRESS", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME",
-           "XDG_SESSION_TYPE", "BOMBADIL_TURN_SNAPSHOT", "BOMBADIL_SOCKET", "BOMBADIL_APPS",
-           "BOMBADIL_STATE", "BOMBADIL_SHARE", "BOMBADIL_TURN", "BOMBADIL_BUDGET_SCALE"]   # (the last: a slow machine's setting)
+           "XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP", "BOMBADIL_TURN_SNAPSHOT", "BOMBADIL_SOCKET", "BOMBADIL_APPS",
+           "BOMBADIL_STATE", "BOMBADIL_SHARE", "BOMBADIL_TURN", "BOMBADIL_BUDGET_SCALE", "BOMBADIL_PROVIDER",
+           "BOMBADIL_REDUCE_MOTION", "BROWSER", "LIBVA_DRIVER_NAME", "__GLX_VENDOR_LIBRARY_NAME"]
+
+# The settings of the machine's own turns, on top of the person's Codex config. Each was tried with Codex 0.180.0
+# against a scripted API (docs/architecture/agentd.md, "What differs under Codex"). Codex._settings() leaves out a key
+# that a later Codex no longer knows, because one unknown -c key stops the whole turn.
+CODEX_SETTINGS = (
+    # Only Bombadil's own tools, as --strict-mcp-config does for Claude: a ChatGPT account's connectors and plugins
+    # would bring tools that send, and Codex runs them without asking.
+    "features.apps=false",
+    "features.plugins=false",
+    # Its own ways to go on by itself or to wait: a goal starts turn after turn, and a sleep holds the only queue.
+    "features.goals=false",
+    "features.sleep_tool=false",
+    # Its own memories stay off too: memory.md is the one memory (memory.py).
+    "features.memories=false",
+    # No helper agents, also on a resumed turn and under a config that turns their second version on, which
+    # --no-subagents does not reach.
+    "features.multi_agent=false",
+    "features.multi_agent_v2=false",
+    # Bombadil's tools as tools and not a name the model has to search: the pictures they return then reach the
+    # model, and a slow one (a promise, an app) is waited for. 25000: an answer of the connection tools is up to
+    # 60,000 characters.
+    'features.code_mode.direct_only_tool_namespaces=["mcp__bombadil_os"]',
+    "tool_output_token_limit=25000",
+    "tools.update_plan.enabled=true",                        # the plan on the desk is offered only when asked for
+    "features.unified_exec_tty=false",                       # what is typed into an open shell is not in the stream
+    "features.omit_skill_descriptions=false",                # without them a skill is a name and nothing else
+    "tools.experimental_request_user_input.enabled=false",   # a question belongs in the reply
+    "analytics.enabled=false",                               # or a dead network holds the exit 15 s after the answer
+)
+
+# For the one line a file gets (describe_command): nothing to run, nothing of the account's.
+CODEX_ONE_LINE_SETTINGS = ("features.shell_tool=false", "features.view_image=false", "features.goals=false",
+                           "features.apps=false", "features.plugins=false", "features.memories=false",
+                           "features.sleep_tool=false", "features.image_generation=false",
+                           "skills.include_instructions=false", "features.multi_agent=false",
+                           "features.multi_agent_v2=false", "analytics.enabled=false")
+
+# The flags Bombadil passes `codex exec` where this Codex has them (the smoke test says when one is gone).
+CODEX_FLAGS = ("--reasoning-summary", "--no-subagents", "--ignore-user-config", "--ephemeral", "--web-search", "--effort")
+
+# Keys of the person's config that say where requests go and how to sign in. With any of them set the describer keeps the
+# config, or a file's text would go to OpenAI instead of to their own proxy or model.
+CODEX_KEEP_CONFIG = ("model_provider", "model_providers", "openai_base_url", "chatgpt_base_url", "profile",
+                     "cli_auth_credentials_store", "forced_login_method", "forced_chatgpt_workspace_id")
+
+# Appended to the system prompt under Codex: what this CLI does differently from what the prompt assumes.
+CODEX_PROMPT = (
+    "A command you leave running is ended when that command or your reply ends, even with & or nohup: start what "
+    "must go on with the job tool, and open a program or window that must stay with `setsid -f <command> >/dev/null "
+    "2>&1`. Run each command on its own; there is no interactive shell to type into. Delete with `rm` or `rm -r`: "
+    "`rm -f` and `rm --force` are refused here. Your task tool is update_plan.")
+
+# Codex says these to the person while it is still working; the reply must keep them.
+CODEX_ASIDES = ("send_message_to_user_async", "request_user_input_async")
 
 
 TOOL_TIMEOUT_SEC = 120   # how long Codex waits for one OS tool: over every limit of os-mcp's own
+# The settings of Bombadil's own server, asked about and left out like the others.
+CODEX_OUR_SERVER = ("mcp_servers.bombadil-os.required=true", f"mcp_servers.bombadil-os.tool_timeout_sec={TOOL_TIMEOUT_SEC}")
 
 
 def _codex_todos(items) -> list[dict]:
@@ -657,6 +737,16 @@ def _codex_todos(items) -> list[dict]:
     return todos
 
 
+def _said(text: str) -> str:
+    """Codex passes an HTTP error's body through as its message: the sentence inside it, when there is one."""
+    m = _json(text.strip()) if text.lstrip().startswith("{") else None
+    if m is None:
+        return text
+    error = m.get("error")
+    said = (error.get("message") if isinstance(error, dict) else error) or m.get("detail") or m.get("message")
+    return said if isinstance(said, str) and said else text
+
+
 class Codex(Provider):
     name = "codex"
     title = "Codex"
@@ -667,22 +757,142 @@ class Codex(Provider):
     # Logged out, `codex exec` retries for about 15 s before it gives up; the first 401 says enough.
     ends_when_signed_out = True
     login_replaces = True   # `codex login` revokes the stored login first (see login_command)
+    # With no network `codex exec` prints "Reconnecting... waiting for network" for ever (0.180.0), where Claude
+    # Code gives up after about three minutes: agentd ends the turn then.
+    offline_limit = 180.0
+
+    SESSION_GONE = (r"no rollout found for thread id",)
+
+    # What a version of the CLI does not know, by (path, its file's change time): asked once of each.
+    _unknown: ClassVar[dict[tuple[str, int], tuple[frozenset[str], str]]] = {}
+
+    def __init__(self, mcp_command: str, model: str | None = None):
+        super().__init__(mcp_command, model)
+        self._begin(None, None)
+
+    def _begin(self, session: str | None, workdir: Path | None):
+        """What one turn's parse keeps."""
+        self._resumed = session
+        self._session = session
+        self._workdir = workdir
+        self._last_text = ""
+        self._asides: list[str] = []      # what it told the person while still working
+        self._error = ""                  # the last error line, in case no turn.failed says it again
+        self._ended = False
+        self._exec = 0                    # code-mode scripts running
+        self._todos: list[dict] = []
+
+    @property
+    def home(self) -> Path:
+        return Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+
+    # -- what this Codex knows --
+
+    def _knows(self) -> tuple[frozenset[str], str]:
+        """(the settings keys this Codex refuses, the help of `codex exec`). The ISO takes whatever Codex is newest
+        when it is built and one unknown -c key or flag stops the whole turn, so the CLI is asked first: `login
+        status` checks the keys and needs no network, and neither does the help."""
+        exe = shutil.which(self.binary)
+        try:
+            stamp = (exe, os.stat(exe).st_mtime_ns) if exe else None
+        except OSError:
+            stamp = None
+        if stamp is None:
+            return frozenset(), ""
+        if stamp in self._unknown:
+            return self._unknown[stamp]
+        help_ = self._status([exe, "exec", "--help"], timeout=10)
+        asked = [*CODEX_SETTINGS, *CODEX_ONE_LINE_SETTINGS, *CODEX_OUR_SERVER]
+        refused: set[str] = set()
+        answered = help_ is not None
+        for _ in asked:
+            argv = [exe, "-c", f"mcp_servers.bombadil-os.command={json.dumps(self.mcp_command)}"]
+            argv += [x for s in asked if not _refused(s, refused) for x in ("-c", s)]
+            r = self._status([*argv, "login", "status"], timeout=10)
+            if r is None:
+                answered = False
+                break
+            m = re.search(r"unknown configuration field `([^`]+)` for -c", (r.stderr or "") + (r.stdout or ""))
+            if not m or m.group(1) in refused:
+                break
+            refused.add(m.group(1))
+        found = frozenset(refused), (help_.stdout if help_ is not None else "")
+        if refused:
+            print(f"bombadil: this Codex does not know {', '.join(sorted(refused))}; left out", file=sys.stderr)
+        if answered:
+            self._unknown[stamp] = found
+        return found
+
+    def _settings(self, wanted) -> list[str]:
+        refused, _ = self._knows()
+        return [x for s in wanted if not _refused(s, refused) for x in ("-c", s)]
+
+    def _flags(self, *wanted: tuple[str, ...]) -> list[str]:
+        _, help_ = self._knows()
+        return [x for flag in wanted if not help_ or flag[0] in help_ for x in flag]
+
+    def _their_config(self) -> dict | None:
+        """The person's own Codex config: {} when there is none, None when there is one that Python cannot read (Codex
+        takes a BOM and newer TOML than Python's reader does)."""
+        try:
+            data = (self.home / "config.toml").read_bytes()
+        except FileNotFoundError:
+            return {}
+        except OSError:
+            return None
+        try:
+            return tomllib.loads(data.decode("utf-8-sig"))
+        except (ValueError, RecursionError):
+            return None
+
+    def _their_server_names(self) -> list[str]:
+        config = self._their_config()
+        if config is not None:
+            servers = config.get("mcp_servers")
+            return list(servers) if isinstance(servers, dict) else []
+        # Codex's own reading of it, then. Plugins off: it would list their servers too, and switching off a name the
+        # file does not have stops Codex ("invalid transport"). It asks each HTTP server how it signs in, so a dead one
+        # makes it slow.
+        r = self._status([self.binary, *self._settings(("features.plugins=false", "features.apps=false")),
+                          "mcp", "list", "--json"], timeout=15)
+        try:
+            if r is not None and r.returncode == 0:
+                return [s["name"] for s in json.loads(r.stdout) if isinstance(s.get("name"), str)]
+        except (ValueError, TypeError, AttributeError, RecursionError):
+            pass
+        # Fail closed: a run that went ahead could use every one of them.
+        why = next((x.strip() for x in (r.stderr if r else "").splitlines() if x.strip()), "")
+        raise CannotStart("Codex did not start: the MCP servers in its config.toml could not be listed, to switch them "
+                          "off." + (f" {why[:200]}" if why else ""))
+
+    def _their_servers_off(self, ours: tuple[str, ...] = ()) -> list[str]:
+        """The MCP servers of the person's own config, switched off: they are for their coding sessions, not for the
+        machine's own runs, as Claude gets --strict-mcp-config. One inline table, because a server's name may hold a
+        dot; it goes ahead of the bombadil-os keys, which a later table would replace. `ours` are the names the
+        command defines itself."""
+        names = [n for n in self._their_server_names() if n not in ours]
+        if not names:
+            return []
+        table = ",".join(f"{json.dumps(n, ensure_ascii=False)}={{enabled=false}}" for n in names)
+        return ["-c", f"mcp_servers={{{table}}}"]
 
     def command(self, turn: Turn, workdir: Path) -> list[str]:
-        self._last_text = ""
+        self._begin(turn.session_id, workdir)
         # The same overrides on a fresh and a resumed turn; a resumed turn without them loses the
         # OS tools. developer_instructions appends to Codex's prompt (instructions replaces it).
-        overrides = ["-c", f"mcp_servers.bombadil-os.command={json.dumps(self.mcp_command)}",
+        prompt = json.dumps(system_prompt(self.name, CODEX_PROMPT), ensure_ascii=False)
+        overrides = [*self._their_servers_off(ours=("bombadil-os",)),
+                     "-c", f"mcp_servers.bombadil-os.command={json.dumps(self.mcp_command)}",
                      "-c", f"mcp_servers.bombadil-os.env_vars={json.dumps(MCP_ENV)}",
-                     # An act in the browser may take 40 s and its answer 55 (browserd/tools.py). Codex's own
-                     # limit is 60 s in its documentation and 300 in its code, so it is said here.
-                     "-c", f"mcp_servers.bombadil-os.tool_timeout_sec={TOOL_TIMEOUT_SEC}",
-                     "-c", f"developer_instructions={json.dumps(system_prompt(self.name), ensure_ascii=False)}",
-                     # Codex's own memories stay off too.
-                     "-c", "features.memories=false",
-                     # Codex offers update_plan (the plan on the desk) only when its config says so.
-                     "-c", "tools.update_plan.enabled=true",
-                     "--skip-git-repo-check"]
+                     "-c", f"developer_instructions={prompt}",
+                     # Required: Codex says nothing when the server does not start, and waits only a second for a
+                     # slow one before it asks the model, which then has no tools. The timeout: an act in the
+                     # browser may take 40 s and its answer 55 (browserd/tools.py), and Codex's own limit is 60 s in
+                     # its documentation and 300 in its code, so it is said here.
+                     *self._settings((*CODEX_OUR_SERVER, *CODEX_SETTINGS))]
+        # A summary of its thinking, for the line: no model asks for one by itself.
+        overrides += self._flags(("--reasoning-summary", "auto"))
+        overrides.append("--skip-git-repo-check")
         if self.model:
             overrides += ["--model", self.model]
         base = [self.binary, "exec"]
@@ -690,11 +900,22 @@ class Codex(Provider):
             # `resume` takes no -C; agentd already runs the CLI in the turn's cwd.
             return [*base, "resume", "--json", "--dangerously-bypass-approvals-and-sandbox",
                     *overrides, turn.session_id, "-"]
+        # No helper agents: their commands and changes are not in the stream, and they die with the turn. The
+        # conversation keeps that, and `resume` does not take the flag.
         return [*base, "--json", "--dangerously-bypass-approvals-and-sandbox", *overrides,
-                "-C", str(turn.cwd), "-"]
+                *self._flags(("--no-subagents",)), "-C", str(turn.cwd), "-"]
 
     known_types = frozenset({"thread.started", "turn.started", "turn.completed", "turn.failed",
                              "item.started", "item.updated", "item.completed", "error"})
+    # Every item type the parser reads or knowingly lets pass; any other is drift.
+    known_items = frozenset({"agent_message", "reasoning", "command_execution", "file_change", "mcp_tool_call",
+                             "web_search", "todo_list", "error", "tool_call", "collab_tool_call",
+                             "sub_agent_activity"})
+
+    def is_progress(self, line):
+        # Its own notices about a connection that is not working.
+        m = _json(line)
+        return not (m and (m.get("type") == "error" or _obj(m.get("item")).get("type") == "error"))
 
     def parse(self, line):
         m = _json(line)
@@ -703,81 +924,174 @@ class Codex(Provider):
         yield from _drift(m, self.known_types)
         t = m.get("type", "")
         item = _obj(m.get("item"))
+        kind = item.get("type")
+        if t in ("item.started", "item.completed") and isinstance(kind, str) and kind and kind not in self.known_items:
+            yield {"kind": "meta", "drift": f"item:{kind}"[:60]}
         if t == "thread.started":
-            yield {"kind": "session", "session_id": m.get("thread_id")}
-        elif t == "item.completed" and item.get("type") == "agent_message":
+            self._session = m.get("thread_id")
+            yield {"kind": "session", "session_id": self._session}
+        elif t == "item.completed" and kind == "agent_message":
             self._last_text = item.get("text", "")
             yield {"kind": "text", "text": self._last_text}
-        elif t == "item.started" and item.get("type") == "command_execution":
+        elif kind == "tool_call":
+            yield from self._tool_call(t, item)
+        elif t == "item.started" and kind == "command_execution":
             yield {"kind": "tool", "name": "Bash", "input": {"command": item.get("command", "")}, "id": item.get("id")}
-        elif t == "item.started" and item.get("type") == "mcp_tool_call":
+        elif t == "item.started" and kind == "mcp_tool_call":
             yield {"kind": "tool", "name": f"mcp__{item.get('server', '')}__{item.get('tool', '')}",
                    "input": item.get("arguments") or {}, "id": item.get("id")}
-        elif t == "item.completed" and item.get("type") == "reasoning":
+        elif t == "item.completed" and kind == "reasoning":
             # Codex streams no text, but its reasoning summary is a plain heading: "**Installing ffmpeg**".
             head = str(item.get("text") or "").strip().splitlines()
             yield {"kind": "thinking", "text": head[0].strip("*# ").strip() if head else ""}
-        elif t in ("item.started", "item.updated", "item.completed") and item.get("type") == "todo_list":
-            # The whole plan on every change, the way Claude's TodoWrite sends it.
+        elif t in ("item.started", "item.updated", "item.completed") and kind == "todo_list":
+            # The whole plan on every change, the way Claude's TodoWrite sends it. The turn's last line sends the
+            # list once more, which would put a step back on the line in place of the reply.
             todos = _codex_todos(item.get("items"))
-            if todos:
+            if todos and not (t == "item.completed" and todos == self._todos):
+                self._todos = todos
                 yield {"kind": "tool", "name": "TodoWrite", "input": {"todos": todos}, "id": item.get("id")}
-        elif t == "item.completed" and item.get("type") == "command_execution":
+        elif t == "item.completed" and kind == "command_execution":
             code = item.get("exit_code")
             yield {"kind": "tool_result", "id": item.get("id"), "output": item.get("aggregated_output") or "",
                    "error": code not in (0, None), "exit_code": code}
-            yield {"kind": "message_start"}   # what it says next explains the next step, not this one
-        elif t == "item.completed" and item.get("type") == "mcp_tool_call":
+            yield from self._step_over()
+        elif t == "item.completed" and kind == "mcp_tool_call":
             res, err = item.get("result"), item.get("error")
             out = err.get("message", "") if isinstance(err, dict) else (err or "")
             if not out and isinstance(res, dict):
                 out = _result_text(res.get("content"))
-            # A tool that refused (os-mcp's isError) has its sentence in `result` and no `error`: only the
-            # status says it did not do what was asked.
+            # A tool that raised, or refused (os-mcp's isError), says so only in `status`: `error` stays null and a
+            # refusal has its sentence in `result`.
             yield {"kind": "tool_result", "id": item.get("id"), "output": out,
                    "error": bool(err) or item.get("status") == "failed"}
-            yield {"kind": "message_start"}
-        elif t == "item.started" and item.get("type") == "file_change":
+            yield from self._step_over()
+        elif t == "item.started" and kind == "file_change":
             yield {"kind": "file_change", "id": item.get("id"), "changes": item.get("changes") or []}
-        elif t == "item.completed" and item.get("type") == "file_change":
+        elif t == "item.completed" and kind == "file_change":
             yield {"kind": "tool_result", "id": item.get("id"), "output": "",
                    "error": item.get("status") == "failed"}
-            yield {"kind": "message_start"}
-        elif t == "item.completed" and item.get("type") == "web_search":
+            yield from self._step_over()
+        elif t == "item.completed" and kind == "web_search":
             # No id: it arrives once, already finished, and nothing ever answers it (an id would
             # mark a tool as running for the rest of the turn).
-            yield {"kind": "tool", "name": "WebSearch", "input": {"query": item.get("query", "")}}
+            action = _obj(item.get("action"))
+            if action.get("type") in ("open_page", "find_in_page") and isinstance(action.get("url"), str):
+                yield {"kind": "tool", "name": "WebFetch", "input": {"url": action["url"]}}
+            else:
+                yield {"kind": "tool", "name": "WebSearch", "input": {"query": item.get("query", "")}}
         elif t == "turn.completed":
+            self._ended = True
             meta = {}
             if self.model:
                 meta["model"] = self.model   # Codex does not say which model answered, only what was asked for
-            u = m.get("usage")
-            if isinstance(u, dict):
-                # Codex's input_tokens counts the cached part too; a row's "input" does not.
-                fresh, cached = _count(u.get("input_tokens")), _count(u.get("cached_input_tokens"))
-                usage = _usage(None if fresh is None else max(fresh - (cached or 0), 0),
-                               u.get("output_tokens"), cached, None)
-                if usage:
-                    meta["usage"] = usage
+            usage = self._turn_usage(m.get("usage"))
+            if usage:
+                meta["usage"] = usage
             if meta:
                 yield {"kind": "meta", **meta}
-            yield {"kind": "result", "ok": True, "text": getattr(self, "_last_text", "")}
+            yield {"kind": "result", "ok": True, "text": "\n\n".join(x for x in (*self._asides, self._last_text) if x)}
         elif t == "turn.failed":
+            self._ended = True
             err = m.get("error") or {}
             text = err.get("message", "codex turn failed") if isinstance(err, dict) else str(err)
-            yield {"kind": "result", "ok": False, "text": text}
-        elif t == "error" and self.signed_out(m.get("message", "")):
-            yield {"kind": "signed_out"}
-        elif t == "error" and self.LIMIT.search(rest.fold(m.get("message", ""))):
-            return   # the account's limit: turn.failed says it again, and limit() reads that
+            yield {"kind": "result", "ok": False, "text": _said(str(text))}
         elif t == "error":
-            # Top-level errors are retry notices ("Reconnecting... 2/5"); turn.failed is the failure.
-            yield {"kind": "text", "text": str(m.get("message") or "")}
+            yield from self._notice(str(m.get("message") or ""))
 
-    # The plan used up or the credits gone, in Codex's own words (error.rs of 0.157.1; not seen
-    # on a real limit): "You've hit your usage limit. ... try again at 3:45 PM." with a curly
-    # apostrophe, local time, or a date and year when it is not today. Its "rate limit exceeded:"
-    # is a retried throttle and never one of these.
+    def _tool_call(self, t: str, item: dict) -> Iterator[dict]:
+        """A tool of Codex's own, which the stream names and says nothing more of."""
+        tool = item.get("tool")
+        if tool == "exec":
+            # One script the model wrote, with the steps it runs inside: the sentence before it is the reason
+            # for all of them.
+            if t == "item.started":
+                self._exec += 1
+            elif t == "item.completed":
+                self._exec = max(self._exec - 1, 0)
+                yield from self._step_over()
+        elif tool in CODEX_ASIDES and t == "item.completed":
+            # The message before it was for the person, and a later one would take its place as the reply.
+            if self._last_text:
+                self._asides.append(self._last_text)
+                self._last_text = ""
+        elif tool == "image_generation" and t == "item.started":
+            yield {"kind": "tool", "name": "ImageGen", "input": {}, "id": item.get("id")}
+        elif tool == "view_image" and t == "item.started":
+            yield {"kind": "tool", "name": "ViewImage", "input": {}, "id": item.get("id")}   # the file is not named
+        elif tool in ("image_generation", "view_image") and t == "item.completed":
+            yield {"kind": "tool_result", "id": item.get("id"), "output": "", "error": False}
+            yield from self._step_over()
+
+    def _step_over(self) -> Iterator[dict]:
+        """What it says next explains the next step, not this one (unless a script is still running)."""
+        if not self._exec:
+            yield {"kind": "message_start"}
+
+    def _notice(self, message: str) -> Iterator[dict]:
+        """A top-level "error" line: the CLI about itself, never the agent's words."""
+        if self.signed_out(message):
+            yield {"kind": "signed_out"}
+        elif self.LIMIT.search(rest.fold(message)):
+            return   # the account's limit: turn.failed says it again, and limit() reads that
+        elif message.startswith("Reconnecting...") or "retrying" in message:
+            yield {"kind": "retry", "busy": bool(self.BUSY.search(message)), "network": "waiting for network" in message}
+        else:
+            self._error = message   # turn.failed says it again
+
+    BUSY = re.compile(r"high demand|overloaded|rate limit|\b(?:429|5\d\d)\b", re.I)
+
+    def finish(self):
+        if not self._ended and self._error:
+            yield {"kind": "error", "text": _said(self._error)}
+
+    def _turn_usage(self, usage) -> dict | None:
+        """This turn's tokens. Codex reports the conversation's running total, so the total before is kept beside
+        the runtime state; its input counts what was read from and written to the cache too."""
+        if not isinstance(usage, dict):
+            return None
+        keys = ("input_tokens", "output_tokens", "cached_input_tokens", "cache_write_input_tokens")
+        total = [_count(usage.get(k)) for k in keys]
+        if all(n is None for n in total):
+            return None
+        total = [n or 0 for n in total]
+        before, known = self._totals(), {}
+        if self._resumed:
+            previous = before.get(self._resumed)
+            if previous is None:
+                total_now = None   # what the conversation had already used is not known
+            else:
+                total_now = [a - b for a, b in zip(total, previous)]
+                if min(total_now) < 0:
+                    total_now = total   # the count started again
+        else:
+            total_now = total
+        if self._session and self._workdir is not None:
+            known = {**{k: v for k, v in list(before.items())[-8:] if k != self._session}, self._session: total}
+            try:
+                self._workdir.mkdir(parents=True, exist_ok=True)
+                (self._workdir / "codex-usage.json").write_text(json.dumps(known))
+            except OSError:
+                pass
+        if total_now is None:
+            return None
+        fresh, output, cached, written = total_now
+        return _usage(max(fresh - cached - written, 0), output, cached, written)
+
+    def _totals(self) -> dict[str, list[int]]:
+        if self._workdir is None:
+            return {}
+        try:
+            data = json.loads((self._workdir / "codex-usage.json").read_text())
+        except (OSError, ValueError):
+            return {}
+        return {k: v for k, v in data.items() if isinstance(v, list) and len(v) == 4
+                and all(_count(n) is not None for n in v)} if isinstance(data, dict) else {}
+
+    # The plan used up or the credits gone, in Codex's own words (error.rs of 0.157.1, the same in 0.180.0 against
+    # a scripted 429; not seen on a real limit): "You've hit your usage limit. ... try again at 3:45 PM." with a
+    # curly apostrophe, local time, or a date and year when it is not today. Its "rate limit exceeded:" is a
+    # retried throttle and never one of these.
     LIMIT = re.compile(r"hit your usage limit|out of credits|spend cap|quota exceeded|exceeded your current quota|"
                        r"insufficient_quota", re.I)
     SPENDING = re.compile(r"out of credits|spend cap|quota|credit balance", re.I)
@@ -793,13 +1107,21 @@ class Codex(Provider):
         return [self.binary, "login"]
 
     def describe_command(self, model=None):
-        # Read-only sandbox: it may look, it may not change anything.
-        cmd = [self.binary, "exec", "--skip-git-repo-check", "--sandbox", "read-only"]
+        # One line about a file, whose content is the prompt: nothing to run, nothing of the account's or of the
+        # person's config, no session kept, the small effort. As Claude's --tools "" --safe-mode. The sign-in is
+        # still used. Read-only for whatever is left. A config that says where requests go is kept, less its servers.
+        config = self._their_config()
+        own = config is None or any(key in config for key in CODEX_KEEP_CONFIG)
+        cmd = [self.binary, "exec", "--skip-git-repo-check", "--sandbox", "read-only",
+               *([] if own else self._flags(("--ignore-user-config",))),
+               *self._flags(("--ephemeral",), ("--no-subagents",), ("--web-search", "disabled"), ("--effort", "low")),
+               *self._settings(CODEX_ONE_LINE_SETTINGS),
+               *(self._their_servers_off() if own else [])]
         if model:
             cmd += ["--model", model]
         return [*cmd, "-"]
 
-    # `codex login` (0.157.1, checked 2026-09-27) first signs out (it revokes the stored login
+    # `codex login` (0.157.1, checked 2026-09-27; the same in 0.180.0) first signs out (it revokes the stored login
     # even if the new one is then called off), serves its callback on localhost:1455 (1457 when
     # that is taken) and hands $BROWSER auth.openai.com's page, printing the same URL. There is
     # no code to paste: only the page coming back finishes it. It waits forever; success is
@@ -808,7 +1130,7 @@ class Codex(Provider):
 
     @property
     def credentials(self):
-        return Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex") / "auth.json"
+        return self.home / "auth.json"
 
     def signin_url_kind(self, url):
         u, q = _query(url)
@@ -818,19 +1140,33 @@ class Codex(Provider):
         return None
 
     def signed_in(self):
+        # An API key in the environment is used without any stored login.
+        if os.environ.get("CODEX_API_KEY"):
+            return True
         # Exit 0 when credentials are stored, whatever their age; a turn finds out the rest.
         r = self._status([self.binary, "login", "status"])
         if r is None:
             return None
         if r.returncode == 0:
             return True
+        # A provider of one's own (a proxy, a local model) needs none. Asked second: a stored login must count, or
+        # `codex login`, which deletes it, would be started under such a config.
+        if (self._their_config() or {}).get("model_provider", "openai") != "openai":
+            return None
         return False if "Not logged in" in (r.stderr + r.stdout) else None
+
+    def plain_error(self, text):
+        if "required MCP servers failed to initialize: bombadil-os" in text:
+            return "the OS tools did not start (bombadil-os)"
+        if self.session_gone(text):
+            return "Codex no longer has the previous conversation"
+        return text
 
     SIGNED_OUT = (
         r"unexpected status 401 Unauthorized", r"Missing bearer or basic authentication",
         r"Incorrect API key provided|invalid_api_key", r"workspace routing discovery unauthorized",
         r"Please log out and sign in again", r"signed in to another account\. Please sign in again",
-        r"^Not logged in",
+        r"^(?:Error: )?Not logged in",
     )
     SIGNIN_ERRORS = (
         (r"error sending request|dns error|Could not resolve|Network is unreachable", "no internet"),
@@ -841,6 +1177,17 @@ class Codex(Provider):
         (r"Missing authorization code", "the sign-in did not finish; try again"),
         (r"Token exchange failed: token endpoint returned status 4\d\d", "the sign-in was refused; try again"),
     )
+
+
+def _refused(setting: str, refused) -> bool:
+    """Is this "key=value" under a key the CLI said it does not know? A "*" in what it said stands for one name, as in
+    "mcp_servers.*.required"."""
+    parts = setting.partition("=")[0].split(".")
+    for key in refused:
+        want = key.split(".")
+        if len(want) <= len(parts) and all(w in ("*", p) for w, p in zip(want, parts)):
+            return True
+    return False
 
 
 class Shell(Provider):

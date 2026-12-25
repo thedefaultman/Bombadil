@@ -681,6 +681,12 @@ class Broker:
             self._hiding.discard(call)
             self._hid_until = time.monotonic() + HID_S
 
+    def theirs(self) -> None:
+        """The person opens a window themselves: what goes in front of the browser from now on is their doing, also
+        when something of the machine's has just come."""
+        self._hiding.clear()
+        self._hid_until = 0.0
+
     @contextlib.contextmanager
     def in_front(self):
         """The same for a window that agentd opens itself on the agent's behalf (the Mail window)."""
@@ -726,6 +732,12 @@ class Broker:
         what it was told goes to their next one."""
         if self._told is not None and self._told[0] == turn:
             self._notes, self._told = [self._told[1], *self._notes][-NOTES_MAX:], None
+
+    def asked_for(self, url) -> None:
+        """The model asked for `url` when the conversation had read nothing of anybody else's: that address, letter for
+        letter, is as good as a typed one from then on."""
+        with contextlib.suppress(Refused):
+            self._talk.saw([str(_wanted_address(url))])
 
     @property
     def taken_over(self) -> bool:
@@ -1073,6 +1085,7 @@ class Broker:
         press = why == "pressed" and hand.why != "pressed"
         wants = (_name(state["wants"], NAME_CUT) or THIS_BUTTON) if state.get("wants") is not None else ""
         self._on(hand, state.get("page"))
+        waited = wants or hand.wants
         if press:
             hand.pressed, hand.wanted = True, hand.wanted or hand.wants
         hand.wants = wants
@@ -1085,8 +1098,9 @@ class Broker:
             left = next((d for d in reversed(hand.did) if d.get("did") == "gone"), None)
             if left is not None:
                 hand.gone = _name(left.get("name"), NAME_CUT) or THIS_BUTTON
-        if state.get("holder") == "person" and why == "hidden" and hand.holder != "person" \
+        if state.get("holder") == "person" and why == "hidden" and hand.holder != "person" and not waited \
                 and (self._hiding or time.monotonic() < self._hid_until):
+            # (With a button that waits for them behind it the row stays up, and is the way back to the page.)
             self._finish(hand)
             return True
         if state.get("holder") == "person":

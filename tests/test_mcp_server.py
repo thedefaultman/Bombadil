@@ -65,6 +65,7 @@ def test_initialize_and_list():
     s = make()
     init = rpc(s, "initialize", {"protocolVersion": "2025-06-18"})
     assert init["result"]["serverInfo"]["name"] == "bombadil-os"
+    assert "Bombadil's own tools" in init["result"]["instructions"]
     assert s.handle({"jsonrpc": "2.0", "method": "notifications/initialized"}) is None
     names = {t["name"] for t in rpc(s, "tools/list")["result"]["tools"]}
     assert {"show_panel", "hide_panel", "create_app", "rollback", "screenshot"} <= names
@@ -715,8 +716,9 @@ def test_a_tool_that_covers_the_browser_says_so_while_it_runs(home, monkeypatch)
         assert _said(call(s, name, name="terminal")) == "done"
         assert order == ["hiding", name], name
         order.clear()
-    call(s, "show_panel", name="browser")
-    assert order == ["show_panel"]               # its own panel is not in its way
+    call(s, "show_panel", name="browser")        # its own panel is not in its way
+    call(s, "create_app", title="Notes", qml="", open=False)     # and nothing opens here
+    assert order == ["show_panel", "create_app"]
 
 
 def test_the_browser_panel_stays_while_the_person_has_the_browser(home, monkeypatch):

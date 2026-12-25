@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from bombadil import paths
+from bombadil import paths, providers
 from bombadil.loop import refine
 
 NOW = 1_790_000_000
@@ -288,6 +288,13 @@ def test_the_codex_command_is_read_only(home):
     assert "--model" not in refine.oneshot_command("codex") and refine.oneshot_command("codex")[-1] == "-"
 
 
+def test_the_codex_command_is_the_describers_with_the_reply_as_json(home):
+    # One fence for the machine's own one-shot calls: whatever providers.Codex.describe_command has.
+    for model in (None, "o4-mini"):
+        described = providers.Codex("").describe_command(model)
+        assert refine.oneshot_command("codex", model) == [*described[:2], "--json", *described[2:]]
+
+
 @pytest.mark.parametrize("name", ["fake", "shell", "gemini", "", None])
 def test_no_command_for_a_provider_that_is_not_claude_or_codex(name):
     assert refine.oneshot_command(name) is None
@@ -356,6 +363,15 @@ def test_a_cli_that_fails_any_way_is_none_and_never_raises(home, runner, capsys)
 
 def test_bytes_output_is_read_too(home):
     assert refine.run("claude", "p", runner=Runner(claude_says(GOOD).encode())) == GOOD
+
+
+@pytest.mark.parametrize("name", ["claude", "codex"])
+def test_the_call_is_the_machines_own_so_no_hook_shows_it_as_a_coding_session(home, name, monkeypatch):
+    monkeypatch.setenv("KEEP_ME", "1")
+    runner = Runner(claude_says(GOOD) if name == "claude" else codex_says(GOOD))
+    assert refine.run(name, "p", runner=runner) == GOOD
+    env = runner.calls[0][1]["env"]
+    assert env["BOMBADIL_OS"] == "1" and env["KEEP_ME"] == "1"
 
 
 def test_the_loop_folder_is_the_working_directory(home):

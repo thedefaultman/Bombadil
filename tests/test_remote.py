@@ -244,6 +244,14 @@ def test_a_start_that_cannot_happen_says_what_to_do_in_plain_words(said, expect)
     assert not ok and expect in text
 
 
+def test_the_sign_in_advice_never_switches_the_ai_to_claude():
+    """`bombadil signin claude` would make Claude this computer's AI. A person who uses another one and wants
+    remote control only has to sign Claude Code in."""
+    ok, text = go(FakeTmux(screens=["You are not signed in. Run /login"]))
+    assert not ok and "`claude auth login`" in text and "your AI stays as it is" in text
+    assert "bombadil signin" not in text and "in the pill" not in text
+
+
 def test_a_start_that_stops_for_a_reason_nothing_knows_shows_what_it_said():
     ok, text = go(FakeTmux(screens=["boom\nsomething odd happened"], die_on_start=True))
     assert not ok and "something odd happened" in text

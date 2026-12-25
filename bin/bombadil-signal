@@ -8,17 +8,21 @@
 It passes a small, trimmed message to agentd and returns at once; when agentd is not there the
 message waits in ~/.local/state/bombadil/dev/signals.jsonl. It never prints and never fails,
 so it can never block or change the tool it runs in. The machine's own agent (BOMBADIL_OS=1)
-is not a coding session and is skipped: managed hooks fire inside its turns too.
+is not a coding session and is skipped: managed hooks fire inside its turns too. So are the
+threads Codex runs for itself inside a session (the one that writes the title, the one that
+reviews an approval).
 
 Standard library only, and nothing from Bombadil: it runs on every tool call.
 """
 import json
 import os
+import re
 import socket
 import sys
 import time
 
 KEEP = ("description", "command", "file_path", "path", "url", "pattern")
+PATCHED = re.compile(r"^\*\*\* (Add|Update|Delete) File: (.+)$", re.MULTILINE)
 
 
 def _trim(inp):
@@ -27,8 +31,52 @@ def _trim(inp):
     out = {k: str(inp[k])[:300] for k in KEEP if k in inp}
     qs = inp.get("questions")
     if isinstance(qs, list) and qs and isinstance(qs[0], dict):
-        out["questions"] = [{"question": str(qs[0].get("question", ""))[:300]}]
+        # Codex's async question calls it `title`.
+        out["questions"] = [{"question": str(qs[0].get("question") or qs[0].get("title") or "")[:300]}]
     return out
+
+
+def _as_edit(name, inp):
+    """Codex asks to approve a patch as one long text: named by its first file, the question can say which."""
+    if name == "apply_patch" and isinstance(inp, dict):
+        found = PATCHED.search(str(inp.get("command") or ""))
+        if found:
+            return ("Delete" if found[1] == "Delete" else "Edit"), {"file_path": found[2].strip()}
+    return name, inp
+
+
+def _own_thread(tool, p):
+    """A thread Codex runs for itself, not the person's conversation. /etc/codex/requirements.toml pins
+    hooks on, so those run them too. The title writer keeps no rollout; the rest (the reviewer of an
+    approval) say what they are on the first line of theirs. `/review` is the person's, and stays."""
+    if tool != "codex" or "transcript_path" not in p:
+        return False
+    path = p["transcript_path"]
+    if path is None:
+        return True
+    # A subagent's tool calls are the session's work (Dev reads `agent_id`), and a conversation of the
+    # person's own has its id in the rollout's name, so most events read nothing.
+    if p.get("hook_event_name") not in ("SessionStart", "UserPromptSubmit", "Stop") \
+            or str(path).endswith(f"{p.get('session_id')}.jsonl"):
+        return False
+    try:
+        with open(path, encoding="utf-8") as f:
+            source = json.loads(f.readline())["payload"]["source"]
+        return source.get("subagent", "review") != "review"
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
+def _review(text):
+    """`/review` ends with its findings as JSON: its own summary is what a person reads."""
+    if text.startswith("{"):
+        try:
+            found = json.loads(text)
+            if "findings" in found:
+                return str(found.get("overall_explanation") or "")
+        except ValueError:
+            pass
+    return text
 
 
 def _stat(pid):
@@ -75,17 +123,20 @@ def message(tool, p):
     if tool == "codex-notify":
         # {"type": "agent-turn-complete", "thread-id", "turn-id", "cwd", "last-assistant-message"}
         tool, ev = "codex", str(p.get("type", ""))
-        p = {"session_id": p.get("thread-id", ""), "cwd": p.get("cwd", ""),
-             "last_assistant_message": p.get("last-assistant-message") or ""}
+        p = {"session_id": p.get("thread-id", ""), "turn_id": p.get("turn-id", ""), "cwd": p.get("cwd", ""),
+             "last_assistant_message": _review(str(p.get("last-assistant-message") or ""))}
         text = p["last_assistant_message"]
     else:
         ev = str(p.get("hook_event_name", ""))
         text = _text(ev, p)
     pid, start = _tool_pid(tool)
+    name, inp = _as_edit(str(p.get("tool_name") or ""), p.get("tool_input"))
     return {"type": "dev-signal", "tool": tool, "event": ev, "session_id": str(p.get("session_id") or ""),
-            "cwd": str(p.get("cwd") or ""), "tool_name": str(p.get("tool_name") or ""),
-            "tool_input": _trim(p.get("tool_input")), "notification_type": str(p.get("notification_type") or ""),
+            "cwd": str(p.get("cwd") or ""), "tool_name": name,
+            "tool_input": _trim(inp), "notification_type": str(p.get("notification_type") or ""),
             "text": str(text or "")[:600], "dev_id": os.environ.get("BOMBADIL_DEV_ID", ""),
+            "turn_id": str(p.get("turn_id") or ""), "transcript_path": str(p.get("transcript_path") or ""),
+            "agent_id": str(p.get("agent_id") or ""),
             "run": os.environ.get("BOMBADIL_DEV_RUN", ""), "pid": pid, "pid_start": start, "t": time.time()}
 
 
@@ -134,7 +185,7 @@ def main(argv):
     try:
         raw = argv[-1] if tool == "codex-notify" and len(argv) > 2 else sys.stdin.read()
         payload = json.loads(raw) if raw.strip() else {}
-        if isinstance(payload, dict):
+        if isinstance(payload, dict) and not _own_thread(tool, payload):
             send(message(tool, payload))
     except Exception:  # noqa: BLE001 - a hook must never fail the tool it runs in
         pass

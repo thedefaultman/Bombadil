@@ -378,7 +378,7 @@ tip's words, and what it draws is what the desk draws.
 | `tests` | the ask; "Watching Shop tests"; the Watching card counting; the reply; the card reads "done in 3 min" and "finished" as the line says "Shop tests is done in 3 min." | `jobs.ending`, the Watching card |
 | `code-picture` | the ask; "Drawing “How the shop modules fit”"; cli, server and store with one lit; the explanation | `agentd.picture`; the boxes and the explanation are the agent's |
 | `disk` | "Drawing your disks"; three bars, the fullest amber; "Showing your disks." | `sysmap.capture_disks` |
-| `pause` | "pause Claude"; the pause line; an ask that waits as a grey chip; "resume claude"; "Claude is back. Running your waiting ask." | `rest.words`, `kept`, `back` |
+| `pause` | "pause {ai}" (the scene names the AI in use, `{ai}`); the pause line; an ask that waits as a grey chip; "resume {ai}"; "{ai} is back. Running your waiting ask." | `rest.words`, `kept`, `back` |
 | `desk` | a Now card; "desk"; it folds to the strip "step 2 of 2"; "Folded the desk."; "desk" again; the card is back and "Unfolded the desk." | `desk.Desk.apply`, the strips' own words |
 | `keep` | "widgets"; "Here are the widgets." and the Widgets card, a row for each widget with the part that is raised; Machine changes to Keep, "Machine stays on the desk."; the Machine card kept | `launcher.Launcher._widgets`, `desk.Desk.apply`, the Widgets card's own QML, `vitals.Vitals` |
 | `why` | the ask "install docker and set it up"; an amber install, counting; Super, "why"; the agent's reason, the install still going | `narrate.shell_step`, `Narrator.why_text` |
@@ -394,7 +394,7 @@ Where a scene is less than the whole tip, it says so here, so the next person do
   folding.
 - `why` ends on the reason it gives, not on the return to the step: the reason is the payoff, and the step it
   came from is the scene's middle.
-- `pause` ends with the stone at rest after "Claude is back. Running your waiting ask." The real stone is working a
+- `pause` ends with the stone at rest after "Claude is back. Running your waiting ask." (with "Codex" when Codex is chosen) The real stone is working a
   moment later, but a line over a working stone is one line, elided, and this one is 41 characters: it would be cut on
   the poster. The poster's stone is in ink and stands the same in either face.
 - `code-picture` draws the picture but not a click on a box that opens the file.

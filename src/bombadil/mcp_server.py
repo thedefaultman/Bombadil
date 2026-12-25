@@ -30,6 +30,9 @@ from . import apps, hypr, paths, snapshots, standing
 from .desk import RAILS, STATES, WIDGETS
 
 PROTOCOL_VERSION = "2025-06-18"
+# What the tool set is, for a CLI that shows its model the server's own words (Codex names the set with them).
+INSTRUCTIONS = ("Bombadil's own tools for this computer: panels, native apps, pictures on screen, screenshots, restore "
+                "points and undo, the desk, jobs, promises and routines, mail and work tools.")
 Tool = tuple[dict, Callable[[dict], Any]]
 DESK_TIMEOUT = 10.0   # seconds agentd has to answer a desk request
 JOB_TIMEOUT = 25.0    # and a job request: starting one waits for systemd
@@ -319,7 +322,8 @@ class OsTools:
     @staticmethod
     def _in_front(name: str, args: dict):
         """While a tool puts a window over the browser, agentd knows that the person did not put the browser away."""
-        if name not in HIDES_BROWSER or (name == "show_panel" and args.get("name") == "browser"):
+        if name not in HIDES_BROWSER or (name == "show_panel" and args.get("name") == "browser") \
+                or (name == "create_app" and not args.get("open", True)):
             return contextlib.nullcontext()
         from .browserd import tools as browser_tools
         return browser_tools.in_front()
@@ -330,7 +334,8 @@ class OsTools:
         if method == "initialize":
             return _result(mid, {"protocolVersion": PROTOCOL_VERSION,
                                  "capabilities": {"tools": {}},
-                                 "serverInfo": {"name": "bombadil-os", "version": "0.1.0"}})
+                                 "serverInfo": {"name": "bombadil-os", "version": "0.1.0"},
+                                 "instructions": INSTRUCTIONS})
         if method == "notifications/initialized" or mid is None:
             return None
         if method == "ping":

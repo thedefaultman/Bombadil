@@ -63,7 +63,7 @@ bad name is ignored). `from bombadil.loop import refine`
 | `refine.build_prompt(members, allowed_forms)` (strings or `(id, prompt)` pairs), `refine.parse_answer(text, n_members, allowed_forms) -> {"same", "label", "form"} \| None` | The fixed instruction with up to eight prompts quoted as JSON strings (numbered from 0); the strict validator. `same` can only name shown prompts (no extras, repeats, booleans), label at most four words and 40 characters once quotes and markup are removed (longer is refused, not cut), form must be allowed. An empty `same` is valid; drop the offer when fewer than two are left. |
 | `refine.pinned(ids)`, `refine.pin(ids, answer)`, `refine.forget()` | `loop_dir()/refine.json`. Keyed by the sorted member ids; reused while fewer than two members differ. `forget()` drops the answers, not the day's count. |
 | `refine.calls_left(now)`, `refine.enabled()`, `refine.model_name(provider)` | |
-| `refine.oneshot_command(provider, model)`, `refine.run(provider, prompt, timeout, runner, model=None) -> str \| None` | Claude: `claude -p --output-format json --tools "" --strict-mcp-config --mcp-config '{"mcpServers":{}}' --no-session-persistence [--model M]`; codex: `codex exec --json --sandbox read-only --skip-git-repo-check [--model M] -`. The prompt goes on stdin; the working directory is `loop_dir()`; any failure is None plus a stderr line. |
+| `refine.oneshot_command(provider, model)`, `refine.run(provider, prompt, timeout, runner, model=None) -> str \| None` | Claude: `claude -p --output-format json --tools "" --strict-mcp-config --mcp-config '{"mcpServers":{}}' --no-session-persistence [--model M]`; codex: the describer's `Codex.describe_command(model)` with `--json` added, so the two one-shot calls share one fence (no shell, no MCP servers, nothing saved). The prompt goes on stdin; the working directory is `loop_dir()`; the run is marked `BOMBADIL_OS=1`, so the coding tools' managed hooks do not show it as a session; any failure is None plus a stderr line. |
 
 The service passes `allowed_forms` from `forms.py` (the day-one default here is `("word", "app")`;
 the ids must be the ones forms.py uses). Treat `label` as untrusted display text, never as an
@@ -83,15 +83,13 @@ instruction to put into a prompt.
 - The refine budget is spent before the call, so a CLI that hangs or a model that answers junk costs
   the day's call: the group stays as counted and is tried again tomorrow at the earliest.
 
-## Not checked against anything real
+## Not checked against a real login
 
-No Claude or Codex CLI could be run where this was written, so `refine.oneshot_command` and the
-parsers of each CLI's output were tested only against canned output shaped like what the existing
-provider adapters already read. Unchecked: each flag above exists in the installed versions
-(`--tools ""`, `--strict-mcp-config`, `--no-session-persistence`, `--model haiku` as an alias,
-codex `--sandbox read-only`), that `claude -p --output-format json` prints one object with a
-`"result"` string, that `codex exec --json` ends with an `agent_message` item, that codex does not
-start the MCP servers from their own config (there is no flag here to stop it), that a headless call
-draws from the same plan window as a turn, and that either fast model answers the JSON shape. That is
-why `[refine] enabled` defaults to false. Also needing a real machine: the launcher with real apps
+No Claude CLI could be run where this was written, so its command and the parser of its output were
+tested only against canned output shaped like what the existing provider adapter reads. Codex's
+command and output were run with Codex 0.180.0 against a scripted API, not a real account. Unchecked:
+Claude's flags (`--tools ""`, `--strict-mcp-config`, `--no-session-persistence`, `--model haiku` as an
+alias) and that `claude -p --output-format json` prints one object with a `"result"` string, that a
+headless call draws from the same plan window as a turn, and that either fast model answers the JSON
+shape. That is why `[refine] enabled` defaults to false. Also needing a real machine: the launcher with real apps
 under `~/Apps`, and a real Hyprland to see the line above the pill after a word opens an app.
