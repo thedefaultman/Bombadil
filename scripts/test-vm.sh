@@ -23,6 +23,10 @@
 # user network shows the host to the guest as 10.0.2.2, which is where /etc/pacman.d/bombadil.conf looks first. That line
 # is in the file of a build made with BOMBADIL_DEV_SERVER=1 only (BOMBADIL_TEST_ENTRIES=1 implies it), and the newer package
 # is built with it too: pacman would replace the unmodified file on the disk with one that lacks the line.
+# The repository is signed, and the VM requires it (SigLevel = Required in that file). The image trusts the development key
+# in out/dev-signing, the one the build of the ISO made (scripts/build-package.sh makes it on a first build and keeps it) and
+# signed with; the newer package is built in the same checkout, so in the same folder, and is signed with the same key,
+# which is what the VM takes. A key made anew is one no image has heard of, so the run stops before it starts when it sees that.
 # QEMU's own option syntax has commas in it (-accel tcg,thread=multi); they are not array separators.
 # shellcheck disable=SC2054
 set -euo pipefail
@@ -47,6 +51,18 @@ need_entries() {  # need_entries ISO TEXT
   grep -aqF -- "$2" "$1" || { echo "$1 has no boot entry for $2: build it with BOMBADIL_TEST_ENTRIES=1 scripts/build-in-container.sh"; exit 2; }
 }
 
+# The key the newer package is signed with is the one in out/dev-signing, whatever that folder holds when it is built, and
+# the image trusts the one that signed its own repository. A folder that is gone is made anew by the build, with a key no
+# image has heard of, and the VM would refuse the update after the longest part of the run. So the folder has to be there
+# before anything is touched, and the key in it has to be one the image trusts: the smoke test of the install prints them
+# (`NOTE the image trusts FINGERPRINT...`), and when its log is here they are compared before the package is built.
+dev_key_file="$root/out/dev-signing/fingerprint"
+need_dev_key() {
+  [[ -s "$dev_key_file" ]] && return 0
+  echo "out/dev-signing holds no key, so the ISO was built with another one and the VM would refuse a package signed with a new one: build the ISO again (scripts/build-in-container.sh), which makes the key there and keeps it"
+  exit 2
+}
+
 # What this script starts in the background (the VM, the server of the update) ends with it.
 bg=()
 cleanup() { (( ${#bg[@]} == 0 )) || kill "${bg[@]}" 2>/dev/null || true; }
@@ -58,6 +74,7 @@ case "$mode" in
   install|install-encrypted|refresh) rm -f "$disk"; qemu-img create -q -f qcow2 "$disk" 40G ;;
   update)
     need_entries "$iso" "bombadil.smoke=install-update"
+    need_dev_key
     if [[ "${REUSE_DISK:-}" ]]; then
       [[ -f "$disk" ]] || { echo "REUSE_DISK=1 needs the disk an earlier MODE=update run left ($disk): run it once without"; exit 2; }
     else
@@ -163,14 +180,27 @@ boot() {
   grep -a "BOMBADIL-SMOKE" "$log" || echo "no smoke output; see $log"
 }
 
+# The key of the newer package is the image's: see need_dev_key. Compared when the install has printed what the image trusts.
+dev_key_is_the_images() {
+  local fpr trusted
+  fpr=$(cat "$dev_key_file")
+  trusted=$(sed -n 's/^BOMBADIL-SMOKE: NOTE the image trusts //p' "$out/live-install.serial.log" 2>/dev/null | tr -d '\r' | head -n 1 || true)
+  if [[ -n "$trusted" ]] && ! grep -qw "$fpr" <<<"$trusted"; then
+    echo "the image trusts $trusted, and out/dev-signing holds $fpr: the ISO was built with another development key, and the VM would refuse this package. Build the ISO again, or put back the folder it was built with"
+    return 2
+  fi
+}
+
 # The package the update installs: a newer build of this checkout, made in the same kind of container as the ISO and
 # served on the host's loopback. Its release number is the time now, which is above the image's (a count of commits),
-# and its commit says +update, which is how the VM tells it from the one it had.
+# and its commit says +update, which is how the VM tells it from the one it had. It is signed with the development key
+# of out/dev-signing, and the image trusts that one (need_dev_key and dev_key_is_the_images).
 serve_update() {
   local day commit server
+  dev_key_is_the_images || exit 2
   if [[ "$(basename "$iso")" =~ ^bombadil-([0-9]{4}\.[0-9]{2}\.[0-9]{2})- ]]; then day=${BASH_REMATCH[1]}; else day=$(date -u +%Y.%m.%d); fi
   commit=$(git -C "$root" rev-parse --short HEAD 2>/dev/null || echo unknown)
-  echo "Building the newer package ($commit+update, version $day) into out/repo..."
+  echo "Building the newer package ($commit+update, version $day) into out/repo, signed with the development key $(cat "$dev_key_file")..."
   BOMBADIL_DEV_SERVER=1 BOMBADIL_COMMIT="$commit+update" BOMBADIL_PKGREL="$(date +%s)" BOMBADIL_PKGVER="$day" \
     "$root/scripts/build-in-container.sh" package
   [[ -s "$root/out/repo/bombadil.db" ]] || { echo "the build left no repository in out/repo"; exit 2; }
