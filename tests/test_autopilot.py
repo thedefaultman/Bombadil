@@ -330,6 +330,38 @@ async def test_an_own_watcher_nobody_declares_any_more_is_not_shown_and_says_not
     assert d.autopilot.names() == [] and len(d.notices) == 0 and kept.due() == []
 
 
+@pytest.mark.asyncio
+async def test_an_own_watcher_is_in_the_list_while_it_waits_for_something(person):
+    d, kept = make()
+
+    async def fire(due, late):
+        pass
+    d.autopilot.own("meetings", "Meeting lines", fire)
+    await d.autopilot.schedule("meetings", [])
+    assert d.autopilot.names() == [] and kept.items() == []          # nothing to wait for: no unit was made for it
+    await d.autopilot.schedule("meetings", [NOON + 60])
+    assert d.autopilot.names() == [("watch-meetings", "Meeting lines")] and len(d.autopilot._rows()) == 1
+    assert [r["title"] for r in d.autopilot.running()] == ["Meeting lines"]     # what the holding card lists
+    await d.autopilot.schedule("meetings", [])
+    assert d.autopilot.names() == [] and d.autopilot._rows() == [] and d.autopilot.running() == []
+    kept.pause("watch-meetings")                                     # what is paused is shown, or nobody could resume it
+    assert d.autopilot.names() == [("watch-meetings", "Meeting lines")] and len(d.autopilot._rows()) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_watcher_of_the_persons_called_meetings_leaves_the_meeting_lines_alone(person):
+    d, kept = make()                                                 # agentd declares its own when it is made
+    kept.add("watch", "Meetings", "A new one.", check="exit 1")
+    systemd = kept._run
+    systemd.refuse["enable"] = "Connection timed out"                # a busy sign-in: systemd does not answer once
+    with pytest.raises(standing.StandingError):
+        await d.autopilot.schedule("meetings", [NOON + 60])
+    systemd.refuse.clear()
+    await d.autopilot.schedule("meetings", [NOON + 60])
+    assert d.autopilot.names() == [("watch-meetings-2", "Meetings"), ("watch-meetings", "Meeting lines")]
+    assert systemd.enabled == {"bombadil-watch-meetings-2.timer", "bombadil-watch-meetings.timer"}
+
+
 # -- the list --
 
 def rows(kept, jobs=(), nexts=None):

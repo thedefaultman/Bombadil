@@ -340,14 +340,17 @@ async def test_what_a_run_printed_is_shown_and_never_given_to_the_agent(person):
 
 # -- Fix --
 
-SLOW = ("import json, sys, time\np = sys.stdin.read()\ntime.sleep(1.2)\n"
-        "print(json.dumps({'type': 'result', 'subtype': 'success', 'is_error': False, 'result': 'Mended.'}), flush=True)\n")
+def lasting(over):
+    """A turn that goes on until the file `over` is there, however long the test's own calls take on a slow disk."""
+    return ("import json, os, sys, time\np = sys.stdin.read()\nend = time.monotonic() + 30\n"
+            f"while not os.path.exists({str(over)!r}) and time.monotonic() < end:\n    time.sleep(0.02)\n"
+            "print(json.dumps({'type': 'result', 'subtype': 'success', 'is_error': False, 'result': 'Mended.'}), flush=True)\n")
 
 
 @pytest.mark.asyncio
-async def test_fix_may_put_a_new_one_in_its_place_or_resume_it_and_touch_no_other(person):
+async def test_fix_may_put_a_new_one_in_its_place_or_resume_it_and_touch_no_other(person, tmp_path):
     kept = registry()
-    d, _ = make(kept, provider=Scripted(SLOW))
+    d, _ = make(kept, provider=Scripted(lasting(tmp_path / "over")))
     name, other = nightly(kept, run="exit 3", turn=4).name, nightly(kept, "Other").name
     kept.pause(other)
     for _ in range(2):
@@ -371,6 +374,7 @@ async def test_fix_may_put_a_new_one_in_its_place_or_resume_it_and_touch_no_othe
     item = kept.get(name)
     assert (item.run, item.when, item.paused, item.fails, item.ok) == ("echo right", "Mon..Fri *-*-* 09:00:00", False, 0, None)
     assert (item.words, item.turn, item.made, item.title) == (before.words, 4, before.made, before.title)
+    (tmp_path / "over").touch()
     end = (await _events_until(r, lambda m: m.get("kind") == "turn_end"))[-1]
     assert [(k["name"], k["when"]) for k in end["kept"]] == [(name, "On weekdays at 09:00")]
     assert (await tool(tr, tw, "routine", title="Clear old installers", when=NIGHTLY, run="x"))[0] is False      # it is over
@@ -422,9 +426,9 @@ def test_a_new_one_that_cannot_be_kept_leaves_the_old_one(kept):
 # -- what the turn's last line shows --
 
 @pytest.mark.asyncio
-async def test_the_chips_are_of_what_is_kept_when_the_turn_ends(person):
+async def test_the_chips_are_of_what_is_kept_when_the_turn_ends(person, tmp_path):
     kept = registry()
-    d, _ = make(kept, provider=Scripted(SLOW))
+    d, _ = make(kept, provider=Scripted(lasting(tmp_path / "over")))
     server, r, w = await _start(d)
     tr, tw = await _another(d)
     await _ask(w, "every weekday, clear old installers")
@@ -435,6 +439,7 @@ async def test_the_chips_are_of_what_is_kept_when_the_turn_ends(person):
     assert (await tool(tr, tw, "routine", when=WEEKDAYS, **args))[0]
     assert (await tool(tr, tw, "routine", title="Gone", when=NIGHTLY, run="echo x"))[0]
     assert (await tool(tr, tw, "stop", name="gone"))[0]
+    (tmp_path / "over").touch()
     end = (await _events_until(r, lambda m: m.get("kind") == "turn_end"))[-1]
     assert [k["when"] for k in end["kept"]] == ["On weekdays at 09:00"]
     await off(server, w, tw)

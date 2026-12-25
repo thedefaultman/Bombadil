@@ -11,17 +11,56 @@ import Bombadil as Kit
 // line when the press began, so a newer notice that takes the line under the pointer is never handed
 // a press meant for the one before. A notice agentd has already let go of keeps its line while it is
 // read, but has no chips.
+//
+// The chips and the cross are reached with Tab; Enter and Space press, Esc puts the notice away. The line knows the
+// order and the way back to the pill (StatusLine.noticeKey).
 RowLayout {
     id: tail
+    required property var line      // the StatusLine
     required property var pill
     required property var notice    // the notice on the line (null while none)
     property bool withChips: true
     property bool withTail: true
+    property alias cross: dismiss
 
     spacing: 8
 
+    // The chips are made anew only when they are others: a line that counts the minutes down leaves the one that is
+    // being pressed, or has the keyboard, alone.
+    property var _actions: []
+    readonly property string _sig: JSON.stringify(withChips && notice ? notice.actions : [])
+    on_SigChanged: _refresh()
+    Component.onCompleted: _refresh()
+    function _refresh() {
+        const had = chips().find(c => c.focus), was = had ? had.modelData : null, from = line._fromField
+        _actions = withChips && notice ? notice.actions : []
+        if (was === null) return
+        const again = chips().find(c => c.modelData.notice === was.notice && c.modelData.id === was.id)
+        if (again) { again.forceActiveFocus(); line._fromField = from }
+        else line.toField(Qt.OtherFocusReason)
+    }
+    function chips() {
+        const out = []
+        for (let i = 0; i < row.count; i++) out.push(row.itemAt(i))
+        return out
+    }
+    readonly property int _id: notice ? notice.id : -1
+    on_IdChanged: if (dismiss.focus) line.toField(Qt.OtherFocusReason)
+
+    // Where the keyboard is: the same second, plain line outside the button as on a card (CardButton).
+    component KeyRing: Rectangle {
+        objectName: "keyRing"
+        anchors.fill: parent
+        anchors.margins: -Kit.Theme.focusRing - 1
+        radius: height / 2
+        color: "transparent"
+        border.width: parent.activeFocus ? Kit.Theme.focusRing : 0
+        border.color: Kit.Theme.borderActive
+    }
+
     Repeater {
-        model: tail.withChips && tail.notice ? tail.notice.actions : []
+        id: row
+        model: tail._actions
         Rectangle {
             id: chip
             required property var modelData
@@ -34,7 +73,14 @@ RowLayout {
             border.width: 1
             border.color: primary ? (hover.hovered ? Kit.Theme.accentHover : Kit.Theme.accent) : Kit.Theme.border
             Behavior on border.color { ColorAnimation { duration: Kit.Theme.fast } }
+            activeFocusOnTab: true
+            onActiveFocusChanged: if (activeFocus) tail.pill.typing()     // (no pause: the bar keeps the keyboard)
+            Accessible.role: Accessible.Button
+            Accessible.name: modelData.label
+            Keys.onPressed: event => tail.line.noticeKey(event, chip)
+            function press() { tail.pill.noticeAction(modelData.notice, modelData.id) }
 
+            KeyRing {}
             Text {
                 id: label
                 anchors.centerIn: parent
@@ -48,7 +94,7 @@ RowLayout {
             TapHandler {
                 id: tap
                 gesturePolicy: TapHandler.ReleaseWithinBounds
-                onTapped: tail.pill.noticeAction(chip.modelData.notice, chip.modelData.id)
+                onTapped: chip.press()
             }
         }
     }
@@ -64,12 +110,21 @@ RowLayout {
     }
 
     Text {
+        id: dismiss
         objectName: "noticeDismiss"
         visible: tail.withTail
         text: "×"
         color: away.hovered ? Kit.Theme.fg : Kit.Theme.muted
         font.family: Kit.Theme.fontFamily
         font.pixelSize: Kit.Theme.lineSize
+        // (with the chips in the row under it, they are first. Qt cannot take one out of the order that has the keyboard)
+        activeFocusOnTab: activeFocus || tail.withChips || !tail.notice || tail.notice.actions.length === 0
+        onActiveFocusChanged: if (activeFocus) tail.pill.typing()
+        Accessible.role: Accessible.Button
+        Accessible.name: "Put this away"
+        Keys.onPressed: event => tail.line.noticeKey(event, dismiss)
+        function press() { tail.pill.dismissNotice(tail.notice.id) }
+        KeyRing { anchors.leftMargin: -away.margin; anchors.rightMargin: -away.margin }
         HoverHandler { id: away; cursorShape: Qt.PointingHandCursor; margin: 6 }
         TapHandler {
             // The notice that was on the line when the press began is the one it puts away.

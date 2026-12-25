@@ -1,9 +1,11 @@
 import json
 import os
+import re
+from pathlib import Path
 
 import pytest
 
-from bombadil import hypr
+from bombadil import browser, hypr
 
 
 @pytest.fixture(autouse=True)
@@ -255,6 +257,94 @@ def test_without_hyprland_the_terminal_still_opens():
     calls, spawn = _spawned()
     hypr.Hyprland().open_terminal(spawn)    # no HYPRLAND_INSTANCE_SIGNATURE in the test
     assert [c[0] for c in calls] == [["foot"]]
+
+
+def test_a_calls_window_floats_on_the_desktop_and_the_panels_rules_leave_it_alone():
+    lua = (Path(__file__).resolve().parents[1] / "share" / "hypr" / "bombadil.lua").read_text()
+    rules = {re.search(r'name = "([^"]+)"', rule).group(1): rule
+             for rule in re.findall(r"hl\.window_rule\(\{.*?\}\)", lua, re.DOTALL)}
+    call = rules["bombadil-calls"]
+    assert "float = true" in call and "center = true" in call and "size = " in call and "workspace" not in call
+    opened = [browser.app_class(url) for url in (
+        "https://meet.google.com/abc-defg-hij", "https://acme.zoom.us/j/9123456789?pwd=x",
+        "https://meet.jit.si/Acme.v2", "https://teams.microsoft.com/l/meetup-join/19%3ameeting_YWJj%40thread.v2/0")]
+    named = {name: re.compile(m.group(1)) for name, r in rules.items() if (m := re.search(r'class = "([^"]+)"', r))}
+    for window in opened:
+        assert [name for name, matches in named.items() if matches.search(window)] == ["bombadil-calls"], window
+    for window in ("bombadil-browser", "bombadil-session-1", "bombadil-app-notes", "bombadil-terminal"):
+        assert not named["bombadil-calls"].search(window)
+
+
+PANEL_TITLES = ["Untitled - Chromium", "New Tab - Chromium", "Neuer Tab\u00a0– Chromium", "Nova guia: Chromium",
+                "Nouvel onglet\u00a0– Chromium", "\u200fصفحة \"x\": إصدار Chromium", "„Naujas skirtukas“ – „Chromium“"]
+PAGE_TITLES = ["Meet - abc-defg-hij", "localhost_/abc-defg-hij", "Design review | Microsoft Teams",
+               "Chromium bugs, weekly"]
+
+
+def test_a_browser_window_goes_to_the_panel_and_a_pages_floating_window_stays_with_the_call():
+    lua = (Path(__file__).resolve().parents[1] / "share" / "hypr" / "bombadil.lua").read_text()
+    rules = [rule for rule in re.findall(r"hl\.window_rule\(\{.*?\}\)", lua, re.DOTALL)
+             if "^(bombadil-browser)$" in rule]
+
+    def applied(title):     # as Hyprland matches: the whole title, and "negative:" turns a pattern round
+        out = []
+        for rule in rules:
+            pattern = re.search(r'title = "([^"]+)"', rule).group(1)
+            if bool(re.fullmatch(pattern.removeprefix("negative:"), title)) != pattern.startswith("negative:"):
+                out.append(rule)
+        assert len(out) == 1, title
+        return out[0]
+
+    for title in PANEL_TITLES:
+        assert 'workspace = "special:browser silent"' in applied(title) and hypr.BROWSER_TITLE.fullmatch(title)
+    for title in PAGE_TITLES:
+        rule = applied(title)
+        assert "float = true" in rule and "pin = true" in rule and "workspace" not in rule
+        assert not hypr.BROWSER_TITLE.fullmatch(title)
+
+
+@pytest.fixture
+def started(monkeypatch):
+    """What `panel` starts. Chromium runs already: a call was started with it."""
+    commands = []
+    monkeypatch.setattr(hypr, "_launching", lambda cmd: True)
+    monkeypatch.setattr(hypr.shutil, "which", lambda name: name)
+    monkeypatch.setattr(hypr.subprocess, "Popen", lambda cmd, **kw: commands.append(cmd))
+    monkeypatch.setattr(hypr.Hyprland, "dispatch", lambda self, lua: "")
+    return commands
+
+
+CALL = {"class": "chrome-meet.google.com__abc-defg-hij-Default", "workspace": {"name": "1"}}
+
+
+def test_the_browser_panel_opens_when_only_a_call_is_up_and_waits_when_chromium_is_still_starting(started):
+    Ipc(clients=[CALL]).panel("browser", wait=0)
+    assert started == [hypr.panel_command("browser")]
+    started.clear()
+    Ipc().panel("browser", wait=0)                                       # no window at all: it is on its way
+    assert started == []
+
+
+def test_the_browser_panel_only_waits_for_the_window_of_a_page_that_was_opened_during_a_call(started, monkeypatch):
+    h = Ipc(clients=[CALL])
+    monkeypatch.setattr(hypr.time, "sleep", lambda seconds: h._clients.append(
+        {"class": "bombadil-browser", "title": "Example - Chromium", "workspace": {"name": "special:browser"}}))
+    assert h.panel("browser", launch=False) == "panel browser shown" and started == []
+    monkeypatch.setattr(hypr.shutil, "which", lambda name: None)         # and does not ask what it would start
+    assert "still starting" in Ipc(clients=[CALL]).panel("browser", wait=0, launch=False) and started == []
+
+
+@pytest.mark.parametrize("title", PAGE_TITLES)
+def test_a_pages_floating_window_in_the_browser_panel_is_not_the_browser(started, title):
+    small = {"class": "bombadil-browser", "title": title, "workspace": {"name": "special:browser"}}
+    Ipc(clients=[CALL, small]).panel("browser", wait=0)
+    assert started == [hypr.panel_command("browser")]
+
+
+@pytest.mark.parametrize("title", [*PANEL_TITLES, "", None])
+def test_a_window_of_the_browser_in_its_panel_is_enough(started, title):
+    window = {"class": "bombadil-browser", "title": title, "workspace": {"name": "special:browser"}}
+    assert Ipc(clients=[CALL, window]).panel("browser", wait=0) == "panel browser shown" and started == []
 
 
 def _instance(base, name, pid, display="wayland-1"):

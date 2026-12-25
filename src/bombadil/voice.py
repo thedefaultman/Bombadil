@@ -387,12 +387,13 @@ class Voice:
             installed = (not greet.is_live() and "installed" not in greet.load_ledger().said
                          and bool(self.agentd.snaps.available))
             rows = [] if installed else await asyncio.to_thread(greet_sources.read_rows)
+            day = [] if installed else await self._day_facts(greet.tz_set())
             if not self._boot_open() or not self._can_greet(writer):
                 return   # something happened while the log was read
             tz, dt = greet.tz_set(), self._now()
             ledger = greet.load_ledger()
             moment = "installed" if installed else "boot"
-            facts = [] if installed else self._boot_facts(rows, dt)
+            facts = [] if installed else self._boot_facts(rows, dt) + day
             g = greet.build(moment, persona.load(), dt, facts=facts, ledger=ledger, tz_set=tz,
                             day=greet.days_since(ledger, dt))
             if not greet.lines():
@@ -401,6 +402,17 @@ class Voice:
                 self._commit(greet.Greeting("", moment=moment))   # nothing to say is still a boot
                 return
             await self._welcome(writer, g)
+
+    async def _day_facts(self, hours: bool) -> list:
+        """The day's first meeting, what is due, and the drafts that wait for a press. `hours`: whether the machine
+        knows its zone, without which no line names an hour."""
+        agenda, outbox = getattr(self.agentd, "agenda", None), getattr(self.agentd, "outbox", None)
+        facts = _safe(greet_sources.drafts, outbox.proposals.all()) if outbox is not None else []
+        try:
+            return (await agenda.facts(hours) if agenda is not None else []) + facts
+        except Exception as e:  # noqa: BLE001 - a greeting never fails because the calendar did
+            print(f"agentd: voice source calendar: {type(e).__name__}", file=sys.stderr)
+            return facts
 
     def _boot_facts(self, rows: list, dt: datetime) -> list:
         """What is true at boot. What finished in the last session you watched happen, so only the restart

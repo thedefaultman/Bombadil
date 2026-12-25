@@ -181,3 +181,12 @@ def dev(path: Path | None, now, since_ts: float, boot: str | None = None) -> lis
             kind = "finished" if state == "done" else "failed"
             facts.append(Fact(f"{ident}:{state}", kind, greet.phrase(kind, title=title), value))
     return [f for f in facts if f.text]
+
+
+def drafts(proposals) -> list[Fact]:
+    """What the agent drafted on a card and nobody has pressed or put away yet (proposals.py), as one count. Drafts
+    the person began themselves are theirs to remember."""
+    waiting = [p for p in proposals or () if isinstance(p, dict) and p.get("state") == "open"
+               and p.get("created_by") == "agent"]
+    text = greet.phrase("drafts", n=len(waiting)) if waiting else ""
+    return [Fact("drafts", "waiting", text, "|".join(sorted(str(p.get("id")) for p in waiting)))] if text else []

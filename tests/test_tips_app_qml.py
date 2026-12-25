@@ -30,6 +30,9 @@ import pytest
 
 pytest.importorskip("PySide6")
 
+from bombadil import tips as tips_mod
+
+EVERY = len(tips_mod.read_table())      # what a machine that backs every tip lists (the child counts it for itself)
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "share" / "apps" / "tips"
 QML_FILES = sorted(APP.glob("*.qml"))
@@ -51,6 +54,7 @@ home = Path(os.environ["HOME"])
 out = {}
 log = []                  # "hide" and the summons, in the order they happened
 fake = host = win = root = backend = theme = None
+EVERY = len(tips_mod.read_table())        # what a machine that backs every tip of the shipped table lists
 FACTS = {"full": lab.MACHINE, "few": tips_mod.Facts(ai="Claude"), "none": tips_mod.Facts()}
 
 
@@ -238,7 +242,7 @@ def places(home, monkeypatch):
 def test_the_list_has_its_sections_and_every_tip_agentd_lists_with_its_words_and_ticks(home):
     out = drive(home, """
         boot(tried=("make-an-app", "picture"))
-        listed(24)
+        listed(EVERY)
         shot("list")
         out["sections"] = [it.property("text") for it in find_all("section") if it.isVisible()]
         rows = [it for it in find_all("tipRow") if it.isVisible()]
@@ -258,7 +262,7 @@ def test_the_list_has_its_sections_and_every_tip_agentd_lists_with_its_words_and
     assert out["sizes"] == [36, 17, True, 576]       # the spec: a 36 px button, the line 17 DemiBold, a 576 px stage
     assert out["sections"] == ["Start here", "Work", "Code", "This machine"]      # no New: nothing is new
     assert [r[:2] for r in out["rows"]] == out["backend"]
-    assert len(out["rows"]) == 24
+    assert len(out["rows"]) == EVERY
     assert [r[2] for r in out["rows"]].count(True) == 2 and out["rows"][0][2] and out["rows"][1][2]
     assert out["ticks"] == 2 and out["tick_texts"] == ["tried", "tried"]
     assert out["front"][0] == "make-an-app" and out["front"][2] == "Make me a ticketing app"
@@ -282,7 +286,7 @@ def test_only_the_tips_agentd_lists_are_anywhere_in_the_window(home):
         out["coming_soon"] = [t for t in rows if isinstance(t, str) and
                               ("soon" in t.lower() or "locked" in t.lower() or "needs" in t.lower())]
     """)
-    assert 0 < len(out["listed"]) < 23 and out["unlisted"]
+    assert 0 < len(out["listed"]) < EVERY and out["unlisted"]
     assert out["unlisted_found"] == [], "a tip the machine cannot back is not in the window, not even greyed"
     assert out["listed_found"] == out["listed"]
     assert "New" not in out["sections"]
@@ -293,7 +297,7 @@ def test_only_the_tips_agentd_lists_are_anywhere_in_the_window(home):
 def test_new_is_a_section_only_for_tips_an_update_brought_and_down_goes_through_it_last(home):
     out = drive(home, """
         boot(new=("bang", "undo"))
-        listed(24)
+        listed(EVERY)
         out["sections"] = [it.property("text") for it in find_all("section") if it.isVisible()]
         keys = [it.property("text") for it in find_all("rowLine")]
         out["once"] = [keys.count(t) for t in (backend.tips[5]["line"],)]
@@ -320,7 +324,7 @@ def test_new_is_a_section_only_for_tips_an_update_brought_and_down_goes_through_
 def test_a_chosen_tip_plays_once_and_holds_its_payoff_and_replay_and_space_play_it_again(home):
     out = drive(home, """
         boot(tried=("make-an-app", "picture"))
-        listed(24)
+        listed(EVERY)
         out["playing_at_first"] = wait_until(playing, 4000)
         spin(900)
         shot("playing")
@@ -374,7 +378,7 @@ def test_a_chosen_tip_plays_once_and_holds_its_payoff_and_replay_and_space_play_
 def test_up_and_down_choose_the_tip_and_each_plays_from_its_start(home):
     out = drive(home, """
         boot()
-        listed(24)
+        listed(EVERY)
         wait_until(held, 15000)
         order = [t["id"] for t in backend.tips]
         key(Qt.Key.Key_Down)
@@ -407,7 +411,7 @@ def test_a_tip_with_no_scene_of_its_own_yet_has_an_empty_stage_and_nothing_to_re
                 "words": "Show me the next thing", "marks": [], "card": True, "tried": False, "new": False,
                 "captions": ["one", "two", "three"], "beats": []}
         boot(tips=lab.listing(home) + [bare])
-        listed(25)
+        listed(EVERY + 1)
         out["first"] = [backend.selected, wait_until(playing, 2000), clock()[1] > 0, shown("replayButton")]
         wait_until(held, 15000)
         backend.select("no-scene-yet")                     # from a tip that played to one with no scene
@@ -444,7 +448,7 @@ def test_a_tip_with_no_scene_of_its_own_yet_has_an_empty_stage_and_nothing_to_re
 def test_enter_and_the_button_hide_the_window_first_and_then_put_the_exact_words_in_the_pill(home):
     out = drive(home, """
         boot()
-        listed(24)
+        listed(EVERY)
         key(Qt.Key.Key_Return)
         wait_until(lambda: summons(), 3000)
         out["enter"] = log[:]
@@ -481,7 +485,7 @@ def test_enter_and_the_button_hide_the_window_first_and_then_put_the_exact_words
 def test_a_tip_with_only_marks_has_no_button_and_enter_does_nothing(home):
     out = drive(home, """
         boot()
-        listed(24)
+        listed(EVERY)
         backend.select("esc")
         spin(200)
         out["button"] = shown("wordsButton")
@@ -506,7 +510,7 @@ def test_a_tip_with_only_marks_has_no_button_and_enter_does_nothing(home):
 def test_esc_hides_the_window_and_puts_nothing_in_the_pill(home):
     out = drive(home, """
         boot()
-        listed(24)
+        listed(EVERY)
         wait_until(held, 15000)
         key(Qt.Key.Key_Escape)
         spin(400)
@@ -520,7 +524,7 @@ def test_esc_hides_the_window_and_puts_nothing_in_the_pill(home):
 def test_keys_with_a_modifier_are_not_the_windows_and_other_keys_do_nothing(home):
     out = drive(home, """
         boot()
-        listed(24)
+        listed(EVERY)
         key(Qt.Key.Key_Down, Qt.KeyboardModifier.ControlModifier)
         key(Qt.Key.Key_Return, Qt.KeyboardModifier.AltModifier)
         key(Qt.Key.Key_Space, Qt.KeyboardModifier.MetaModifier)
@@ -536,7 +540,7 @@ def test_keys_with_a_modifier_are_not_the_windows_and_other_keys_do_nothing(home
 def test_the_press_is_never_a_click_that_runs_and_the_window_holds_no_connection_of_its_own(home):
     out = drive(home, """
         boot()
-        listed(24)
+        listed(EVERY)
         click(find("wordsButton"))
         wait_until(lambda: summons(), 3000)
         spin(800)
@@ -559,7 +563,7 @@ def test_the_press_is_never_a_click_that_runs_and_the_window_holds_no_connection
 def test_the_window_opens_on_the_tip_the_card_named_plays_it_and_says_it_read_the_request(home):
     out = drive(home, """
         boot(state={"open_on": "disk"})
-        listed(24)
+        listed(EVERY)
         out["front"] = [backend.selected, ev(find("scene"), "tip.id"), wait_until(playing, 3000)]
         wait_until(lambda: fake.of("tips", "opened"), 3000)
         out["opened"] = fake.of("tips", "opened")
@@ -584,7 +588,7 @@ def test_the_window_opens_on_the_tip_the_card_named_plays_it_and_says_it_read_th
 def test_under_reduced_motion_the_stage_is_three_stills_with_their_captions_and_nothing_plays(home):
     out = drive(home, """
         boot()
-        listed(24)
+        listed(EVERY)
         out["reduced"] = [theme.property("reducedMotion"), find("scene").property("stills")]
         out["playing"] = playing()
         out["clock"] = clock()
@@ -635,7 +639,7 @@ def test_under_reduced_motion_the_stage_is_three_stills_with_their_captions_and_
 def test_a_tip_tried_while_the_window_is_open_gets_its_tick_and_nothing_else_moves(home):
     out = drive(home, """
         boot(tried=("make-an-app",), state={"tried": ["make-an-app"]})
-        listed(24)
+        listed(EVERY)
         backend.select("disk")
         spin(300)
         wait_until(held, 15000)
@@ -674,7 +678,7 @@ def test_the_window_says_so_while_agentd_is_away_and_has_the_list_when_it_comes_
         key(Qt.Key.Key_Down)
         out["keys_while_away"] = [log[:], summons()]
         fake.start()
-        out["back"] = wait_until(lambda: backend.connected and backend.count == 24, 9000)
+        out["back"] = wait_until(lambda: backend.connected and backend.count == EVERY, 9000)
         spin(300)
         out["after"] = [has("The agent is not answering"), shown("content"), backend.selected]
     """, timeout=170)
@@ -688,7 +692,7 @@ def test_the_window_asks_once_each_time_it_comes_forward_and_finds_out_that_agen
     to it is losing and taking the keyboard: that is when it looks, and a look that finds nobody says so."""
     out = drive(home, """
         boot()
-        listed(24)
+        listed(EVERY)
         spin(300)
         sys.modules[type(backend).__module__].FRESH_MS = 0       # (a look a moment after an answer is skipped)
         from PySide6.QtGui import QWindow
@@ -714,7 +718,7 @@ def test_the_window_asks_once_each_time_it_comes_forward_and_finds_out_that_agen
         out["after_a_look"] = [backend.connected, has("The agent is not answering"), shown("content")]
         shot("gone")
         fake.start()
-        out["back"] = wait_until(lambda: backend.connected and backend.count == 24, 9000)
+        out["back"] = wait_until(lambda: backend.connected and backend.count == EVERY, 9000)
         spin(300)
         out["back_shows"] = [has("The agent is not answering"), shown("content"), backend.selected]
     """, timeout=170)
@@ -746,7 +750,7 @@ def test_while_the_ai_rests_the_list_is_the_same_and_the_button_still_fills_the_
     out = drive(home, """
         boot(status={"type": "status", "busy": False, "provider": "claude", "setup": "resting",
                      "rest": {"provider": "claude", "why": "limit", "kind": "plan", "until": time.time() + 3600}})
-        listed(24)
+        listed(EVERY)
         out["lines"] = [t["line"] for t in backend.tips]
         out["same"] = out["lines"] == [t["line"] for t in lab.listing(home, lab.MACHINE)]
         out["sections"] = [it.property("text") for it in find_all("section") if it.isVisible()]
@@ -770,7 +774,7 @@ def test_every_tip_fits_960_by_516_and_a_very_long_one_does_not_push_anything_ou
                     "captions": ["one", "two", "three"], "beats": fx.BUILD["beats"]}
         long_mark = dict(long_one, id="long-marks", order=10, words="", marks=["a mark that goes on " * 3, "Esc", "x"])
         boot(tips=lab.listing(home, tried=("esc",), new=("undo",)) + [long_one, long_mark])
-        listed(26)
+        listed(EVERY + 2)
         W, H = win.width(), win.height()
         out["size"] = [W, H]
         bad, lefts = [], []
@@ -823,7 +827,7 @@ def test_every_tip_fits_960_by_516_and_a_very_long_one_does_not_push_anything_ou
         # a short window cannot be asked for: the window is 960 x 516, and the kit gives it no scroll of its own
         out["lines_elided"] = find("tipLine").property("truncated")
     """, timeout=170)
-    assert out["size"] == [960, 516] and out["count"] == 26
+    assert out["size"] == [960, 516] and out["count"] == EVERY + 2
     assert out["bad"] == [], out["bad"]
     assert out["lefts"] == [], "nothing on the left passes the stage's 576 px"
     assert out["last_row_whole"] == [True, True] and out["list_bottom"] <= 500.5
@@ -833,10 +837,10 @@ def test_every_tip_fits_960_by_516_and_a_very_long_one_does_not_push_anything_ou
 def test_the_list_scrolls_with_the_keys_so_the_tip_in_front_is_always_in_view(home):
     out = drive(home, """
         boot(new=("bang", "undo"))
-        listed(24)
+        listed(EVERY)
         view = find("list")
         bad = []
-        for _ in range(24):
+        for _ in range(EVERY + 1):
             key(Qt.Key.Key_Down)
             spin(40)
             row = [r for r in find_all("tipRow") if r.isVisible() and ev(r, "selected")][0]
@@ -847,7 +851,7 @@ def test_the_list_scrolls_with_the_keys_so_the_tip_in_front_is_always_in_view(ho
         out["down_bad"] = bad
         out["end"] = backend.selected
         bad = []
-        for _ in range(24):
+        for _ in range(EVERY + 1):
             key(Qt.Key.Key_Up)
             spin(40)
             row = [r for r in find_all("tipRow") if r.isVisible() and ev(r, "selected")][0]
@@ -866,7 +870,7 @@ def test_the_list_scrolls_with_the_keys_so_the_tip_in_front_is_always_in_view(ho
 
 ORANGE = r'''
         boot(tried=("make-an-app",))
-        listed(24)
+        listed(EVERY)
         wait_until(held, 15000)
         accent = {tuple(theme.property(n).getRgb()[:3]) for n in
                   ("accent", "accentHover", "accentPressed", "accentInk", "accentOnLight")}

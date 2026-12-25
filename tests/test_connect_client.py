@@ -171,6 +171,27 @@ def test_a_no_from_the_service_is_a_connect_error_with_its_sentence_and_code(run
         assert conn.request("status")["state"] == "ok"           # and the connection is as it was
 
 
+def test_a_no_because_a_calendar_has_that_link_already_says_which(tmp_path):
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    server.bind(str(tmp_path / "connect.sock"))
+    server.listen(2)
+
+    def answers():
+        for more in ({"held": "calendar:c1"}, {}):
+            conn, _ = server.accept()
+            with conn:
+                no = {"id": json.loads(conn.recv(65536))["id"], "ok": False, "error": "No.", "code": "refused", **more}
+                conn.sendall((json.dumps(no) + "\n").encode())
+    threading.Thread(target=answers, daemon=True).start()
+    try:
+        for held in ("calendar:c1", ""):
+            with pytest.raises(ConnectError) as e:
+                client.request("store_secret", connection="calendar:c2", name="link", value="x")
+            assert (str(e.value), e.value.code, e.value.held) == ("No.", "refused", held)
+    finally:
+        server.close()
+
+
 def test_a_press_goes_through_the_client_and_is_answered_once(running):
     running()
     ref = next(m["ref"] for m in client.request("messages")["messages"] if m["ref"].startswith("slack:TW1/C0LAUNCH/"))

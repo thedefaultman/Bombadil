@@ -8,7 +8,8 @@ import Bombadil as Kit
 // The three kinds that come from the person's connections have a face of their own beside it: a message
 // (the thread and a box to reply in), a task (its fields and a button) and a list (rows with buttons).
 // One at a time. This file only holds the card: the title, where it came from, the ×, the face by the
-// card's type, and the sentence under it. Esc or × puts it away; a box that names something opens it.
+// card's type, and the sentence under it (a day's says how fresh it is, so it stands under the title). Esc or ×
+// puts it away; a box that names something opens it.
 //
 // A card with a box in it is not drawn on every screen the way a picture is: two boxes for one draft would
 // be two people typing into one proposal. `onThisScreen` says which screen has it (shell.qml).
@@ -26,18 +27,37 @@ Rectangle {
     // The card being shown, kept a moment after it goes so it fades instead of blanking.
     readonly property var current: pill.card
     property var last: null
-    onCurrentChanged: if (current) last = current
+    onCurrentChanged: {
+        // The keyboard was in what is on its way out (the reply box, a row, the ×): it goes back to the windows, or the
+        // next thing typed is lost. A card of the same kind takes over the face that is up, and what to do is the face's.
+        const gone = _held() && (!current || String(current.type) !== kind)
+        if (current) last = current
+        if (gone) pill.handOff()
+    }
+    function _held() {
+        for (let i = Window.activeFocusItem; i; i = i.parent) if (i === host) return true
+        return false
+    }
+    readonly property bool keyed: _held()
+    onKeyedChanged: pill.cardHasKeys = keyed
     readonly property string kind: last && last.type ? String(last.type) : ""
+    readonly property bool day: kind === "list" && last.layout === "day"
     readonly property bool shown: !!current && !suppressed && (onThisScreen || kind === "diagram")
     readonly property bool partial: !!(last && last.partial)
     // A card of the person's connections is about as wide as its words need (a diagram takes the width it is given).
-    readonly property int preferredWidth: kind === "message" || kind === "task" ? 560 : kind === "list" ? 480 : 0
+    readonly property int preferredWidth: kind === "message" || kind === "task" || day ? 560 : kind === "list" ? 480 : 0
     readonly property int bodyMax: Math.max(160, maxHeight - 120)
 
-    // The keyboard goes to the card's box (the bar was just given it): false when this card has none.
-    function focusBox() {
+    // The keyboard goes to the card's box (the bar was just given it), or to the rows of a list. False when this card
+    // has none. `focusFrom` is Tab in the pill's empty `field`: Shift+Tab in the rows leads back to it.
+    function focusBox() { return focusFrom(null) }
+    function focusFrom(field) {
         const f = face.item
-        return !!(f && f.focusBox) && f.focusBox() !== false       // (a list has none when no row does anything)
+        if (!f) return false
+        if (f.focusFrom) return f.focusFrom(field)
+        if (!f.focusBox) return false
+        f.focusBox()
+        return true
     }
 
     // The height is not animated. The bar's window is as tall as its contents, so a height that
@@ -64,7 +84,10 @@ Rectangle {
         id: hover
         onHoveredChanged: host.pill.hovers = Math.max(0, host.pill.hovers + (hovered ? 1 : -1))
     }
-    Component.onDestruction: if (hover.hovered) host.pill.hovers = Math.max(0, host.pill.hovers - 1)
+    Component.onDestruction: {
+        if (hover.hovered) host.pill.hovers = Math.max(0, host.pill.hovers - 1)
+        if (keyed) host.pill.cardHasKeys = false
+    }
 
     Accessible.role: Accessible.StaticText
     Accessible.name: last && last.text ? last.text : ""
@@ -124,6 +147,21 @@ Rectangle {
             }
         }
 
+        Text {
+            objectName: "cardUnder"
+            Layout.fillWidth: true
+            Layout.topMargin: -8     // as close to the title as a second line of it
+            visible: host.day && text !== ""
+            text: host.last && host.last.say ? host.last.say : ""
+            font.family: Kit.Theme.fontFamily
+            color: Kit.Theme.muted
+            font.pixelSize: Kit.Theme.smallSize
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            maximumLineCount: 2
+            elide: Text.ElideRight
+        }
+
         Flickable {
             id: flick
             objectName: "cardScroll"
@@ -151,19 +189,22 @@ Rectangle {
             id: face
             objectName: "cardFace"
             Layout.fillWidth: true
+            // A day's times stand under its title: a row's own margins (where it lights up) reach into the card's.
+            Layout.leftMargin: host.day ? -Kit.Theme.gap : 0
+            Layout.rightMargin: host.day ? -Kit.Theme.gapSmall - 2 : 0
             visible: status === Loader.Ready
             sourceComponent: host.kind === "message" ? messageFace
                            : host.kind === "task" ? taskFace
                            : host.kind === "list" ? listFace : null
         }
-        Component { id: messageFace; MessageFace { pill: host.pill; card: host.last; maxHeight: host.bodyMax } }
-        Component { id: taskFace; TaskFace { pill: host.pill; card: host.last; maxHeight: host.bodyMax } }
+        Component { id: messageFace; MessageFace { pill: host.pill; card: host.last; maxHeight: host.bodyMax; here: host.onThisScreen } }
+        Component { id: taskFace; TaskFace { pill: host.pill; card: host.last; maxHeight: host.bodyMax; here: host.onThisScreen } }
         Component { id: listFace; ListFace { pill: host.pill; card: host.last; maxHeight: host.bodyMax } }
 
         Text {
             objectName: "cardSay"
             Layout.fillWidth: true
-            visible: !!(host.last && host.last.say)
+            visible: !host.day && !!(host.last && host.last.say)
             text: host.last && host.last.say ? host.last.say : ""
             font.family: Kit.Theme.fontFamily
             color: Kit.Theme.fg

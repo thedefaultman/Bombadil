@@ -15,6 +15,7 @@ FocusScope {
     required property var pill
     property var card: null
     property int maxHeight: 440
+    property bool here: true        // on the screen the person is on
 
     readonly property var proposal: draft.reply
     readonly property string via: card && card.via ? String(card.via) : ""
@@ -37,11 +38,15 @@ FocusScope {
         next[key] = text
         _values = next
     }
+    // The box that was clicked, else the first.
     function focusBox() {
+        const boxes = []
         for (let i = 0; i < fieldRepeater.count; i++) {
             const it = fieldRepeater.itemAt(i)
-            if (it && it.box) { it.box.focusEnd(); return }
+            if (it && it.box) boxes.push(it.box)
         }
+        const box = boxes.find(b => b.pointed) || boxes[0]
+        if (box) box.focusEnd()
     }
     function _load(content) {
         _loaded = content
@@ -58,6 +63,7 @@ FocusScope {
         id: draft
         pill: face.pill
         card: face.card
+        here: face.here
         fields: true
         boxKeys: face._keys
         current: face._values

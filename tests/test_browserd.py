@@ -20,7 +20,7 @@ import time
 from pathlib import Path
 
 import pytest
-from browserd_fakes import chromium, slack_pages
+from browserd_fakes import calendar_pages, chromium, slack_pages
 from browserd_fakes.fake_cdp import FakeChrome, FakeElement, FakePage
 from browserd_fakes.runner import FakeConnect, ServiceThread
 from browserd_fakes.stage import until
@@ -163,6 +163,50 @@ def test_read_hides_anything_shaped_like_a_slack_token(served):
     text = served.request("read")["text"]
     assert TOKEN not in text and USER not in text
     assert text == "Your token is [token hidden] and then [token hidden], keep it."
+
+
+def test_the_key_in_a_private_calendar_link_is_hidden_in_the_text_and_in_the_address(served):
+    google, outlook = calendar_pages.google_link("Work"), calendar_pages.outlook_link("Work")
+    keys = [google.split("private-")[1].split("/")[0], outlook.split("/")[-2]]
+    served.open_page(FakePage(google, "Work", f"Secret address\n{google}\nICS: {outlook}\n"
+                                              f"HTML: {calendar_pages.outlook_link('Work', 'html')}"))
+    page, tabs = served.request("read"), served.request("tabs")["tabs"]
+    assert not any(key in json.dumps([page, tabs]) for key in keys)
+    assert page["url"] == tabs[0]["url"] == google.replace("private-" + keys[0], "[link hidden]")
+    assert page["text"].count("[link hidden]") == 3 and "Secret address\nhttps://calendar.google.com/" in page["text"]
+
+
+def test_a_page_that_is_named_by_its_address_gives_no_key_back_whatever_is_asked(served):
+    """Outlook's published page has no title of its own, and Chromium then names it by its address."""
+    link = calendar_pages.outlook_link("Work", "html")
+    key, hidden = link.split("/")[-2], link.split("/owa/calendar/")[0] + "/owa/calendar/[link hidden]"
+    title = link.removeprefix("https://")
+    served.chrome.page_factory = lambda url: FakePage(url, title, f"The published calendar, {TOKEN}")
+    answers = {"open": served.request("open", url=link)["tab"], "tabs": served.request("tabs")["tabs"][0],
+               "read": served.request("read"), "there": served.request("wait", url=re.escape(key), seconds=3),
+               "not there": served.request("wait", url="/elsewhere$", seconds=0)}
+    assert key not in json.dumps(answers) and TOKEN not in json.dumps(answers)
+    assert {name: answer["url"] for name, answer in answers.items()} == dict.fromkeys(answers, hidden)
+    assert answers["tabs"]["title"] == answers["read"]["title"] == hidden.removeprefix("https://")
+    assert answers["there"]["matched"] is True and answers["not there"]["matched"] is False
+
+
+def test_only_what_is_the_key_of_a_private_link_is_hidden():
+    for plain in ("https://calendar.google.com/calendar/ical/alex%40example.com/public/basic.ics", "a private-beta",
+                  "https://calendar.google.com/calendar/u/0/r/settings", "owa/calendar/", "private-0a1b", "basic.ics"):
+        assert service.hide_tokens(plain) == plain
+    school = "https://school.example.com/calendar/export_execute.php?userid=4&authtoken=" + "0a1b2c3d" * 4 + "&preset=all"
+    assert service.hide_tokens(school) == school.replace("0a1b2c3d" * 4, "[link hidden]")
+    cloud = "https://cloud.example.com/index.php/apps/calendar/public-calendars/Ab3dE5gH7jK9mN2p?x=1"
+    assert service.hide_tokens(cloud) == cloud.replace("Ab3dE5gH7jK9mN2p", "[link hidden]")
+
+
+@pytest.mark.parametrize("piece", ["private-", "owa/calendar/", "owa/calendar/x", "authtoken=", "private-0a1b2c3"])
+def test_hiding_keys_in_the_longest_text_there_is_takes_no_time(piece):
+    text = piece * (overlay.MAX_TEXT // len(piece))
+    started = time.monotonic()
+    service.hide_tokens(text)
+    assert time.monotonic() - started < 1.5
 
 
 def test_find_gives_the_rect_of_the_element_with_the_words(served):
@@ -322,6 +366,36 @@ def test_a_match_too_long_to_be_a_token_is_not_taken(served):
     served.open_page(make_page("a" * 5000))
     assert served.request("take", pattern="a+", into=APP_INTO)["found"] is False
     assert served.connect.calls == []
+
+
+def test_take_offers_the_next_match_only_when_the_one_before_is_refused(served):
+    """The connection service refuses a calendar another connection has; a page may list several."""
+    values = [f"tok-{i:04d}" for i in range(12)]
+    page = make_page(f"{values[0]} {values[0]} {values[1]}", inputs=values[2:])
+    served.open_page(page)
+    store = served.connect.request
+
+    def offered():
+        got = served.request("take", pattern="tok-[0-9]{4}", into=APP_INTO)
+        values_offered = [c[1]["value"] for c in served.connect.calls]
+        served.connect.calls.clear()
+        return got, values_offered
+
+    def refusing(*refused, code="refused"):
+        def request(op, timeout=2.0, **args):
+            store(op, timeout, **args)
+            if args["value"] in refused:
+                raise connect_client.ConnectError("That calendar is already connected.", code)
+            return {"stored": True}
+        served.connect.request = request
+
+    refusing(*values[:3])
+    assert offered() == ({"stored": True}, values[:4])              # each once, in the page's order, and no further
+    refusing(*values, code="bad_request")
+    assert offered() == ({"stored": False, "found": True, "why": "That calendar is already connected."}, values[:1])
+    refusing(*values)
+    assert offered() == ({"stored": False, "found": True, "why": "That calendar is already connected."},
+                         values[:service.MAX_TAKES])
 
 
 def test_a_peer_of_another_uid_is_refused(served, monkeypatch):
@@ -711,6 +785,9 @@ PAGES = {
 <div style="height:2500px"></div><button id="far" style="margin-left:60px">Generate Token and Scopes</button>
 </body></html>""",
     "/other": "<!doctype html><title>Other page</title><h1>Other page</h1><button>Back</button>",
+    "/dots": f"""<!doctype html><title>Settings</title><label>Secret address in iCal format
+<input id="dots" type="password" readonly value="{calendar_pages.google_link('Work')}"></label>
+<input readonly value="https://example.com/read-only"><input id="shown" value="{calendar_pages.google_link('Work')}">""",
 }
 
 
@@ -992,6 +1069,23 @@ def test_real_take_does_not_take_what_the_page_keeps_hidden(real):
     real.cdp(tab).evaluate("document.getElementById('hidbox').style.display = 'block'")
     assert real.request("take", pattern=HIDDEN_PATTERN, into=APP_INTO) == {"stored": True}
     assert real.connect.calls[0][1]["value"] == HIDDEN
+
+
+def test_real_take_reads_a_field_that_shows_dots_and_one_nobody_can_type_in(real):
+    """Google shows a calendar's secret address as dots in a field that cannot be typed in, until the person presses
+    the eye. The person sees the field, so its value may be taken; `read` gives out neither the value nor its dots."""
+    tab = real.open("/dots")
+    link = calendar_pages.google_link("Work")
+    pattern = r"https://calendar\.google\.com/\S+/private-[0-9a-f]+/basic\.ics"
+    assert real.request("take", pattern=pattern, into={"connection": "calendar:c1", "name": "link"}) == {"stored": True}
+    assert real.connect.calls[-1][1]["value"] == link
+    into = {"connection": "calendar:c1", "name": "link"}
+    assert real.request("take", pattern="https://example[.]com/read-only", into=into) == {"stored": True}
+    assert real.connect.calls[-1][1]["value"] == "https://example.com/read-only"
+    key = link.split("private-")[1].split("/")[0]
+    answers = [real.request("read", tab=tab), real.request("read", tab=tab, selector="#dots"),
+               real.request("read", tab=tab, selector="#shown")]
+    assert key not in json.dumps(answers) and "[link hidden]" in answers[2]["text"]
 
 
 def test_real_a_tab_closed_is_a_sentence(real):

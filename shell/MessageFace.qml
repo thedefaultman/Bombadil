@@ -16,6 +16,7 @@ FocusScope {
     required property var pill
     property var card: null
     property int maxHeight: 440
+    property bool here: true        // on the screen the person is on
 
     readonly property var reply: draft.reply
     readonly property bool hasBox: !!reply
@@ -42,6 +43,7 @@ FocusScope {
         id: draft
         pill: face.pill
         card: face.card
+        here: face.here
         current: box.text
         boxFocus: box.activeFocus
         onWrite: content => box.setText(content)
