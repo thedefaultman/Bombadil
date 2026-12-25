@@ -16,7 +16,8 @@ depends=(sudo pacman systemd python python-cryptography python-httpx python-mcp 
          dosfstools grub efibootmgr mkinitcpio arch-install-scripts networkmanager bombadil-keyring
          hyprlock hypridle brightnessctl playerctl bluez bluez-utils bluetui power-profiles-daemon
          python-gobject upower wireless-regdb udisks2 cups polkit qrencode
-         pacman-contrib fakeroot arch-audit kernel-modules-hook)
+         pacman-contrib fakeroot arch-audit kernel-modules-hook
+         ttf-carlito ttf-caladea python-docx python-openpyxl python-pypdf)
 source=()
 options=(!strip !debug !docs !emptydirs)
 install=bombadil.install
