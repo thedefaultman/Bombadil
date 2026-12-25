@@ -52,13 +52,15 @@ swap_in() {  # swap_in NAME NEW ASIDE
 
 # Before $top/ROOT is swapped in. The menu is for it to write; a note it carries is of an older way back, which
 # must not be said, or acted on, a second time. An undo by number stays with what has happened since, so it gets
-# the running root's note instead (carry). Nothing here can stop the swap.
+# the running root's note instead (carry); a root that already says what the running one says keeps it, so that
+# cancelling an undo before the restart loses no line. Nothing here can stop the swap.
 prepare_root() {  # prepare_root ROOT [carry]
   local root="$top/$1"
   if [[ "${2:-}" == carry && -s "$top/@/$NOTE" ]]; then
     { mkdir -p "$root/${NOTE%/*}" && cp -p "$top/@/$NOTE" "$root/$NOTE"; } || echo "could not carry the way back's note over" >&2
   elif [[ -e "$root/$NOTE" ]]; then
-    : >"$root/$NOTE" || echo "could not clear the note of an older way back" >&2
+    [[ -z "$way_back" && -s "$top/@/$NOTE" && "$(<"$root/$NOTE")" == "$(<"$top/@/$NOTE")" ]] ||
+      : >"$root/$NOTE" || echo "could not clear the note of an older way back" >&2
   fi
   { mkdir -p "$root/${MENU_DUE%/*}" && : >"$root/$MENU_DUE"; } || echo "could not mark the boot menu to be written" >&2
   # Put in by hand, it is not a root a way back is still trying.

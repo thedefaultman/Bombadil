@@ -745,6 +745,17 @@ def test_each_root_put_in_writes_the_boot_menu_again_and_says_no_older_way_back(
     assert (there / "untried").exists() == (args[0] == "--way-back")
 
 
+def test_cancelling_an_undo_before_the_restart_keeps_the_line_of_the_latest_way_back(tmp_path):
+    top, shims = rollback_fixture(tmp_path)
+    kept = kept_root(top, "20261001-100000", "the root before the undo")
+    for root in (kept, top / "@"):
+        (root / "var/lib/bombadil/recovery").mkdir(parents=True)
+        (root / "var/lib/bombadil/recovery/note.json").write_text('{"id": "the-latest-boot"}')
+    r, after = run_rollback(tmp_path, top, shims, "undone")
+    assert r.returncode == 0, r.stderr
+    assert (after / "@/var/lib/bombadil/recovery/note.json").read_text() == '{"id": "the-latest-boot"}'
+
+
 def test_an_undo_by_number_keeps_the_line_of_the_latest_way_back(tmp_path):
     top, shims = rollback_fixture(tmp_path)
     carries_a_way_back(top / "@snapshots/12/snapshot")

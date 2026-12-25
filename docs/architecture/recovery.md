@@ -129,7 +129,7 @@ The picture taken at the start becomes "the last start that worked" only if it c
 
 It does this once for each way back and keeps the names in `~/.local/state/bombadil/recovery-held`, so what the person resumes stays resumed. What could not be paused is kept there too and tried again at the next start. The line names what is paused at that moment, cut to fit a notice with the count of the rest, and the model is told the whole list. Paused and not stopped: the person can resume one, and `bombadil-rollback undone` can bring the system back.
 
-A root put in by hand may carry the note of an older way back. An `undo` by number gets the running system's note instead, so a line not yet put away is still said after the restart; `undone` and `refresh` empty it. Either way an older way back is not said, or acted on, a second time.
+A root put in by hand may carry the note of an older way back. An `undo` by number gets the running system's note instead, so a line not yet put away is still said after the restart; `undone` and `refresh` empty it unless it says what the running system's says, as when an undo is cancelled before the restart. Either way an older way back is not said, or acted on, a second time.
 
 ### The recovery key
 
