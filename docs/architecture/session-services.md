@@ -175,7 +175,7 @@ A second `agentd` takes over the socket path and leaves the first running with n
 | Key | Does | Needs `agentd` |
 |---|---|---|
 | Super (tap) or Alt+Space | the pill takes the keyboard, and a second tap gives it back. Hyprland fires the bar's global shortcuts `bombadil:pill-release` and `bombadil:pill-press` (`share/hypr/bombadil.lua:160-171`, `shell/PillKeys.qml`), and the bar calls `PillState.summon` itself ([how a tap reaches the pill](#how-a-tap-reaches-the-pill)) | no |
-| Super+Return | `bombadil terminal`: a terminal on the desktop, with a drawer that shows put away first and Hyprland's workspace token left out of its environment, so it does not open inside the drawer (`share/hypr/bombadil.lua:158-159`, `Hyprland.open_terminal`, `hypr.py:252`) | no |
+| Super+Return | `bombadil terminal`: a terminal on the desktop, with a drawer that shows put away first and Hyprland's workspace token left out of its environment, so it does not open inside the drawer (`share/hypr/bombadil.lua:158-159`, `Hyprland.open_terminal`, `hypr.py:290`) | no |
 | Super+Esc | `bombadil stop`: ends the running turn and everything it started, `sudo` commands too (`share/hypr/bombadil.lua:172-173`). A command that Stop ended reads `stopped` in `bombadil watch` and in the details drawer, not `failed (exit -2)` | yes |
 | Super+Ctrl+Esc | `systemctl --user restart bombadil-shell`, for a bar that hangs (`share/hypr/bombadil.lua:174-175`) | no |
 | Super+L | `bombadil-key lock`, which runs `bombadil-lock` and has the bar say why when it cannot lock | no |
@@ -184,7 +184,7 @@ The laptop's own keys (volume, microphone, brightness, media, `Print`) and the l
 
 Alt+Space exists for a host that keeps the Super key: a virtual machine's window on Windows opens the host's Start menu (the file's comment).
 
-**Super+Return.** A window that opens while a drawer shows (a special workspace: the details, the files, an app) lands inside that drawer and leaves with it, which is what a plain `foot` bind did. `Hyprland.open_terminal` reads the focused monitor, puts away the special workspace that shows unless it is the terminal's own, and starts `foot` without `HL_INITIAL_WORKSPACE_TOKEN` in its environment (`hypr.py:252-279`). The method's docstring gives the reason for the second step: Hyprland stamps every process it starts with the workspace that showed when the keys went down and opens that process's first window there for a few seconds, so putting the drawer away alone is not enough. When Hyprland cannot be asked the terminal opens anyway. The bind does not go through `agentd`: `bombadil terminal` (`bin/bombadil:911-914`) calls the method itself.
+**Super+Return.** A window that opens while a drawer shows (a special workspace: the details, the files, an app) lands inside that drawer and leaves with it, which is what a plain `foot` bind did. `Hyprland.open_terminal` reads the focused monitor, puts away the special workspace that shows unless it is the terminal's own, and starts `foot` without `HL_INITIAL_WORKSPACE_TOKEN` in its environment (`hypr.py:290-317`). The method's docstring gives the reason for the second step: Hyprland stamps every process it starts with the workspace that showed when the keys went down and opens that process's first window there for a few seconds, so putting the drawer away alone is not enough. When Hyprland cannot be asked the terminal opens anyway. The bind does not go through `agentd`: `bombadil terminal` (`bin/bombadil:911-914`) calls the method itself.
 
 #### How a tap reaches the pill
 
@@ -256,7 +256,7 @@ The coding sessions, and the other state that grew around the daemon, answer dif
 | What keeps the computer from sleeping under work | let go and taken again. `agentd` holds systemd's `sleep` inhibitor in a child that ends with it (`src/bombadil/awake.py`), so a daemon that dies never keeps a laptop awake, and the new one takes it again when it finds a job or a session at work ([hardware](hardware.md#the-keys-the-lid-and-the-power-button)). A lid that is closed in between puts the computer to sleep | nothing to keep |
 | The lock | kept through a restart of the daemon or the bar: the lock is Hyprland's and its screen is a unit of its own. After a crash of the compositor the hook or the idle watch locks the new desktop, if the account has a password; it can be open for a few seconds before that | the first desktop of a boot is not locked: an encrypted disk has asked for its password already |
 
-While the daemon is away the bar says `Waiting for agentd…` and retries every 1500 ms (`shell/shell.qml:260,887`). Tests: `test_a_restarted_daemon_keeps_the_conversation_and_the_turn_count`, `test_a_dead_conversation_is_not_brought_back_by_a_restart` and `test_saved_state_that_is_not_for_this_daemon_is_ignored`.
+While the daemon is away the bar says `Waiting for agentd…` and retries every 1500 ms (`shell/shell.qml:260,888`). Tests: `test_a_restarted_daemon_keeps_the_conversation_and_the_turn_count`, `test_a_dead_conversation_is_not_brought_back_by_a_restart` and `test_saved_state_that_is_not_for_this_daemon_is_ignored`.
 
 ### Restore points do not pile up
 
@@ -265,7 +265,7 @@ On an installed system every model turn and every `!` line starts with a btrfs s
 - `Snapshots.create` passes `--cleanup-algorithm number` (`snapshots.py:64-67`). Its comment says that without it nothing ever deletes the snapshot, and they pile up for good.
 - The installer sets `TIMELINE_CREATE=no NUMBER_CLEANUP=yes NUMBER_LIMIT=30` on the `root` config (`snapper_setup`, `bombadil-install:691`) and enables `snapper-cleanup.timer` in the chroot step `configure` (`bombadil-install:594`). So an installed system takes one restore point per turn and no hourly ones, and snapper keeps at most 30 numbered snapshots, when its cleanup timer runs.
 
-How snapper then prunes is snapper's behaviour, and no file in this repository shows it. Snapper's manual describes a minimum age (`NUMBER_MIN_AGE`) that spares young snapshots from the number cleanup, and the cleanup runs when the timer fires, not when a snapshot is made, so more than 30 can exist between runs. Neither was checked on a machine. The smoke checks the flag on a snapshot, the config values and the enabled timer; it does not wait for a deletion (`snapshot-is-prunable` and `snapshots-are-pruned`, `bombadil-smoke:1164-1170`). What is not pruned, and the readers' limits, are in [retention and pruning](restore-points.md#retention-and-pruning).
+How snapper then prunes is snapper's behaviour, and no file in this repository shows it. Snapper's manual describes a minimum age (`NUMBER_MIN_AGE`) that spares young snapshots from the number cleanup, and the cleanup runs when the timer fires, not when a snapshot is made, so more than 30 can exist between runs. Neither was checked on a machine. The smoke checks the flag on a snapshot, the config values and the enabled timer; it does not wait for a deletion (`snapshot-is-prunable` and `snapshots-are-pruned`, `bombadil-smoke:1173-1179`). What is not pruned, and the readers' limits, are in [retention and pruning](restore-points.md#retention-and-pruning).
 
 ### The installer
 
@@ -473,7 +473,7 @@ No test pins the brain unit's `Restart=on-failure` or `StartLimitIntervalSec=0`;
 | A machine installed before the installer set the limit keeps its old snapper config until a refresh, which runs `snapper_setup` again; no migrate step or scriptlet runs `set-config` | `bombadil-install:691`, `packaging/bombadil/root/usr/share/bombadil/migrate/` |
 | `@.undone-<time>` is removed by nothing | `bombadil-rollback:3-4,66-67`, the comment at `snapshots.py:64-65` |
 | Retention is one snapshot per turn and the newest 30, where the UX brief decides pre and post pairs with the last 100 changed pairs kept | `snapshots.py:64-67`, `bombadil-install:691`, [the UX brief's decisions](../design/ux-brief.md#decisions-i-picked-a-default-for) |
-| No check waits for a cleanup to delete a snapshot, so the pruning itself is unseen: only the flag, the config values and the timer are checked | `bombadil-smoke:1164-1170` |
+| No check waits for a cleanup to delete a snapshot, so the pruning itself is unseen: only the flag, the config values and the timer are checked | `bombadil-smoke:1173-1179` |
 
 ## When it ships
 
