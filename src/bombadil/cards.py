@@ -238,7 +238,7 @@ def validate_diagram(spec: dict) -> tuple[dict | None, list[str]]:
 # -- the kinds that come from connections: message, task, list --
 
 KINDS = ("message", "task", "list")
-CARD_SOURCES = ("connect", "notification", "mail")
+CARD_SOURCES = ("connect", "notification", "mail", "autopilot")
 REPLY_KINDS = ("slack_reply", "task_create", "task_comment", "copy")     # `copy` is no send: see the shell
 PROPOSAL_STATES = ("open", "sending", "sent", "unknown", "discarded")
 WARNING_KINDS = {
@@ -248,7 +248,8 @@ WARNING_KINDS = {
     "tainted": "I wrote this after reading what other people sent. Read it before you press Send.",
 }
 EDITS = ("line", "text", "date")
-ACTIONS = ("open", "disconnect", "connect", "copy_open", "dismiss")     # what a button may ask agentd for
+ACTIONS = ("open", "disconnect", "connect", "copy_open", "dismiss",       # what a button may ask agentd for
+           "pause", "resume", "stop")                                      # ... of a row of Autopilot (autopilot.py)
 ROW_STYLES = ("primary", "quiet")
 BUTTONS = {"slack_reply": "Send", "copy": "Copy and open", "task_create": "Create", "task_comment": "Comment"}
 VIA = {"slack": "Slack", "linear": "Linear", "notion": "Notion", "jira": "Jira", "todoist": "Todoist",
@@ -257,6 +258,7 @@ VIA = {"slack": "Slack", "linear": "Linear", "notion": "Notion", "jira": "Jira",
 MAX_CARD_TITLE = 80
 MAX_THREAD = 6
 MAX_ROWS = 12
+MAX_AUTOPILOT_ROWS = 40     # everything that runs on its own is in one list, which scrolls
 MAX_ROW_ACTIONS = 2
 MAX_FIELDS = 12
 MAX_WARNINGS = 4
@@ -267,8 +269,10 @@ MAX_FIELD_TEXT = 5_000
 MAX_SENTENCE = 240          # a warning, a note, a receipt line, a task's `why`
 MAX_WHERE = 80
 MAX_ROW_TITLE = 80
+MAX_SECTION = 40
 
-_ITEM_ID_RE = re.compile(r"^[A-Za-z0-9_.:@/+=-]{1,200}$")   # a card or a row: as a diagram's id, long enough for a ref
+# A card or a row: as a diagram's id, long enough for a ref, and with the escapes in the name of a systemd unit.
+_ITEM_ID_RE = re.compile(r"^[A-Za-z0-9_.:@/+=\\-]{1,200}$")
 _REF_RE = re.compile(r"^[a-z]{2,12}:[A-Za-z0-9_.:@/+=-]{1,187}$")
 _PROPOSAL_RE = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
 _KEY_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{0,39}$")
@@ -335,7 +339,7 @@ def _via(card: dict) -> str:
     if card.get("type") == "task":
         return VIA.get(card.get("service", ""), str(card.get("service", "")).capitalize())
     if card.get("type") == "list":
-        return "Connections"
+        return "This computer" if source == "autopilot" else "Connections"
     return "Slack"
 
 
@@ -600,11 +604,12 @@ def validate_list(spec, now: float | None = None) -> tuple[dict | None, list[str
     if not isinstance(rows_in, list):
         errors.append("rows must be a list")
         rows_in = []
-    if len(rows_in) > MAX_ROWS:
-        errors.append(f"{len(rows_in)} rows; a list holds at most {MAX_ROWS}")
+    most = MAX_AUTOPILOT_ROWS if spec.get("source") == "autopilot" else MAX_ROWS
+    if len(rows_in) > most:
+        errors.append(f"{len(rows_in)} rows; a list holds at most {most}")
     rows: list[dict] = []
     seen: set[str] = set()
-    for i, r in enumerate(rows_in[:MAX_ROWS]):
+    for i, r in enumerate(rows_in[:most]):
         at = f"rows[{i}]"
         if not isinstance(r, dict):
             errors.append(f"{at} must be an object")
@@ -624,6 +629,9 @@ def validate_list(spec, now: float | None = None) -> tuple[dict | None, list[str
             state = "ok"
         row: dict = {"id": rid if isinstance(rid, str) else "", "title": title, "sub": _line(r.get("sub"), MAX_SENTENCE),
                      "when": _line(r.get("when"), 24), "state": state, "actions": [], "opens": None}
+        section = _line(r.get("section"), MAX_SECTION)
+        if section:
+            row["section"] = section     # the group it is in: the list says it above the first row of each
         actions_in = r.get("actions") or []
         if not isinstance(actions_in, list) or len(actions_in) > MAX_ROW_ACTIONS:
             errors.append(f"{at}.actions must be a list of at most {MAX_ROW_ACTIONS} buttons")
@@ -745,6 +753,7 @@ def rank_layers(nodes: list[dict], links: list[dict]) -> list[dict]:
 SENDING_LINE = "Sending…"
 UNKNOWN_LINE = "I can't tell whether that went. Look in {via} before you press again."
 LIST_STATE_WORDS = {"warn": "needs a look", "bad": "not working", "new": "new", "gone": "not connected", "active": "in use"}
+AUTOPILOT_STATE_WORDS = {"warn": "cannot look", "bad": "not working"}      # paused says so where the time would be
 
 
 def _state_lines(via: str) -> dict:
@@ -818,12 +827,18 @@ def _twin_task(card: dict) -> str:
 
 def _twin_list(card: dict) -> str:
     lines = [card.get("title", "")]
+    words = AUTOPILOT_STATE_WORDS if card.get("source") == "autopilot" else LIST_STATE_WORDS
+    section = ""
     for r in card.get("rows") or []:
+        if r.get("section", "") != section:
+            section = r["section"] if r.get("section") else ""
+            if section:
+                lines.append(f"{section}:")
         line = r["title"] + (f" ({r['sub']})" if r.get("sub") else "")
         if r.get("when"):
             line += f", {r['when']}"
-        if LIST_STATE_WORDS.get(r.get("state")):
-            line += f" [{LIST_STATE_WORDS[r['state']]}]"
+        if words.get(r.get("state")):
+            line += f" [{words[r['state']]}]"
         if r.get("actions"):
             line += ": " + ", ".join(a["label"] for a in r["actions"])
         lines.append(line)

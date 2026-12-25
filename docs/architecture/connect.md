@@ -84,7 +84,7 @@ Nothing waits for a connection. A caller that cannot reach the service says "Con
 
 ### Who may do what
 
-The service asks the kernel who is on the other end of `connect.sock` (`SO_PEERCRED` and a pid handle) and decides for each peer. A peer is the agent's when its process is in a `bombadil-turn-` or `bombadil-dev-` scope (`procs.AGENT_SCOPES`, so a coding session's process too), when the kernel cannot name it, when it has gone since it connected, or when its cgroup cannot be read. A peer outside the uid range 1000 to 59999 (`UID_RANGE`, `BOMBADIL_CONNECT_UIDS=min-max`) is refused and closed. The service keeps 64 clients at most, 8 of them the agent's, and at most 20 connections.
+The service asks the kernel who is on the other end of `connect.sock` (`SO_PEERCRED` and a pid handle) and decides for each peer. A peer is the agent's when its process is in a scope or unit of `procs.AGENT_SCOPES` (a turn's, a coding session's, and the unit of a job, a timer, a promise, a watcher or a routine), when the kernel cannot name it, when it has gone since it connected, or when its cgroup cannot be read. A peer outside the uid range 1000 to 59999 (`UID_RANGE`, `BOMBADIL_CONNECT_UIDS=min-max`) is refused and closed. The service keeps 64 clients at most, 8 of them the agent's, and at most 20 connections.
 
 | | The agent (a process in a turn's or a coding session's scope) | The person's own process |
 |---|---|---|

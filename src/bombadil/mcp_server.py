@@ -14,6 +14,7 @@ import base64
 import json
 import os
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -22,14 +23,17 @@ import uuid
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
-from . import apps, hypr, paths, snapshots
+from . import apps, hypr, paths, snapshots, standing
 from .desk import RAILS, STATES, WIDGETS
 
 PROTOCOL_VERSION = "2025-06-18"
 Tool = tuple[dict, Callable[[dict], Any]]
 DESK_TIMEOUT = 10.0   # seconds agentd has to answer a desk request
 JOB_TIMEOUT = 25.0    # and a job request: starting one waits for systemd
+ASKS_DEFAULT, ASKS_MOST = 10, 50   # how many of the person's most asked requests `asks` tells
+STANDING_TIMEOUT = 75.0   # and a promise or a watcher: its check is tried once first, for up to half a minute
 
 
 class ToolError(Exception):
@@ -179,6 +183,79 @@ class OsTools:
         def job(a):
             return _job(a)
 
+        @t("asks",
+           "What the person asks for most, from their own history on this machine: each request they have "
+           "made more than once, how many times on how many days, and some of their own sentences. Nothing "
+           "else is read, and nothing is changed or sent anywhere.",
+           {"limit": {"type": "integer", "minimum": 1, "maximum": ASKS_MOST}})
+        def asks(a):
+            return _asks(a.get("limit"))
+
+        when = {"title": {"type": "string"}, "say": {"type": "string"}, "check": {"type": "string"},
+                "every": {"type": "integer", "minimum": standing.MIN_EVERY}, "path": {"type": "string"},
+                "run": {"type": "string"}}
+        looks = ("`path` is a folder (each new file in it), some of its files (~/Downloads/*.pdf: each new one like "
+                 "that), or one file (when it appears or changes); {out} in `say` is the name of what is new, what was "
+                 "there before does not count, and it is noticed within seconds. `check` is a short shell script that ends with 0 "
+                 "when it is so and 1 when it is not, run every `every` seconds without any AI; quiet, no "
+                 "notifications, at most 30 seconds, full paths, and {out} in `say` is the last line it prints. With "
+                 "both, the check runs when the path changes. ")
+
+        @t("promise",
+           "Tell the user something later, once: \"tell me when the ISO is done\", \"remind me at five to call the "
+           "dentist\". This is the ONLY way you can follow up: nothing wakes you after this turn, so never say you "
+           "will let them know without it. It is kept as a systemd unit, survives a restart, and speaks above the "
+           "bar when it comes true; you do not wait for it. `title` is its short name in the user's list, `say` the "
+           "line they will read then. Give one of these. `at`: a time (17:00, 2026-12-31 09:00, +90m). " + looks +
+           "`run` is a command started in the background when it comes true, and $OUT is what the check printed. "
+           "For a count of minutes the user wants to see on the desk, use job with seconds; for a command you start "
+           "yourself, job says when it ends.",
+           {**when, "at": {"type": "string"}}, ["title", "say"])
+        def promise(a):
+            return _autopilot({"op": "promise", **{k: a.get(k) for k in (*when, "at")}})
+
+        @t("set_watcher",
+           "Keep an eye on something and tell the user every time, until they stop it: \"tell me whenever a PDF lands "
+           "in Downloads\", \"let me know if the site goes down\". It is kept as a systemd unit, survives a restart "
+           "and costs no AI. `title` is its short name in the user's list, `say` the line they will read. Give `path`, "
+           "`check` or both. " + looks + "It speaks when the check becomes so, and again when what it prints is "
+           "different; so to report every change of a value, print the value and end with 0. `run` is a command "
+           "started in the background each time, and $OUT is what the check printed (for a folder, the full paths). "
+           "For one time only, use promise.",
+           when, ["title", "say"])
+        def set_watcher(a):
+            return _autopilot({"op": "watch", **{k: a.get(k) for k in when}})
+
+        @t("set_routine",
+           "Do something again and again by itself: \"every night, clear old installers out of Downloads\", \"on Mondays "
+           "at nine, tell me what changed in the project\". Only when the user asks for it in this turn. First do it "
+           "once yourself, now, so they see what it does; then keep it with this. `title` is its short name in the "
+           "user's list. `when` is a systemd calendar time: `*-*-* 22:00`, `Mon *-*-* 09:00`, `Mon..Fri 08:30`, "
+           "`*-*-01 07:00`. Give one of `do` and `run`. `run` is a shell command, for what needs no judgment: it costs "
+           "no AI, so prefer it. `do` is the task in words you will be given each time, in a new conversation that "
+           "knows nothing of this one, so write everything it needs, with full paths. Move files to the trash with "
+           "`gio trash` and do not delete them. It waits until the user is away from the computer; `exact` true runs "
+           "it at that very time, when they named an hour that matters. `tell` true puts its answer above the bar "
+           "each time, for what they want to read. Each run has its own restore point, and two failures in a row "
+           "pause it. When you were asked to fix a paused one, the same title puts the new one in its place.",
+           {"title": {"type": "string"}, "when": {"type": "string"}, "do": {"type": "string"},
+            "run": {"type": "string"}, "exact": {"type": "boolean"}, "tell": {"type": "boolean"}}, ["title", "when"])
+        def set_routine(a):
+            return _autopilot({"op": "routine", **{k: a.get(k) for k in ("title", "when", "do", "run", "exact", "tell")}})
+
+        @t("autopilot",
+           "What runs on its own on this computer: routines, promises, watchers, background jobs, the machine's own "
+           "care and anything else on a timer, with when each comes next and how it last went. list gives them with "
+           "their names; pause, resume and stop take a name (or a title), and run runs a routine once this turn is "
+           "over. hold lets no routine and no upkeep start until release: \"hold everything\", \"resume everything\". "
+           "resume, run and release only when the user asked for it in this turn. "
+           "Use it when the user asks what you are watching or wants one gone; never stop one they did not mean.",
+           {"op": {"type": "string", "enum": ["list", "pause", "resume", "stop", "run", "hold", "release"]},
+            "name": {"type": "string"}},
+           ["op"])
+        def autopilot(a):
+            return _autopilot({"op": a["op"], "name": a.get("name")})
+
         from . import cardtools  # pictures: show_card, system_map
         cardtools.register(self)
 
@@ -314,6 +391,21 @@ def _job(a: dict) -> str:
     return str(reply.get("text") or "Done.")
 
 
+def _autopilot(a: dict) -> str:
+    """Ask agentd to keep, list, pause or stop a promise or a watcher (autopilot.py), as `_job` asks it for a job."""
+    turn = os.environ.get("BOMBADIL_TURN", "")
+    if not turn.isdigit():
+        raise ToolError("Promises, watchers and routines can only be kept from inside a turn, and this process was not told "
+                        "which.")
+    msg = {"type": "standing-tool", "id": uuid.uuid4().hex, "turn": int(turn),
+           **{k: v for k, v in a.items() if v is not None}}
+    reply = _ask_agentd(msg, "standing-result", STANDING_TIMEOUT, "Autopilot",
+                        "`autopilot` with op list says what is kept.")
+    if not reply.get("ok"):
+        raise ToolError(str(reply.get("text") or "Nothing was changed."))
+    return str(reply.get("text") or "Done.")
+
+
 def _line(msg: dict) -> bytes:
     """One line for agentd. Text goes as it is and not as \\u escapes, which would make a long mail in a language
     that is not English six times as long as agentd expects; a lone surrogate cannot be written as text, so that
@@ -322,6 +414,32 @@ def _line(msg: dict) -> bytes:
         return (json.dumps(msg, ensure_ascii=False) + "\n").encode()
     except UnicodeEncodeError:
         return (json.dumps(msg) + "\n").encode()
+
+
+def _asks(limit) -> str:
+    """The person's most asked requests, from loop.db opened read-only: agentd's loop service keeps the
+    one write connection, and this tool must not change or create anything."""
+    from .loop.store import LoopStore
+
+    class ReadOnly(LoopStore):
+        def _open(self):
+            conn = sqlite3.connect(f"file:{quote(str(self.path))}?mode=ro", uri=True, timeout=2)
+            conn.row_factory = sqlite3.Row
+            return conn
+
+    try:
+        n = min(max(int(limit), 1), ASKS_MOST) if limit is not None else ASKS_DEFAULT
+    except (TypeError, ValueError):
+        n = ASKS_DEFAULT
+    if not paths.loop_db().exists():
+        return "Nothing counted yet."
+    store = ReadOnly(paths.loop_db())
+    try:
+        return "\n".join(store.asks_text(n))
+    except sqlite3.Error:
+        return "Nothing counted yet."     # not a database, or one from before the counting
+    finally:
+        store.close()
 
 
 def _ask_agentd(msg: dict, answer: str, timeout: float, subject: str = "the desk",

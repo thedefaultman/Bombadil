@@ -39,10 +39,10 @@ BY_ID = {r.id: r for r in ROWS}
 SEED = ["make-an-app", "picture", "esc", "timer", "machine", "bang",
         "change-app", "open-app",
         "passwords",
-        "whyhere", "draw", "browser",
+        "whyhere", "draw", "tell-me-when", "browser",
         "toolchain", "tests", "code-picture",
         "disk", "pause", "desk", "keep", "why", "undo"]
-APP_ONLY = {"draw", "tests", "code-picture"}
+APP_ONLY = {"draw", "tell-me-when", "tests", "code-picture"}
 MARKED = {"esc": ["Esc"], "whyhere": ["where did this come from?"], "why": ["why"], "undo": ["undo"]}
 KEYS = {"Esc", "Tab", "Enter", "Super"}
 # Gates whose code is not on main: a tip that needs one is shown nowhere yet, so what it says is not checked
@@ -59,8 +59,8 @@ def test_the_table_loads_clean_and_holds_the_seed():
     assert PROBLEMS == []
     assert [r.id for r in tips.ordered(ROWS)] == SEED
     assert {r.id: r.section for r in ROWS} == {
-        **dict.fromkeys(SEED[:6], "start"), **dict.fromkeys(SEED[6:12], "work"),
-        **dict.fromkeys(SEED[12:15], "code"), **dict.fromkeys(SEED[15:], "machine")}
+        **dict.fromkeys(SEED[:6], "start"), **dict.fromkeys(SEED[6:13], "work"),
+        **dict.fromkeys(SEED[13:16], "code"), **dict.fromkeys(SEED[16:], "machine")}
 
 
 def test_ids_are_unique_kebab_case_and_orders_are_unique_in_a_section():
@@ -626,7 +626,7 @@ def test_a_machine_with_nothing_backs_only_the_tips_that_need_nothing():
 def test_each_gate_brings_its_tips_and_only_those():
     base = set(_ids(Facts()))
     model = set(_ids(Facts(ai="Claude"))) - base
-    assert model == {"make-an-app", "esc", "timer", "draw", "toolchain", "pause", "why",
+    assert model == {"make-an-app", "esc", "timer", "draw", "tell-me-when", "toolchain", "pause", "why",
                      "passwords", "browser"}
     assert set(_ids(Facts(installed=True))) - base == {"undo"}
     assert set(_ids(Facts(app="Tickets"))) - base == {"open-app"}                       # change-app also needs the AI

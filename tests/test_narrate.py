@@ -67,6 +67,16 @@ def test_unknown_commands_use_the_description_or_the_program():
     assert narrate.shell_step("python3 -c 'print(1)'", "Check the Python version").text == "Checking the Python version"
 
 
+def test_a_promise_or_a_watcher_that_runs_a_command_says_so_with_its_mark():
+    step = narrate._os_tool("set_watcher", {"title": "New PDFs", "say": "x"})
+    assert (step.text, step.risk, step.command) == ("Keeping an eye on New PDFs", None, None)
+    step = narrate._os_tool("set_watcher", {"title": "New PDFs", "say": "x", "run": "rm -rf ~/Old"})
+    assert step.text == "Keeping an eye on New PDFs, and running a command then"
+    assert (step.risk, step.command, step.done) == (IRREVERSIBLE, "rm -rf ~/Old", None)
+    step = narrate._os_tool("promise", {"title": "Night", "say": "x", "run": "sudo pacman -Syu"})
+    assert (step.text, step.risk) == ("Making a note to tell you: Night, and running a command then", SYSTEM)
+
+
 def test_gerunds():
     assert [narrate.gerund(v) for v in ("run", "make", "install", "set", "tie", "see", "list")] == [
         "running", "making", "installing", "setting", "tying", "seeing", "listing"]

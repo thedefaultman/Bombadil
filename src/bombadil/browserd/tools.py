@@ -522,6 +522,16 @@ class Broker:
         self._turn, self._taken = None, ""
         self._refresh()
 
+    def forget(self, turn: int) -> None:
+        """The turn is over and leaves no conversation behind (a routine's, which never has the browser): the
+        person's own is what it was."""
+        self._ledger.forget(turn)
+        if turn != self._turn:
+            return
+        self._call_off()
+        self._turn, self._taken = None, ""
+        self._refresh()
+
     def stop(self) -> bool:
         """The person said stop. In a turn the machine lets go of the browser at once, whatever it was in the
         middle of; a browser the person already has stays theirs. With no turn running it is the row that

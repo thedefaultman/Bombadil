@@ -17,6 +17,10 @@ two brains that sometimes disagree.
 brain directly. Every action returns one plain sentence for the line above the pill. The
 brain's words are about what is in front of you (brain/this.py) and are answered from its
 index, never by a model; when the brain is not there, they say so rather than wait for it.
+
+The last thing tried is words.toml, the phrases Bombadil made from what the person keeps asking
+("my passwords" opens Passwords). A word can only open an app or show a panel, and it never
+takes the place of a name the machine already has.
 """
 
 import json
@@ -34,6 +38,7 @@ from .brain import this
 from .connect.cardmake import SERVICE_TITLES
 from .connect.protocol import SERVICES
 from .desk import WIDGETS, Desk
+from .loop import words as wordbook  # not "words": _lookup and entries() have locals of that name
 from .mail import client as mail_client
 
 PANEL_WORDS = {
@@ -82,6 +87,22 @@ TIPS_COMMANDS = {
     "tips": ["tips", "the tips", "open tips", "show tips", "open the tips", "show the tips", "what can you do",
              "what can I ask", "help"],
 }
+# The one list of what runs on its own (autopilot.py); agentd draws it. "pause", "resume" and "stop" with the name
+# of something in that list act on it (`_kept_action`); with any other word they are for the agent.
+AUTOPILOT_COMMANDS = {
+    "autopilot": ["autopilot", "the autopilot", "open autopilot", "show autopilot", "what are you watching",
+                  "what are you watching for me", "what runs on its own", "what is running on its own",
+                  "what do you do on your own", "promises", "my promises", "what did you promise", "reminders",
+                  "my reminders", "watchers", "my watchers"],
+}
+# (the words, what they do, whether they can only mean something in that list)
+AUTOPILOT_CLAIMED = frozenset({"autopilot"})       # apps.CLAIMED has it too: no app of yours can be called that
+# "hold everything" lets nothing start by itself until "resume everything" (autopilot.Autopilot.hold).
+HOLD_WORDS = {"hold": ["hold everything", "pause everything", "put everything on hold", "hold all"],
+              "release": ["resume everything", "unpause everything", "release everything", "resume all"]}
+KEPT_VERBS = ((("stop watching", "forget"), "stop", True), (("pause",), "pause", False),
+              (("resume", "unpause"), "resume", False), (("stop", "cancel"), "stop", False),
+              (("run",), "run", False))           # a routine, now
 # Signing in to the AI, and switching which AI runs the machine; agentd does these itself.
 SIGNIN_WORDS = ["sign in", "log in", "login", "signin", "sign in again", "log in again", "sign me in",
                 "log me in"]
@@ -179,18 +200,22 @@ NO_COMPLETE = {"restart", "shutdown", "lock", "stop", "volume_up", "volume_down"
 VOLUME_STEP = "5%"
 
 DETAILS_CLASS = "bombadil-details"
+# The widget's name. Not a command table entry: an app of the person's own called Noticed must win, and the
+# loop service (not the launcher) does what it says.
+NOTICED = "noticed"
 BRAIN_APP = "brain"
 TIPS_APP = "tips"
 
 
 @dataclass
 class Action:
-    kind: str          # "panel", "app", "widget", "session", "project", or a command name ("undo", "stop", ...)
-    target: str = ""   # panel, app or widget name; a session's key; a project's folder name
+    kind: str          # "panel", "app", "widget", "session", "project", "noticed", or a command name ("undo", "stop", ...)
+    target: str = ""   # panel, app or widget name; a session's key; a project's folder name; for "noticed" the same as verb
     verb: str = "open"  # open, close, hide; "start" for `claude <project> [role]`
     title: str = ""    # what the line calls it: "the browser", "Passwords", "reviewer on Bombadil"
     tool: str = ""     # coding sessions: claude, codex or shell
     role: str = ""
+    word: str = ""     # the words.toml phrase that matched, when one did
 
 
 # Coding sessions: `claude|codex|shell <project> [role]`, a project's or a session's name,
@@ -354,22 +379,52 @@ def _picture(t: str, typed: str = "") -> Action | None:
 
 
 def _fixed_word(t: str) -> bool:
-    """Is this text one of Bombadil's own words: a model, the brain's, Tips, Mail, a panel? A project or a
+    """Is this text one of Bombadil's own words: a model, the brain's, Tips, Mail, Noticed, a panel? A project or a
     session named like one never stands in for it ("open mail" opens Mail whatever ~/Projects holds);
     its own form, "claude mail", still names the project."""
-    if any(_lookup(t, table) is not None for table in (MODEL_WORDS, BRAIN_COMMANDS, TIPS_COMMANDS)):
+    if any(_lookup(t, table) is not None for table in (MODEL_WORDS, BRAIN_COMMANDS, TIPS_COMMANDS,
+                                                             AUTOPILOT_COMMANDS)):
         return True
     for verbs in (OPEN_VERBS, CLOSE_VERBS, HIDE_VERBS, ()):
         word = _strip_verb(t, verbs) if verbs else t.removeprefix("the ")
-        if word is not None and (_lookup(word, MAIL_WORDS) is not None or _lookup(word, PANEL_WORDS) is not None):
+        if word is not None and (word == NOTICED or _lookup(word, MAIL_WORDS) is not None
+                                 or _lookup(word, PANEL_WORDS) is not None):
             return True
     return False
 
 
-def match(text: str, app_list: list | None = None, dev_names=None, busy: bool = False) -> Action | None:
+def _kept_action(t: str, kept, app_list: list, dev_names) -> Action | None:
+    """"stop watching new PDFs", "pause iso download" -> that promise or watcher, by its whole name. `kept` is
+    (name, title) of everything in the list (autopilot.Autopilot.names), or what gives them: asking systemd takes a
+    moment, so only when one of these verbs was typed. Two with one title are for the agent
+    to ask about, and so is "stop" with what is an app's, a project's or a session's name as well."""
+    for verbs, verb, sure in KEPT_VERBS:
+        word = _strip_verb(t, verbs)
+        if not word:
+            continue
+        if verb == "run":
+            word = word.removesuffix(" now")
+        key = _title_key(word)       # without its "the", so a title loses its own too
+        kept = kept() if callable(kept) else kept
+        found = {name: title for name, title in reversed(kept)
+                 if key in (_title_key(normalize(title)).removeprefix("the "), name)}
+        found = list(found.items())
+        if len(found) != 1 or (found[0][0].startswith("job:") and (sure or verb != "stop")) \
+                or (verb == "run" and not found[0][0].startswith("routine-")):
+            return None
+        if not sure and (_find_app(word, app_list) is not None
+                         or (dev_names is not None and (dev_names.project(word) or dev_names.named(word)))):
+            return None
+        return Action("kept", found[0][0], verb, found[0][1])
+    return None
+
+
+def match(text: str, app_list: list | None = None, dev_names=None, busy: bool = False, kept=(), *,
+          use_words: bool = True) -> Action | None:
     """The local action for exactly this text, or None to send it to the agent. `dev_names`
     (agentd's dev.Dev) adds the coding sessions' words. `busy`: a turn is running, so a bare "why"
-    asks about its current step."""
+    asks about its current step. `kept`: the promises and watchers, for "stop" and a name.
+    `use_words=False` leaves words.toml out: it is how `means` asks what a phrase already does."""
     raw = str(text).strip()
     if not raw or raw.startswith("!"):
         return None   # "!cmd" is a shell command, whatever follows the "!"
@@ -404,6 +459,9 @@ def match(text: str, app_list: list | None = None, dev_names=None, busy: bool = 
             if target:
                 return Action("rest", target, verb, REST_TITLES[target])
     cmd = _lookup(t, CORE_COMMANDS) if plain else None
+    if not cmd and kept and not raw.endswith("?") \
+            and (mine := _kept_action(t, kept, app_list, dev_names)) is not None:
+        return mine      # after "stop" and the machine's own words, before anything an app or a project is called
     if cmd:
         if cmd in ("restart", "shutdown", "desk", "widgets") and raw.endswith("?"):
             return None   # "restart?" asks, it does not tell
@@ -421,6 +479,12 @@ def match(text: str, app_list: list | None = None, dev_names=None, busy: bool = 
     tips = _lookup(t, TIPS_COMMANDS) if plain else None
     if tips:
         return Action(tips, title="Tips")
+    # An app of yours called Reminders opens for "reminders"; only the list's own name is always the list.
+    hold = _lookup(t, HOLD_WORDS) if plain else None
+    if hold:
+        return Action("hold", verb=hold, title="everything")
+    if plain and _lookup(t, AUTOPILOT_COMMANDS) and (_key(t) in AUTOPILOT_CLAIMED or _find_app(t, app_list) is None):
+        return Action("autopilot", title="Autopilot")
     connect = _connect_action(apostrophe) if apostrophe.isascii() else None
     if connect is not None:
         return connect
@@ -444,7 +508,15 @@ def match(text: str, app_list: list | None = None, dev_names=None, busy: bool = 
             util = _lookup(word, UTILITY_COMMANDS)
             if util and (verbs or word == t):
                 return Action(util)
-    return _widget_action(t, app_list) if plain and not raw.endswith("?") else None
+        if verb != "close" and word == NOTICED:
+            # After the app lookup above, so an app called Noticed keeps its name. The verb is
+            # in target too: the loop service reads whichever it likes.
+            return Action("noticed", verb, verb, "Noticed")
+    widget = _widget_action(t, app_list) if plain and not raw.endswith("?") else None
+    if widget is not None:
+        return widget
+    # Projects, sessions and aliases go above this line, never below it.
+    return _word_action(t, app_list) if use_words else None
 
 
 def _connect_action(t: str) -> Action | None:
@@ -502,12 +574,43 @@ def _widget_action(t: str, app_list: list) -> Action | None:
     return None
 
 
+def _word_action(t: str, app_list: list) -> Action | None:
+    """A word they made: the whole text, or the text after an opening verb, as an app's name can
+    be. Tried last, so a word never shadows anything; one put away, or whose app is gone,
+    matches nothing and the text goes to the agent."""
+    for phrase in [t] + [t[len(v) + 1:] for v in OPEN_VERBS if t.startswith(v + " ")]:
+        w = wordbook.lookup(phrase)
+        if w is None:
+            continue
+        if w.kind == "panel":
+            if w.name in PANEL_TITLES:
+                return Action("panel", w.name, "open", PANEL_TITLES[w.name], word=w.phrase)
+        else:
+            app = next((a for a in app_list if a.name == w.name), None)
+            if app is not None:
+                return Action("app", app.name, "open", app.title, word=w.phrase)
+    return None
+
+
+def means(text: str, app_list: list | None = None, dev_names=None) -> str:
+    """What this text already does without a word of theirs: "an app", "a panel", "a coding session",
+    "a command", "a utility word", or "" when it is free. words.add asks this before it makes a word."""
+    a = match(text, app_list, dev_names, use_words=False)
+    if a is None:
+        return ""
+    if a.kind in ("session", "project", "sessions", "end", "choose"):
+        return "a coding session"
+    if a.kind in ("app", "panel"):
+        return {"app": "an app", "panel": "a panel"}[a.kind]
+    return "a utility word" if a.kind in UTILITY_COMMANDS else "a command"
+
+
 def entries(app_list: list | None = None, dev_names=None) -> list[dict]:
     """What the pill can complete with Tab: apps first, then projects and sessions, then panels,
     widgets, then commands."""
     app_list = known_apps() if app_list is None else app_list
     out = [{"name": a.name, "title": str(a.title), "kind": "app", "words": [str(a.title).lower(), a.name]}
-           for a in app_list if a.name != MAIL_APP and a.name not in CONNECT_CLAIMED]
+           for a in app_list if a.name != MAIL_APP and a.name not in CONNECT_CLAIMED | AUTOPILOT_CLAIMED]
     out.append({"name": MAIL_APP, "title": "Mail", "kind": "app", "words": list(MAIL_WORDS["mail"])})
     if dev_names is not None:
         out += dev_names.names()
@@ -523,13 +626,26 @@ def entries(app_list: list | None = None, dev_names=None) -> list[dict]:
         if w in APP_WIDGETS and match(f"show {words[0]}", []) is None:
             entry["open"] = False
         out.append(entry)
-    for table in (CORE_COMMANDS, BRAIN_COMMANDS, TIPS_COMMANDS, UTILITY_COMMANDS):
+    for table in (CORE_COMMANDS, BRAIN_COMMANDS, TIPS_COMMANDS, AUTOPILOT_COMMANDS, UTILITY_COMMANDS):
         out += [{"name": c, "title": words[0].capitalize(), "kind": "command", "words": words[:1]}
                 for c, words in table.items() if c not in NO_COMPLETE]
     out.append({"name": "signin", "title": "Sign in", "kind": "command", "words": ["sign in"]})
     out += [{"name": name, "title": title, "kind": "command", "words": [name]}
             for name, title in CONNECT_ENTRIES.items()]
+    if _find_app(NOTICED, app_list) is None:   # an app called Noticed is listed above already
+        out.append({"name": NOTICED, "title": "Noticed", "kind": "command", "words": [NOTICED]})
     return out
+
+
+def _snapshot_turn(desc: str) -> int | None:
+    """'turn:12: install docker' -> 12."""
+    m = re.match(r"turn:(\d+):", desc)
+    return int(m[1]) if m else None
+
+
+def _turns_of(snaps: list) -> list[tuple[int, float | None]]:
+    """The turns these restore points were taken for, and when: [[12, 1767052800.0]]."""
+    return [(n, s.at) for s in snaps if (n := _snapshot_turn(s.description)) is not None]
 
 
 def _snapshot_prompt(desc: str) -> str:
@@ -585,6 +701,8 @@ class Launcher:
             return f"Opening {action.title}" if action.target == "connected" else "Looking at your messages"
         if action.kind == "connect":
             return f"Setting up {action.title}"
+        if action.kind == "noticed":
+            return "Hiding Noticed" if action.verb == "hide" else "Opening Noticed"
         return {"undo": "Undoing the last change", "history": "Opening the history", "hide": "Putting things away",
                 "lock": "Locking the screen", "restart": "Restarting", "shutdown": "Shutting down",
                 "wifi": "Opening Wi-Fi", "sound": "Checking the sound", "brightness": "Checking the brightness",
@@ -618,6 +736,8 @@ class Launcher:
             return "Could not open what is connected" if action.target == "connected" else "Could not read your messages"
         if action.kind == "connect":
             return f"Could not set up {action.title}"
+        if action.kind == "noticed":
+            return "Could not hide Noticed" if action.verb == "hide" else "Could not open Noticed"
         return {"undo": "Could not undo", "history": "Could not open the history", "hide": "Could not put things away",
                 "lock": "Could not lock the screen", "restart": "Could not restart", "shutdown": "Could not shut down",
                 "wifi": "Could not open Wi-Fi", "sound": "Could not check the sound",
@@ -795,6 +915,11 @@ class Launcher:
         self.details([_bombadil(), "dev", "list"])
         return True, "Opened the list of coding sessions."
 
+    def _noticed(self, _a: Action) -> tuple[bool, str]:
+        # agentd hands "noticed" to the loop service before it gets here; this is only what is
+        # left when the service is not running (it failed to start, or the loop is off).
+        return False, "Noticed is not running."
+
     # -- the brain --
 
     def _brain(self, a: Action) -> tuple[bool, str]:
@@ -905,13 +1030,47 @@ class Launcher:
         Undo must go past that empty point rather than say "Undone" and change nothing: put back
         the marker the turn cleared (`before`), or, with none, mark the point itself as already
         undone, which is how the next undo knows to start below it. An undo still waiting for its
-        restart already covers this point: it has nothing to add, so it is not "newer" (see _undo)."""
+        restart already covers this point: it has nothing to add, so it is not "newer" (see _undo). A turn that nobody
+        has taken back keeps its place: one that waits below this point for that undo to say so, and one above it that
+        began meanwhile (a coding session has restore points of its own)."""
+        try:
+            turns = [s.number for s in self.snaps.list(limit=200) if s.description.startswith("turn:")] \
+                if snapshot is not None else []
+        except Exception as e:  # noqa: BLE001 - it ends a turn, whatever snapper says
+            print(f"undo: {type(e).__name__}: {e}", file=sys.stderr)
+            turns = []
+        if any(n > snapshot for n in turns):
+            return
         if before is not None:
-            if self._pending(before) and snapshot is not None:
+            seen = max(int(before["snapshot"]), int(before.get("covered") or 0))
+            if self._pending(before) and snapshot is not None and not any(seen < n < snapshot for n in turns):
                 before = {**before, "covered": max(int(before.get("covered") or 0), int(snapshot))}
             self._write_marker(before)
         elif snapshot is not None:
             self._write_marker({"snapshot": int(snapshot), "what": "", "boot": None, "t": time.time()})
+
+    def undone_turns(self) -> list[tuple[int, float | None]]:
+        """The turns that the last "undo" took back, and when each began: the one it went back to before, or those it
+        found covered already."""
+        turns = (self._marker() or {}).get("turns")
+        return [(t[0], t[1]) for t in turns if isinstance(t, list) and len(t) == 2] if isinstance(turns, list) else []
+
+    def undo_waits(self) -> bool:
+        """Has the last undo yet to be applied by a restart?"""
+        return self._pending(self._marker())
+
+    def undoes(self) -> int | None:
+        """The number of the turn that "undo" takes back now, None when there is none (or one waits for its restart).
+        Blocking."""
+        if not self.snaps.available:
+            return None
+        m = self._marker()
+        if self._pending(m):
+            return None
+        for snap in reversed(self.snaps.list(limit=200)):
+            if snap.description.startswith("turn:") and (m is None or snap.number < int(m["snapshot"])):
+                return _snapshot_turn(snap.description)
+        return None
 
     def _undo(self, _a: Action) -> tuple[bool, str]:
         if not self.snaps.available:
@@ -924,10 +1083,10 @@ class Launcher:
         if m is not None and self._pending(m):
             # Turns since that undo run on the old root, which the restart replaces: they are
             # already covered. Say so once; the undo after that goes one turn further back.
-            newest = max((s.number for s in snaps if s.number > before and s.description.startswith("turn:")),
-                         default=0)
-            if newest > int(m.get("covered") or 0):
-                m["covered"] = newest
+            since = [s for s in snaps if s.number > max(before, int(m.get("covered") or 0))
+                     and s.description.startswith("turn:")]
+            if since:
+                m.update(covered=max(s.number for s in since), turns=_turns_of(since))
                 self._write_marker(m)
                 return True, (f"Already undone: when you restart, system files go back to before “{m.get('what', '')}”, "
                               "and that takes back everything since too.")
@@ -943,7 +1102,8 @@ class Launcher:
             return False, "Nothing to undo yet."
         self.snaps.rollback(target.number)
         what = _snapshot_prompt(target.description)
-        self._write_marker({"snapshot": target.number, "what": what, "boot": _boot_id(), "t": time.time()})
+        self._write_marker({"snapshot": target.number, "what": what, "turns": _turns_of([target]),
+                            "boot": _boot_id(), "t": time.time()})
         return True, (f"Undone. System files go back to before “{what}” when you restart. "
                       "Your home folder and apps stay as they are.")
 

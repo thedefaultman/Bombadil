@@ -469,7 +469,7 @@ list card of unread messages; `connections`, `connected`, `whats connected`, `wh
 here"; `connect slack`, `connect linear`, `connect notion`, `connect jira`, `connect todoist`, `connect clickup`
 start the setup (the first step opens in the panel). These words win over an app of the person's with the same name
 (as mail's do), and `apps.create` refuses an app named `slack`, `messages`, `unread`, `connections` or `connected`
-(`apps.CLAIMED`), since it could never be opened from the pill; Tab offers `messages` and `connections` only.
+(`apps.CLAIMED`, with `autopilot`), since it could never be opened from the pill; Tab offers `messages` and `connections` only.
 The `connect <service>` words are the person's own: a word written to agentd's socket from a process inside an agent's
 turn is answered "Connecting a service is yours to do. It cannot be done from an agent's turn." and does nothing.
 Typing `send it` (and the other words mail's use) while a reply or a ticket waits on a card is answered "Sending is
@@ -515,12 +515,12 @@ the person ticks "I looked in Slack" (the card's `via`); the press then carries 
 
 **list** (`{"type": "list", ...}`): `rows: [{"id", "title", "sub", "when", "state": "ok"|"warn"|"bad"|"new"|"gone"|"active",
 "actions": [{"id", "label", "style": "primary"|"quiet"}], "opens": {"kind": "card", "value"} | {"kind": "url"|..., "value"} | null}]`,
-at most 12 rows. An action's `id` is one of the `card_action` words below; `opens` of kind `card` names a card or row id,
+at most 12 rows (40 for `source` `autopilot`, whose rows also carry `section`, the group's heading). An action's `id` is one of the `card_action` words below; `opens` of kind `card` names a card or row id,
 and any other kind is one a diagram box opens (`path`, `unit`, `package`, `url`, `turn`). Unread messages and "Connected
 here" are lists.
 
 The shell tells agentd about a card with `{"type": "card_action", "card", "row"?, "action"}` (`open`, `disconnect`,
-`connect`, `copy_open`, `dismiss`), the proposal messages above and `press`. None of them reaches the model. The
+`connect`, `copy_open`, `dismiss`, and `pause`, `resume`, `stop` on a row of [Autopilot](architecture/autopilot.md)), the proposal messages above and `press`. None of them reaches the model. The
 send button has the orange ring and "Yours: Send" ("Yours: Create" or "Yours: Comment" on a task) while the proposal is `ready` (open, and `shown` equals its
 fingerprint) and the box still holds exactly the proposal's `content`; it waits (as Mail's does) until the box has
 drawn exactly what would be sent. A press carries the `fingerprint` the shell was last told for the content it

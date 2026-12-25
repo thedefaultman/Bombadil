@@ -70,16 +70,18 @@ The shell has a handful of timers and animations. Each one has a condition that 
 | `BusyIndicator`, indeterminate `ProgressBar` | `share/qml/Bombadil/Style/` | `running` (or `indeterminate`) and visible | either goes |
 | The pill's clock | `shell/shell.qml` | always; a timer sets the text every 30 s | it changes once a minute, so it is a frame a minute at most |
 | The bar's reconnect | `shell/shell.qml` | the bar has no connection to agentd, every 1.5 s | the connection is made |
+| The bar's sign of life | `shell/LoopState.qml` | the bar is connected, every 30 s; it writes one short line on the socket and changes nothing that is drawn, so it makes no frame. agentd writes `bar.json` once for it | the connection is lost |
+| The Noticed chip and its card | `shell/NoticedChip.qml`, `shell/NoticedCard.qml` | nothing moves: they come and go at once, and their two timers (250 and 300 ms) run once after the pointer moves | |
 | The Tips card | `shell/TipsCard.qml` | a tip turns, as a 200 ms crossfade; the card has no timer and no loop | the crossfade ends |
 | A tip's scene | `share/qml/Bombadil/TipScene.qml` | it plays once, on one `NumberAnimation` with no loops, and holds its last frame; the card's poster and reduced motion draw a still, and its `Kit.Stone` is created with `animate: false`, so no timer of the stone's runs either | the scene ends |
 
-agentd and the brain are measured with the bar by the watch below. This page does not list their loops.
+agentd and the brain are measured with the bar by the watch below. This page does not list their loops, except the two that came with [the loop](loop.md): its service in agentd looks at what is due every 15 s and does nothing when nothing is, and the prober (`bombadil-probe`, its own process, which the watch does not measure) sleeps on Hyprland's events and wakes once a minute when there are none.
 
 ### The watch
 
 ```mermaid
 flowchart LR
-    subgraph H["tests/desktop/idle.py: headless sway, three scenes"]
+    subgraph H["tests/desktop/idle.py: headless sway, four scenes"]
         P["/proc: the bar, agentd and the brain"] --> C1["under 10% of a core"]
         T["the bar's Wayland trace"] --> C2["busiest surface under 0.25 commits a second"]
     end
@@ -91,13 +93,14 @@ flowchart LR
     C3 --> S["PASS or FAIL idle-cpu in the serial log"]
 ```
 
-**The headless watch.** `tests/desktop/idle.py` runs after `driver.py` in the same container, as the same ordinary user in the same home folder (`tests/desktop/inside.sh`), so the last section of the driver puts the desk back with nothing kept for it. It starts headless sway (pixman renderer, 1280 by 800), agentd, the brain and the bar (`bin/bombadil-shell`, with `WAYLAND_DEBUG=client`, `BOMBADIL_BAR_INJECT=1` and the software Qt Quick backend), and it removes `QT_WAYLAND_FRAME_CALLBACK_TIMEOUT` from the environment first, so the launcher's own default is what runs. After `IDLE_SETTLE` (30 s) it leaves everything alone for `IDLE_WINDOW` (20 s) in each of three scenes, injecting the state of each with `quickshell ipc`:
+**The headless watch.** `tests/desktop/idle.py` runs after `driver.py` in the same container, as the same ordinary user in the same home folder (`tests/desktop/inside.sh`), so the last section of the driver puts the desk back with nothing kept for it. It starts headless sway (pixman renderer, 1280 by 800), agentd, the brain and the bar (`bin/bombadil-shell`, with `WAYLAND_DEBUG=client`, `BOMBADIL_BAR_INJECT=1` and the software Qt Quick backend), and it removes `QT_WAYLAND_FRAME_CALLBACK_TIMEOUT` from the environment first, so the launcher's own default is what runs. After `IDLE_SETTLE` (30 s) it leaves everything alone for `IDLE_WINDOW` (20 s) in each of four scenes, injecting the state of each with `quickshell ipc`:
 
 1. only the sign-in line, which is what a machine shows before its first sign-in (the stone's cue is waited out first, 14 s);
 2. something waiting for the person, a coding session that asked a question (the cue waited out the same way);
-3. a job and a window on the stage, 4 s after the injection.
+3. a job and a window on the stage, 4 s after the injection;
+4. the browser being the person's, with the row "You have the browser" over the pill ([browser hands](browser-hands.md)), 4 s after the injection.
 
-Each sample makes two checks. `ticks()` reads the user and system time of every thread of the bar, agentd and the brain from `/proc` before and after, and the sum must be under `IDLE_CORE_PERCENT` (10) of one core; the compositor's share is printed and not counted. `commits()` counts the `wl_surface#N.commit()` requests per surface in the bar's own trace, and the busiest surface must commit under `IDLE_COMMITS_PER_SECOND` (0.25) a second. The frame count is the sharper of the two: a bar that redraws once a second costs a hundredth of a core where sway draws in memory and several cores where the compositor draws in software, and the number of commits is the same on both. There are seven checks (the sign-in line is up, then two for each scene) and the last line is `IDLE-DONE pass=N fail=M`. `tests/desktop/run.sh` fails unless `out/desktop/idle.log` holds `IDLE-DONE pass=<n> fail=0`, after it has checked the driver's own `DONE` line. It takes a couple of minutes.
+Each sample makes two checks. `ticks()` reads the user and system time of every thread of the bar, agentd and the brain from `/proc` before and after, and the sum must be under `IDLE_CORE_PERCENT` (10) of one core; the compositor's share is printed and not counted. `commits()` counts the `wl_surface#N.commit()` requests per surface in the bar's own trace, and the busiest surface must commit under `IDLE_COMMITS_PER_SECOND` (0.25) a second. The frame count is the sharper of the two: a bar that redraws once a second costs a hundredth of a core where sway draws in memory and several cores where the compositor draws in software, and the number of commits is the same on both. There are ten checks (the sign-in line is up, the browser's row is up, and two for each scene) and the last line is `IDLE-DONE pass=N fail=M`. `tests/desktop/run.sh` fails unless `out/desktop/idle.log` holds `IDLE-DONE pass=<n> fail=0`, after it has checked the driver's own `DONE` line. It takes a couple of minutes.
 
 The flat page records what the watch saw with each cause put back, on the fixed tree and in headless sway: the old stone committed 62 frames a second (3% of a core), the old seconds counter 1.1 a second (under 1%), and the fixed tree 0.00 to 0.10 a second and under 1% of a core. Those figures were not measured again.
 
@@ -169,7 +172,7 @@ What the watch leaves behind: in the container, `idle.log` (the checks, tee'd by
 | `tests/test_theme.py`, `tests/test_appkit_runtime.py` | the launcher and the kit export the frame-answer timeout, and keep a person's own value | `pytest tests/test_theme.py tests/test_appkit_runtime.py -k waits_longer` (needs no PySide6; ran, 2 passed) |
 | `tests/test_stone_qml.py` | the knock stops by itself, one beat comes back after `remindMs`, a need that appears again knocks again, reduced motion never knocks | `pytest tests/test_stone_qml.py` (needs PySide6; skips as a whole without it) |
 | `tests/test_pill_qml.py` | the seconds counter is `0` unless a turn is working | `pytest tests/test_pill_qml.py -k seconds_counter` (needs PySide6) |
-| `tests/desktop/idle.py` | the bar's CPU and its frames a second in three quiet scenes | `tests/desktop/run.sh` (needs Docker and a `claude` binary), or the Docker command in the flat page for the watch alone ([the desktop test](../contributing/development.md#the-desktop-test)) |
+| `tests/desktop/idle.py` | the bar's CPU and its frames a second in four quiet scenes | `tests/desktop/run.sh` (needs Docker and a `claude` binary), or the Docker command in the flat page for the watch alone ([the desktop test](../contributing/development.md#the-desktop-test)) |
 | `packaging/bombadil/root/usr/bin/bombadil-smoke`, check `idle-cpu` | Hyprland, the bar, agentd and the brain together, in the booted ISO | `scripts/test-vm.sh` ([VM testing](../contributing/vm-testing.md)) |
 
 ## Known gaps

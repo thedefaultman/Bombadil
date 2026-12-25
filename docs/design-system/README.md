@@ -394,8 +394,8 @@ How long the line above the pill stays: `fadeAfter` in `shell/PillState.qml` set
 | A receipt picture that arrives with a turn's line | At least 15 s; a receipt fades with its line. |
 | A picture the person asked for (`pictureStays`: a card that is neither a receipt nor half drawn) | Until the picture goes: Esc, its ×, a newer picture, the next turn, or a window that opens on the stage (`windowOpened`). The timer sleeps meanwhile. A card with a box the person is writing in (`composing` in `shell/PillState.qml`: the box has the keyboard or words in it) is kept through the next turn and through a window that opens, and Esc or its × puts it away. |
 | A turn that changed something | Until the next prompt or until Esc puts it away, with Undo; it fades like any other line while a notice waits. |
-| A notice | No timer in the pill: until agentd ends it (`notice_end`) or the person puts it away with its ×. |
-| A message flashed over the line | 3.5 s, or 8 s for the answer to "why". |
+| A notice | No timer in the pill: until agentd ends it (`notice_end`) or the person puts it away with its ×. One the person asked for (`keep`) takes the place of a line that stays: the setup line, and the line of an open card after its 12 s. |
+| A message flashed over the line | 3.5 s, or 8 s for the answer to "why" and for a promise that comes true during a turn. |
 
 An `error` event that belongs to no turn sets no time of its own and keeps the previous one. Hovering the line, the picture or a found chip on any screen keeps it.
 

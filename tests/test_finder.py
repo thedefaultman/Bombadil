@@ -159,11 +159,16 @@ def test_only_asks_that_worked_and_were_the_users_own_are_kept(home):
         {"t": 6, "prompt": "[from app notes] summarise this", "ok": True},
         {"t": 7, "kind": "local", "prompt": "undo", "ok": True},
         {"t": 8, "prompt": "", "ok": True},
-        {"t": 9, "prompt": "second good one", "ok": True},
+        {"t": 9, "prompt": "second good one", "ok": True, "origin": "typed"},
+        {"t": 10, "prompt": "Make me an app for this: run log", "ok": True, "origin": "loop"},
+        {"t": 11, "prompt": "the morning routine", "ok": True, "origin": "routine"},
+        {"t": 12, "prompt": "a session's question", "ok": True, "origin": "session"},
+        {"t": 13, "prompt": "an app's question", "ok": True, "origin": "app"},
+        {"t": 14, "prompt": "from a terminal", "ok": True, "origin": "cli"},
     ]
     log = paths_log(home)
     log.write_text("\n".join(json.dumps(r) for r in rows) + "\nnot json\n[1]\n")
-    assert [e["prompt"] for e in finder.read_asks()] == ["good one", "second good one"]
+    assert [e["prompt"] for e in finder.read_asks()] == ["good one", "second good one", "from a terminal"]
 
 
 def paths_log(home) -> Path:

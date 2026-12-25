@@ -74,6 +74,7 @@ Claude's time is the `resetsAt` of the turn's rejected window (the `rate_limit_e
 
 - `_refused` writes `rest.json` first, so a restart finds the limit, remembers the page the provider's message names, and logs a `rest` event.
 - The turn ends with no `result` and no `error` event, which are a failure's. `turn_end` carries `requeued: true` and a `line`: "Claude hit its limit partway, after changing 2 files. It carries on at 15:00." when it changed something (with Undo and Details, as after any turn that did), the resting line when it changed nothing. The `turns.jsonl` row carries `requeued: true` and no receipt follows.
+- A [routine](autopilot.md#a-routines-run) that was cut off does not go back to the queue: it is due again, and runs once when a routine may.
 - The ask goes back to the front of `pending` under its own turn id (`queued` again, `_rest_turn`), in the same conversation: a conversation id is adopted only from a result that worked, so a refusal never drops it. What the person did without the model since the turn's last try is kept to tell it again, and the rerun starts with "[The last try stopped at a usage limit after: ... Check what is done before redoing it.]" (the last six things the cut-off tries had done).
 - The turn took a restore point as it started and cleared the undo marker. When it changed nothing, `Launcher.skip_restore_point` puts the earlier marker back (or, when there was none, marks the empty point itself as undone), so the next "undo" goes past the empty point instead of saying "Undone" and changing nothing.
 - A turn stopped by hand, or one whose provider changed while it ran, is not put back.
@@ -145,7 +146,7 @@ flowchart LR
 |---|---|---|
 | An app | its title and the description its builder wrote, among the apps in the person's apps directory | opens it, as its typed word does |
 | A panel, a widget, or a command that only shows something (`finder.SHOWS`: history, desk, brain, wifi, sound, brightness, battery) | the names the launcher knows it by (`launcher.entries`) | opens it, by its word or by "open" and its word |
-| A past ask of the person, "You asked: file the March invoice (3 Sep)" | its words and the closing line it was given, among the latest 400 successful ones in `turns.jsonl` (`PAST_ASKS`) | shows that turn's steps (the Details drawer) |
+| A past ask of the person, "You asked: file the March invoice (3 Sep)" | its words and the closing line it was given, among the latest 400 successful ones in `turns.jsonl` (`PAST_ASKS`) that the person asked: a row whose `origin` is an app, a coding session, a routine or a tap on Noticed is not one (`NOT_THEIRS`) | shows that turn's steps (the Details drawer) |
 
 Never offered: a command that changes something (undo, hide, restart, sign in), an app's own ask (`[from app notes] ...`), a `!` command, a past ask that was stopped, failed or is waiting for the limit, and anything that covers less than `MIN_SCORE` (0.25) of the sentence. agentd looks only for an ask the person typed in the pill, not for one an app, a coding session (`asked_by`) or an agent's own process sent (`AgentD.handle` starts `_find_for` only when no `asked_by` is set and the client is the person's), and not for the ask that hit the limit, whose line is the news.
 

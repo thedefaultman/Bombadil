@@ -83,10 +83,12 @@ def descendants(root: int, procs: dict[int, Proc]) -> set[int]:
     return out
 
 
-# The scopes an agent runs in: a turn of the machine's own agent, and a coding session (dev.py). Both are the
-# agent's hands, not the person's, so what only the person does (a press on a card, a chip on a notice) is
-# refused to a process in either.
-AGENT_SCOPES = ("bombadil-turn-", "bombadil-dev-")
+# The units an agent's work runs in: a turn of the machine's own agent, a coding session (dev.py), a background job or
+# timer (jobs.py), and the check of a promise or a watcher with what it starts (standing.py). All are the agent's
+# hands, not the person's, so what only the person does (a press on a card, a chip on a notice, words typed in the
+# pill) is refused to a process in any of them.
+AGENT_SCOPES = ("bombadil-turn-", "bombadil-dev-", "bombadil-job-", "bombadil-timer-", "bombadil-promise-",
+                "bombadil-watch-", "bombadil-routine-")
 
 
 def cgroup_of(pid: int) -> Path | None:
