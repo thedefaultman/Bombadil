@@ -46,5 +46,8 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setenv("BOMBADIL_RECOVERY_CARD", "0")
     monkeypatch.setenv("BOMBADIL_RECOVERY_ROOT", str(tmp_path / "recovery-root"))
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "share"))
+    # A machine that sets these has them point at the real home: the units a test makes would land among the person's own.
+    for name in ("XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"):
+        monkeypatch.delenv(name, raising=False)
     monkeypatch.delenv("HYPRLAND_INSTANCE_SIGNATURE", raising=False)
     return tmp_path
