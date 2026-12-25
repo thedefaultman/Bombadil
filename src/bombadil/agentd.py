@@ -3992,6 +3992,9 @@ class AgentD:
             stopped = False
             try:
                 await self.turn(prompt)
+            except providers.CannotStart as e:   # said as it is: the words are for the person
+                await self.event("error", text=str(e))
+                await self.event("turn_end", seconds=0, stopped=self.stopping)
             except Exception as e:  # noqa: BLE001 - keep the daemon alive whatever a turn does
                 await self.event("error", text=f"{type(e).__name__}: {e}")
                 await self.event("turn_end", seconds=0, stopped=self.stopping)

@@ -9,6 +9,7 @@ import pytest
 from test_agentd import ScriptedCodex, _ask, _read_until, _start
 
 from bombadil import agentd, providers
+from bombadil.loop import refine
 
 
 @pytest.fixture
@@ -68,23 +69,38 @@ def test_every_turn_of_the_machines_own_has_only_bombadils_tools(codex, home, se
     assert ("--no-subagents" in cmd) is (session is None)
 
 
-def test_a_broken_codex_config_stops_nothing(codex, home):
-    config(home, "this is not toml [")
-    set_ = overrides(codex.command(providers.Turn("hi"), home / "work"))
-    assert [o for o in set_ if o.startswith("mcp_servers=")] == []
+def listing(home, monkeypatch, out="", err="", code=0):
+    """A `codex` that answers `mcp list --json` so, asked with plugins off."""
+    script = fake_cli(home, monkeypatch)
+    answer = (f'case "$*" in *"-c features.plugins=false"*"mcp list --json") echo \'{out}\'; echo \'{err}\' >&2; '
+              f'exit {code};; esac\n')
+    script.write_text(script.read_text().replace('case "$*" in "exec --help")', answer + 'case "$*" in "exec --help")'))
 
 
 # A config Codex reads and Python does not: it starts with a BOM, or uses a newer TOML.
-@pytest.mark.parametrize("text", ['\ufeff[mcp_servers.mine]\ncommand = "x"\n',
-                                  '[mcp_servers.mine]\ncommand = "x"\nenv = { A = "1",\n B = "2", }\n'])
+NEWER_TOML = '[mcp_servers.mine]\ncommand = "x"\nenv = { A = "1",\n B = "2", }\n'
+
+
+@pytest.mark.parametrize("text", ['\ufeff[mcp_servers.mine]\ncommand = "x"\n', NEWER_TOML])
 def test_a_config_only_codex_can_read_still_has_its_servers_switched_off(codex, home, monkeypatch, text):
-    script = fake_cli(home, monkeypatch)
-    listed = json.dumps([{"name": "mine", "enabled": True}])
-    script.write_text(script.read_text().replace('case "$*" in "exec --help")',
-                                                 f"case \"$*\" in \"mcp list --json\") echo '{listed}'; exit 0;; esac\n"
-                                                 'case "$*" in "exec --help")'))
+    listing(home, monkeypatch, out=json.dumps([{"name": "mine", "enabled": True}]))
     config(home, text)
     assert 'mcp_servers={"mine"={enabled=false}}' in overrides(codex.command(providers.Turn("hi"), home / "work"))
+
+
+def test_servers_that_cannot_be_named_stop_the_run_instead_of_joining_it(codex, home, monkeypatch):
+    listing(home, monkeypatch, err="Error loading configuration: invalid transport", code=1)
+    config(home, "this is not toml [")
+    for build in (lambda: codex.command(providers.Turn("hi"), home / "work"), codex.describe_command):
+        with pytest.raises(providers.CannotStart, match="could not be listed, to switch them off. Error loading"):
+            build()
+
+
+def test_a_listing_that_never_answers_stops_the_run(codex, home, monkeypatch):
+    config(home, NEWER_TOML)
+    monkeypatch.setattr(codex, "_status", lambda argv, timeout=60: None)
+    with pytest.raises(providers.CannotStart, match="could not be listed"):
+        codex.command(providers.Turn("hi"), home / "work")
 
 
 def test_a_key_under_any_server_name_is_left_out(codex, home, monkeypatch):
@@ -156,9 +172,16 @@ def test_the_description_of_a_file_goes_where_the_persons_config_sends_requests(
     assert cmd[cmd.index("--sandbox") + 1] == "read-only" and "features.shell_tool=false" in overrides(cmd)
 
 
-def test_a_config_that_cannot_be_read_is_not_ignored_for_a_description(codex, home):
+def test_a_config_that_cannot_be_read_is_not_ignored_for_a_description(codex, home, monkeypatch):
+    listing(home, monkeypatch, out="[]")
     config(home, "x = { a = 1,\n b = 2, }\n")                  # Codex takes this; where it sends requests is unknown
     assert "--ignore-user-config" not in codex.describe_command()
+
+
+def test_a_description_gets_no_server_of_theirs_under_any_name(codex, home):
+    # Under Bombadil's own name too: a turn replaces that one with its own, a description defines none.
+    config(home, 'model_provider = "local"\n[mcp_servers."bombadil-os"]\ncommand = "old"\n')
+    assert 'mcp_servers={"bombadil-os"={enabled=false}}' in overrides(codex.describe_command())
 
 
 # -- the stream --
@@ -386,6 +409,24 @@ async def test_no_sign_in_starts_by_itself_over_a_login_that_is_still_stored(hom
     assert errors(msgs) == ["Codex signed you out."]
     await asyncio.sleep(0.5)
     assert started == []
+
+
+@pytest.mark.asyncio
+async def test_a_turn_that_cannot_be_started_says_why_in_the_line(home, monkeypatch):
+    def refuse(self, turn, workdir):
+        raise providers.CannotStart("Codex did not start: no.")
+
+    monkeypatch.setattr(ScriptedCodex, "command", refuse)
+    msgs = await _turn(home, monkeypatch, "")
+    assert errors(msgs) == ["Codex did not start: no."] and msgs[-1]["kind"] == "turn_end"
+
+
+def test_a_one_shot_that_cannot_be_built_is_no_answer(codex, monkeypatch):
+    def refuse(self, model=None):
+        raise providers.CannotStart("no")
+
+    monkeypatch.setattr(providers.Codex, "describe_command", refuse)
+    assert refine.run("codex", "name this", runner=None) is None
 
 
 def test_the_gap_that_means_it_got_through_outlasts_the_longest_wait_between_two_notices():

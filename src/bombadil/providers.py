@@ -118,6 +118,10 @@ class Turn:
     cwd: Path = field(default_factory=Path.home)
 
 
+class CannotStart(Exception):
+    """A CLI's command cannot be built without giving it more than it may have. The message is for the person."""
+
+
 def mcp_config(path: Path, mcp_command: str) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({"mcpServers": {"bombadil-os": {"command": mcp_command, "args": []}}}))
@@ -831,19 +835,27 @@ class Codex(Provider):
         if config is not None:
             servers = config.get("mcp_servers")
             return list(servers) if isinstance(servers, dict) else []
-        # Codex's own reading of it, then. A file it refuses too stops every turn before anything runs.
-        r = self._status([self.binary, "mcp", "list", "--json"], timeout=10)
+        # Codex's own reading of it, then. Plugins off: it would list their servers too, and switching off a name the
+        # file does not have stops Codex ("invalid transport"). It asks each HTTP server how it signs in, so a dead one
+        # makes it slow.
+        r = self._status([self.binary, *self._settings(("features.plugins=false", "features.apps=false")),
+                          "mcp", "list", "--json"], timeout=15)
         try:
-            listed = json.loads(r.stdout) if r is not None and r.returncode == 0 else []
-            return [s["name"] for s in listed if isinstance(s.get("name"), str)]
+            if r is not None and r.returncode == 0:
+                return [s["name"] for s in json.loads(r.stdout) if isinstance(s.get("name"), str)]
         except (ValueError, TypeError, AttributeError, RecursionError):
-            return []
+            pass
+        # Fail closed: a run that went ahead could use every one of them.
+        why = next((x.strip() for x in (r.stderr if r else "").splitlines() if x.strip()), "")
+        raise CannotStart("Codex did not start: the MCP servers in its config.toml could not be listed, to switch them "
+                          "off." + (f" {why[:200]}" if why else ""))
 
-    def _their_servers_off(self) -> list[str]:
+    def _their_servers_off(self, ours: tuple[str, ...] = ()) -> list[str]:
         """The MCP servers of the person's own config, switched off: they are for their coding sessions, not for the
         machine's own runs, as Claude gets --strict-mcp-config. One inline table, because a server's name may hold a
-        dot; it goes ahead of the bombadil-os keys, which a later table would replace."""
-        names = [n for n in self._their_server_names() if n != "bombadil-os"]
+        dot; it goes ahead of the bombadil-os keys, which a later table would replace. `ours` are the names the
+        command defines itself."""
+        names = [n for n in self._their_server_names() if n not in ours]
         if not names:
             return []
         table = ",".join(f"{json.dumps(n, ensure_ascii=False)}={{enabled=false}}" for n in names)
@@ -854,7 +866,7 @@ class Codex(Provider):
         # The same overrides on a fresh and a resumed turn; a resumed turn without them loses the
         # OS tools. developer_instructions appends to Codex's prompt (instructions replaces it).
         prompt = json.dumps(system_prompt(self.name, CODEX_PROMPT), ensure_ascii=False)
-        overrides = [*self._their_servers_off(),
+        overrides = [*self._their_servers_off(ours=("bombadil-os",)),
                      "-c", f"mcp_servers.bombadil-os.command={json.dumps(self.mcp_command)}",
                      "-c", f"mcp_servers.bombadil-os.env_vars={json.dumps(MCP_ENV)}",
                      "-c", f"developer_instructions={prompt}",

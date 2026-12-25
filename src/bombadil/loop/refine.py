@@ -363,10 +363,10 @@ def run(provider_name: str, prompt: str, timeout: float = TIMEOUT, runner=subpro
     """Ask the model and return its text, or None on any failure (not installed, timeout, a
     non-zero exit, an error reply, nothing printed). `runner` is subprocess.run; tests pass their
     own. Runs in the loop's own folder, so no project's instructions are picked up."""
-    cmd = oneshot_command(provider_name, model)
-    if cmd is None:
-        return None
     try:
+        cmd = oneshot_command(provider_name, model)
+        if cmd is None:
+            return None
         cwd = paths.loop_dir()
         cwd.mkdir(parents=True, exist_ok=True)
         r = runner(cmd, input=prompt, capture_output=True, text=True, encoding="utf-8", errors="replace",
