@@ -68,12 +68,12 @@ Client -> daemon:  {"type": "prompt", "text": "..."}   a turn, or a launcher wor
                                                         send whose outcome was unknown, pressed on purpose
                    {"type": "press", "kind": "slack_reply"|"task_create"|"task_comment", "id": proposal,
                     "fingerprint": fp}                  the same press for a reply, a new task or a comment
-                   {"type": "connect-tool", "id": s, "turn": n, "op": "unread"|"thread"|"tasks"|"connections"|
-                    "propose", ...}                     the os-mcp connection tools; answered with connect-result
+                   {"type": "connect-tool", "id": s, "turn": n, "op": "unread"|"thread"|"tasks"|"calendar"|
+                    "connections"|"propose", ...}                     the os-mcp connection tools; answered with connect-result
                    {"type": "proposal", "op": "open"|"edit"|"shown"|"discard", ...}
                                                         the box of a reply or a task on a card (proposals.py)
                    {"type": "card_action", "card": id, "row"?: id, "action": "open"|"disconnect"|"connect"|
-                    "copy_open"|"dismiss"}              a button on a card or on one of its rows
+                    "join"|"copy_open"|"dismiss"}       a button on a card or on one of its rows
                    {"type": "notification", "id": n, "app", "summary", "body", "urgency", "icon", "actions"}
                                                         from the bar's notification server (notifications.py)
                    {"type": "notice_action", "id": n, "action": "open"}  a chip on a notice

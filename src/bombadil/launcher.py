@@ -361,14 +361,15 @@ def _picture(t: str, typed: str = "") -> Action | None:
 
 
 def _fixed_word(t: str) -> bool:
-    """Is this text one of Bombadil's own words: a model, the brain's, Tips, Mail, a panel? A project or a
-    session named like one never stands in for it ("open mail" opens Mail whatever ~/Projects holds);
-    its own form, "claude mail", still names the project."""
+    """Is this text one of Bombadil's own words: a model, the brain's, Tips, Mail, messages, the day, a panel?
+    A project or a session named like one never stands in for it ("open mail" opens Mail whatever ~/Projects
+    holds); its own form, "claude mail", still names the project."""
     if any(_lookup(t, table) is not None for table in (MODEL_WORDS, BRAIN_COMMANDS, TIPS_COMMANDS)):
         return True
     for verbs in (OPEN_VERBS, CLOSE_VERBS, HIDE_VERBS, ()):
         word = _strip_verb(t, verbs) if verbs else t.removeprefix("the ")
-        if word is not None and (_lookup(word, MAIL_WORDS) is not None or _lookup(word, PANEL_WORDS) is not None):
+        if word is not None and any(_lookup(word, table) is not None for table in (
+                MAIL_WORDS, PANEL_WORDS, CONNECT_VIEWS)):
             return True
     return False
 
