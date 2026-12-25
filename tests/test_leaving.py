@@ -376,6 +376,7 @@ CLICKS = [
     # The page says these open a menu or a dialog, and what is in it is judged by itself.
     *[(button(n, popup=True, **more), NOTHING) for more in ({}, {"typed": True}) for n in (
         "Share", "Share...", "Invite", "Reserve", "Book now", "Create", "Assign", "Repost", "Call")],
+    *[(button(n, popup=True), LEAVING) for n in ("Pay", "Pay now", "Buy now", "Donate", "Transfer", "Subscribe", "Order")],
     *[(button(n, lang=lang, popup=True), NOTHING) for n, lang in (("Teilen", "de"), ("Partager", "fr"))],
     *[(button(n, popup=True, **more), LEAVING) for n, more in (
         ("Send", {}), ("Like", {}), ("Follow", {}), ("Post", {}), ("Place order", {}), ("Pay £20", {}), ("Submit", {}),

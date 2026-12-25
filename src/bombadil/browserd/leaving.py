@@ -820,7 +820,7 @@ class Table:
             codes |= mine
             self._langs.append((_JoinedWords if spec.get("joined") else _Words)(spec, mine))
         self._codes = frozenset(codes)
-        self._begins = frozenset(p for w in self._langs for p in w.pages | w.menus)
+        self._begins = frozenset(p for w in self._langs for p in w.menus)
         spaced = [w for w in self._langs if isinstance(w, _Words)]
         self._english = [w for w in spaced if "en" in w.codes]
         self._confirms = frozenset(p for w in spaced for p in w.yes.all & w.inside.all)
