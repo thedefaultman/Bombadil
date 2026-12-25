@@ -7,6 +7,7 @@
 #   bombadil-rollback --device DEV N          from another system (the USB stick): DEV is the btrfs
 #                                             device, already unlocked if the disk is encrypted
 #   bombadil-rollback --device DEV refresh    put back the system that a refresh moved aside
+#   bombadil-rollback [--device DEV] undone   put back the root the last undo took away ("redo", before the restart)
 set -euo pipefail
 dev=""
 while [[ "${1:-}" == --* ]]; do
@@ -15,7 +16,7 @@ while [[ "${1:-}" == --* ]]; do
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
-n="${1:?usage: bombadil-rollback [--device DEV] SNAPSHOT_NUMBER|refresh}"
+n="${1:?usage: bombadil-rollback [--device DEV] SNAPSHOT_NUMBER|refresh|undone}"
 [[ -n "$dev" ]] || dev="$(findmnt -no SOURCE / | sed 's/\[.*\]$//')"
 [[ -e "$dev" ]] || { echo "$dev is not a device" >&2; exit 1; }
 top="$(mktemp -d)"
@@ -50,6 +51,23 @@ if [[ "$n" == refresh ]]; then
     swap_in @snapshots "@snapshots.$name" "@snapshots.after-refresh-$stamp"
   fi
   echo "the system from before the refresh starts next time; the refreshed one is kept as @.after-refresh-$stamp"
+  exit 0
+fi
+
+if [[ "$n" == undone ]]; then
+  # The newest root an undo kept (the names carry the time, so the last in order is it).
+  old=""
+  for d in "$top"/@.undone-*; do
+    [[ -d "$d" ]] && old="${d##*/}"
+  done
+  [[ -n "$old" ]] || { echo "nothing was undone on $dev" >&2; exit 1; }
+  if [[ -f "$top/@/boot/vmlinuz-linux" && ! -f "$top/$old/boot/vmlinuz-linux" ]]; then
+    echo "the root kept as $old has no kernel to start" >&2; exit 1
+  fi
+  aside="@.undone-$stamp"
+  while [[ -e "$top/$aside" ]]; do aside="$aside-1"; done
+  swap_in @ "$old" "$aside"
+  echo "the root from before the last undo starts next time; this one is kept as $aside"
   exit 0
 fi
 

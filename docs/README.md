@@ -27,7 +27,7 @@ Everything about how Bombadil is designed, how it is built and how to build on i
 | Apps the agent writes, the kit and its skill | Partly shipped | [app kit](architecture/app-kit.md) |
 | The browser panel and signing in | Partly shipped | [browser and sign-in](architecture/browser-and-signin.md) |
 | Diagrams and reasons above the pill | Partly shipped | [cards and pictures](architecture/cards-and-pictures.md) |
-| Undo | Partly shipped | [restore points](architecture/restore-points.md) |
+| Undo | Partly shipped | [restore points](architecture/restore-points.md), [undo for your own files](architecture/home-undo.md) |
 | The image, the installer, boot | Shipped | [ISO and install](architecture/iso-and-install.md) |
 | How Bombadil's updates are signed and reach an installed computer: the key, the testing and stable channels, and the install image's release | Partly shipped | [releases](architecture/releases.md) |
 | What keeps the session alive | Partly shipped | [session services](architecture/session-services.md) |

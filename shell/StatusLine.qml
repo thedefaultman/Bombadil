@@ -235,7 +235,7 @@ Rectangle {
             Layout.fillWidth: true
             visible: bar.notice === null
                      && ((bar.pill.mode === "closing" && (buttons || keptChips.count > 0 || bar.pill.offers.length > 0))
-                         || (bar.pill.mode === "local" && bar.pill.undoMsg !== null))
+                         || (bar.pill.mode === "local" && (bar.pill.undoMsg !== null || bar.pill.canRedo)))
             columns: apart ? 1 : 2
             columnSpacing: 8
             rowSpacing: 6
@@ -260,7 +260,7 @@ Rectangle {
                 spacing: 8
                 Text {
                     font.family: Kit.Theme.fontFamily
-                    visible: bar.pill.irreversible
+                    visible: bar.pill.mode === "closing" && bar.pill.irreversible
                     text: "can’t be undone"
                     color: Kit.Theme.badInk
                     font.pixelSize: Kit.Theme.captionSize
@@ -281,6 +281,12 @@ Rectangle {
                     visible: bar.pill.sticky && (bar.pill.mode === "local" || (bar.pill.changed && !bar.pill.stopped))
                     label: "Undo"
                     onClicked: bar.pill.undo()
+                }
+                LineButton {
+                    objectName: "redoButton"
+                    visible: bar.pill.canRedo
+                    label: "Redo"
+                    onClicked: bar.pill.redo()
                 }
                 LineButton {
                     objectName: "detailsButton"

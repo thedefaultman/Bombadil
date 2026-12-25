@@ -264,6 +264,26 @@ def test_search_recent_thing_and_children(home, h):
         assert isinstance(ask("recent", limit=5)["items"], list)
 
 
+def test_written_says_what_you_and_apps_wrote_in_a_while(home, h):
+    brain = make_brain(home, walk=False)
+    with running(brain):
+        store = brain.store
+        def thing(path, kind="file"):
+            return store.add(kind, path.rsplit("/", 1)[-1], path=path)
+        store.event(100.0, "change", thing(str(h / "mine.txt")), "you")
+        store.event(101.0, "change", thing(str(h / "turns.txt")), "turn")
+        store.event(102.0, "change", thing(str(h / "apps.txt")), "app")
+        store.event(50.0, "change", thing(str(h / "earlier.txt")), "you")
+        store.event(300.0, "change", thing(str(h / "later.txt")), "you")
+        store.event(103.0, "move", thing(str(h / "Documents/new"), "folder"), "you",
+                    detail={"from": str(h / "Documents/old")})
+        paths_ = ask("written", since=90.0, until=200.0)["paths"]
+        assert paths_ == sorted([str(h / "Documents/new") + "/", str(h / "Documents/old") + "/",
+                                 str(h / "apps.txt"), str(h / "mine.txt")])
+        with pytest.raises(client.BrainError, match="two times"):
+            ask("written", since="now", until=1.0)
+
+
 # -- the launcher and the Brain app --
 
 def test_show_pushes_and_is_remembered_for_a_while(home, h, monkeypatch):

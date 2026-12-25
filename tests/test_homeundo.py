@@ -1,0 +1,323 @@
+"""Undo and redo for the user's files: which restore points go with a turn, what the helper is asked, and what the
+line says. The copying itself is tests/test_homefiles.py."""
+
+import json
+import subprocess
+
+import pytest
+
+from bombadil import homeundo, launcher, snapshots
+from bombadil.brain import client as brain_client
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.delenv("BOMBADIL_TURN_SNAPSHOT", raising=False)
+    monkeypatch.setattr(launcher, "_boot_id", lambda: "boot-1")
+    return tmp_path
+
+
+class Root(snapshots.Snapshots):
+    def __init__(self, n):
+        self.n = n
+        self.rolled, self.cancelled = [], 0
+
+    available = property(lambda self: True)
+
+    def list(self, limit=20):
+        return [snapshots.Snapshot(i, f"turn:{i}: prompt {i}", at=1000.0 * i) for i in range(1, self.n + 1)]
+
+    def rollback(self, number):
+        self.rolled.append(number)
+        return True
+
+    def cancel_rollback(self):
+        self.cancelled += 1
+        return True
+
+
+class Files:
+    """What homeundo would say: `changed` is restore point number -> the files its turns changed."""
+
+    def __init__(self, changed=None, left=None, error=""):
+        self.changed, self.left, self.error = changed or {}, left or {}, error
+        self.asked, self.redone = [], []
+
+    available = True
+
+    def put_back(self, snap):
+        self.asked.append(snap.number)
+        files = [f"u/{f}" for f in self.changed.get(snap.number, [])]
+        out = homeundo.Outcome(found=snap.number in self.changed or snap.number in self.left, files=files,
+                               left={f"u/{f}": why for f, why in self.left.get(snap.number, {}).items()},
+                               error=self.error)
+        out.moved = {f: [snap.number * 10 + 1, snap.number * 10] for f in files}
+        return out
+
+    def redo(self, record):
+        self.redone.append(record)
+        return homeundo.Outcome(found=True, files=[p for g in record for p in g["paths"]])
+
+
+def undo(lx):
+    return lx.run(launcher.Action("undo"))
+
+
+def redo(lx):
+    return lx.run(launcher.Action("redo"))
+
+
+def test_undo_says_which_files_it_put_back(home):
+    s, f = Root(2), Files({2: ["Documents/a.txt", "b.txt", "c.txt", "d.txt", "e.txt"]})
+    ok, text = undo(launcher.Launcher(snaps=s, files=f))
+    assert ok and s.rolled == [2] and f.asked == [2]
+    assert text == ("Undone: Documents/a.txt, b.txt, c.txt and 2 more are as they were before “prompt 2”. "
+                    "System files follow when you restart.")
+
+
+def test_undo_says_what_it_left_and_why(home):
+    f = Files({1: ["a.txt"]}, left={1: {"notes.md": "changed since"}})
+    ok, text = undo(launcher.Launcher(snaps=Root(1), files=f))
+    assert ok and text.startswith("Undone: a.txt is as it was before “prompt 1”.")
+    assert text.endswith(" Left notes.md alone: changed since.")
+    f = Files({1: []}, left={1: {"x.md": "someone else wrote it during the turn"}})
+    ok, text = undo(launcher.Launcher(snaps=Root(2), files=Files({2: []}, left={2: {
+        "x.md": "someone else wrote it during the turn"}})))
+    assert ok and "Left x.md alone: you or an app wrote it meanwhile." in text and "when you restart" in text
+
+
+def test_undo_of_a_turn_that_changed_no_files_says_that(home):
+    ok, text = undo(launcher.Launcher(snaps=Root(1), files=Files({1: []})))
+    assert text == ("Undone. System files go back to before “prompt 1” when you restart. "
+                    "It changed none of your files.")
+
+
+def test_without_restore_points_of_home_the_line_is_the_old_one(home):
+    ok, text = undo(launcher.Launcher(snaps=Root(1), files=Files()))
+    assert text == ("Undone. System files go back to before “prompt 1” when you restart. "
+                    "Your home folder and apps stay as they are.")
+
+
+def test_a_failure_to_put_files_back_never_stops_the_system_undo(home):
+    f = Files({1: []}, error="sudo: a password is required")
+    s = Root(1)
+    ok, text = undo(launcher.Launcher(snaps=s, files=f))
+    assert ok and s.rolled == [1]
+    assert text.endswith("Your files were not put back: sudo: a password is required.")
+
+
+def test_redo_puts_the_files_back_and_cancels_the_waiting_rollback(home):
+    s, f = Root(2), Files({2: ["a.txt"]})
+    lx = launcher.Launcher(snaps=s, files=f)
+    undo(lx)
+    ok, text = redo(lx)
+    assert ok and s.cancelled == 1
+    assert text == "Redone: a.txt is as “prompt 2” left it. Nothing changes at restart now."
+    assert f.redone == [[{"want": 21, "expect": 20, "paths": ["u/a.txt"]}]]
+    assert lx.undo_marker() is None and lx.redone_turns() == [(2, 2000.0)]
+    assert redo(lx) == (False, "Nothing to redo.")
+    undo(lx)                      # and it can be undone again, from the same place
+    assert s.rolled == [2, 2]
+
+
+def test_redo_after_the_restart_puts_back_files_only(home, monkeypatch):
+    s, f = Root(2), Files({2: ["a.txt"]})
+    lx = launcher.Launcher(snaps=s, files=f)
+    undo(lx)
+    monkeypatch.setattr(launcher, "_boot_id", lambda: "boot-2")
+    ok, text = redo(lx)
+    assert ok and s.cancelled == 0
+    assert text == "Redone: a.txt is as “prompt 2” left it. The system stays as the undo left it."
+
+
+def test_redo_after_the_restart_with_no_files_says_there_is_nothing(home, monkeypatch):
+    lx = launcher.Launcher(snaps=Root(1), files=None)
+    undo(lx)
+    monkeypatch.setattr(launcher, "_boot_id", lambda: "boot-2")
+    assert redo(lx) == (False, "The restart has already applied that undo, so there is nothing to redo.")
+    assert redo(lx) == (False, "Nothing to redo.")
+
+
+def test_redo_without_files_only_cancels_the_rollback(home):
+    s = Root(1)
+    lx = launcher.Launcher(snaps=s)
+    undo(lx)
+    ok, text = redo(lx)
+    assert ok and s.cancelled == 1 and text == "Redone: “prompt 1” stays. Nothing changes at restart now."
+
+
+def test_turns_since_a_waiting_undo_have_their_files_put_back_too(home):
+    s, f = Root(2), Files({1: ["one.txt"], 2: ["two.txt"], 3: ["three.txt"]})
+    lx = launcher.Launcher(snaps=s, files=f)
+    undo(lx)                                   # turn 2
+    lx.clear_undo()                            # turn 3 runs before the restart
+    s.n = 3
+    ok, text = undo(lx)
+    assert ok and s.rolled == [2]              # the restart covers turn 3's system changes
+    assert text == ("three.txt is as it was before “prompt 3”. Its system changes go when you restart, "
+                    "with the rest.")
+    assert lx.undone_turns() == [(3, 3000.0)]
+    ok, text = undo(lx)
+    assert "Already undone" in text and s.rolled == [2]
+    undo(lx)                                   # one turn further back
+    assert s.rolled == [2, 1] and f.asked == [2, 3, 1]
+
+
+def test_redo_after_a_files_only_undo_goes_back_to_where_the_undo_before_left_it(home):
+    s, f = Root(2), Files({2: ["two.txt"], 3: ["three.txt"]})
+    lx = launcher.Launcher(snaps=s, files=f)
+    undo(lx)
+    lx.clear_undo()
+    s.n = 3
+    undo(lx)
+    ok, text = redo(lx)
+    assert ok and s.cancelled == 0 and text == "Redone: three.txt is as “prompt 3” left it."
+    assert lx.undo_marker()["snapshot"] == 2 and "filed" not in lx.undo_marker()
+
+
+def test_undo_said_to_the_agent_leaves_its_own_turn_alone(home, monkeypatch):
+    monkeypatch.setenv("BOMBADIL_TURN_SNAPSHOT", "3")        # "undo that" is turn 3
+    s, f = Root(3), Files({2: ["a.txt"]})
+    lx = launcher.Launcher(snaps=s, files=f)
+    ok, text = undo(lx)
+    assert ok and s.rolled == [2] and f.asked == [2] and "“prompt 2”" in text
+    monkeypatch.delenv("BOMBADIL_TURN_SNAPSHOT")
+    lx.clear_undo()
+    ok, text = undo(lx)                                       # still before the restart: nothing newer
+    assert s.rolled == [2, 1]
+
+
+# -- the restore points of /home, and the helper --------------------------------------------------------------
+
+class Home(snapshots.Snapshots):
+    def __init__(self, rows):
+        self.rows, self.made = rows, []
+
+    available = property(lambda self: True)
+
+    def list(self, limit=20):
+        return self.rows
+
+    def create(self, description, kind="single", pre=None, data=None):
+        self.made.append((description, kind, pre, data))
+        return snapshots.Snapshot(len(self.made), description, kind=kind, pre=pre, data=data)
+
+
+def pair(n, root, at=1000.0, post=True):
+    rows = [snapshots.Snapshot(n, "turn", at=at, kind="pre", data={"bombadil_root": str(root)})]
+    if post:
+        rows.append(snapshots.Snapshot(n + 1, "turn", at=at + 30, kind="post", pre=n))
+    return rows
+
+
+class Helper:
+    """subprocess.run for `sudo -n bombadil-home-files put WANT EXPECT`."""
+
+    def __init__(self, reports=None, fail=None):
+        self.calls, self.reports, self.fail = [], reports or {}, fail
+
+    def __call__(self, cmd, **kw):
+        assert cmd[:3] == ["sudo", "-n", homeundo.HELPER] and cmd[3] == "put"
+        want, expect = int(cmd[4]), int(cmd[5])
+        self.calls.append((want, expect, json.loads(kw["input"])))
+        if self.fail:
+            raise self.fail
+        report = self.reports.get((want, expect), {"written": [], "removed": [], "files": [], "left": {},
+                                                  "failed": {}})
+        return subprocess.CompletedProcess(cmd, 0, json.dumps(report), "")
+
+
+def nobody(op, **args):
+    return {"paths": []}
+
+
+def made(*paths):
+    return {"written": list(paths), "removed": [], "files": list(paths), "left": {}, "failed": {}}
+
+
+def test_a_turn_gets_a_pre_and_a_post_marked_with_its_system_restore_point():
+    s = Home([])
+    u = homeundo.HomeUndo(snaps=s)
+    pre = u.before(7, 41, "turn:7: tidy")
+    u.after(pre, "turn:7: tidy")
+    assert s.made == [("turn:7: tidy", "pre", None, {"bombadil_root": 41, "turn": 7}),
+                      ("turn:7: tidy", "post", 1, None)]
+
+
+def test_the_pairs_of_a_restore_point_are_put_back_newest_first():
+    rows = pair(1, 40) + pair(3, 41) + pair(5, 41, at=1100.0) + pair(7, 41, post=False)
+    run = Helper({(5, 6): made("u/a"), (3, 4): made("u/a", "u/b")})
+    out = homeundo.HomeUndo(snaps=Home(rows), runner=run, brain=nobody).put_back(
+        snapshots.Snapshot(41, "turn:2: x", at=990.0))
+    assert [(w, e) for w, e, _ in run.calls] == [(5, 6), (3, 4)]     # the pre is wanted, the post expected
+    assert out.found and out.files == ["u/a", "u/b"]
+    # "redo" goes from what the oldest put there back to what the newest turn left.
+    assert sorted(out.redo_record(), key=lambda g: g["want"]) == [
+        {"want": 4, "expect": 3, "paths": ["u/b"]}, {"want": 6, "expect": 3, "paths": ["u/a"]}]
+
+
+def test_a_pair_from_before_a_reinstall_is_not_taken_for_this_restore_point():
+    run = Helper()
+    u = homeundo.HomeUndo(snaps=Home(pair(1, 41, at=1000.0)), runner=run, brain=nobody)
+    assert not u.put_back(snapshots.Snapshot(41, "turn:2: x", at=90_000.0)).found
+    assert run.calls == []
+
+
+def test_what_you_and_your_apps_wrote_during_the_turn_is_left():
+    asked = []
+
+    def brain(op, **args):
+        asked.append((op, args["since"], args["until"]))
+        return {"paths": ["/home/u/mine.txt", "/home/u/dir/", "/etc/hosts"]}
+
+    run = Helper()
+    homeundo.HomeUndo(snaps=Home(pair(1, 41)), runner=run, brain=brain).put_back(
+        snapshots.Snapshot(41, "turn:2: x", at=990.0))
+    assert asked == [("written", 1000.0, 1031.0)]
+    assert run.calls[0][2] == {"leave": ["u/mine.txt", "u/dir/"]}
+
+
+def test_without_the_brain_the_files_still_go_back():
+    def brain(op, **args):
+        raise brain_client.BrainUnavailable("no")
+
+    run = Helper({(1, 2): made("u/a")})
+    out = homeundo.HomeUndo(snaps=Home(pair(1, 41)), runner=run, brain=brain).put_back(
+        snapshots.Snapshot(41, "turn:2: x", at=990.0))
+    assert out.files == ["u/a"] and run.calls[0][2] == {"leave": []}
+
+
+def test_a_helper_that_fails_is_one_line_not_an_exception():
+    run = Helper(fail=subprocess.CalledProcessError(1, "sudo", stderr="bombadil-home-files: no snapshot 3\n"))
+    out = homeundo.HomeUndo(snaps=Home(pair(1, 41)), runner=run, brain=nobody).put_back(
+        snapshots.Snapshot(41, "turn:2: x", at=990.0))
+    assert out.error == "bombadil-home-files: no snapshot 3"
+
+
+def test_redo_asks_for_what_undo_moved():
+    run = Helper({(2, 1): made("u/a")})
+    out = homeundo.HomeUndo(snaps=Home([]), runner=run).redo([{"want": 2, "expect": 1, "paths": ["u/a"]}])
+    assert run.calls == [(2, 1, {"paths": ["u/a"]})] and out.files == ["u/a"]
+
+
+def test_systemd_hears_of_units_that_went_back(home):
+    ran = []
+    report = {"written": ["u/.config/systemd/user/sync.service"], "files": [], "left": {}, "failed": {},
+              "removed": ["u/.config/systemd/user/sync.timer", "u/.config/systemd/user/timers.target.wants/sync.timer",
+                          "u/notes.md"]}
+
+    def run(cmd, **kw):
+        ran.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, json.dumps(report), "")
+
+    homeundo.HomeUndo(snaps=Home(pair(1, 41)), runner=run, brain=nobody).put_back(
+        snapshots.Snapshot(41, "turn:2: x", at=990.0))
+    assert ran[1:] == [["systemctl", "--user", "stop", "sync.timer"], ["systemctl", "--user", "daemon-reload"]]
+
+
+def test_home_undo_is_off_where_home_has_no_restore_points(tmp_path):
+    u = homeundo.HomeUndo(snaps=snapshots.Snapshots("home", configs_dir=tmp_path))
+    assert not u.available
+    assert not u.put_back(snapshots.Snapshot(1, "turn:1: x")).found

@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from . import apps, hypr, paths, snapshots, standing
+from . import apps, homeundo, hypr, launcher, paths, snapshots, standing
 from .desk import RAILS, STATES, WIDGETS
 
 PROTOCOL_VERSION = "2025-06-18"
@@ -41,9 +41,11 @@ class ToolError(Exception):
 
 
 class OsTools:
-    def __init__(self, hyprland: hypr.Hyprland | None = None, snaps: snapshots.Snapshots | None = None):
+    def __init__(self, hyprland: hypr.Hyprland | None = None, snaps: snapshots.Snapshots | None = None,
+                 files: homeundo.HomeUndo | None = None):
         self.hypr = hyprland or hypr.Hyprland()
         self.snaps = snaps or snapshots.Snapshots()
+        self.files = files
         self.tools: dict[str, Tool] = {}
         self._register()
 
@@ -121,14 +123,18 @@ class OsTools:
         def list_snapshots(_a):
             return [{"number": s.number, "description": s.description} for s in self.snaps.list()]
 
-        @t("rollback", "Roll the system back to a snapshot (takes effect on reboot). "
-           "Without a number, undoes the last agent turn.",
+        @t("rollback", "Undo: without a number, takes back the last agent turn, putting back the user's files it "
+           "changed now and the system at the next restart (say what the result says). With a number, rolls the "
+           "system back to that restore point (takes effect on reboot). `bombadil redo` takes an undo back.",
            {"number": {"type": "integer"}})
         def rollback(a):
             if "number" in a:
                 return "rolled back, reboot to apply" if self.snaps.rollback(a["number"]) else "snapshots unavailable"
-            s = self.snaps.undo_last_turn()
-            return f"rolled back to snapshot {s.number} ({s.description}), reboot to apply" if s else "nothing to undo"
+            lx = launcher.Launcher(hyprland=self.hypr, snaps=self.snaps, files=self.files)
+            ok, text = lx.run(launcher.Action("undo"))
+            if not ok:
+                return text
+            return f"{text} (restore point: snapshot {lx.last_undo()})"
 
         @t("notify", "Show a desktop notification.", {"title": {"type": "string"}, "body": {"type": "string"}}, ["title"])
         def notify(a):
@@ -475,4 +481,4 @@ def main() -> None:
     transport = os.fdopen(os.dup(1), "w", buffering=1)
     os.dup2(2, 1)
     sys.stdout = sys.stderr
-    OsTools().serve(sys.stdin, transport)
+    OsTools(files=homeundo.HomeUndo()).serve(sys.stdin, transport)

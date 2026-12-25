@@ -22,7 +22,7 @@ import shlex
 from dataclasses import dataclass, field, replace
 from pathlib import PurePosixPath
 
-from . import desk, jobs, paths
+from . import desk, homefiles, jobs, paths
 
 SYSTEM = "system"
 IRREVERSIBLE = "irreversible"
@@ -449,7 +449,32 @@ def _find_paths(argv: list[str]) -> list[str]:
     return out or ["."]
 
 
-def _irreversible(prog: str, argv: list[str], segment: str, cwd: str | None = None) -> bool:
+def _undo_brings_back(target: str, cwd: str | None, recursive: bool) -> bool:
+    """Can "undo" bring back what deleting `target` takes? Only what the restore points of /home hold and put back
+    (homefiles.py): a file or folder of your own, not caches, databases, secrets, apps' data or the Projects folder.
+    Where it cannot tell (a variable, a pattern over the whole home), no."""
+    home = str(paths.home())
+    p = _expand_home(target)
+    if p.startswith("~") or any(c in p for c in "$`{"):
+        return False
+    p = os.path.normpath(p if p.startswith("/") else os.path.join(cwd or home, p))
+    if not p.startswith(home + "/"):
+        return False
+    parts = p[len(home) + 1:].split("/")
+    pattern = next((i for i, part in enumerate(parts) if any(c in part for c in "*?[")), None)
+    if pattern == 0:
+        return False    # `~/*` reaches Projects and the apps' data too
+    if pattern is not None:
+        parts, recursive = parts[:pattern], True    # anything in that folder the pattern takes, folders too
+    if any(part.startswith(".") for part in parts):
+        if recursive:
+            return False    # a hidden folder holds caches and databases, which are not put back
+    elif recursive and parts[0] == "Apps" and len(parts) <= 2:
+        return False    # an app's data is in it
+    return not homefiles.skipped("u/" + "/".join(parts), recursive)
+
+
+def _irreversible(prog: str, argv: list[str], segment: str, cwd: str | None = None, covered: bool = False) -> bool:
     if prog.startswith("mkfs") or prog in ("blkdiscard", "shred", "mkswap"):
         return True
     # No restore point takes a firmware write back.
@@ -477,8 +502,10 @@ def _irreversible(prog: str, argv: list[str], segment: str, cwd: str | None = No
             a in ("-exec", "-execdir", "-ok", "-okdir") and PurePosixPath(argv[i + 1] if i + 1 < len(argv) else "").name == "rm"
             for i, a in enumerate(argv)))):
         targets = _args(argv) if prog == "rm" else _find_paths(argv)
-        # Home is not in the restore points yet, so deleting there cannot be undone.
-        return any(_is_home_path(t, cwd) for t in targets)
+        if not covered:     # no restore points of /home: deleting there cannot be undone
+            return any(_is_home_path(t, cwd) for t in targets)
+        recursive = prog == "find" or any(a == "--recursive" or _short(a, "r") or _short(a, "R") for a in argv[1:])
+        return any(_is_home_path(t, cwd) and not _undo_brings_back(t, cwd, recursive) for t in targets)
     if prog == "git":
         sub, rest = _git_sub(argv)
         if sub == "push":
@@ -658,6 +685,8 @@ def _command_step(argv: list[str], segment: str, description: str | None) -> Ste
             return Step(f"{verb} {name}")
     if prog in ("bombadil",) and a0 == "undo":
         return Step("Undoing the last change", "Undid the last change")
+    if prog in ("bombadil",) and a0 == "redo":
+        return Step("Putting it back", "Took the undo back")
     if prog in ("snapper",):
         return Step("Checking restore points")
     if prog in ("reboot",):
@@ -794,8 +823,8 @@ def _touched_files(prog: str, argv: list[str]) -> list[str]:
     return [p for p in found if not p.startswith("/dev/")]
 
 
-def shell_step(command: str, description: str | None = None) -> Step:
-    """The step for a shell command, from the main command in it."""
+def shell_step(command: str, description: str | None = None, covered: bool = False) -> Step:
+    """The step for a shell command, from the main command in it. `covered`: undo can put your files back."""
     inner = _unwrap(command)
     best: Step | None = None
     sudo_any = False
@@ -833,7 +862,7 @@ def shell_step(command: str, description: str | None = None) -> Step:
                 writes = [w for w in writes if w not in mine]
                 if prog in ("tee", "sed"):
                     argv = [a for a in argv if a not in mine]
-        if _irreversible(prog, argv, segment, cwd):
+        if _irreversible(prog, argv, segment, cwd, covered):
             irreversible = True
         if prog in _PKG and any(a.startswith(("-S", "-R", "-U", "--sync", "--remove", "--upgrade"))
                                 and not re.match(r"^-S[si]", a) for a in argv[1:]):
@@ -848,7 +877,7 @@ def shell_step(command: str, description: str | None = None) -> Step:
         script = _shell_script(argv)
         if script is not None:
             # `sudo sh -c '...'`: read the script inside.
-            step = shell_step(script, description)
+            step = shell_step(script, description, covered)
             irreversible = irreversible or step.risk == IRREVERSIBLE
             system = system or step.risk == SYSTEM
         else:
@@ -1103,7 +1132,7 @@ def _shell_targets(prog: str, argv: list[str], writes: list[str]) -> list[str]:
     return [p for p in writes + found if p not in _DEV_SAFE]
 
 
-def tool_step(name: str, a: dict | None) -> Step | None:
+def tool_step(name: str, a: dict | None, covered: bool = False) -> Step | None:
     """The step for a tool call, or None for tools that are not worth a line (ToolSearch)."""
     a = a if isinstance(a, dict) else {}
     name = str(name or "")
@@ -1113,7 +1142,7 @@ def tool_step(name: str, a: dict | None) -> Step | None:
             return _os_tool(tool, a) or Step("Working on it")
         return Step(f"Using {server.replace('-', ' ')}" if server else "Working on it")
     if name == "Bash":
-        return shell_step(str(a.get("command", "")), a.get("description"))
+        return shell_step(str(a.get("command", "")), a.get("description"), covered)
     if name in ("Read", "NotebookRead"):
         return Step(f"Reading {_name(a.get('file_path') or a.get('notebook_path') or 'a file')}")
     if name == "Write":
@@ -1644,6 +1673,7 @@ class Narrator:
         self.made: list[str] = []   # apps this turn made (not changed), for turns.jsonl
         self.irreversible = False
         self.system = False
+        self.files_undone = False   # this turn has restore points of /home, so undo can put your files back
         self.touched: dict[str, set[str]] = {}   # what the turn has changed, by kind
         self.said = ""           # the agent's words in the current text block
         self._partial: dict[int, dict] = {}
@@ -1899,7 +1929,7 @@ class Narrator:
                 if row is not None:
                     self.said = ""
                     return self._set(Step(row.active or row.subject))
-            step = tool_step(ev.get("name", ""), ev.get("input"))
+            step = tool_step(ev.get("name", ""), ev.get("input"), self.files_undone)
             if step is None:
                 return None
             self.said = ""

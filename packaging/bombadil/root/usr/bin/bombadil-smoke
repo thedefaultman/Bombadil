@@ -1091,13 +1091,19 @@ if [[ "$mode" == "undo" ]]; then
     check grub-menu-hidden grep -q '^GRUB_TIMEOUT_STYLE=hidden' /etc/default/grub
     layout_checks
     check snapshots-available as_user python3 -c 'import sys; sys.path.insert(0, "/usr/share/bombadil/src"); from bombadil import snapshots; sys.exit(not snapshots.Snapshots().available)'
-    check snapshot-turn as_user python3 -c 'import sys; sys.path.insert(0, "/usr/share/bombadil/src"); from bombadil import snapshots; print(snapshots.Snapshots().create("turn:1: smoke change"))'
+    check home-file-before as_user bash -c 'mkdir -p ~/Documents && echo before >~/Documents/smoke-undo.txt'
+    check snapshot-turn as_user python3 -c 'import sys; sys.path.insert(0, "/usr/share/bombadil/src"); from bombadil import snapshots, homeundo; r = snapshots.Snapshots().create("turn:1: smoke change"); h = homeundo.HomeUndo(); print(h.before(1, r.number, "turn:1: smoke change"))'
+    # The turn's change to a home file, written by root: the brain calls a write by the user's own process theirs,
+    # and undo leaves those.
+    check change-home-file bash -c 'echo after >/home/user/Documents/smoke-undo.txt'
+    check home-file-after as_user python3 -c 'import sys; sys.path.insert(0, "/usr/share/bombadil/src"); from bombadil import homeundo; h = homeundo.HomeUndo(); h.after(max(s.number for s in h.snaps.list(limit=200) if s.kind == "pre"), "turn:1: smoke change")'
     check restore-point-has-a-kernel bash -c 'n=$(snapper -c root list --columns number | tail -n 1 | tr -d " "); test -s "/.snapshots/$n/snapshot/boot/vmlinuz-linux"'
     check change-system bash -c 'echo changed > /etc/bombadil-smoke-marker'
     # Every restore point is one snapper may prune, and the installed config keeps only 30.
     check snapshot-is-prunable bash -c 'snapper -c root --jsonout list | grep -Eq "\"cleanup\": *\"number\""'
     check snapshots-are-pruned bash -c 'grep -q "^NUMBER_LIMIT=\"30\"" /etc/snapper/configs/root && grep -q "^TIMELINE_CREATE=\"no\"" /etc/snapper/configs/root && systemctl is-enabled --quiet snapper-cleanup.timer'
     check undo as_user bombadil undo
+    check undo-put-the-home-file-back grep -qx before /home/user/Documents/smoke-undo.txt
     reboot_for_phase_two
   fi
   check undo-applied bash -c '! test -e /etc/bombadil-smoke-marker'

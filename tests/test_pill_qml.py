@@ -429,6 +429,25 @@ def test_undo_on_the_line_does_not_also_open_details(bar):
     assert bar.sent[-1] == {"type": "details", "turn": 1}
 
 
+def test_an_undo_that_can_be_taken_back_has_a_redo_button(bar):
+    bar.send(kind="local", turn=None, action="undo", phase="done", ok=True, redo=True,
+             text="Undone: notes.md is as it was before “tidy”. System files follow when you restart.")
+    assert bar.shown("redoButton") and not bar.shown("undoButton") and not bar.shown("detailsButton")
+    bar.pump(0.3)                       # the line grows to two lines
+    bar.snap("undone-with-redo")
+    before = len(bar.sent)
+    bar.click("redoButton")
+    assert bar.sent[before:] == [{"type": "local", "action": "redo"}]
+    assert not bar.shown("redoButton")
+    bar.send(kind="local", turn=None, action="redo", phase="done", ok=True, text="Redone.")
+    assert bar.text() == "Redone." and not bar.shown("redoButton") and not bar.shown("closingRow")
+
+
+def test_an_undo_with_nothing_to_take_back_has_no_redo_button(bar):
+    bar.send(kind="local", turn=None, action="undo", phase="done", ok=True, text="Already undone.")
+    assert not bar.shown("redoButton") and not bar.shown("closingRow")
+
+
 def test_details_hands_the_keyboard_to_the_drawer_and_esc_closes_it(bar):
     bar.call("submit", "install ffmpeg")
     bar.send(kind="turn_start", turn=1, prompt="install ffmpeg")

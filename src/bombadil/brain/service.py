@@ -67,7 +67,8 @@ HISTORY_NAMES = ("History", "History-journal", "History-wal")
 UNKNOWN = "The brain does not know this yet."
 ID_LIMIT = 1 << 63       # SQLite integers are signed 64 bits
 OPS = ("status", "thing", "focus", "children", "why", "search", "recent", "show", "requested", "describe",
-       "note", "subscribe", "rebuild")
+       "note", "subscribe", "rebuild", "written")
+WRITTEN_MAX = 20_000     # events looked at for "written": far more than any one turn's while
 
 
 class Refusal(Exception):
@@ -1045,6 +1046,12 @@ class Brain:
     async def _op_recent(self, req, conn):
         return await self.job(self._recent, _int(req.get("limit"), 20, 1, 200))
 
+    async def _op_written(self, req, conn):
+        since, until = req.get("since"), req.get("until")
+        if not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (since, until)):
+            raise Refusal("The brain needs two times for that.")
+        return await self.job(self._written, float(since), float(until))
+
     async def _op_show(self, req, conn):
         ref = _ref(req, self.home)
         title, tid = await self.job(self._title_for, ref)
@@ -1158,6 +1165,24 @@ class Brain:
             log(f"search {q[:80]!r}: {e}")
             raise Refusal("The brain could not search for that.") from None
         return {"items": [self._item(t) for t in rows]}
+
+    def _written(self, since: float, until: float) -> dict:
+        """The paths you, a coding session or an app wrote, moved or removed between two times. A folder that was moved
+        or removed ends in "/", for all that was in it. Undo leaves these as they are (homeundo.py): a turn's two
+        restore points also hold what was done beside it."""
+        rows = self.store.q(
+            "SELECT e.kind AS kind, e.detail AS detail, t.path AS path, t.kind AS thing FROM events e "
+            "JOIN things t ON t.id = e.thing WHERE e.t <= ? AND COALESCE(e.t_end, e.t) >= ? "
+            "AND e.actor IN ('you', 'session', 'app') AND e.kind IN ('change', 'create', 'move', 'trash', 'delete') "
+            "ORDER BY e.id DESC LIMIT ?", (until, since, WRITTEN_MAX))
+        paths = set()
+        for row in rows:
+            whole = row["thing"] in ("folder", "project", "app") and row["kind"] in ("move", "trash", "delete")
+            detail = row["detail"] or {}
+            for path in (row["path"], detail.get("from"), detail.get("to")):
+                if isinstance(path, str) and path.startswith("/"):
+                    paths.add(path.rstrip("/") + ("/" if whole else ""))
+        return {"paths": sorted(paths)}
 
     def _recent(self, limit: int) -> dict:
         rows = self.store.q("SELECT * FROM things WHERE deleted IS NULL AND forgotten = 0 "

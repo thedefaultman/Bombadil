@@ -195,7 +195,7 @@ The system prompt tells the agent to install with `sudo pacman -Syu --noconfirm 
    *The scripted run's command is `sudo pacman -S --noconfirm --print ffmpeg; sleep 4`, a dry run with a pause, so nothing is installed. It uses `-S`, not the `-Syu` form the agent is told to use, so the picture reads `Installing ffmpeg`, and the line is narrated as an install all the same, as the first row of the table below says.*
 
 2. The agent's own sentence from just before the step, kept short, shows under the command (`because`). On a marked step it is always shown; on other steps it shows when the pointer rests on the line. After the machine read something from outside (a web page, say), a marked step also says `after reading <what>`, by order and never by guessed cause.
-3. A step that cannot be undone, such as `mkfs`, `dd` to a device, `wipefs`, `sgdisk -Z`, `rm` under the home folder or `git push --force`, gets a red edge. `rm` under home is marked because home is in no restore point.
+3. A step that cannot be undone, such as `mkfs`, `dd` to a device, `wipefs`, `sgdisk -Z`, `git push --force` or an `rm` that `undo` cannot bring back, gets a red edge. On an installed computer `rm` of your files is not marked, because the restore points of home bring them back; `rm` of what [undo never puts back](../architecture/home-undo.md#what-is-never-put-back), of the whole home folder or of a folder it cannot read for certain still is.
 4. The turn ends with the agent's reply, or `Updated the system and installed ffmpeg.` when there is none. `Undo` and `Details` stay on the line. A turn with a red step also shows `can’t be undone`, and `Details` ends with `One step here cannot be undone.`
 
    ![Installing docker with an amber edge over an open window](../screens/pill/11-docker-system-step.png)
@@ -303,7 +303,7 @@ Words the launcher knows are never queued: they are answered at once, also while
 
 ## 7. Undo
 
-**The person wants** to take back what the machine just did to the system.
+**The person wants** to take back what the machine just did, to the system and to their files.
 
 ```mermaid
 sequenceDiagram
@@ -318,14 +318,15 @@ sequenceDiagram
     A->>L: run the undo action
     L->>L: pick the newest turn restore point before the marker
     L->>R: swap @ for that snapshot at the next boot
-    L->>L: write undo.json with the boot id
-    A-->>P: event local, Undone. System files go back to before ...
+    L->>L: put back the files the turn changed, from the pair of restore points of home
+    L->>L: write undo.json with the boot id, and redo.json
+    A-->>P: event local, Undone: notes.md is as it was before ... (with Redo)
 ```
 
 1. A turn that changed something ends with `Undo` and `Details` on its line. The words `undo`, `undo that`, `undo it` and `undo the last change` do the same, at any time.
-2. The line reads `Undoing the last change`, then the answer, which stays longer than most lines so that it can be read: `Undone. System files go back to before “install ffmpeg” when you restart. Your home folder and apps stay as they are.` The quoted words are the prompt in the restore point's description.
-3. The system keeps running as it was. `bombadil-rollback N` makes snapshot `N` the root from the next boot on, and keeps the old root as `@.undone-<time>`. The word `restart` (`Restarting.`) applies it.
-4. A second undo before a new turn goes one turn further back. An undo before the restart says `Already undone: when you restart, system files go back to before “…”, and that takes back everything since too.`, once, and the undo after that goes further back.
+2. The line reads `Undoing the last change`, then the answer, which stays longer than most lines so that it can be read: `Undone: notes.md is as it was before “tidy my notes”. System files follow when you restart.`, or, for a turn that touched none of your files, `Undone. System files go back to before “install ffmpeg” when you restart. It changed none of your files.` A `Redo` button sits on the line. The quoted words are the prompt in the restore point's description. The other sentences, for files left alone, are in [what you see](../architecture/home-undo.md#what-you-see).
+3. Your files are back already. The system keeps running as it was. `bombadil-rollback N` makes snapshot `N` the root from the next boot on, and keeps the old root as `@.undone-<time>`. The word `restart` (`Restarting.`) applies it.
+4. A second undo before a new turn goes one turn further back. `redo` (or the `Redo` button) takes the last undo back: the files, and, before the restart, the system. An undo before the restart, after more turns, first puts back the files of those turns, one at a time, then says `Already undone: when you restart, system files go back to before “…”, and that takes back everything since too.`, once, and the undo after that goes further back.
 
    ![Undo is off here, in red](../screens/pill/19-undo.png)
 
@@ -333,7 +334,7 @@ sequenceDiagram
 
 5. Restore points are pruned. The installer sets snapper's `root` config to `NUMBER_CLEANUP=yes` and `NUMBER_LIMIT=30` with no hourly points, and enables `snapper-cleanup.timer`, so an installed system keeps at most 30 numbered restore points once the timer has run; more can exist between two runs, and the smoke checks the settings and the enabled timer, not a deletion ([flow 13](#13-install-to-disk), [restore points](../architecture/restore-points.md#retention-and-pruning)). Undo can go back only as far as snapper keeps, about 30 turns.
 
-If the turn that is running is the one to undo, undo ends it first. While an undo runs, no queued turn starts, so it cannot take the restore point the undo needs. A sentence such as `please undo that` is not a launcher word: it goes to the agent, whose `rollback` tool takes the last turn's restore point and skips the one of its own turn (`BOMBADIL_TURN_SNAPSHOT`). Undo of an app or of a file in the home folder in a second, without a restart, is Designed ([How Bombadil should feel, build these first](../design/ux-brief.md#build-these-first), piece 3).
+If the turn that is running is the one to undo, undo ends it first. While an undo runs, no queued turn starts, so it cannot take the restore point the undo needs. A sentence such as `please undo that` is not a launcher word: it goes to the agent, whose `rollback` tool takes the last turn's restore point and skips the one of its own turn (`BOMBADIL_TURN_SNAPSHOT`). Files under the home folder, apps' own code included, go back at once ([undo for your own files](../architecture/home-undo.md)); apps' data does not. Striking the changed files out one by one as they go back is Designed ([How Bombadil should feel, build these first](../design/ux-brief.md#build-these-first), piece 3).
 
 ### Where it breaks and what the person sees
 
@@ -344,8 +345,9 @@ If the turn that is running is the one to undo, undo ends it first. While an und
 | No turn left to undo | `Nothing to undo yet.` in red. It also answers when the older restore points have been pruned | `src/bombadil/launcher.py` (`_undo`) |
 | `sudo bombadil-rollback` fails | `Could not undo: <last line of its error>`, for example `no snapshot 7` | `src/bombadil/launcher.py` (`run`, `_reason`), `packaging/bombadil/root/usr/bin/bombadil-rollback` |
 | The turn was stopped | No `Undo` button, because a stopped turn is not sticky. The word `undo` still works | `shell/PillState.qml` (`turn_end`), `shell/StatusLine.qml` |
-| The turn changed the home folder or an app | Undo says so only after the fact: `Your home folder and apps stay as they are.` `rm` under home is marked `can’t be undone` before it runs | `src/bombadil/launcher.py`, `src/bombadil/narrate.py` (`_irreversible`) |
-| `bombadil undo` in a terminal | It prints `rolled back to N; reboot to apply` and does not write the marker, so two runs in a row pick the same restore point | `bin/bombadil`, `src/bombadil/snapshots.py` (`undo_last_turn`) |
+| You changed a file after the turn did | It stays as you left it: `Left notes.md alone: changed since.` | `src/bombadil/homefiles.py` |
+| A coding session's turn, or a turn before this was installed | The older answer, `Your home folder and apps stay as they are.` | `src/bombadil/launcher.py` (`_undone`) |
+| `bombadil undo` or `bombadil redo` in a terminal | They do what the words do, print the same sentence and exit 1 when they could not | `bin/bombadil`, `src/bombadil/launcher.py` |
 | A prompt from a remote session | Before each prompt a restore point `turn: remote: <the start of the prompt>` is taken and a new undo history starts, so `undo` in the pill takes back what the remote session did, one prompt at a time ([flow 25](#25-steering-the-computer-from-a-phone)). `bombadil snapshot [words]` by hand takes one named `turn: <words>` (`turn: by hand` with none) and never fails | `bin/bombadil` (`snapshot`), `src/bombadil/snapshots.py` (`label_from_hook`) |
 | After an undo and a restart | The restore points of the turns that were taken back remain, so the next undo can pick one of them; see [restore points](../architecture/restore-points.md) | `src/bombadil/launcher.py` (`_undo`) |
 | After the restart | A new conversation. agentd keeps the conversation id and the session's model in `agentd-state.json` under the runtime directory, which survives an agentd restart but not the reboot that applies the undo | `src/bombadil/agentd.py` (`_load_state`, `_save_state`) |

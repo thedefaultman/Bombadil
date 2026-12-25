@@ -308,8 +308,8 @@ import urllib.parse
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import (autopilot, browser, cards, config, dev, finder, homefix, hypr, launcher, narrate, notifications, outbox,
-               paths, procs, providers, rest, routines, signin, snapshots, sysmap, version, voice, watch)
+from . import (autopilot, browser, cards, config, dev, finder, homefix, homeundo, hypr, launcher, narrate,
+               notifications, outbox, paths, procs, providers, rest, routines, signin, snapshots, sysmap, version, voice, watch)
 from . import updates
 from .autopilot import Autopilot
 from .away import Away
@@ -441,7 +441,8 @@ class AgentD:
                  stopper: procs.Stopper | None = None, explain: str = "normal", desk: Desk | None = None,
                  jobs: Jobs | None = None, chosen: bool = True, auto_signin: bool = False, panel=None,
                  vitals: Vitals | None = None, sessions: dev.Dev | None = None, away: Away | None = None,
-                 tips: Tips | None = None, loop_service: bool = False, standing: Standing | None = None):
+                 tips: Tips | None = None, loop_service: bool = False, standing: Standing | None = None,
+                 files: homeundo.HomeUndo | None = None):
         self.provider = provider
         self.explain = explain                      # brief | normal | teach: at brief no receipts
         self.snaps = snaps or snapshots.Snapshots()
@@ -454,7 +455,10 @@ class AgentD:
         self._dev_dirty = False
         self._dev_last: dict | None = None
         self._signals: asyncio.Queue = asyncio.Queue()
-        self.launcher = launch or launcher.Launcher(snaps=self.snaps, desk=self.desk, sessions=self.dev)
+        self.launcher = launch or launcher.Launcher(snaps=self.snaps, desk=self.desk, sessions=self.dev, files=files)
+        # Undo for the user's own files (homeundo.py); None leaves them alone.
+        self.files = files if files is not None else getattr(self.launcher, "files", None)
+        self._home_pre: snapshots.Snapshot | None = None     # the /home restore point of the turn that runs now
         self.stopper = stopper or procs.Stopper()
         self.clients: dict[asyncio.StreamWriter, asyncio.Queue] = {}
         self.session_id: str | None = None
@@ -2274,12 +2278,12 @@ class AgentD:
         if action.kind == "voice":
             await self.voice.word(typed)
             return
-        if action.kind in ("undo", "restart", "shutdown") and self._installing():
+        if action.kind in ("undo", "redo", "restart", "shutdown") and self._installing():
             # Neither undo nor the power can wait behind an install that Stop cannot end: say so, and do nothing.
             await self.event("local", turn=None, action=action.kind, phase="done", ok=False,
                              text=update_turn.INSTALLING)
             return
-        if action.kind in ("undo", "restart", "shutdown"):
+        if action.kind in ("undo", "redo", "restart", "shutdown"):
             # Undo takes back the turn that is running too, so end it first, and start no
             # queued turn until the undo is done: it would take that turn's snapshot instead.
             self._hold += 1
@@ -2318,17 +2322,21 @@ class AgentD:
         ok, text = await self._run_action(action)
         if action.kind == "restart" and not ok:
             self.voice.forget_restart()
+        extra = {}
         if ok and action.kind == "undo":
-            # What those turns had kept lives in the home folder, where no restore point reaches.
+            # What those turns had kept lives in Bombadil's own state, which putting files back leaves alone.
             gone = await self.autopilot.undone(self.launcher.undone_turns())
             if gone:
                 text += f" Gone from Autopilot: {', '.join(gone)}."
+            if await asyncio.to_thread(self.launcher.can_redo):
+                extra["redo"] = True      # the pill puts a Redo button on the line
+        if ok and action.kind in ("undo", "redo"):
             if self.away.up and self.away.undoes(await asyncio.to_thread(self.launcher.undoes)):
                 await self.broadcast(self.away.message())
         if ok and bye:
             text = bye
         await self.event("local", turn=None, action=action.kind, target=action.target, verb=action.verb,
-                         phase="done", ok=ok, text=text)
+                         phase="done", ok=ok, text=text, **extra)
         if ok:
             # The brain's answers quote page titles, which whoever made the page wrote: the
             # model hears that it was asked, not what it said.
@@ -3560,6 +3568,7 @@ class AgentD:
                 await self.event("error", text=f"{type(e).__name__}: {e}")
                 await self.event("turn_end", seconds=0, stopped=self.stopping)
             finally:
+                await self._home_after()      # a turn that fell over still gets its second restore point
                 stopped = self.stopping
                 self.current = None
                 if limit is not None:
@@ -3683,6 +3692,8 @@ class AgentD:
                 await self.event("snapshot", number=snap.number)
                 if chain is not None:
                     chain.snapshot = snap      # one that waited for the AI takes it now, for those after it too
+        await self._home_before(n, snap, shown)
+        narrator.files_undone = self._home_pre is not None
         if chain is not None and chain.opening:
             await self.event("status", text=chain.opening, risk=None, command=None, source="step")
             chain.opening, self._quiet_until = "", time.monotonic() + 4
@@ -3692,6 +3703,7 @@ class AgentD:
             if update:
                 line = update_turn.STOPPED_EARLY
             await self._drop_after(self.current)
+            await self._home_after()
             await self.event("turn_end", seconds=round(time.time() - started, 1), summary="", changed=False,
                              irreversible=False, stopped=True, line=line, read=narrator.read_list())
             self._outcome = (None, "", str(log))
@@ -3859,6 +3871,7 @@ class AgentD:
             stderr.cancel()
             if quiet_watch:
                 quiet_watch.cancel()
+            await self._home_after()      # before the line says it is over: "undo" may come at once
             stopped = self.stopping
             summary = narrator.summary()
             ends = {}
@@ -3907,6 +3920,31 @@ class AgentD:
             self._closed_turn = self.current
             if "requeued" not in ends:
                 self._background(self._receipt(self.current, narrator, before, self._befores))
+
+    async def _home_before(self, n: int, snap, shown: str):
+        """The restore point of /home before a turn, which "undo" compares with the one after it (homeundo.py)."""
+        self._home_pre = None
+        if snap is None or self.files is None or not self.files.available:
+            return
+        description = f"turn:{n}: {shown[:60]}"
+        try:
+            number = await asyncio.to_thread(self.files.before, n, snap.number, description)
+        except (OSError, ValueError, subprocess.CalledProcessError) as e:
+            said = (getattr(e, "stderr", "") or str(e)).strip()[-200:]
+            await self.event("error", text=f"your files cannot be put back after this turn: snapper failed ({said})")
+            return
+        if number is not None:
+            self._home_pre = snapshots.Snapshot(number, description)
+
+    async def _home_after(self):
+        """The restore point of /home after the turn: once, whichever way the turn ended."""
+        pre, self._home_pre = self._home_pre, None
+        if pre is None:
+            return
+        try:
+            await asyncio.to_thread(self.files.after, pre.number, pre.description)
+        except (OSError, ValueError, subprocess.CalledProcessError) as e:
+            print(f"agentd: /home after turn: {type(e).__name__}: {e}", file=sys.stderr)
 
     async def _on_event(self, ev, turn, result, pending_session, reported_error):
         kind = ev["kind"]
@@ -4510,7 +4548,9 @@ def main(argv: list[str] | None = None) -> int:
     snaps = snapshots.Snapshots() if cfg.snapshots else _NoSnapshots()
     # Picked means the user chose (first boot asks in the pill) or the environment says so.
     chosen = cfg.configured or bool(os.environ.get("BOMBADIL_PROVIDER"))
-    daemon = AgentD(provider, snaps, explain=cfg.explain, chosen=chosen, auto_signin=True, loop_service=True)
+    files = homeundo.HomeUndo() if cfg.snapshots else None
+    daemon = AgentD(provider, snaps, explain=cfg.explain, chosen=chosen, auto_signin=True, loop_service=True,
+                    files=files)
     print(f"agentd: {provider.name} on {daemon.socket_path}", file=sys.stderr)
 
     async def run():

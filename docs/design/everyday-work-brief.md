@@ -165,7 +165,7 @@ Three pieces, in this order: mail, then messages and connections, then the day. 
 7. **Documents.** Carlito and Caladea (the metric twins of Calibri and Cambria), python-docx, openpyxl, pypdf and poppler in the image; pandoc and LibreOffice on first need [documents]. A new Google Doc or Word file is written here and uploaded, which converts it; existing workbooks are edited through LibreOffice. Effort M.
 8. **Print and scan** as jobs with a chip that counts pages: cups, nss-mdns and avahi, sane-airscan, and tesseract for searchable scans, each installed on first need as an amber step [documents]. Effort S to M.
 9. **Fill and sign.** A PDF form filled into a copy beside the original; "sign it" shows the page on a card with your signature, and the card's Sign is your press. Effort S to M.
-10. **Home restore points**, decided in the first brief and not built, which turn "beside the original" into a real Undo. On 2026-11-12 the installer on `main` creates both the `root` and the `home` snapper config at install time (`snapper_setup` in `bombadil-install`), and no turn takes a restore point of home: `Snapshots` in `src/bombadil/snapshots.py` is built for `root`.
+10. **Home restore points**, decided in the first brief, which turn "beside the original" into a real Undo. Built: a restore point of `/home` goes round every turn, and `undo` puts back the files the turn changed, leaving what was edited since ([undo for your own files](../architecture/home-undo.md)).
 
 ### Build order, and what it stands on
 

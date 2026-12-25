@@ -13,7 +13,8 @@
   bombadil watch [--file F] [--follow] every step, command and output of the last (or a) turn
   bombadil history                     recent turns and launcher actions
   bombadil view --file F | -- CMD...   show a file or a command's output in the drawer; Esc closes it
-  bombadil undo                        roll back the last turn (reboot to apply)
+  bombadil undo                        undo the last turn: its files now, the system at the next restart
+  bombadil redo                        take the last undo back
   bombadil provider claude|codex       switch provider, signing in to it if needed
   bombadil signin [claude|codex]       sign in (again): the page opens in the browser panel
   bombadil open URL                    open a link in the browser panel (bombadil-browser)
@@ -922,10 +923,11 @@ def main() -> int:
         return 0
     elif cmd == "view":
         return pager.view(args)
-    elif cmd == "undo":
-        s = snapshots.Snapshots().undo_last_turn()
-        print(f"rolled back to {s.number}; reboot to apply" if s else "nothing to undo")
-        return 0 if s else 1
+    elif cmd in ("undo", "redo"):
+        from bombadil import homeundo, launcher
+        ok, text = launcher.Launcher(files=homeundo.HomeUndo()).run(launcher.Action(cmd))
+        print(text)
+        return 0 if ok else 1
     elif cmd == "dev":
         return dev_command(args)
     elif cmd == "autopilot":

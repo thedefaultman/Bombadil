@@ -24,6 +24,7 @@ takes the place of a name the machine already has.
 """
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -32,7 +33,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from . import apps, browser, dev, hypr, paths, remote, snapshots, sysmap, version
+from . import apps, browser, dev, homeundo, hypr, paths, remote, snapshots, sysmap, version
 from .brain import client as brain_client
 from .brain import this
 from .connect.cardmake import SERVICE_TITLES
@@ -55,6 +56,7 @@ WIDGET_TITLES = {w.id: w.title for w in WIDGETS.values()}
 CORE_COMMANDS = {
     "stop": ["stop", "cancel", "stop it", "stop that"],
     "undo": ["undo", "undo that", "undo it", "undo the last change"],
+    "redo": ["redo", "redo that", "redo it", "redo the last change"],
     "history": ["history", "rewind"],
     "hide": ["hide", "hide it", "hide that", "hide everything", "put it away", "put that away"],
     "desk": ["desk"],
@@ -662,6 +664,66 @@ def _snapshot_prompt(desc: str) -> str:
     return desc
 
 
+def _turn_snapshot() -> int | None:
+    """The restore point of the turn this runs in, when the agent is the one asking."""
+    number = os.environ.get("BOMBADIL_TURN_SNAPSHOT", "")
+    return int(number) if number.isdigit() else None
+
+
+def _named(files: list[str], most: int = 3) -> str:
+    """Files to say by name, from "<user>/Documents/a.txt": "Documents/a.txt, b.txt and 4 more"."""
+    names = []
+    for path in sorted(files):
+        name = path.split("/", 1)[-1]
+        names.append(name if len(name) <= 48 else "…/" + name.rsplit("/", 1)[-1][-40:])
+    if len(names) > most:
+        return f"{', '.join(names[:most])} and {len(names) - most} more"
+    return " and ".join([", ".join(names[:-1]), names[-1]] if len(names) > 1 else names)
+
+
+def _are(files: list[str], one: str, many: str) -> str:
+    """"notes.md is as it was", "a.txt and b.txt are as they were"."""
+    return f"{_named(files)} {'is ' + one if len(files) == 1 else 'are ' + many}"
+
+
+def _not_put_back(out: "homeundo.Outcome") -> str:
+    """What stayed as it is, and why, as sentences to follow the others."""
+    said = ""
+    if out.left:
+        why = set(out.left.values())
+        if why == {"someone else wrote it during the turn"}:
+            reason = "you or an app wrote it meanwhile"
+        elif why == {"it holds other files now"}:
+            reason = "it holds other files now"
+        else:
+            reason = "changed since"
+        said += f" Left {_named(list(out.left))} alone: {reason}."
+    if out.failed:
+        said += f" Could not put back {_named(list(out.failed))}."
+    if out.error:
+        said += f" Your files were not put back: {out.error}."
+    return said
+
+
+def _undone(what: str, out: "homeundo.Outcome | None") -> str:
+    """The line after an undo: what goes back at the restart, and what of the files went back now."""
+    system = f"System files go back to before “{what}” when you restart."
+    if what == "Update":   # what an update moved to new versions, programs too, is in the restore point
+        said = "The update is undone when you restart, programs included."
+        if out is None or not (out.found or out.error):
+            return f"{said} Your own files stay as they are."
+        files = f" {_are(out.files, 'as it was', 'as they were')} before it." if out.files else ""
+        return said + files + _not_put_back(out)
+    if out is None or not (out.found or out.error):
+        return f"Undone. {system} Your home folder and apps stay as they are."
+    if out.files:
+        return (f"Undone: {_are(out.files, 'as it was', 'as they were')} before “{what}”. System files follow when you "
+                "restart." + _not_put_back(out))
+    if out.left or out.failed or out.error:
+        return f"Undone. {system}" + _not_put_back(out)
+    return f"Undone. {system} It changed none of your files."
+
+
 def _read(path: Path) -> str:
     try:
         return path.read_text().strip()
@@ -674,9 +736,11 @@ class Launcher:
 
     def __init__(self, hyprland: hypr.Hyprland | None = None, snaps: snapshots.Snapshots | None = None,
                  runner=subprocess.run, spawn=subprocess.Popen, desk: Desk | None = None,
-                 sessions: "dev.Dev | None" = None):
+                 sessions: "dev.Dev | None" = None, files: homeundo.HomeUndo | None = None):
         self.hypr = hyprland or hypr.Hyprland()
         self.snaps = snaps or snapshots.Snapshots()
+        self.files = files      # undo for the user's own files; None leaves them as they are
+        self._redone: list[tuple[int, float | None]] = []
         self.desk_state = desk if desk is not None else Desk().load()
         self.dev = sessions
         self._run = runner
@@ -710,7 +774,7 @@ class Launcher:
             return f"Setting up {action.title}"
         if action.kind == "noticed":
             return "Hiding Noticed" if action.verb == "hide" else "Opening Noticed"
-        return {"undo": "Undoing the last change", "history": "Opening the history", "hide": "Putting things away",
+        return {"undo": "Undoing the last change", "redo": "Putting it back", "history": "Opening the history", "hide": "Putting things away",
                 "lock": "Locking the screen", "restart": "Restarting", "shutdown": "Shutting down",
                 "wifi": "Opening Wi-Fi", "sound": "Checking the sound", "brightness": "Checking the brightness",
                 "battery": "Checking the battery", "stop": "Stopping", "signin": "Signing in",
@@ -746,7 +810,7 @@ class Launcher:
             return f"Could not set up {action.title}"
         if action.kind == "noticed":
             return "Could not hide Noticed" if action.verb == "hide" else "Could not open Noticed"
-        return {"undo": "Could not undo", "history": "Could not open the history", "hide": "Could not put things away",
+        return {"undo": "Could not undo", "redo": "Could not redo", "history": "Could not open the history", "hide": "Could not put things away",
                 "lock": "Could not lock the screen", "restart": "Could not restart", "shutdown": "Could not shut down",
                 "wifi": "Could not open Wi-Fi", "sound": "Could not check the sound",
                 "brightness": "Could not check the brightness", "battery": "Could not check the battery",
@@ -1087,16 +1151,39 @@ class Launcher:
         m = self._marker()
         before = int(m["snapshot"]) if m else None
         snaps = self.snaps.list(limit=200)
+        # "Undo that" said to the agent runs in a turn of its own, whose restore point is the newest: it is what is
+        # being undone from, not a turn to go back to.
+        current = _turn_snapshot()
+        if current is not None:
+            snaps = [s for s in snaps if s.number < current]
         if m is not None and self._pending(m):
             # Turns since that undo run on the old root, which the restart replaces: they are
-            # already covered. Say so once; the undo after that goes one turn further back.
+            # already covered. Their files are not, so those are put back now, a turn at a time.
             since = [s for s in snaps if s.number > max(before, int(m.get("covered") or 0))
                      and s.description.startswith("turn:")]
             if since:
+                filed, kept = set(m.get("filed") or []), None
+                for snap in reversed(since):
+                    if snap.number in filed:
+                        continue
+                    out = self._files_of(snap)
+                    filed.add(snap.number)
+                    if out is None:
+                        continue
+                    if out.files:
+                        was = dict(m)
+                        m.update(filed=sorted(filed), turns=_turns_of([snap]))
+                        self._write_marker(m)
+                        self._remember_redo(snap, was, m, out, system=False)
+                        what = _snapshot_prompt(snap.description)
+                        return True, (f"{_are(out.files, 'as it was', 'as they were')} before “{what}”. Its system "
+                                      "changes go when you restart, with the rest." + _not_put_back(out))
+                    if out.left or out.failed or out.error:
+                        kept = kept or out
                 m.update(covered=max(s.number for s in since), turns=_turns_of(since))
                 self._write_marker(m)
                 return True, (f"Already undone: when you restart, system files go back to before “{m.get('what', '')}”, "
-                              "and that takes back everything since too.")
+                              "and that takes back everything since too." + (_not_put_back(kept) if kept else ""))
         # Each undo goes one turn further back until a new turn runs.
         target = None
         for snap in reversed(snaps):
@@ -1108,13 +1195,84 @@ class Launcher:
         if target is None:
             return False, "Nothing to undo yet."
         self.snaps.rollback(target.number)
+        out = self._files_of(target)
         what = _snapshot_prompt(target.description)
-        self._write_marker({"snapshot": target.number, "what": what, "turns": _turns_of([target]),
-                            "boot": _boot_id(), "t": time.time()})
-        if what == "Update":      # what an update moved to new versions, programs too, is in the restore point
-            return True, "The update is undone when you restart, programs included. Your own files stay as they are."
-        return True, (f"Undone. System files go back to before “{what}” when you restart. "
-                      "Your home folder and apps stay as they are.")
+        marker = {"snapshot": target.number, "what": what, "turns": _turns_of([target]), "boot": _boot_id(),
+                  "t": time.time()}
+        if current is not None:
+            marker["covered"] = current
+        self._write_marker(marker)
+        self._remember_redo(target, m, marker, out, system=True)
+        return True, _undone(what, out)
+
+    def _files_of(self, snap) -> "homeundo.Outcome | None":
+        """Put back the files of the turns that ran on restore point `snap`; None when files are not undone here."""
+        if self.files is None or not self.files.available:
+            return None
+        return self.files.put_back(snap)
+
+    # -- redo --
+
+    # One level: "redo" takes back the last undo. The files it moved are put back where they are still as the undo
+    # left them; the system only while the restart that would apply the undo has not happened.
+
+    def _redo_record(self) -> Path:
+        return paths.state_dir() / "redo.json"
+
+    def _remember_redo(self, snap, was: dict | None, now: dict, out: "homeundo.Outcome | None", system: bool):
+        record = {"snapshot": int(now["snapshot"]), "system": system, "marker": was,
+                  "what": _snapshot_prompt(snap.description), "turns": _turns_of([snap]),
+                  "files": out.redo_record() if out is not None else [], "t": time.time()}
+        path = self._redo_record()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(record))
+
+    def _forget_redo(self) -> None:
+        try:
+            self._redo_record().unlink()
+        except OSError:
+            pass
+
+    def can_redo(self) -> bool:
+        return self._redo_record().exists()
+
+    def redone_turns(self) -> list[tuple[int, float | None]]:
+        """The turns that the last "redo" put back, and when each began."""
+        return list(self._redone)
+
+    def _redo(self, _a: Action) -> tuple[bool, str]:
+        try:
+            r = json.loads(self._redo_record().read_text())
+            snapshot, files, was = int(r["snapshot"]), list(r.get("files") or []), r.get("marker")
+        except (OSError, ValueError, KeyError, TypeError):
+            return False, "Nothing to redo."
+        files_here = files if self.files is not None and self.files.available else []
+        m = self._marker()
+        waits = bool(m is not None and self._pending(m) and int(m["snapshot"]) == snapshot)
+        cancel = bool(r.get("system") and waits and self.snaps.available)
+        if not cancel and not files_here:
+            if not r.get("system"):
+                return False, "Nothing to redo."
+            self._forget_redo()
+            return False, "The restart has already applied that undo, so there is nothing to redo."
+        if cancel:
+            self.snaps.cancel_rollback()
+        if waits and (cancel or not r.get("system")):
+            if was:
+                self._write_marker(was)
+            else:
+                self._undo_marker().unlink(missing_ok=True)
+        out = self.files.redo(files_here) if files_here else None
+        self._forget_redo()
+        self._redone = [(t[0], t[1]) for t in r.get("turns") or [] if isinstance(t, list) and len(t) == 2]
+        what = r.get("what", "")
+        if out is not None and out.files:
+            text = f"Redone: {_are(out.files, 'as', 'as')} “{what}” left {'it' if len(out.files) == 1 else 'them'}."
+        else:
+            text = f"Redone: “{what}” stays."
+        if r.get("system"):
+            text += " Nothing changes at restart now." if cancel else " The system stays as the undo left it."
+        return True, text + (_not_put_back(out) if out else "")
 
     def go_back(self, snapshot: int, what: str) -> tuple[bool, str]:
         """Roll back to the restore point taken before one turn (the update's "Restart and go back"), whatever has run
@@ -1127,6 +1285,7 @@ class Launcher:
         self.snaps.rollback(target.number)
         self._write_marker({"snapshot": target.number, "what": what, "turns": _turns_of([target]),
                             "boot": _boot_id(), "t": time.time()})
+        self._forget_redo()
         return True, f"Going back to before “{what}” when this computer restarts."
 
     # -- things that open in the details drawer --

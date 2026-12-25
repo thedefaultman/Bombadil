@@ -696,7 +696,8 @@ if [[ -e /home/.snapshots ]]; then
 else
   snapper --no-dbus -c home create-config /home
 fi
-snapper --no-dbus -c home set-config TIMELINE_CREATE=no NUMBER_CLEANUP=yes NUMBER_LIMIT=30
+# Two a turn here, before and after it, for undo of your own files: 60 keeps the same 30 turns.
+snapper --no-dbus -c home set-config TIMELINE_CREATE=no NUMBER_CLEANUP=yes NUMBER_LIMIT=60
 CH
   mount -o subvol=@snapshots "$root_dev" "$target/.snapshots"
   chmod 750 "$target/.snapshots"

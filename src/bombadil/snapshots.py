@@ -22,6 +22,9 @@ class Snapshot:
     number: int
     description: str
     at: float | None = None      # when it was taken, when snapper says
+    kind: str = "single"         # "pre" and "post" for the pair that goes round a turn
+    pre: int | None = None       # a post's pre
+    data: dict | None = None     # snapper's userdata
 
 
 def label_from_hook(text: str, where: str = "remote") -> str:
@@ -58,21 +61,28 @@ class Snapshots:
         cmd = ["sudo", "snapper", "-c", self.config_name, "--jsonout", *args]
         return self._run(cmd, check=True, capture_output=True, text=True).stdout
 
-    def create(self, description: str) -> Snapshot | None:
+    def create(self, description: str, kind: str = "single", pre: int | None = None,
+               data: dict | None = None) -> Snapshot | None:
         if not self.available:
             return None
+        extra = [] if kind == "single" else ["--type", kind]
+        if pre is not None:
+            extra += ["--pre-number", str(pre)]
+        if data:
+            extra += ["--userdata", ",".join(f"{k}={v}" for k, v in data.items())]
         # "number" puts it under snapper's NUMBER_LIMIT, which snapper-cleanup.timer enforces;
         # without it nothing ever deletes the snapshot and they pile up for good.
-        out = self._snapper("create", "--print-number", "--cleanup-algorithm", "number",
+        out = self._snapper("create", "--print-number", "--cleanup-algorithm", "number", *extra,
                             "--description", description)
-        return Snapshot(int(out.strip()), description)
+        return Snapshot(int(out.strip()), description, kind=kind, pre=pre, data=data)
 
     def list(self, limit: int = 20) -> list[Snapshot]:
         if not self.available:
             return []
         data = json.loads(self._snapper("list"))
         rows = data.get(self.config_name, [])
-        snaps = [Snapshot(r["number"], r.get("description", ""), _when(r.get("date"))) for r in rows if r["number"] != 0]
+        snaps = [Snapshot(r["number"], r.get("description", ""), _when(r.get("date")), r.get("type", "single"),
+                          r.get("pre-number"), r.get("userdata") or None) for r in rows if r["number"] != 0]
         return snaps[-limit:]
 
     def rollback(self, number: int) -> bool:
@@ -85,6 +95,13 @@ class Snapshots:
             return False
         # Captured: this runs inside the MCP server, whose stdout is the JSON-RPC transport.
         self._run(["sudo", "bombadil-rollback", str(number)], check=True, capture_output=True, text=True)
+        return True
+
+    def cancel_rollback(self) -> bool:
+        """Before the restart that would apply a rollback: the root that is running starts next time after all."""
+        if not self.available:
+            return False
+        self._run(["sudo", "bombadil-rollback", "undone"], check=True, capture_output=True, text=True)
         return True
 
     def undo_last_turn(self, before: int | None = None) -> Snapshot | None:

@@ -1098,3 +1098,18 @@ def test_the_connection_tools_have_words_and_reading_messages_or_tasks_is_an_out
                                               "input": {"file_path": "/etc/hosts", "content": "x"}})
     # The same names from another server are not these tools.
     assert narrate.tool_reads("mcp__other__messages_unread", {}) == []
+
+
+def test_with_restore_points_of_home_only_what_undo_cannot_bring_back_is_irreversible(monkeypatch):
+    monkeypatch.setenv("HOME", "/home/u")
+    brought_back = ["rm ~/Downloads/old.iso", "rm -rf ~/Documents/old", "rm notes.txt", "rm ~/.config/app/settings.ini",
+                    "rm -f ~/Documents/*.bak", "cd ~/Documents && rm -r drafts", "find ~/Documents -name '*.tmp' -delete",
+                    "rm -rf ~/Apps/todo/src"]
+    for command in brought_back:
+        assert narrate.shell_step(command).risk == narrate.IRREVERSIBLE, command
+        assert narrate.shell_step(command, covered=True).risk != narrate.IRREVERSIBLE, command
+    for command in ["rm -rf ~", "rm -rf ~/*", "rm -rf /home/u/", "rm -rf ~/Projects/old", "rm -rf ~/.config/chromium",
+                    "rm -rf ~/.local", "rm -r ~/.ssh", "rm ~/.local/state/bombadil/turns.jsonl", "rm -rf ~/Apps/todo",
+                    'rm -rf "$HOME/$X"', "rm ~/.cache/x", "find ~ -name '*.log' -delete",
+                    "sudo sh -c 'rm -rf /home/u/Projects'"]:
+        assert narrate.shell_step(command, covered=True).risk == narrate.IRREVERSIBLE, command

@@ -48,7 +48,7 @@ def base_prompt() -> str:
         f"`import Bombadil` and it resolves; its files are in {kit}/ (Theme.qml, AppWindow.qml, ...). "
         f"Read {skill}/SKILL.md first, or call app_guide, and never search the disk for the kit. "
         "Take screenshots to check your work, and use rollback when the user says "
-        "undo. You have full access to this machine as the user, with passwordless sudo; act, don't ask for "
+        "undo (it puts their files back now; run `bombadil redo` if they want it back). You have full access to this machine as the user, with passwordless sudo; act, don't ask for "
         "permission. Install software with `sudo pacman -Syu --noconfirm --needed <packages>`, and never "
         "`pacman -Sy` alone (Arch breaks on a partial upgrade). That also updates every other package, so "
         "say so in one plain sentence before you run it. If an upgrade replaced the kernel, tell the "

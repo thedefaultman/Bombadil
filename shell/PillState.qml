@@ -89,6 +89,9 @@ QtObject {
     property bool stopped: false
     property bool sticky: false      // a closing line that stays until the next prompt
     property var undoMsg: null       // a local receipt's own Undo: the message the button sends, not the machine's undo
+    // The line of an undo that can be taken back: it carries a Redo button while it is what is on screen.
+    property string redoLine: ""
+    readonly property bool canRedo: mode === "local" && redoLine !== "" && line === redoLine
     // What the turn kept in Autopilot ({name, title, when}): a chip beside its closing line, for a while.
     property var kept: []
     property var offers: []          // the buttons under an update's closing line (agentd's turn_end)
@@ -558,6 +561,7 @@ QtObject {
                 // Undo, like a turn that changed something, and its Undo sends that message.
                 undoMsg = ev.undo_msg && typeof ev.undo_msg === "object" ? ev.undo_msg : null
                 sticky = undoMsg !== null
+                redoLine = ev.action === "undo" && ev.phase === "done" && ev.redo === true ? line : ""
                 // Undo says what it covered, and a picture brings its own words: give people time to read them.
                 fadeAfter = ev.action === "undo" && ev.phase === "done" ? 15000
                           : ev.action === "picture" && ev.phase === "done" ? 8000 : 5000
@@ -971,6 +975,11 @@ QtObject {
         if (mode === "local" && undoMsg !== null) { outgoing(undoMsg); undoMsg = null }
         else outgoing({ type: "local", action: "undo" })
         sticky = false; kept = []; offers = []     // (undo takes those back too)
+    }
+
+    function redo() {
+        redoLine = ""
+        outgoing({ type: "local", action: "redo" })
     }
 
     // A button under an update's closing line: Restart, Restart and go back, Finish it, Update anyway.
