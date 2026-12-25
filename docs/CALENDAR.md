@@ -288,7 +288,7 @@ words have to be the whole line: a longer sentence goes to the agent.
 |---|---|
 | A calendar with a copy | The card from the copy, at once, and the line above; the calendars are looked at again behind the answer (`fresh`) |
 | Several calendars, of which some or all hide their link | The card, with a row for each hidden one that opens its page |
-| One calendar, which hides its link | Its own page opens in the browser panel, and the line is "Opening your calendar's own page. It keeps no copy here, because its private link is hidden." ([D-1842](decisions/everyday-work.md#d-1842)) |
+| One calendar, which hides its link | Its own page opens in the browser panel, and the line is "Opening your calendar's own page. It keeps no copy here, because its private link is hidden." ([D-1842](decisions/everyday-work.md#d-1842)). The word from a turn's own shell does not do that while the person has the browser, or a button there waits for them |
 | No calendar connected | The question "Which calendar shall I connect?" with its three buttons, on the line at once. The words that go with it, "No calendar is connected yet.", are not shown in front of it, and a card that was open is put away, unless the person is writing in it |
 | Only a calendar whose link is stored and was not read yet, or a link that is being looked at | "Looking at that calendar.", or its note, for example "I can't reach that calendar yet. I'll keep trying." Nothing is asked |
 | No calendar yet, and a walk through Google's or Outlook's settings under way | "Setting up your calendar is already under way." Nothing is asked. `connect calendar` and the Connect in Connected here say the same |

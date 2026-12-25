@@ -15,6 +15,7 @@ HOLDING_ID = "holding"
 MEMORY_ID = "memory"
 SOURCE = "holding"
 MAX_ROWS = 40
+BROWSER_ROW = "browser"
 
 KEEP = "Waiting for your Keep"
 YOURS = "Waiting for you"
@@ -62,12 +63,13 @@ def fact_rows(facts: list[str], ids) -> list[dict]:
     return out
 
 
-def rows(*, held=(), sessions=(), proposals=0, now=None, asks=(), rest="", offline=False, running=None, loose=(),
-         facts=0) -> list[dict]:
+def rows(*, held=(), sessions=(), proposals=0, browser=None, now=None, asks=(), rest="", offline=False, running=None,
+         loose=(), facts=0) -> list[dict]:
     """The holding card's rows, in the order they matter: what needs you, what it does now, what you asked next,
     what holds it up, what runs on its own (`running` is autopilot.rows_of), the loose ends and the memory.
 
-    `now` is None or {"title", "sub", "when"}; `asks` are {"turn", "prompt", "wait"}; `sessions` are
+    `browser` is None or the row over the pill ({"line", "host"}, browserd/tools.py) while the browser is the
+    person's or a button in it waits for them; `now` is None or {"title", "sub", "when"}; `asks` are {"turn", "prompt", "wait"}; `sessions` are
     {"key", "title", "sub"}."""
     out = list(held_rows(list(held)))
     out += [_row(f"dev:{safe_id(s['key'])}", s["title"], YOURS, s.get("sub") or "Asks for you", "warn",
@@ -75,6 +77,8 @@ def rows(*, held=(), sessions=(), proposals=0, now=None, asks=(), rest="", offli
     if proposals:
         out.append(_row("drafts", f"{proposals} draft{'s' if proposals > 1 else ''} waiting for your press", YOURS,
                         "Nothing is sent until you press it", "warn"))
+    if browser:
+        out.append(_row(BROWSER_ROW, browser["line"], YOURS, browser.get("host", ""), "warn", opens=True))
     if now:
         out.append(_row("now", now["title"], NOW, now.get("sub", ""), "active", now.get("when", "")))
     for a in asks:
@@ -123,7 +127,7 @@ def memory_card(name: str, facts: list[str], held: list[dict], ids, empty: str) 
 
 def as_text(out: list[dict]) -> str:
     """The holding card for the agent, which asked through its tool. What waits for Keep is counted and not said: it
-    is other people's words, and telling the agent would put them back in front of it."""
+    is other people's words, and telling the agent would put them back in front of it. So is the name of a button."""
     waiting = sum(1 for r in out if r["section"] == KEEP)
     lines, section = [], ""
     for r in out:
@@ -132,6 +136,9 @@ def as_text(out: list[dict]) -> str:
         if r["section"] != section:
             section = r["section"]
             lines.append(f"{section}:")
+        if r["id"] == BROWSER_ROW:
+            lines.append("- The user has the browser, or a button in it waits for their press")
+            continue
         rid = f"{r['id']}: " if r["section"] in (LOOSE,) or r["section"] in autopilot.SECTIONS.values() else ""
         lines.append(f"- {rid}{r['title']}" + (f". {r['sub']}" if r["sub"] else "")
                      + (f" · {r['when']}" if r["when"] else ""))

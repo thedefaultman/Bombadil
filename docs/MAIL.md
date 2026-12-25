@@ -600,14 +600,14 @@ lives in `shell/`, `packaging/`, `iso/`, `scripts/` and `share/skills/`.
   the cross too, and `Shift+Tab` the cross first ([the shell](architecture/shell.md#notices)).
 - Under 520 px wide (a window shares the stage) the chips go on a second row under the words and the "+N"
   and the cross stay on the first.
-- `quickshell ipc -p shell.qml call line state` prints `{mode, line, flash, noticeShown, notices, card}` as JSON:
+- `quickshell ipc -p shell.qml call line state` prints `{mode, line, flash, noticeShown, notices, kept, card, wheel}` as JSON:
   the VM smoke and the desktop test read the line through it.
 - What the bar's IPC lets a process of the person's do, an agent's shell included (a rule, not a wall, like
   the press): `line state` gives the senders and subjects of the live notices, which is no wider than
   `mail.sock`'s `search` and `read` give a process in a turn. `desk inject` feeds the bar a message as agentd
   would send it, and so could forge the line or send a `notice_end` for a real id, which would take down a
-  warning in the bar while agentd still holds it; it ignores `notice` and `notice_end` unless the bar was
-  started with `BOMBADIL_BAR_INJECT=1` (the desktop test does; nothing on the image sets it). The other kinds
+  warning in the bar while agentd still holds it; it ignores `notice`, `notice_end` and `wheel` (who has the
+  browser) unless the bar was started with `BOMBADIL_BAR_INJECT=1` (the desktop test does; nothing on the image sets it). The other kinds
   it takes (a turn line, the setup line, a card, the desk) are as open as they were before Mail, and so a
   process can still paint a false line over a real one: the bar's line is not proof of agentd's word. A
   chip's press is never trusted by the bar's say-so: agentd checks it against its own live notices.

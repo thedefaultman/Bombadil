@@ -507,11 +507,14 @@ def test_agentd_exits_on_sigterm_with_the_bar_connected(home, monkeypatch, pytho
 async def test_a_turn_that_found_the_old_ais_login_gone_leaves_the_new_ai_alone(signed_out, monkeypatch):
     """"use codex" comes while a Claude turn runs, then Claude reports it is signed out: Codex is
     signed in and must not be signed out (its login revokes the old one) or get Claude's prompt."""
+    chosen = Path.home() / "chosen"        # the turn lasts until the other AI is there, however slow the machine is
+
     class Old(providers.Fake):
         title = "Old"
 
         def command(self, turn, workdir):
-            return ["sh", "-c", "sleep 1; echo 'Invalid API key · Please run /login' >&2; exit 1"]
+            return ["sh", "-c", f"for i in $(seq 600); do [ -e '{chosen}' ] && break; sleep 0.05; done; "
+                                "echo 'Invalid API key · Please run /login' >&2; exit 1"]
         SIGNED_OUT = (r"Please run /login",)
 
         def finish(self):
@@ -526,6 +529,10 @@ async def test_a_turn_that_found_the_old_ais_login_gone_leaves_the_new_ai_alone(
     await _send(w, {"type": "prompt", "text": "hello"})
     await _until(r, lambda m: m.get("kind") == "turn_start")
     await _send(w, {"type": "setup_action", "id": "provider:codex"})
+    async with asyncio.timeout(20):
+        while not (isinstance(d.provider, Browsing) and d.access == "ready"):
+            await asyncio.sleep(0.02)
+    chosen.touch()
     msgs = await _until(r, lambda m: m.get("kind") == "turn_end")
     assert next(m for m in msgs if m.get("kind") == "error")["text"] == "Old signed you out."
     await asyncio.sleep(0.5)

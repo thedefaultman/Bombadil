@@ -510,8 +510,7 @@ def test_nothing_on_the_image_starts_or_configures_a_notification_daemon():
     started = re.findall(r'^\s*hl\.exec_cmd\("([^"]+)"', lua, re.MULTILINE)
     # The session restarts the daemon and the bar as user services (docs/architecture/session-services.md): the bar is the only
     # thing that owns the notification name, and it starts there.
-    assert any(c.startswith("systemctl --user") and "restart" in c.split() and "bombadil-shell" in c.split()
-               for c in started)
+    assert any("systemctl --user restart bombadil-agentd bombadil-shell" in c for c in started)
     assert [c for c in started if c.split()[0] in NOTIFICATION_DAEMONS] == []
     assert not (PAYLOAD / "etc/skel/.config/mako").exists()
     # The package's config, its units and greetd's, the live image's own units, and Bombadil's part of the Hyprland
@@ -693,6 +692,18 @@ def test_the_smoke_test_covers_connections_and_notifications():
         key, value = want.split("=")
         assert unit[key] == [{"MemoryMax": "300M"}.get(key, value)], want
     assert f"MemoryMax={300 << 20}" in asked
+
+
+def test_the_smoke_test_covers_the_hands_in_the_browser():
+    # The one place where the hands meet the real panel and the real compositor's mouse. That the lines do what their
+    # names say is tests/test_smoke_hands.py, against a real page.
+    smoke = (PAYLOAD / "usr/bin/bombadil-smoke").read_text()
+    for name in ("hands-open-a-page", "hands-panel-shown", "hands-click-a-button", "hands-leave-the-mouse-alone",
+                 "hands-stop-at-send", "hands-mouse-takes-over", "hands-stay-off", "hands-end", "hands-browser-hide",
+                 "hands-browser-away"):
+        assert f"check {name} " in smoke, name
+    # Hyprland's own words for moving the mouse, which only a machine with Hyprland can prove.
+    assert "hl.dsp.cursor.move({ x = $1, y = $2 })" in smoke
 
 
 def test_a_dev_session_runs_connections_on_the_fake_engine_in_its_scratch_folder_the_socket_too():

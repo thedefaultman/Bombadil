@@ -14,7 +14,8 @@ the desk, the app kit and every app, and a test that fails when a new animation 
    done, are the only movement that stays: a machine at work with nothing alive on the screen reads as a frozen
    one.
 2. **One switch.** `Theme.reducedMotion` in the kit's `Theme.qml`, a writable bool, false until something sets
-   it. The shell and the app runtime set it from `BOMBADIL_REDUCE_MOTION=1`; nothing else reads the variable.
+   it. The shell and the app runtime set it from `BOMBADIL_REDUCE_MOTION=1`. One thing moves outside QML, the pointer that the browser hands draw in a web
+   page, and agentd reads the same variable for it.
 3. **The tokens carry it.** `Theme.fast`, `normal` and `slow` (120, 200 and 300 ms) read 0 under reduced motion,
    so a component that animates with the design's durations honours the switch with nothing more, and so does a
    `Behavior` in an app the agent wrote. `Theme.duration(ms)` is `ms` or 0, for a duration that is not one of
@@ -39,7 +40,11 @@ On the installed image the session starts from greetd with no login screen, and 
 `BOMBADIL_REDUCE_MOTION=1` and start the session again. The image sets nothing for it today, and this route has
 not been tried on a booted image.
 
-The shell and the runtime read it once, when they start. The property itself is live: whatever sets it, every
+The shell and the runtime read it once, when they start; agentd reads its own environment each time it begins to
+work in a page. The overlay in the page also honours the page's `prefers-reduced-motion`, so a person who asked
+Chromium for less motion gets it without Bombadil's switch (`still`, `src/bombadil/browserd/handpage.py:296`).
+It cannot use the Theme: it is drawn by a fixed script in the page, in an isolated world, and there is no QML
+there. The property itself is live: whatever sets it, every
 surface follows at once (the tests do exactly that).
 
 ```mermaid
@@ -91,6 +96,8 @@ the same `make_engine`, so a check sees what the window sees.
 | Style controls (buttons, switches, checkboxes, sliders, fields, tabs, menus, popups, dialogs, tooltips, stack pushes, scrollbars fading) | 120 to 200 ms fades, slides and colours | instant |
 | A coding session's dot, working | its opacity pulses 1 to 0.3 and back, 1.2 s | the same pulse: it is the form the stone falls back to, and nothing in it moves |
 | A scrollbar hiding | waits 600 ms, then fades | waits 600 ms, then hides; the wait is not movement |
+| The browser's row above the pill (`WheelRow`) | a chip's edge colour eases over 120 ms (`Theme.fast`); the row itself comes and goes at once | instant |
+| The pointer, the ring and the label that the machine draws in a web page | the pointer glides to a button in 350 ms and stands on it for 180 ms before the press; the frame, the ring and the label fade over 250 ms | the pointer stands on the button at once, for 400 ms, because there was no way there to follow; nothing fades. The frame round the page holds still in both |
 | `BusyIndicator` | an arc turns | the arc holds still and pulses, as the stone does |
 | `ProgressBar`, indeterminate | a segment sweeps across | the segment holds in the middle and pulses |
 | Charts, meters, rings, the diagram | bars grow, axes ease, boxes slide | instant |
@@ -143,7 +150,7 @@ What the switch does not reach:
   the same block gates nothing. A wait in `ALLOWED` passes, and the list counts its entries, so a stale one,
   or one that now covers a second wait, fails. `test_the_guard_catches_what_it_is_for` runs the same check on
   snippets, so the guard cannot go quiet without a test failing. It does not see a `Timer` that animates, an
-  animation written in JavaScript, or an app the agent writes later; those depend on the rule above.
+  animation written in JavaScript (the pointer in a web page is one, and `tests/test_hands_chromium.py` looks at it), or an app the agent writes later; those depend on the rule above.
 - **A surface, in both modes.** The Theme is a singleton per engine, so a test sets it on its own engine and
   restores it:
 

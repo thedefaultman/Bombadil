@@ -144,7 +144,7 @@ What can still be missed, and so put back over:
 - The watcher sends no save, create or delete under `.cache/` and `.local/share/Trash/expunged/` at the top of a home, or under `.git/objects/`, `node_modules/` and `__pycache__/` anywhere (a rename is still sent).
 - A file that a program holds open is heard of only when it is closed, and a change of permissions alone is not heard of.
 
-A program other than a window or an app that a turn starts (an editor run from its shell) counts as the turn. The other way round, a change the turn makes through a program that was already running, such as a settings daemon, counts as that program's write and stays.
+A program other than a window or an app that a turn starts (an editor run from its shell) counts as the turn. The other way round, a change the turn makes through a program that was already running, such as a settings daemon, counts as that program's write and stays. So does a file the browser saves while Bombadil clicks in it ([browser hands](browser-hands.md)): undoing that turn leaves it.
 
 ### Redo
 

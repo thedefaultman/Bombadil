@@ -762,7 +762,8 @@ async def test_a_take_back_that_fails_does_not_send_the_next_undo_to_the_machine
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("message", [{"type": "stop"}, {"type": "details"}, {"type": "open", "kind": "url", "value": "x"}])
+@pytest.mark.parametrize("message", [{"type": "stop"}, {"type": "details"}, {"type": "open", "kind": "url", "value": "x"},
+                                     {"type": "wheel", "op": "done"}])
 async def test_a_press_since_a_note_means_undo_is_the_machines(home, monkeypatch, message):
     d = agentd.AgentD(providers.Fake("x"), agentd._NoSnapshots())
     ran = _undoes(d, monkeypatch)

@@ -42,6 +42,15 @@ def test_details_show_each_step_its_command_and_output():
     assert lines[-1].startswith("  Stopped while installing docker.")
 
 
+def test_what_a_browser_tool_left_for_the_person_is_not_shown_as_a_failure():
+    """A button that is theirs to press is how that call is meant to end."""
+    events = [{"kind": "turn_start", "prompt": "write to alex", "t": 0},
+              {"kind": "tool", "name": "mcp__bombadil-os__browser_click", "input": {"ref": "e1"}},
+              {"kind": "tool_result", "output": "[left for you]", "error": True}]
+    lines = list(watch.Renderer().lines(events))
+    assert "  │ left for you" in lines and not any("failed" in line or "[left" in line for line in lines)
+
+
 def test_a_command_that_stop_ended_reads_stopped_not_failed():
     def last(code):
         events = [{"kind": "tool", "name": "Bash", "input": {"command": "sleep 300"}},

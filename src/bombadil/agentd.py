@@ -47,7 +47,8 @@ Client -> daemon:  {"type": "prompt", "text": "..."}   a turn, or a launcher wor
                                                         the card's switch, the same as "pause claude" typed
                    {"type": "signin", "provider": "codex"?}  sign in (again), after switching provider
                    {"type": "open_url", "url": "...", "signin": id?}  a link for the browser panel
-                                                        (bombadil-browser: $BROWSER and xdg-open)
+                                                        (bombadil-browser: $BROWSER and xdg-open); answered
+                                                        only when it was not opened, with open-result
                    {"type": "desk", "op": "get"}        the desk's state (and the plan of a running turn)
                    {"type": "desk", "op": "fold"|"unfold"|"hide"|"show"|"move", "widget": "machine",
                     "rail": "left"|"right", "rank": 0}  change the desk; the state comes back to everyone
@@ -94,6 +95,13 @@ Client -> daemon:  {"type": "prompt", "text": "..."}   a turn, or a launcher wor
                     "connections"|"propose", ...}                     the os-mcp connection tools; answered with connect-result
                    {"type": "proposal", "op": "open"|"edit"|"shown"|"discard", ...}
                                                         the box of a reply or a task on a card (proposals.py)
+                   {"type": "browser-tool", "id": s, "turn": n, "op": "open"|"look"|"click"|"type"|"key"|
+                    "scroll"|"read"|"over"|"put_away", ...}   the os-mcp browser tools; answered with
+                                                        browser-result
+                   {"type": "wheel", "op": "done"}      the row "You have the browser": the person is done
+                                                        with it (its Continue is the prompt "continue")
+                   {"type": "wheel", "op": "show"}      ... a press on its words: the browser panel, from behind
+                                                        what is in front of it
                    {"type": "card_action", "card": id, "row"?: id, "action": "open"|"disconnect"|"connect"|
                     "join"|"copy_open"|"dismiss"|"pause"|"resume"|"stop"}
                                                          a button on a card or on one of its rows
@@ -161,6 +169,18 @@ Daemon -> clients: {"type": "event", "kind": "turn_start"|"snapshot"|"status"|"t
                     "receipt": {...}|null}              the answer to a press, to its sender only
                    {"type": "connect-result", "id": s, "ok": bool, "text": "..."}
                                                         the answer to a connect-tool, to its sender only
+                   {"type": "browser-result", "id": s, "ok": bool, "text": "..."}
+                                                        the answer to a browser-tool, to its sender only
+                   {"type": "open-result", "ok": false, "text": "..."}
+                                                        the answer to an open_url or an open from the agent's
+                                                        own work that was not opened: the person has the browser
+                   {"type": "wheel", "on": bool, "line": "You have the browser"|"Yours: Send",
+                    "host": "example.com"}              who has the browser, while it is not the machine's:
+                                                        the person took it (or it was handed to them), or the
+                                                        machine's pointer waits on a button that is theirs to
+                                                        press. To every client when it changes, and last of
+                                                        the greeting to one that joins while it is on. The
+                                                        words after "Yours:" are the page's
                    {"type": "card", "card": {...}}      a message, task or list card (cards.py, connect/cardmake.py),
                                                         or {"id", "gone": true}; one that is open is sent again to
                                                         a bar that connects later
@@ -236,6 +256,18 @@ notification) are the person's too, and are refused to a process of a turn. agen
 service (connect/watch.py) and says new messages, receipts and trouble as notices and cards, the bar's
 notifications become notices (notifications.py), and a service that is not there costs a failed connect every few
 seconds at most and "Connections are not running yet" in the line of whoever asked.
+
+The browser is a fourth service (browserd/). The browser-tool works on a page in the browser panel in the turn
+that is running (browserd/tools.py: the broker, called `hands` here), while the person watches the machine's
+pointer. When they touch the page, or the page asks for something that is theirs (a sign-in, a code, a
+payment), they have the browser and the turn does not get it back; a button that reaches other people waits
+for their press. Both are told to every client in one "wheel" message and stay true after the turn, until the
+next turn the person asks for (which is told what they did: `turn`), their Done, or their Stop while nothing
+runs. That turn is one asked for after they had it (`_wheel_changed`): an ask that was waiting by then, or one
+that runs a second time, says nothing about giving it back. Nor does a turn that nobody typed: a routine's, a
+coding session's, an app's, or one that a press on a notice or an offer asked for. While they have it nothing
+of the agent's puts the panel away or a page of its own in it (`_may_open`). What a page says is in no log: a
+button's name is in the live line, and the turn's file has the line without it (`event`).
 
 Jobs are background commands, watchers and timers the agent starts with the `job` tool (jobs.py):
 transient systemd user units that outlive the turn. The job-tool's `start` needs the turn that is
@@ -330,6 +362,7 @@ from .autopilot import Autopilot
 from .awake import Awake, jobs_work, sessions_work
 from .away import Away
 from .brain import client as brain_client
+from .browserd import tools as browser_tools
 from .connect import calendar_setup
 from .connect import cardmake as connect_cards
 from .connect import tools as connect_tools
@@ -337,7 +370,7 @@ from .connect import watch as connect_watch
 from .connect.driver import KINDS as CONNECT_KINDS
 from .desk import Desk, asked_for_desk
 from .jobs import JobError, Jobs, ending, started_text
-from .memory import Memory, clean, fact_id, fact_of, from_the_person, keeps
+from .memory import Memory, clean, fact_id, fact_of, from_the_person, keeps, label_of
 from .loop.signals import Signals
 from .mail import client as mail_client
 from .mail import tools as mail_tools
@@ -356,7 +389,7 @@ LINE_ONLY = {"tool_start", "tool_input", "text_delta", "thinking", "message_star
 _WHO = re.compile(r"[a-z][a-z0-9_-]{0,23}")   # a helper's name in "asked_by"
 # Messages that are a person's press: something done since a note, so a typed "undo" is no longer about it.
 PRESSES = frozenset({"stop", "cancel", "unqueue", "found_open", "offer", "updates", "local", "open", "details",
-                     "press", "card_action", "notice_action", "notice_dismiss"})
+                     "press", "card_action", "notice_action", "notice_dismiss", "wheel"})
 LEDGER_V = 2
 # The launcher actions whose row says which way they went ("open", "close", "hide", "keep", "start"); the rest name
 # themselves ("undo", "lock").
@@ -387,7 +420,9 @@ CANNOT_WRITE = frozenset({"Read", "NotebookRead", "Grep", "Glob", "LS", "WebFetc
         "screenshot", "remember", "forget", "unfinished", "finished", "holding", "show_card", "system_map",
         "show_panel", "hide_panel", "desk", "asks", "list_snapshots", "snapshot", "notify", "list_apps",
         "app_guide", "app_status", "app_template", "mail_search", "mail_read", "mail_mark", "mail_draft", "mail_show",
-        "messages_unread", "message_thread", "tasks_waiting", "calendar", "connections", "propose"))
+        "messages_unread", "message_thread", "tasks_waiting", "calendar", "connections", "propose", "browser_open",
+        "browser_look", "browser_click", "browser_type", "browser_key", "browser_scroll", "browser_read",
+        "browser_hand_over"))
 # What the next turn is told for the brain's words, in place of the brain's own line.
 BRAIN_NOTES = {"brain": "opened the Brain", "whyhere": "the brain answered in the line"}
 # The CLI says nothing while it retries an unreachable provider. With no tool running and no event
@@ -430,9 +465,13 @@ MAIL_ANSWER_CHARS = 60_000  # the most text one mail tool answers with
 LINE_LIMIT = 4 << 20
 MAIL_NOT_KEPT = "[mail text not kept]"   # what stands in the turn's log for what mail_read and mail_search said
 MAIL_TEXT_TOOLS = ("mail_read", "mail_search")
-# The same for what the connection tools read (messages, tasks): the tool's name -> what stands in its place.
+# The same for what the connection tools read (messages, tasks) and for every browser tool (a page's words):
+# the tool's name -> what stands in its place.
 NOT_KEPT = {**{tool: MAIL_NOT_KEPT for tool in MAIL_TEXT_TOOLS},
-            **{tool: connect_tools.NOT_KEPT for tool in connect_tools.TEXT_TOOLS}}
+            **{tool: connect_tools.NOT_KEPT for tool in connect_tools.TEXT_TOOLS},
+            **{tool: browser_tools.NOT_KEPT for tool in browser_tools.TOOLS}}
+# The os-mcp tools that put something of the machine's own in front of the browser panel.
+HIDES_BROWSER = ("show_panel", "create_app", "open_app", "show_app", "mail_show")
 # What a press is called, and what the agent is told it did (no word of the message or the place: other people's).
 CONNECT_BUTTONS = {"slack_reply": "Send", "task_create": "Create", "task_comment": "Comment"}
 CONNECT_PRESSED = {"slack_reply": "the person pressed Send on your reply",
@@ -542,6 +581,7 @@ class AgentD:
         self._entries_key = None
         self._clock_gap = time.time() - time.monotonic()     # how far the two are apart while nothing moves the clock
         self._stopped_line = ""
+        self._stopped_kept = ""                     # ... and as the log keeps it, without a page's words
         self._unit: str | None = None               # the running turn's systemd scope
         self._hold = 0                              # undo/restart/shutdown running: start no turn
         self._exclusive = asyncio.Lock()
@@ -632,6 +672,17 @@ class AgentD:
         self._connect_watch = connect_watch.Watch(self._connect_push, joined=self.agenda.joined)
         self.notifier = notifications.Notifier(self.notices, self._enqueue_all, self._connect_card)
         self._open_card: dict | None = None         # the message, task or list card the bar was last given, as made
+        # The hands in the browser: the agent's tools (the broker shares mail's ledger too), what they are on
+        # for the line above the pill, and who has the browser for the row there. They keep off it while the
+        # setup of a connection (Slack, a calendar) is walking its pages.
+        self.hands = browser_tools.Broker(mail=self.mail, say=self._hands_say, wheel=self._wheel_changed,
+                                          busy=self.connect_says.any_walk,
+                                          still=lambda: os.environ.get("BOMBADIL_REDUCE_MOTION") == "1")
+        self._wheel_line = ""                       # what the row last said
+        self._wheel_at = 0                          # the last ask made before the row said that
+        self._asked_before = False                  # the running turn is an ask of theirs from before that
+        self._browsed = False                       # the running turn used a browser tool (`_safely`)
+        self._showing = False                       # the browser is on its way back to the screen
         # Promises and watchers (standing.py keeps them as systemd units): the lines they say, and the one list of
         # what runs on its own.
         self.autopilot = Autopilot(
@@ -789,6 +840,7 @@ class AgentD:
                              self._tips_timer):
                     if task is not None:
                         task.cancel()
+                await self.hands.close()   # its watch may be open, and the page still has the frame round it
                 self._stop_loop()
 
     async def _client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
@@ -835,7 +887,8 @@ class AgentD:
             writer.close()
 
     async def _greet(self, writer: asyncio.StreamWriter):
-        """What a client hears on connecting: status, entries, setup, the coding sessions, the Away card."""
+        """What a client hears on connecting: status, entries, setup, the coding sessions, the Away card, who
+        has the browser."""
         try:
             await self._send(writer, self._status())
             await self._send(writer, await self._entries_msg())
@@ -853,6 +906,8 @@ class AgentD:
             await self._tips_hello(writer)
             if self.away.up:
                 await self._send(writer, self.away.message())
+            if self.hands.wheel["on"]:
+                await self._send(writer, {"type": "wheel", **self.hands.wheel})
         except asyncio.CancelledError:
             raise
         except Exception as e:  # noqa: BLE001 - a client missing its greeting still has its connection
@@ -894,8 +949,12 @@ class AgentD:
                     self._acts += 1
                 mark = self._mark()
             if action is None and launcher.is_send_word(text):
-                draft = await self._draft_waiting()
-                if draft is not None:   # "send it" is not a send: the press is the person's
+                # "send it" is not a send: the press is the person's. (A button that waits in the browser is
+                # what they are looking at, so it is the one that is meant.)
+                draft = None if self.hands.wants else await self._draft_waiting()
+                if self.hands.wants:
+                    action = launcher.Action("send", "", "page")
+                elif draft is not None:
                     action = launcher.Action("send", draft["id"] if isinstance(draft.get("id"), str) else "")
                 elif self._proposal_waiting():   # a reply or a ticket on a card: the same answer, the same reason
                     action = launcher.Action("send", "", "proposal")
@@ -934,9 +993,16 @@ class AgentD:
                 # First boot asks which AI: typing its name answers too.
                 name = launcher._lookup(launcher.normalize(text), launcher.PROVIDER_WORDS)
                 action = launcher.Action("provider", name) if name else None
+            if (action is not None and (action.kind, action.target) == ("messages", "today") and self.hands.out
+                    and await self._machines(writer) and await self.agenda.may_open_page()
+                    and await self.hands.make_way()):
+                # The calendar's own page would come in front of theirs, as a link of the machine's would (`_may_open`).
+                await self._send(writer, {"type": "event", "kind": "error", "text": self.hands.link_waits()})
+                return
             if action is not None:
+                row = action.kind == "stop" and await self._ends_row(writer)
                 await self._send(writer, {"type": "local", "action": action.kind})
-                self._background(self.local(action, text, mark=mark))
+                self._background(self.local(action, text, row=row, mark=mark))
                 return
             who = msg.get("asked_by")
             who = who if isinstance(who, str) and _WHO.fullmatch(who) else None
@@ -955,7 +1021,8 @@ class AgentD:
             waits = not self._runnable(text)
             if waits and self.access == "resting":
                 await self._replace_app_ask(text)
-                if who is None and not asked_here and _app_of(text) is None and not text.startswith("!"):
+                if (who is None and not asked_here and _app_of(text) is None and not text.startswith("!")
+                        and launcher.normalize(text) != "continue"):     # (the browser's row says it: it names nothing)
                     self._background(self._find_for(self.next_id, text))
             if self.current is not None or self.pending or waits:
                 await self.broadcast({"type": "event", "kind": "queued", "turn": self.next_id, "prompt": text})
@@ -967,7 +1034,7 @@ class AgentD:
                 self._background(self.start_signin())
         elif t in ("stop", "cancel"):
             of = self._turn_id()
-            if await self.stop(by_person=True):
+            if await self.stop(by_person=True, row=await self._ends_row(writer)):
                 self._log_stop(str(t), "button", of, "Stopping.")
         elif t == "unqueue":
             await self._unqueue(msg.get("turn"))
@@ -982,7 +1049,8 @@ class AgentD:
             action = _action(msg)
             # No button makes or shows a recovery key: only words the person typed do, checked above.
             if action is not None and action.kind not in ("newkey", "showkey"):
-                self._background(self.local(action, str(msg.get("action")), via="button"))
+                row = action.kind == "stop" and await self._ends_row(writer)
+                self._background(self.local(action, str(msg.get("action")), via="button", row=row))
         elif t == "note":
             self._background(self._note_press(msg, writer))
         elif t == "details":
@@ -990,7 +1058,8 @@ class AgentD:
         elif t == "close_details":
             self._background(asyncio.to_thread(self.launcher.close_details))
         elif t == "open":
-            self._background(self.open_thing(msg.get("kind"), msg.get("value")))
+            if msg.get("kind") != "url" or await self._may_open(writer):
+                self._background(self.open_thing(msg.get("kind"), msg.get("value")))
         elif t == "summon":
             text = _pill_words(msg.get("text"))
             tip = msg.get("tip") is True
@@ -1044,6 +1113,15 @@ class AgentD:
             self._background(self._press(msg, writer))
         elif t == "connect-tool":
             await self._send(writer, await self._connect_tool(msg))
+        elif t == "browser-tool":
+            await self._send(writer, await self._browser_tool(msg))
+        elif t == "wheel":
+            op = msg.get("op")
+            if op in ("done", "show") and await self._persons(writer):   # an agent does not put the row away
+                if op == "done":
+                    self.hands.done()
+                elif self.hands.wheel["on"]:
+                    self._background(self._show_browser())
         elif t == "proposal":
             await self._proposal_op(msg, writer)
         elif t == "card_action":
@@ -1085,7 +1163,8 @@ class AgentD:
             self._background(self.choose(str(name)) if name and (name != self.provider.name or not self.chosen)
                              else self.signin_asked())
         elif t == "open_url":
-            self._background(self.open_url(str(msg.get("url", "")), msg.get("signin")))
+            if await self._may_open(writer):
+                self._background(self.open_url(str(msg.get("url", "")), msg.get("signin")))
         else:
             self._loop_hook("message", msg, writer)   # the loop's own messages (noticed_do, ...)
 
@@ -1275,11 +1354,16 @@ class AgentD:
     async def _follow_focus(self):
         """Which window is in front, from Hyprland's event socket: the session in front never
         announces itself, and looking at a finished one is what makes it seen."""
+        desktop = None
         while True:
             path = hypr.events_path()
             if path is None or not path.exists():
                 await asyncio.sleep(5)
                 continue
+            if desktop not in (None, path):
+                # Hyprland crashed and came back: the window that was in front went with the old one.
+                await asyncio.to_thread(self.dev.focused, "")
+            desktop = path
             try:
                 reader, writer = await asyncio.open_unix_connection(str(path))
                 try:
@@ -2096,6 +2180,33 @@ class AgentD:
             return False
         return not await asyncio.to_thread(self._was_agent, pid)
 
+    async def _machines(self, writer: asyncio.StreamWriter) -> bool:
+        """Is this client the machine's own work: a turn, or what one left behind to run (a job, a routine's
+        command)? Not a coding session, which is the agent's too but works in a terminal in front of the
+        person, and whose links are theirs to see."""
+        if await self._persons(writer):
+            return False
+        pid = _peer_pid(writer)
+        scope = await asyncio.to_thread(procs.cgroup_of, pid) if pid is not None else None
+        return scope is None or not scope.name.startswith("bombadil-dev-")
+
+    async def _ends_row(self, writer: asyncio.StreamWriter) -> bool:
+        """Does this client's stop put away the row that says who has the browser? Only with no turn to stop,
+        and only the person's, as Done is. (Stopping a turn is open to all.)"""
+        return self.current is None and self.hands.wheel["on"] and await self._persons(writer)
+
+    async def _may_open(self, writer: asyncio.StreamWriter) -> bool:
+        """A page is about to come in front in the browser. The person's own is always opened. The machine's
+        is not put over a page of theirs, and whoever asked is told why; and while the machine's hands are on
+        a page they let go of it first, since the service knows a tab that comes in front of theirs only as
+        the person's doing, and would give them the browser."""
+        if not self.hands.out or not await self._machines(writer):
+            return True
+        if not await self.hands.make_way():
+            return True
+        await self._send(writer, {"type": "open-result", "ok": False, "text": self.hands.link_waits()})
+        return False
+
     async def _notice_dismiss(self, notice_id, writer: asyncio.StreamWriter):
         if _is_int(notice_id) and await self._persons(writer):
             self.notices.dismiss(notice_id)
@@ -2228,6 +2339,54 @@ class AgentD:
         """Has the running turn read anything that is neither the person's words nor this machine's own files (a page,
         the screen, a request from a session)? What it then proposes is held to the words the person typed."""
         return self.narrator is not None and any(r.outside for r in self.narrator.reads)
+
+    # -- the hands in the browser --
+
+    async def _browser_tool(self, msg: dict) -> dict:
+        """The os-mcp browser tools. They work in the turn that is running, like mail's, and are answered to
+        the one client that asked. An exception's own text is not repeated anywhere: it could quote the page,
+        or what was to be typed."""
+        def result(ok: bool, text: str) -> dict:
+            return {"type": "browser-result", "id": msg.get("id"), "ok": ok, "text": text}
+        turn = msg.get("turn")
+        if self.current is None or isinstance(turn, bool) or turn != self.current or self.stopping:
+            return result(False, browser_tools.OVER)
+        self._browsed = True
+        typed = mail_tools.typed_words(self.turn_prompt or "")   # the person's own words, as for a mail draft
+
+        def alive() -> bool:
+            return self.current == turn and not self.stopping
+        try:
+            # (What the conversation read in an earlier turn, or before agentd started again, is still in it.)
+            ok, text = await self.hands.call(turn, str(msg.get("op", "")), msg, typed, alive, self.session_id,
+                                             self._tainted(turn))
+        except Exception as e:  # noqa: BLE001 - a tool call is always answered
+            print(f"agentd: browser-tool: {type(e).__name__}", file=sys.stderr)
+            return result(False, "The browser did not do that.")
+        return result(ok, text[:browser_tools.ANSWER_CHARS])
+
+    async def _hands_say(self, text: str, plain: str, tool: str):
+        """What the hands are on, as the line above the pill. It goes through the narrator like any step, so
+        that "why" and Stop know it."""
+        narrator = self.narrator
+        line = narrator.hands(text, plain, tool) if narrator is not None and not self.stopping else None
+        if line is not None:
+            await self._narrated(line)
+
+    def _wheel_changed(self, state: dict):
+        """Who has the browser changed: every client's row says so, and the running turn's line once (not
+        again when they go on to another site with it; a button's name is on the row alone, as lines are
+        logged). What was asked up to now was asked before it was so, and does not give the browser back
+        however late it runs (`_worker`)."""
+        before, self._wheel_line = self._wheel_line, state["line"]
+        if state["on"] and state["line"] != before:
+            self._wheel_at = self.next_id
+        self._enqueue_all({"type": "wheel", **state})
+        if state["on"] and state["line"] != before and self.current is not None and not self.stopping:
+            # (Else "Clicking on the page" would stand there of a button that was not pressed.)
+            mine = state["line"] == browser_tools.YOURS
+            self._background(self._step_line(browser_tools.YOURS if mine else browser_tools.THEIRS_TO_PRESS))
+        self._background(self._redraw(holding.HOLDING_ID))
 
     async def _proposal_op(self, msg: dict, writer: asyncio.StreamWriter):
         """The box of a reply or a task on a card (proposals.py). Every one is the person's own act (a draft made
@@ -2526,7 +2685,9 @@ class AgentD:
         that can write a file wrote none, so what changed in it meanwhile is the person's own editing."""
         before, self._memory_before = self._memory_before, None
         outside = self._outside()
-        if outside and not alone and not shell:      # a "!" command's output never reaches the model
+        # (A "!" command's output never reaches the model, and a first turn that failed leaves no conversation: the
+        # next one starts a new one.)
+        if outside and not alone and not shell and self.session_id is not None:
             self._page = outside[:200]     # what this conversation has read is still in it next turn
             self._save_state()
         if before is None:
@@ -2665,6 +2826,7 @@ class AgentD:
         resting = self._rest_msg()
         limit = rest.words(self._rest_cur, self._title())["row"] if resting is not None else ""
         return holding.rows(held=held, sessions=sessions, proposals=proposals, now=now, asks=asks,
+                            browser=self.hands.wheel if self.hands.wheel["on"] else None,
                             rest=f"{self._title()} is {limit}" if limit else "",
                             offline=self.access == "offline" or (connectivity or "").strip() in ("none", "portal"),
                             running=running, loose=loose, facts=facts)
@@ -2730,7 +2892,10 @@ class AgentD:
         if row == "memory" and action == "open":
             await self._memory_card()
             return
-        if row.startswith("u-") and action == "done":
+        if row == holding.BROWSER_ROW:
+            if action == "open" and self.hands.wheel["on"]:
+                self._background(self._show_browser())
+        elif row.startswith("u-") and action == "done":
             await asyncio.to_thread(self.memory.finished, row)
         elif row.startswith("ask:") and action == "stop" and row[4:].isdigit():
             await self._unqueue(int(row[4:]))
@@ -2743,7 +2908,7 @@ class AgentD:
 
     # -- things that never wait for the model --
 
-    async def local(self, action: launcher.Action, typed: str, via: str = "typed",
+    async def local(self, action: launcher.Action, typed: str, via: str = "typed", row: bool = False,
                     mark: tuple[int, int, float] | None = None):
         """Do a launcher action. `mark` is the moment the person typed it (_mark), and None when it was not them."""
         if action.kind == "model":
@@ -2816,12 +2981,14 @@ class AgentD:
                             **_local_keys(action, action.kind, via)})
             return
         if action.kind == "stop":
-            of = self._turn_id()
-            stopping = await self.stop(by_person=True)
+            of, had = self._turn_id(), row and self.hands.wheel["on"]
+            stopping = await self.stop(by_person=True, row=row)
             setting_up = self.connect_says.stop_setup()   # "cancel" ends a Slack setup that is walking through its pages
             text = "Stopping." if stopping or setting_up else "Nothing is running."
             if not stopping and self._installing():
                 text = update_turn.FINISHING
+            elif text != "Stopping." and had and not self.hands.wheel["on"]:
+                text += " The browser is yours."   # (the row above it has just gone: that is what stop did)
             await self.event("local", turn=None, action="stop", phase="done", ok=True, text=text)
             self._log_stop(typed, via, of if stopping else None, text)
             return
@@ -2869,7 +3036,7 @@ class AgentD:
         doing = self.launcher.doing(action)
         # A shutdown says goodbye in the start text: the done text may come after the power is gone.
         bye = await self.voice.goodbye() if action.kind == "shutdown" else ""
-        if action.kind in ("mail", "send") and action.verb != "proposal":
+        if action.kind in ("mail", "send") and action.verb not in ("proposal", "page"):
             self._mail_opened = time.monotonic()   # the service's echo of the show must not open the window again
         await self.event("local", turn=None, action=action.kind, target=action.target, verb=action.verb,
                          phase="start",
@@ -3236,13 +3403,14 @@ class AgentD:
         asked."""
         return await self.voice.ask(line, current)
 
-    async def stop(self, by_person: bool = False) -> bool:
+    async def stop(self, by_person: bool = False, row: bool = False) -> bool:
         """End the running turn and everything it started. False when nothing runs.
 
-        Returns at once; the stopper works in the background. A turn still saving its restore
-        point is marked, and ends before its CLI starts. `by_person` is Esc or the word "stop": the one way of
-        stopping that the Esc tip counts as tried (undo, restart and a setup card's cancel stop a turn too,
-        and none of them is the person pressing Esc)."""
+        Returns at once; the stopper works in the background. A turn still saving its restore point is marked,
+        and ends before its CLI starts. `by_person` is Esc or the word "stop": the one way of stopping that
+        the Esc tip counts as tried (undo, restart and a setup card's cancel stop a turn too, and none of them
+        is the person pressing Esc). With nothing to stop, `row` (`_ends_row`) puts away the row that says who
+        has the browser, which is nothing that ran."""
         if self.current is None:
             # Nothing runs but the sign-in: Esc cancels that.
             if self.signin is not None and self.signin.running:
@@ -3252,6 +3420,8 @@ class AgentD:
                 self._external = False
                 await self._set_access("signed_out", "Sign-in cancelled.")
                 return True
+            if row:
+                self.hands.stop()
             return False
         if self.stopping:
             return True
@@ -3268,6 +3438,8 @@ class AgentD:
         if by_person:
             self._tips_saw(*local_keys("stop"))   # Esc, or the word, on a turn that runs
         self._stopped_line = self.narrator.stopped_line() if self.narrator else "Stopped."
+        self._stopped_kept = self.narrator.stopped_line(plain=True) if self.narrator else "Stopped."
+        self.hands.stop()   # the pointer stops now, whatever the CLI does with its signal
         if self.proc is not None:
             self._stop_task = self._background(self._stop_proc(self.proc, self._unit))
         await self.event("status", text="Stopping", risk=None, command=None, source="step")
@@ -3284,6 +3456,7 @@ class AgentD:
             if self._update is None and await asyncio.to_thread(update_run.unit_active):
                 # A turn's own "bombadil-update" installs in a system unit, which Stop does not reach.
                 self._stopped_line = "Stopped, but the update it started is still installing and will finish."
+                self._stopped_kept = self._stopped_line
             await asyncio.to_thread(self.stopper.stop, proc.pid, unit, notify)
         except Exception as e:  # noqa: BLE001 - never leave a turn running because stop broke
             await self.event("error", turn=turn, text=f"stop: {e}")
@@ -3633,11 +3806,15 @@ class AgentD:
             self._login_gone = False
             return
         self._login_gone = True
+        if not stopped:
+            self._keep_cut(turn_id)
         if not stopped and (routine := self._routines.get(turn_id)) is not None:
             self._routines_retried.add(routine.name)
             await self._routine_again(turn_id)
         elif not stopped:
             self._retried.add(turn_id)
+            if self._turn_asked_by:
+                self.asked_by[turn_id] = self._turn_asked_by   # a helper's ask stays a helper's
             self.pending.insert(0, (turn_id, prompt))
             self._keep_asker(turn_id)
             # The rerun starts from the prompt as typed: tell the model what happened without it.
@@ -3651,6 +3828,20 @@ class AgentD:
         """Is this turn the second try, after a sign-in?"""
         routine = self._routines.get(turn_id)
         return routine.name in self._routines_retried if routine is not None else turn_id in self._retried
+
+    def _was_done(self, narrator) -> list[str]:
+        """What a turn that is cut off had done, for the try after it. (No file and no package says what was pressed
+        in a page, and it would be pressed again.)"""
+        return [*narrator.done, *([browser_tools.WORKED] if self.hands.acted else [])]
+
+    def _keep_cut(self, turn_id: int):
+        """The turn that was cut off runs again: what it had done is told then, with what the tries before it did."""
+        cut, self._cut = self._cut, []
+        routine = self._routines.get(turn_id)
+        kept, key = (self._resume_notes, turn_id) if routine is None else (self._routine_notes, _run_of(routine))
+        before = kept.get(key, [])
+        if notes := [*before, *(c for c in cut if c not in before)][-6:]:
+            kept[key] = notes
 
     def _keep_asker(self, turn_id: int):
         """A turn that goes back to the queue is the same ask: who asked stays with it, so a loop's or a
@@ -3753,18 +3944,13 @@ class AgentD:
         """After a turn the limit stopped: the ask goes back to the front of the queue, to run again in the
         same conversation when the limit lifts, told what it had changed. The machine rests."""
         again, tp = self._requeued, self._turn_provider
-        cut, self._cut = self._cut, []
         self._limit = self._limit_rest = None
         self._requeued = False
-        if again and (routine := self._routines.get(turn_id)) is not None:
-            before = self._routine_notes.get(_run_of(routine), [])
-            self._routine_notes[_run_of(routine)] = [*before, *(c for c in cut if c not in before)][-6:]
+        if again:
+            self._keep_cut(turn_id)
+        if again and turn_id in self._routines:
             await self._routine_again(turn_id)
         elif again:
-            before = self._resume_notes.get(turn_id, [])
-            notes = [*before, *(c for c in cut if c not in before)][-6:]
-            if notes:
-                self._resume_notes[turn_id] = notes
             self._keep_asker(turn_id)
             # Not heard by the model, if it refused at once: the rerun is told what happened without it.
             self.notes = (self._turn_notes + self.notes)[-10:]
@@ -3791,6 +3977,7 @@ class AgentD:
         if not dropped:
             return False
         self._resume_notes.pop(turn, None)
+        self.hands.untold(turn)
         self._forget_origin(turn, dropped[0])
         await self.broadcast({"type": "event", "kind": "unqueued", "turn": turn})
         await self.broadcast(self._status())
@@ -4250,7 +4437,7 @@ class AgentD:
             turn_id, prompt = item
             self.stopping = False
             self._stop_task = None
-            self._stopped_line = ""
+            self._stopped_line = self._stopped_kept = ""
             self.proc = None
             self._unit = None
             self.current = turn_id
@@ -4259,6 +4446,7 @@ class AgentD:
             self._turn_provider = self.provider
             self._turn_notes = []
             self._tips_calls = {}
+            self._browsed = False
             if self._tips_timer is not None:
                 self._tips_timer.cancel()   # the card turns after this turn, not in the middle of it
                 self._tips_timer = None
@@ -4275,6 +4463,17 @@ class AgentD:
             self._quiet_until = 0.0
             self.mail.begin(turn_id, talk)      # a conversation that has read mail still holds it
             self.connect.begin(turn_id, talk)   # ... or messages (one ledger, so a second say changes nothing)
+            # A turn the person typed takes the browser back from them, when they typed it since they have it:
+            # an ask that waited in the queue by then, or that a limit or a sign-in made run again, does not
+            # say that they are done there. Nor do a command they typed, an app's ask, a helper's, a routine's
+            # and the loop's (a tap on an offer): none of them is about what the person is doing in the
+            # browser.
+            typed = routine is None and self.asked_by.get(turn_id) is None and _app_of(prompt) is None \
+                and prompt[:1] != "!" and self._origins.get(turn_id) not in finder.NOT_THEIRS
+            self._asked_before = typed and self.hands.wheel["on"] and turn_id <= self._wheel_at
+            persons = typed and not self._asked_before
+            self.hands.begin(turn_id, talk, mail_tools.typed_words(prompt) if typed else "", persons,
+                             watched=not alone)
             longest = routines.LONGEST * (4 if updates.is_update_prompt(prompt) else 1)   # a slow link, a big update
             limit = asyncio.get_running_loop().call_later(longest, self._routine_overran, turn_id) \
                 if routine is not None else None
@@ -4298,9 +4497,11 @@ class AgentD:
                 if alone:
                     self.mail.forget(turn_id)
                     self.connect.forget(turn_id)
+                    self.hands.forget(turn_id)
                 else:
                     self.mail.end(turn_id, self.session_id)   # what it read stays with the conversation it resumes into
                     self.connect.end(turn_id, self.session_id)
+                    self.hands.end(turn_id, self.session_id, stopped)
                 self.narrator = None
                 self._shown_now = ""
                 self._files = None
@@ -4318,6 +4519,7 @@ class AgentD:
                 await self._signed_out_turn(turn_id, prompt, stopped)
             await self._routine_over(turn_id)
             if not any(i == turn_id for i, _ in self.pending):     # not one that runs again, in the same place
+                self._resume_notes.pop(turn_id, None)
                 if self._chain_kind.get(turn_id) == "news" and not self._chain[turn_id].done:
                     await self._drop_after(turn_id)     # however it ended, short of doing the step
                 self._chain.pop(turn_id, None)
@@ -4325,9 +4527,11 @@ class AgentD:
                 self._after.pop(turn_id, None)
             self._routines_soon()
 
-    async def event(self, kind: str, *, teaches: bool = True, **fields):
+    async def event(self, kind: str, *, teaches: bool = True, logged: dict | None = None, **fields):
         """Tell every client, and log it in the turn's file. `teaches=False` keeps a local event from counting as
-        evidence for Tips (it is for what a press did, which is not the person saying the word); it is not sent."""
+        evidence for Tips (it is for what a press did, which is not the person saying the word); it is not
+        sent. `logged` are the fields that are otherwise in the log: a line with a web page's words in it is
+        shown and not written down."""
         fields.setdefault("turn", self.current)
         if kind == "turn_start" or (kind == "turn_end" and not self._undoing):
             self._edges += 1      # "undo" is about the turn from here on
@@ -4340,8 +4544,20 @@ class AgentD:
                                        str(fields.get("verb") or "open")))
         log = self.turn_logs.get(fields["turn"]) if fields["turn"] is not None else None
         if log is not None and not (kind == "status" and fields.get("source") != "step"):
-            _append(log, {"t": time.time(), **msg})
+            _append(log, {"t": time.time(), **msg, **(logged or {})})
         await self.broadcast(msg)
+
+    async def _narrated(self, line: dict):
+        """A line the narrator made, as a status event."""
+        plain = line.get("plain")
+        line = {k: v for k, v in line.items() if k != "plain"}
+        if line.get("source") == "step":
+            # What the turn has changed so far, for the desk's "1 package and 2 files so far".
+            line = {**line, "touched": self.narrator.touched_counts(),
+                    "touched_text": self.narrator.touched_text()}
+            if line.get("risk"):
+                self._tips_card_seen()   # a step that touches the system raises Now
+        await self.event("status", logged={"text": plain} if plain is not None else None, **line)
 
     async def turn(self, prompt: str):
         shell = prompt.startswith("!")
@@ -4378,6 +4594,10 @@ class AgentD:
                              routines.WHO if routine is not None else "session" if asked_by else origin, asked_by)
         # Something true on screen before snapper, which can take a second.
         await self.event("turn_start", prompt=shown, snapshot=None, asked_by=asked_by)
+        if self._asked_before:
+            # The bar takes a "continue" that starts for the one that gives the browser back, and offers none
+            # meanwhile: it hears whose the browser still is, and offers Continue again (PillState.qml).
+            self._enqueue_all({"type": "wheel", **self.hands.wheel})
         await self.broadcast(self._status())
         if shell and not asked_by and not update:
             self._tips_saw(*BANG)   # the person typed it; a helper's "!" teaches nobody
@@ -4463,10 +4683,18 @@ class AgentD:
                 turn.prompt = ("[Done by the user without you since your last turn: "
                                + "; ".join(self.notes) + "]\n\n" + turn.prompt)
                 self._turn_notes, self.notes = self.notes, []
-            cut = self._resume_notes.pop(self.current, None)
+            seen = self.hands.notes()
+            if seen:
+                # What the person did in the browser since the machine had it: which pages, never what they
+                # typed. Next to their own words and after the rest, and in brackets of its own: it holds a
+                # page's words.
+                turn.prompt = turn.prompt.removesuffix(prompt) + f"{seen}\n\n{prompt}"
+                self._glimpse = narrate.A_PAGE
+            cut = self._resume_notes.get(self.current)      # (kept until it is over: it can be cut off again)
             if cut:
-                # A try the limit stopped halfway: the CLI may or may not have kept it in the conversation.
-                turn.prompt = ("[The last try stopped at a usage limit after: " + "; ".join(cut)
+                # A try that the limit or a lost sign-in stopped halfway: the CLI may or may not have kept it in the
+                # conversation.
+                turn.prompt = ("[The last try was cut off after: " + "; ".join(cut)
                                + ". Check what is done before redoing it.]\n\n" + turn.prompt)
             cmd = self.provider.command(turn, self.workdir)
             source = self.provider
@@ -4484,7 +4712,7 @@ class AgentD:
         if update:
             env["BOMBADIL_UPDATE_RECORDS"] = "1"   # it tells agentd what it is doing in lines of its own
         env["BOMBADIL_SOCKET"] = str(self.socket_path)
-        unit = f"bombadil-turn-{os.getpid()}-{self.current}-{int(started)}"
+        unit = f"bombadil-turn-{os.getpid()}-{self.current}-{int(started * 1000)}"
         self._unit = unit if procs.scope_supported() else None
         self.proc = proc = await asyncio.create_subprocess_exec(
             *procs.in_scope(cmd, unit), stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
@@ -4537,7 +4765,7 @@ class AgentD:
                         state["quiet"] = False
                         if not self.stopping:
                             await self._step_line("Thinking")
-                for ev in _safely(source.parse(line), source, line):
+                for ev in _safely(source.parse(line), source, line, self._browsed):
                     # Running from the tool call to its result; the turn's result ends all of it.
                     if ev["kind"] == "retry":
                         state["busy"] = True   # the CLI is waiting out a busy API: connected, not stuck
@@ -4578,7 +4806,7 @@ class AgentD:
                 self._background(_drain(proc.stdout))
             pending_session, reported_error = state["session"], state["error"]
             source.returncode = proc.returncode
-            for ev in _safely(source.finish(), source, "(end of output)"):
+            for ev in _safely(source.finish(), source, "(end of output)", self._browsed):
                 pending_session, reported_error = await self._on_event(
                     ev, turn, result, pending_session, reported_error)
             try:
@@ -4609,14 +4837,19 @@ class AgentD:
             stopped = self.stopping
             summary = narrator.summary()
             ends = {}
+            logged = None
             if stopped:
                 line = self._stopped_line or narrator.stopped_line()
+                logged = {"line": self._stopped_kept or narrator.stopped_line(plain=True)}
             else:
                 line = summary
             if (up is not None or chain is not None) and self._limit is None and not self._signed_out:
                 # (A turn the limit or a lost sign-in cut off runs again: what goes with it waits for that.)
+                was = line
                 line, summary, ends = await self._update_over(up, chain, part, stopped, line, result, narrator, snap,
                                                               undo_before)
+                if line != was:
+                    logged = None       # (a line of the update's own: there is no page's word in it)
             if self._limit is not None:
                 # The account said no (providers.limit): not a failure of this ask. It waits for the limit
                 # to lift and runs again, and what it changed before that stays (Undo and Details too).
@@ -4625,7 +4858,7 @@ class AgentD:
                 if again:
                     ends = {"requeued": True}
                     line = self._cut_off_line(narrator)
-                    self._cut = list(narrator.done)
+                    self._cut = self._was_done(narrator)
                 if not narrator.done and snap is not None:
                     await asyncio.to_thread(self.launcher.skip_restore_point, snap.number, undo_before)
             if part == "followup" and chain.line and (self._limit is not None or self._signed_out):
@@ -4636,6 +4869,8 @@ class AgentD:
             # ended either, though the turn itself closes as one that failed.
             rerun = (self._signed_out and not stopped and self._turn_provider is self.provider
                      and not self._ran_again(self.current))
+            if rerun:
+                self._cut = self._was_done(narrator)
             self._outcome = (None if stopped else result["ok"] is True, result["text"] or went_wrong, str(log))
             if self._kept:
                 try:                     # as they are now: one can have been stopped, or made again another way
@@ -4647,7 +4882,7 @@ class AgentD:
             ends = {**ends, **await self._memory_over(n, shell, self._alone(self.current))}
             await self.event("turn_end", seconds=round(time.time() - started, 1), summary=summary,
                              changed=bool(narrator.done), irreversible=narrator.irreversible,
-                             stopped=stopped, line=line, read=narrator.read_list(), **ends)
+                             stopped=stopped, line=line, read=narrator.read_list(), logged=logged, **ends)
             self._log(prompt, result, snap, cmd, stopped, line if "requeued" in ends else summary,
                       narrator.read_list(), n=n, unit=self._unit, started=started, files=files,
                       requeued="requeued" in ends or rerun)
@@ -4737,19 +4972,17 @@ class AgentD:
             return pending_session, reported_error
         ev = self._without_mail_text(ev)
         self._tips_tool(ev)
+        self._hides_browser(ev)
         try:
             line = self.narrator.on_event(ev) if self.narrator else None
         except Exception as e:  # noqa: BLE001 - odd input costs a line, never the turn
             print(f"agentd: narrate {kind}: {type(e).__name__}: {e}", file=sys.stderr)
             line = None
-        if line is not None and not self.stopping and time.monotonic() >= self._quiet_until:
-            if line.get("source") == "step":
-                # What the turn has changed so far, for the desk's "1 package and 2 files so far".
-                line = {**line, "touched": self.narrator.touched_counts(),
-                        "touched_text": self.narrator.touched_text()}
-                if line.get("risk"):
-                    self._tips_card_seen()   # a step that touches the system raises Now
-            await self.event("status", **line)
+        # ("Looking at the page" is not true of a browser that the person has: that call is about to get a no.)
+        if line is not None and not self.stopping and time.monotonic() >= self._quiet_until and not (
+                kind == "tool" and self.hands.refuses
+                and str(ev.get("name") or "").rsplit("__", 1)[-1] in browser_tools.TOOLS):
+            await self._narrated(line)
         if self._files is not None:
             try:
                 self._files.on_event(ev)
@@ -4822,18 +5055,66 @@ class AgentD:
         """What mail_read and mail_search said is other people's words, and Bombadil writes none of it down:
         events are logged to the turn's file and sent to every client, so the answer is replaced by a
         placeholder before it is either (the model has had it, which is all it is for). An error stays: its
-        words are ours. What the connection tools read (messages, tasks) is the same."""
+        words are ours. What the connection tools read (messages, tasks) is the same.
+
+        So is what the browser tools say about a page (a refusal there can quote a button, and is dropped when
+        it does), and what one of them types into it, which is in the call and not in its answer: a copy of
+        the call without it is what everything from here on sees. A refusal that leaves something to the
+        person (a button that is theirs to press, a browser they have) is how that is meant to end, so it is
+        kept as that and as no error: Details would say "failed", and the loop would find a tool that fails a
+        lot."""
         kind = ev.get("kind")
-        if kind == "tool" and ev.get("id") and str(ev.get("name") or "").startswith("mcp__") \
-                and str(ev["name"]).rsplit("__", 1)[-1] in NOT_KEPT:
-            self._mail_reads[str(ev["id"])] = NOT_KEPT[str(ev["name"]).rsplit("__", 1)[-1]]
-            while len(self._mail_reads) > 256:
-                self._mail_reads.pop(next(iter(self._mail_reads)))
+        if kind == "tool" and str(ev.get("name") or "").startswith("mcp__"):
+            tool = str(ev["name"]).rsplit("__", 1)[-1]
+            if ev.get("id") and tool in NOT_KEPT:
+                self._mail_reads[str(ev["id"])] = NOT_KEPT[tool]
+                while len(self._mail_reads) > 256:
+                    self._mail_reads.pop(next(iter(self._mail_reads)))
+            if tool in browser_tools.TOOLS:
+                self._browsed = True
+                return {**ev, "input": browser_tools.kept_input(tool, ev.get("input"))}
+            given = ev.get("input")
+            if tool == "remember" and isinstance(given, dict) and not from_the_person(given.get("source")):
+                # Where it read that can be a page's whole address, with what is in it: the log has what the chip says.
+                return {**ev, "input": {**given, "source": label_of(given.get("source")) or "somewhere else"}}
+            if ev.get("id") and tool == "hide_panel":
+                self._mail_reads[str(ev["id"])] = ""       # only its refusal can be about a page
         elif kind == "tool_result" and ev.get("id") is not None and str(ev["id"]) in self._mail_reads:
             placeholder = self._mail_reads.pop(str(ev["id"]))
             if not ev.get("error"):
-                return {**ev, "output": placeholder}
+                return {**ev, "output": placeholder} if placeholder else ev
+            if placeholder in (browser_tools.NOT_KEPT, ""):
+                kept = browser_tools.kept_error(ev.get("output"))
+                return {**ev, "output": kept, "error": kept != browser_tools.LEFT_FOR_YOU}
         return ev
+
+    async def _show_browser(self):
+        """The row's words were pressed: the browser is on the screen again. Nothing happens when it is there
+        already, nor for a second press on the way: Hyprland only flips a panel, and two presses that both
+        find it away put it away."""
+        if self._showing:
+            return
+        self._showing = True
+        try:
+            await asyncio.to_thread(self.panel.show)
+        except (OSError, RuntimeError, ValueError) as e:
+            print(f"agentd: show the browser: {type(e).__name__}: {e}", file=sys.stderr)
+        finally:
+            self._showing = False
+
+    def _hides_browser(self, ev: dict):
+        """The agent puts another panel or an app of its own in front of the browser. The browser service sees
+        only that its panel has gone, which is how it knows that the person put it away: the hands are told
+        whose doing it is."""
+        call = str(ev.get("id") or "")
+        if ev["kind"] == "tool_result":
+            self.hands.hid(call)
+        elif ev["kind"] == "tool":
+            _, server, tool = (str(ev.get("name") or "").split("__", 2) + ["", ""])[:3]
+            given = ev.get("input") if isinstance(ev.get("input"), dict) else {}
+            its_own = tool == "show_panel" and given.get("name") == "browser"
+            if server == "bombadil-os" and tool in HIDES_BROWSER and not its_own:
+                self.hands.hiding(call)
 
     def _log(self, prompt, result, snap, cmd, stopped=False, summary="", read=None, n=None, unit=None,
              started=None, files=None, requeued=False):
@@ -5084,14 +5365,19 @@ def _model_for(name: str) -> str | None:
         return config.DEFAULT_MODELS.get(name)
 
 
-def _safely(events, source, raw: str):
-    """The events of one provider line. A line the parser cannot read is logged and skipped: one
-    odd line from the CLI must not end the turn and lose the answer that follows it."""
+def _safely(events, source, raw: str, browsed: bool = False):
+    """The events of one provider line. A line the parser cannot read is logged and skipped: one odd line from
+    the CLI must not end the turn and lose the answer that follows it. `browsed`: the turn has used a browser
+    tool. Any line of it can hold a page or what was to be typed (an answer does not name the tool it is of),
+    so neither the line nor the exception's own words, which can quote it, are repeated."""
     try:
         yield from events
     except Exception as e:  # noqa: BLE001 - whatever the line held, the turn goes on
-        print(f"agentd: skipped a {source.name} line it could not read ({type(e).__name__}: {e}): "
-              f"{raw[:200]!r}", file=sys.stderr)
+        quiet = browsed or "browser_" in raw
+        why, said = type(e).__name__, ""
+        if not quiet:
+            why, said = f"{why}: {e}", f": {raw[:200]!r}"
+        print(f"agentd: skipped a {source.name} line it could not read ({why}){said}", file=sys.stderr)
 
 
 def _bombadil_browser() -> str:

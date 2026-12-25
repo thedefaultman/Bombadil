@@ -51,7 +51,7 @@ flowchart LR
     agentd["agentd<br/>(outbox, proposals, tools, notices)"]
     mcp["os-mcp tools<br/>(propose, messages_unread, ...)"]
     connect["bombadil-connect<br/>(own system user, token store)"]
-    browserd["bombadil-browserd<br/>(read half)"]
+    browserd["bombadil-browserd<br/>(reads, points, hands)"]
     chromium["Chromium panel<br/>(DevTools)"]
     slack[("Slack<br/>Socket Mode + Web API")]
     tools[("Linear, Notion, Jira,<br/>Todoist, ClickUp (MCP)")]
@@ -74,7 +74,7 @@ flowchart LR
 |---|---|---|
 | `bombadil-connect` | `bin/bombadil-connect`, `src/bombadil/connect/service.py`, system unit `bombadil-connect.service` | Owns `connect.sock` and the token store; runs the drivers; keeps the message ring and the calendar copy; checks every `perform` |
 | Drivers | `src/bombadil/connect/slack.py`, `mcpconn.py`, `caldriver.py` | Everything particular to a service: Slack through Socket Mode and the Web API, every MCP service through the official client, a calendar through its private link; `driver.py` is the interface |
-| `bombadil-browserd` | `bin/bombadil-browserd`, `src/bombadil/browserd/`, user unit | One lasting connection to the panel's Chromium: open, read, point, take a value from a page into the token store |
+| `bombadil-browserd` | `bin/bombadil-browserd`, `src/bombadil/browserd/`, user unit | One lasting connection to the panel's Chromium: open, read, point, take a value from a page into the token store; and the hands that click and type for the agent ([the browser hands](#the-browser-hands)) |
 | Setup and recipes | `src/bombadil/connect/slack_setup.py`, `calendar_setup.py`, `recipes.py`, `share/connect/recipes/*.toml` | Slack, and a Google or Outlook calendar: what the person is walked through, with the pointer on each of their presses. Work tools: a recipe per service as data (server, scopes, tools), whose sign-in is a page the person allows |
 | agentd | `src/bombadil/agentd.py`, `outbox.py`, `proposals.py`, `connect/tools.py`, `connect/watch.py`, `notifications.py`, `agenda.py` | Proposals and the press, the agent's tools, new messages and receipts as notices and cards, notifications as notices, the day and the line before each meeting |
 | Cards | `src/bombadil/cards.py`, `connect/cardmake.py`, `shell/CardHost.qml`, `shell/MessageFace.qml`, `TaskFace.qml`, `ListFace.qml` | The message, task and list kinds beside the diagram, and the dicts of them that agentd makes |
@@ -308,16 +308,16 @@ leaves its line above the pill as a step, not as an error. Called off, by Cancel
 does not answer just then, that is tried again every 5 seconds, 12 times in all (`DROP_TRIES`). Ended by Disconnect, it
 stops at once.
 
-## The browser service (`bombadil-browserd`, read half)
+## The browser service (`bombadil-browserd`)
 
 One user service holding a lasting DevTools websocket to each page of the panel's Chromium it works on (at most 8;
 `ws.py`, and the HTTP side that lists the pages stays in `browser.py`). Socket `browserd.sock`, JSON lines as above,
 peers of the person's uid only, and not a peer inside an agent's scope (as `connect.sock` tells one,
 asked again for every request and failing closed; the answer is `refused` and the connection is closed). It serves
 16 clients at once, takes a line of at most 1 MiB and closes a client that has been silent for 10 minutes. Its callers
-are agentd's: the setup recipes of Slack and of a calendar, and the pointer on a call's button
-([CALENDAR.md](CALENDAR.md#join-and-the-calls-window)). None of them is a turn's process. Without that check a turn could
-open pages of its own choosing and, through `take`, write a token of its own choosing into any connection. Failures are one sentence and a code: `bad_request`
+are agentd's: the setup recipes of Slack and of a calendar, the pointer on a call's button
+and the agent's hands ([CALENDAR.md](CALENDAR.md#join-and-the-calls-window)). None of them is a turn's process. Without that check a turn could
+open pages of its own choosing, make itself a hand while the person has the browser and, through `take`, write a token of its own choosing into any connection. Failures are one sentence and a code: `bad_request`
 (also for an argument the op does not take), `refused`, `no_browser`, `no_tab`, `not_found`, `page` (the page did not
 answer) and `internal`.
 
@@ -333,9 +333,103 @@ answer) and `internal`.
 | `wait` | `tab?`, `url?` (regex), `text?` (one of the two at least), `timeout?` (30; at most 900) | `{"matched": bool, "url"}`, polling every 300 ms |
 | `take` | `tab?`, `pattern`, `into: {"connection", "name"}`, `url?` (regex) | `{"stored": bool, "found": bool, "why"?}`: the first match of the regex in the page's visible text, the values of its visible input fields (one that shows dots too) or the `data-clipboard-text` of a visible copy button (a hidden, not-yet-generated field is not read) goes straight to the connection service's `store_secret`; the value is never returned or logged. When the service answers `refused` the next match is tried, at most 8 different ones (`MAX_TAKES`), so a page that shows a calendar connected already does not end the walk; any other answer is the end, and `why` is its sentence. With `url`, nothing is taken unless the page's address matches, decided in the same look as the text |
 
-It has no hands: it never clicks, types or navigates a page by itself (`open` is the one navigation, and it is the
-panel opening). Writing in a page under an orange frame is designed and not built (see
-[everyday work](design/everyday-work-brief.md)).
+It has two halves. This one reads a page, points at what the person is to press and takes a token off it: it never
+clicks, types or navigates a page by itself (`open` is the one navigation, and it is the panel opening). The other one is
+the hands, which do, in view and until the person reaches for the mouse. They share a service because both need a lasting
+connection to the same browser.
+
+## The browser hands
+
+The ops of `browserd.sock` that act in a page, for the agent's browser tools. How they behave and why, what the person
+sees, the guard and the tests are in [`architecture/browser-hands.md`](architecture/browser-hands.md); this section is
+the wire. It was checked on 2026-12-25 against the code at `9635d26`, after a second round of fixes.
+
+A **hand** is one turn's use of the browser. Its name is 8 to 64 characters of `a-f0-9`, chosen by agentd, and one is out
+at a time: `hands_begin` ends the one before it. Each of its acts waits for the one before, and none of them is done
+once the person has the browser. The one caller is agentd: like every op of this service these are refused to a process
+inside a turn, so the agent reaches them only through its tools.
+
+| op | args | result |
+|---|---|---|
+| `hands_begin` | `hand`, `still?` (true: no motion) | `{"hand"}`. Touches no page |
+| `hands_open` | `hand`, `url` (`http` or `https`, at most 8000 characters) | an act's answer. The first makes a tab of the hand's own, which slides the panel in; later ones navigate that tab, or open another when the page in it hangs. A tab of the person's is never navigated. An address that answers for the person by being opened is `refused` |
+| `hands_look` | `hand`, `find?` (at most 200 characters) | an act's answer with `text` (the page as a screen reader is told it, with a ref such as `e12` on what can be used and a table's row on one line; at most 16 000 characters, 6 000 with `find`) and `links` (at most 400). A box that holds a password, a code or card or bank details says only whether it is filled in ([the look](architecture/browser-hands.md#the-look)). With no page yet it takes the tab in front of the person |
+| `hands_click` | `hand`, `ref` | an act's answer. A ref means what the last look that showed it called it; when the thing is called something else by now the answer is `stale`. A page that puts something else under the pointer at the moment of the press never gets it, and after four tries the answer is `page` |
+| `hands_type` | `hand`, `ref`, `text` (at most 20 000 characters), `add?`, `enter?` | an act's answer. The text replaces what is there, or goes after it with `add`. On a list to choose from it names the choice, which is judged as a click on it, and an `enter` after it is pressed on that list; a date, a colour and a slider are set. With `enter` and a `stop` of `leaving` or `unreadable` the text is in the box and only the Enter was held back |
+| `hands_key` | `hand`, `key` (Enter, Tab, Shift+Tab, Escape, Space, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, PageUp, PageDown, Home, End, Backspace, Delete) | an act's answer. `bad_request`: Backspace and Delete with the keyboard on anything but a box to write in, a key that would choose at once in a list or on a radio button (arrows, PageUp, PageDown, Home, End), and Enter while a dialog is open in which nothing has the keyboard. When the keyboard went elsewhere before Enter, Space, Backspace or Delete, the answer is `page` and the key was not pressed |
+| `hands_scroll` | `hand`, `to` (`down`, `up`, `top`, `bottom`), `ref?` (a box that scrolls) | an act's answer |
+| `hands_read` | `hand`, `start?` | an act's answer with `text` (the page's words, 20 000 characters from `start`) and `left` (how many come after) |
+| `hands_over` | `hand`, `why` (`signin`, `code`, `puzzle`, `pay`, `asked`) | the state: the person has the browser |
+| `hands_watch` | `hand`, `seen` (the `seq` last known), `timeout` (0 to 30 seconds; a caller of `client.py` says `seconds`) | the state, as soon as its `seq` is not `seen`, or when the time is up. It is also the sign that somebody still wants the hand, which is over after 45 seconds without one |
+| `hands_end` | `hand` | `{}`. Everything of ours leaves the page. A hand that is already gone is no failure |
+
+**An act's answer:**
+
+```json
+{"done": false, "own": true, "untrusted": true,
+ "page": {"url": "https://mail.example.com/compose", "title": "New message", "host": "mail.example.com"},
+ "happened": [], "stop": {"why": "leaving", "button": "Send"}}
+```
+
+- `happened`: any of `navigated`, `new_tab`, `download`, `alert` (its words are in `alert`), `not_changed` and
+  `still_loading`.
+- `own`: whether the tab is one the hand opened itself, or the person's.
+- `stop`, when the act was not done because it is the person's: `leaving` (a button that reaches people; `button` is its
+  name) and `unreadable` (a button with no name to read) leave the pointer on the button and the browser with the
+  machine. `signin`, `code`, `puzzle`, `pay`, `file`, `shared` and `dialog` hand the browser over.
+
+**The state**, from `hands_over` and `hands_watch`:
+
+```json
+{"seq": 14, "holder": "person", "why": "gone", "doing": null, "wants": null, "untrusted": true,
+ "page": {"url": "https://example.com/tokens", "title": "Tokens", "host": "example.com"},
+ "did": [{"kind": "page", "url": "https://example.com/tokens", "title": "Tokens"}, {"kind": "click", "name": "Copy"},
+         {"did": "gone", "name": "Send"}]}
+```
+
+- `holder`: `machine`, `person`, or `nobody` once the hand has ended.
+- `why`, when it is the person's: `took` (mouse, key, touch, another page or tab), a stop's reason, `hidden` (they put
+  the panel away), `closed` (the page), `asked` (the agent gave it), `pressed` (they pressed the button that waited) or
+  `gone` (that button left the page while they had it, and nobody was seen to press it).
+- `doing`: `{"verb", "name", "host"}` while an act runs, said before anything moves.
+- `wants`: the name of the button the pointer waits on; "this button" when it has none. `null` once it was pressed, or
+  has been off the page, or hidden on it, for 1.5 seconds. A button of the same name drawn in its place goes on waiting.
+- `did`: what the person did since they took it, at most 12, addresses without what stands after `?` or `#`. Never what
+  they typed. An entry with `kind` is theirs, `page` or `click`. An entry `{"did": "gone", "name"}` says that the button
+  that waited is not on the page any more and may have been sent all the same. It comes while the machine has the
+  browser too, unless an act of the machine's own came in between.
+
+**Codes** beside the service's own: `taken` (the person has the browser), `no_hand` (that hand is over, or the service
+started again), `stale` (the ref is from a page that is gone, or the thing is called something else by now), `covered`
+(something lies over it), `not_field` (nothing to type in) and `hidden` (the panel was put away). `refused` is also the
+answer in the tab in which a connection is being set up (Slack, a calendar), for 2 minutes after the setup last used
+it, and on a page that keeps the mouse to itself, where the person would not be heard. The sentence that comes with a code never holds a word of the page or of what
+was typed.
+
+**What had already gone out.** The error answer to an act can have `went` beside its `code` and sentence, when input of the
+machine's had left before the act was stopped:
+
+```json
+{"id": 7, "ok": false, "code": "taken", "error": "The person has the browser.",
+ "went": {"kind": "click", "name": "Add to basket"}}
+```
+
+- `kind`: `click`, `type` (any piece of the text, or a choice) or `key`. `name` is the control's name, or the key's; it is
+  the one word of the page an error answer can hold, and never what was typed.
+- It comes only with `taken`, `hidden`, `no_hand`, `no_tab`, `page` and `stale`. A scroll and an address that was opened
+  have none, and neither has a choice in a list or a press that was held back.
+- In Python it is `BrowserdError.went`, a dict or `None`. Whoever reads it looks at the page before doing the act again.
+
+**On agentd's socket:**
+
+| Message | Who | What |
+|---|---|---|
+| `{"type": "browser-tool", "id", "turn", "op", ...}` | os-mcp to agentd | one of the agent's browser tools: `op` is `open`, `look`, `click`, `type`, `key`, `scroll`, `read`, `over`, or `put_away` (`hide_panel` sends it first, so that the machine's own putting away is not taken for the person's). Taken only for the turn that is running |
+| `{"type": "browser-result", "id", "ok", "text"}` | agentd to that client | the sentence for the model. Page words stand between marks, as a mail's do. A turn that runs by itself (a routine's, or one that goes with an unattended update) gets one refusal for all of them but `put_away`, since nobody watches it. `put_away` is refused while the person has the browser and while a button waits for them |
+| `{"type": "wheel", "on", "line", "host"}` | agentd to every client | the row above the pill: `line` is `You have the browser` or `Yours: ` and the button. Sent at every change, and last in the greeting while it is on. Sent again, unchanged, when an ask from before the person had the browser starts, so that the bar goes on offering Continue |
+| `{"type": "wheel", "op": "done"}` | the bar to agentd | the person is done with the browser. Heard only from the person (`_persons`), so not from inside a turn |
+| `{"type": "wheel", "op": "show"}` | the bar to agentd | the person pressed the words of the row: the browser panel comes to the front. Who has the browser does not change. Heard only from the person, and only while the row is up. Any other `op` is ignored |
+| `{"type": "open-result", "ok": false, "text"}` | agentd to the one client that asked | the answer to an `open_url`, or an `open` of kind `url`, from a turn, a job or a routine's command, when its page was not opened because the person has the browser, or because a button there waits for them. A link that opens has no answer. `bin/bombadil-browser` prints the text on its standard error and ends with 0 |
 
 ## agentd: proposals, the press and what is said
 
@@ -584,14 +678,14 @@ fake engine are left out.
 | `connect/slack.py`, `slack_setup.py` | the Slack driver and its setup recipe |
 | `connect/mcpconn.py`, `recipes.py` | the MCP driver and the recipe loader |
 | `connect/caldriver.py`, `ics.py`, `calstore.py`, `calendar_setup.py`; `agenda.py`, `today.py`, `calls.py` | a calendar's driver, the reader of its file, the copy and the setup recipe; the day, its card, Join and the line before a meeting at agentd ([CALENDAR.md](CALENDAR.md#parts)) |
-| `browserd/` | the service, the CDP session, the overlay script, the client |
+| `browserd/` | the service, the CDP session, the overlay script, the client; and the hands: `hands.py`, `handtab.py`, `handpage.py`, `look.py`, the guard `leaving.py` with `share/bombadil/leaving.toml`, and `tools.py` with the agent's browser tools and agentd's broker |
 | `proposals.py`, `outbox.py` | proposals and the press path |
 | `connect/tools.py`, `connect/watch.py`, `notifications.py` | the agent's tools, pushes to notices and cards, notifications to notices |
 | `connect/cardmake.py` | the message, task and list cards as plain dicts, from what the service, the mail service or a proposal said |
 | `agentd.py` | the wiring: `_press`, `_connect_tool`, `_proposal_op`, `_card_action`, `_notification`, and `_persons`, which says whether a client is the person's |
 | `procs.py` | `in_turn_scope` and `cgroup_of`: whether a process is inside an agent's scope (`AGENT_SCOPES` has the names) |
 | `mcp_server.py`, `cardtools.py` | `mcp_server.py` registers the six tools (`connect.tools.register`); `show_card` in `cardtools.py` draws diagrams only |
-| `paths.py` | `connect_socket`, `connect_state`, `browserd_socket`, `proposals_file` |
+| `paths.py` | `connect_socket`, `connect_state`, `browserd_socket`, `leaving_table`, `proposals_file` |
 | `cards.py`, `shell/MessageFace.qml`, `TaskFace.qml`, `ListFace.qml` | the card kinds, their checks and the faces that draw them |
 | `shell/CardHost.qml` | the card's frame and its face, by the card's type |
 | `shell/Draft.qml`, `DraftBar.qml` | the rules that make the press the person's, and the warnings, the receipt and the button under the box |

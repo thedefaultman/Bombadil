@@ -4,11 +4,12 @@ import re
 import socket
 import subprocess
 import time
+import types
 
 import pytest
 from test_jobs import Systemd
 
-from bombadil import agentd, desk, launcher, paths, providers
+from bombadil import agentd, desk, hypr, launcher, paths, providers
 from bombadil.jobs import Jobs
 
 
@@ -1503,11 +1504,34 @@ async def test_the_brain_learns_a_turns_scope_before_its_cli_starts(home, monkey
     await _ask(w, "hello")
     await _read_until(r, "turn_end")
     row = _rows()[-1]
-    assert row["unit"] == f"bombadil-turn-{os.getpid()}-1-{int(row['started'])}"
+    name, _, began = row["unit"].rpartition("-")
+    assert name == f"bombadil-turn-{os.getpid()}-1" and abs(int(began) / 1000 - row["started"]) < 0.01
     notes = await noted.wait(2)
     assert notes[0][1]["unit"] == row["unit"]
     w.close()
     server.cancel()
+
+
+@pytest.mark.asyncio
+async def test_two_turns_with_one_number_in_one_second_have_scopes_of_their_own(home, monkeypatch):
+    """systemd refuses a name whose last scope it has not put away yet, and the turn is over as it starts. The tests
+    start many a first turn in one process."""
+    from bombadil import procs
+    units = []
+    monkeypatch.setattr(agentd.brain_client, "notify", lambda *a, **k: True)
+    monkeypatch.setattr(procs, "scope_supported", lambda: True)
+    monkeypatch.setattr(procs, "in_scope", lambda cmd, unit: units.append(unit) or cmd)
+    second = int(time.time())
+    monkeypatch.setattr(agentd.time, "time", lambda: second + len(units) * 0.05)
+    for _ in range(2):
+        d = agentd.AgentD(providers.Fake("x"), agentd._NoSnapshots())
+        server, r, w = await _start(d)
+        await _ask(w, "hello")
+        await _read_until(r, "turn_end")
+        paths.turns_log().unlink()
+        w.close()
+        server.cancel()
+    assert len(units) == 2 and len({u.rpartition("-")[0] for u in units}) == 1 and len(set(units)) == 2
 
 
 class ScriptedCodex(providers.Codex):
@@ -3355,3 +3379,35 @@ async def test_with_vitals_switched_off_there_is_no_card_and_no_looking(home):
     assert d._vitals_task is None
     w.close()
     server.cancel()
+
+
+@pytest.mark.asyncio
+async def test_a_new_desktop_has_no_session_in_front(tmp_path, monkeypatch):
+    """Hyprland crashed and came back with agentd still running: the window that was in front is gone."""
+    async def hangs_up(_reader, writer):
+        writer.close()
+
+    servers = [await asyncio.start_unix_server(hangs_up, str(tmp_path / name)) for name in ("old", "new")]
+    paths = [tmp_path / "old", tmp_path / "old", tmp_path / "new"]
+    monkeypatch.setattr(hypr, "events_path", lambda: paths.pop(0) if len(paths) > 1 else paths[0])
+    seen = []
+
+    class Sessions:
+        def focused(self, window_class):
+            seen.append(("focused", window_class))
+
+        def look_at_front(self):
+            seen.append(("looked",))
+
+    task = asyncio.create_task(agentd.AgentD._follow_focus(types.SimpleNamespace(dev=Sessions())))
+    try:
+        for _ in range(100):
+            if seen.count(("looked",)) >= 3:
+                break
+            await asyncio.sleep(0.1)
+    finally:
+        task.cancel()
+        for server in servers:
+            server.close()
+    # Listening again to the same desktop changes nothing; a new one forgets what was in front, then asks.
+    assert seen[:4] == [("looked",), ("looked",), ("focused", ""), ("looked",)]

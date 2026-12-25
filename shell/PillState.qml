@@ -86,6 +86,21 @@ QtObject {
                                                 && !_lineHeld())) && connected && !_answered) _sayOwed()
     property bool _answered: false   // the notice that ends just now was pressed
 
+    // The wheel of the browser: `on` while the browser is the person's ("You have the browser": they took it, or
+    // the machine handed it over) or a button there waits for their own press ("Yours: Send"). `host` is the page's.
+    // agentd turns it on and off. It lasts through the rest of the turn, its closing line, the idle pill and a turn
+    // somebody else asks for, so nothing here ends it with a turn or a line: only Done does, and a lost socket.
+    // WheelRow draws it.
+    readonly property var _noWheel: ({ on: false, line: "", host: "" })
+    property var wheel: _noWheel
+    // A "continue" is on its way: pressed or typed, it waits in the queue or runs. Continue is gone meanwhile, so
+    // that one press is one "continue". `_goingOn` covers the moments the queue does not: "asked" from the press
+    // until agentd lists it, "runs" from the start of its turn until agentd says whose the wheel is.
+    readonly property bool continuing: _goingOn !== "" || queue.some(q => _isContinue(q.prompt))
+    property string _goingOn: ""     // "", asked, runs
+    property double _continuedAt: 0  // when Continue was last pressed
+    readonly property int slip: 500  // the second click of a double click comes within this (ms)
+
     // The line: "working" while a turn runs, "closing" for how it ended, "local" for an
     // open/undo/stop answered without the model, "welcome" for agentd's greeting, "setup" for choosing
     // the AI and signing in, "resting" for the AI out of plan or paused (it fades like a closing line),
@@ -255,7 +270,10 @@ QtObject {
         return lines.slice(0, n).join("\n")
     }
 
-    function _setQueue(q) { queue = q }
+    function _setQueue(q) {
+        queue = q
+        if (_goingOn === "asked" && q.some(x => _isContinue(x.prompt))) _goingOn = ""   // (the queue says it from here)
+    }
 
     function _facts(list, most) {
         return (list && typeof list === "object" ? Array.from(list) : []).filter(f => f && typeof f === "object"
@@ -448,10 +466,15 @@ QtObject {
             _noteAsk(String(r && r.opens ? r.opens.value : row), -1)
             clickedAt = _askedAt      // the window that opens is what the click asked for: the card stays beside it
         }
+        // The browser is a window over the whole screen: the keyboard goes back before it comes, and the card (with the
+        // AI card the same click opened) is not left lying on the page.
+        const browser = cardId === "holding" && action === "open" && row === "browser"
+        if (browser) handOff()
         const m = { type: "card_action", card: cardId, action: action }
         if (row !== undefined && row !== null && row !== "") m.row = row
         if (typeof text === "string") m.text = text
         outgoing(m)
+        if (browser) { closeAi(); dismissCard() }
         return true
     }
 
@@ -580,6 +603,7 @@ QtObject {
             _noticeEnd(ev.id)
             return
         }
+        if (ev.type === "wheel") { _takeWheel(ev); return }
         if (ev.type === "ai") { aiRows = ev.rows && typeof ev.rows === "object" ? Array.from(ev.rows) : []; return }
         if (ev.type === "memory") { _memoryAnswer(ev); return }
         if (ev.type === "found") { _takeFound(ev); return }
@@ -594,6 +618,7 @@ QtObject {
         if (ev.type === "recovery_key") { _keyCard(ev); return }
         if (ev.type === "local") {
             // agentd answered our prompt without the model: no turn is coming.
+            if (_goingOn === "asked") _goingOn = ""
             if (optimistic) { optimistic = false; mode = "local"; line = "…"; source = "step"; sticky = false; undoMsg = null; lineAt = _now() }
             return
         }
@@ -622,6 +647,7 @@ QtObject {
             if (!_keepsCard()) card = null   // (a box the person is writing in stays: they are in the middle of it)
             // "Claude is back. Running your 3 waiting asks." goes on being said over the turn it starts.
             if (_backLine !== "" && mode === "local" && line === _backLine) { flash = line; flashAt = lineAt; flashFor = fadeAfter }
+            if (_isContinue(ev.prompt) && !ev.asked_by) _goingOn = "runs"   // (before it leaves the queue)
             _setQueue(queue.filter(q => q.turn !== ev.turn))
             _dropFound(ev.turn)
             if (!optimistic || mode !== "working") startedAt = _now()
@@ -643,6 +669,7 @@ QtObject {
             break
         case "error":
             if (ev.turn === null || ev.turn === undefined) {
+                if (_goingOn === "asked") _goingOn = ""   // (it may have been our "continue" that was refused)
                 if (mode === "working" && !optimistic) { flash = _firstLines(ev.text, 1); flashAt = _now(); flashFor = 3500 }
                 else { optimistic = false; mode = "local"; line = _firstLines(ev.text, 2); source = "error"; sticky = false; undoMsg = null; lineAt = _now() }
             } else if (ev.turn === turn) {
@@ -691,6 +718,7 @@ QtObject {
                                                                   && typeof k.title === "string").slice(0, 2)
             keptAt = _now()
             mode = "closing"; lineAt = _now(); fadeAfter = 12000
+            if (_goingOn === "runs") _goingOn = ""   // (whose the browser still is, they may say it again)
             break
         case "local":
             // A picture that could not be drawn puts the last one away: the error under a picture of
@@ -1050,13 +1078,55 @@ QtObject {
         notices = _ordered(notices.filter(n => n.id !== id))
     }
 
+    // -- the wheel of the browser --
+
+    // agentd's word on whose the browser is. The name in "Yours: Send" is a button's on somebody's page, so the
+    // line is made plain as a notice's is. One that is on and says nothing still has its row: Continue is the way
+    // back.
+    function _takeWheel(ev) {
+        if (_goingOn === "runs" || ev.on !== true) _goingOn = ""   // newer than the "continue" that ran
+        wheel = ev.on === true
+            ? { on: true, line: _plain(ev.line, 200) || "You have the browser", host: _plain(ev.host, 120) } : _noWheel
+    }
+
+    function _isContinue(prompt) { return /^continue[.!]*$/i.test(String(prompt || "").trim()) }
+
+    // Continue on the row: the word itself, as if it was typed ("On it" at once, or a waiting chip while a turn
+    // runs or the AI rests). agentd takes the wheel when that turn starts. No window opens, so the keyboard stays
+    // where it is.
+    function continueTurn() {
+        if (continuing || _offline()) return
+        _goingOn = "asked"       // (before it is sent: a socket that drops on the write clears it again)
+        _continuedAt = _now()
+        submit("continue")
+    }
+
+    // The row's words: the browser, back on the screen from behind whatever is in front of it.
+    function wheelShow() {
+        if (_offline()) return
+        handOff()       // (what is typed next is for the page: a password must not land in a summoned pill)
+        outgoing({ type: "wheel", op: "show" })
+    }
+
+    // Done on the row: the person is finished there and nothing is to go on. The row goes at the press, as a
+    // dismissed notice does. Not for the second click of a double click on Continue: that chip has just gone, and in
+    // a row that a long name made wide, Done slid to where the pointer is.
+    function wheelDone() {
+        if (_offline()) return
+        const since = _now() - _continuedAt
+        if (since >= 0 && since < slip) return
+        outgoing({ type: "wheel", op: "done" })
+        wheel = _noWheel
+    }
+
     // What the line is saying, for `quickshell ipc call line state` (the VM smoke test and the desktop test).
     function snapshot() {
         const r = _replyOf(card)
         return { mode: mode, line: line, flash: flash, noticeShown: noticeShown, notices: notices, kept: kept,
                  card: card ? { id: card.id, type: card.type, title: card.title,
                                 draft: r ? { proposal: r.proposal || "", state: r.state, ready: r.ready === true } : null }
-                            : null }
+                            : null,
+                 wheel: wheel.on ? { line: wheel.line, host: wheel.host, continuing: continuing } : null }
     }
 
     function submit(text) {
@@ -1104,6 +1174,7 @@ QtObject {
         connected = false
         notices = []   // agentd's own stack died with it; the new one sends what is live
         _acted = ({})
+        wheel = _noWheel; _goingOn = ""   // the same: its chips reach nobody, and it is sent again if it still holds
         busy = false
         optimistic = false
         _helloSent = false

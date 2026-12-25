@@ -2,15 +2,16 @@
 a command's output (docs/TIP-SCENES.md, "The truth rule").
 
 A storyboard could show a line the real machine never says, and the day a real line changes it would go on
-showing the old one. So the sentences of narrate, launcher, desk, jobs, vitals, rest, sysmap, today, agentd and the
-shell's own QML are made here by calling the real functions with fixture inputs (tests/tip_truth.py), and every
-`template` string of every scene is held to them, whole. A real line that changes fails here, in the scene that
-shows it. What the code cannot be asked is named below, one string at a time, with why.
+showing the old one. So the sentences of narrate, launcher, desk, jobs, vitals, rest, sysmap, today, agentd, the
+hands in the browser and the shell's own QML are made here by calling the real functions with fixture inputs
+(tests/tip_truth.py), and every `template` string of every scene is held to them, whole. A real line that changes
+fails here, in the scene that shows it. What the code cannot be asked is named below, one string at a time, with why.
 """
 
 import difflib
 import re
 from collections import Counter
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -95,6 +96,7 @@ def said(home, monkeypatch, brain, desk, bar, widgets_card, day_bar):  # noqa: F
     tt.vital(s)
     tt.drawn(s)
     tt.agent_says(s, monkeypatch)
+    tt.hands_say(s)
     tt.note_says(s, monkeypatch)
     tt.brain_says(s, brain, monkeypatch)
     tt.shell_says(s)
@@ -103,6 +105,7 @@ def said(home, monkeypatch, brain, desk, bar, widgets_card, day_bar):  # noqa: F
     tt.day_says(s, day_bar)
     tt.bang_ends(s, bar, monkeypatch)
     tt.pill_says(s, bar)
+    tt.wheel_says(s, bar)
     tt.buttons(s)
     return s
 
@@ -182,17 +185,29 @@ def test_a_typed_command_changes_nothing_so_the_pill_gives_its_output_no_buttons
 
 def test_a_line_has_buttons_only_after_a_step_that_changed_something(said):
     """Undo and Details close a turn that changed something. So a scene that draws them has shown, before, a step
-    the narrator counts as a change (it gives that step a `done`). Open stands beside a promise's line instead."""
+    the narrator counts as a change (it gives that step a `done`). Two others stand elsewhere: Open beside a promise's
+    line, and the browser row's own two chips, which the next test keeps to that row."""
     seen = 0
     for row in ROWS:
         steps = []
         for b in row.beats:
             if b.get("line"):
                 steps.append(b["line"])
-            if set(b.get("buttons") or []) - {"Open"}:
+            if set(b.get("buttons") or []) - {"Open"} and b["buttons"] != said.wheel.buttons:
                 seen += 1
                 assert any(line in said.changes for line in steps), f"{row.id}: buttons after no step that changed anything"
     assert seen >= 5
+
+
+def test_continue_and_done_stand_beside_the_words_that_say_who_has_the_browser_and_nowhere_else(said):
+    """The row above the pill while the browser is the person's is drawn as a line with its two chips. So those words
+    never stand without the chips, no chip of it stands beside other words, and the stone is not working then: the
+    machine keeps its hands off."""
+    found = [(row.id, b) for row in ROWS for b in row.beats
+             if b.get("line") == said.wheel.line or set(b.get("buttons") or ()) & set(said.wheel.buttons)]
+    assert [tid for tid, _ in found] == ["browser"]
+    for _, b in found:
+        assert b["line"] == said.wheel.line and b["buttons"] == said.wheel.buttons and b["stone"] == "rest"
 
 
 # -- consistency: the strings of one scene agree with each other --
@@ -350,6 +365,40 @@ def test_a_waiting_ask_is_one_the_person_typed_and_says_why_it_waits_in_the_chip
     assert all(b.get("queue") in (None, [], queued["queue"]) for b in beats)
 
 
+def test_the_hands_go_on_from_the_click_the_person_stopped_once_they_say_continue(said):
+    """What the browser's tip teaches, in its order: a click is on its way, the person takes the browser, they type
+    the word the row's Continue sends, and the same click is made. Only then has the page changed."""
+    beats = beats_of("browser")
+    lines = [b["line"] for b in beats if b.get("line")]
+    took = lines.index(said.wheel.line)
+    assert lines[took - 1] == lines[took + 1] and lines[took - 1].startswith("Clicking ")
+    assert said.wheel.sends == {"type": "prompt", "text": "continue"}
+    typed = [b["type"] for b in beats if "type" in b]
+    assert typed == [BY_ID["browser"].words, said.wheel.sends["text"]]
+    before, after = [b for b in beats if tip_scene.shows_window(b)]
+    assert beats.index(before) < beats.index(next(b for b in beats if b.get("type") == typed[1])) < beats.index(after)
+    assert before["window"] == after["window"] and after.get("reload") and before["from"] == "right"
+    assert [r[0] for r in before["rows"]] == [r[0] for r in after["rows"]] and before["rows"] != after["rows"]
+
+
+def test_a_button_a_scene_shows_the_hands_click_is_one_they_may_press():
+    """A button that reaches other people is the person's to press (browserd/leaving.py). A scene that showed the
+    machine clicking one would teach a thing it does not do."""
+    from bombadil.browserd import leaving
+
+    table = leaving.load()
+    assert table.broken == ""
+    clicks = {(row.id, *m.groups()) for row in ROWS for b in row.beats
+              if (m := re.fullmatch(r"Clicking “(.+)” on (\S+)", b.get("line") or ""))}
+    assert clicks == {("browser", "Renew all", "example.com")}
+    for tid, name, host in clicks:
+        for form in (False, True):
+            button = leaving.Target(host=host, top_host=host, lang="en", role="button", tag="button", name=name,
+                                    form=form, submit=form)
+            assert table.click(button) is None, f"{tid}: {name!r} is the person's to press"
+            assert table.click(replace(button, name="Send")).why == "leaving"      # (the guard does look at it)
+
+
 def test_the_reason_the_scene_shows_is_what_why_answers_with(said):
     line = next(b["line"] for b in BY_ID["why"].beats if b.get("tag") == "model")
     assert narrate.reason_from(line) == line                         # one plain sentence, as the narrator keeps it
@@ -364,7 +413,7 @@ def filled(words):
 
 # What else a scene types besides the tip's words: the ask a stop or an undo is of, what waits, what follows.
 EXTRA = {"esc": {"install docker and set it up"}, "pause": {"tidy my downloads", "resume claude"},
-         "whyhere": {"brain"}, "undo": {"install htop"}, "lock": {"set a password"}}
+         "whyhere": {"brain"}, "undo": {"install htop"}, "browser": {"continue"}, "lock": {"set a password"}}
 # Where a typed string goes: the launcher's action, or "model" for a sentence for the agent.
 GOES = {"How am I connected?": "picture", "Where did my disk go?": "picture", "How's the machine?": "widget",
         "pause Claude": "rest", "resume claude": "rest", "undo": "undo", "desk": "desk", "brain": "brain",
