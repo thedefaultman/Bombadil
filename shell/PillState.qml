@@ -875,6 +875,12 @@ QtObject {
         submit("continue")
     }
 
+    // The row's words: the browser, back on the screen from behind whatever is in front of it.
+    function wheelShow() {
+        if (_offline()) return
+        outgoing({ type: "wheel", op: "show" })
+    }
+
     // Done on the row: the person is finished there and nothing is to go on. The row goes at the press, as a
     // dismissed notice does. Not for the second click of a double click on Continue: that chip has just gone, and in
     // a row that a long name made wide, Done slid to where the pointer is.

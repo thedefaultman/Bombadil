@@ -130,6 +130,7 @@ UNREADABLE = "The page could not be read just now."
 NOT_OPENED = "That page did not open."
 NOT_ERASED = "That key works only in a box to write in. To remove something else, use the page's own button."
 CHOOSES = "That key chooses at once there. Click the choice you want, or type its words into the list."
+NOBODYS = "Nothing in that box has the keyboard. Click the button you mean."
 SPEAKS = "That page does not answer. It may be showing a message that waits for the user."
 MOVED_ON = "The page went on to something else while it was typed in. Look again."
 KEYS_MOVED = "The page went on to something else, so the key was not pressed. Look again."
@@ -1334,13 +1335,18 @@ class Hand:
         if await tab.is_other(el):
             raise Refusal(STALE, IS_OTHER)
         await tab.watch([(el.sid, el.frame)])
+        stop = None
+
+        async def may_choose() -> bool:
+            nonlocal stop
+            again = await tab.on(handle, "choose", {"text": words, "look": True}, el.sid)
+            stop = await self._choosing(el, handle, again.get("name") or said)
+            return stop is None
+        if kind["kind"] == "select" and not await self._steady(may_choose):
+            return await self._stopped(stop, spot, said)
         await self._sure()
         self._sent("words")                 # (no input, but the page is told of it all the same)
         if kind["kind"] == "select":
-            again = await tab.on(handle, "choose", {"text": words, "look": True}, el.sid)
-            stop = await self._choosing(el, handle, again.get("name") or said)
-            if stop is not None:
-                return await self._stopped(stop, spot, said)
             got = await tab.on(handle, "choose", {"text": words}, el.sid)
             if not got["found"]:
                 raise Refusal(NOT_FOUND, "There is no such choice in that list.")
@@ -1444,6 +1450,8 @@ class Hand:
                 return await self._stopped(stop, None)
             if key in ("Backspace", "Delete"):
                 raise Refusal(BAD_REQUEST, NOT_ERASED)
+            if key == "Enter" and await tab.run("asks"):    # (a page can listen for it anywhere, and press OK for it)
+                raise Refusal(BAD_REQUEST, NOBODYS)
         elif key in ("Enter", "Space", "Backspace", "Delete"):
             about = await tab.about(handle, el.sid, el.frame)
             if about.get("editable"):       # it changes what is written there, as typing does

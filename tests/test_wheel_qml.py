@@ -352,6 +352,14 @@ def test_done_tells_agentd_and_the_row_goes_at_the_press(bar):
     assert bar.warnings == []
 
 
+def test_a_press_on_the_words_brings_the_browser_back_and_changes_nothing_else(bar):
+    """Details, or another panel, can stand in front of the button that the row speaks of."""
+    wheel(bar, YOURS)
+    bar.click("wheelLine")
+    assert [m for m in bar.sent if m["type"] == "wheel"] == [{"type": "wheel", "op": "show"}] and prompts(bar) == []
+    assert row(bar) == (YOURS, BOTH) and bar.warnings == []
+
+
 def test_a_press_that_leaves_the_chip_is_no_press(bar):
     wheel(bar)
     chip = bar.item("wheelDone")

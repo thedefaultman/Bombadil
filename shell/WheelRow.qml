@@ -14,6 +14,8 @@ import Bombadil as Kit
 //   the browser back.
 // - The words are what gives way in a narrow bar. A button on somebody's page can have a long name, and
 //   neither chip may be pushed out by it.
+// - A press on the words shows the browser. Details, or another panel, can stand in front of it while the row
+//   still speaks of a button there. It only shows, so nothing happens when the browser is on screen already.
 // - It is as wide as the pill beside a window (360) at the least, so that its chips stay where they are when
 //   the words change or Continue goes, and a second click does not land on another chip.
 Rectangle {
@@ -82,6 +84,9 @@ Rectangle {
             textFormat: Text.PlainText
             elide: Text.ElideRight
             maximumLineCount: 1
+            Accessible.role: Accessible.Button
+            Accessible.name: text
+            TapHandler { onTapped: row.pill.wheelShow() }
         }
         Chip {
             objectName: "wheelContinue"

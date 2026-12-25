@@ -90,6 +90,8 @@ Client -> daemon:  {"type": "prompt", "text": "..."}   a turn, or a launcher wor
                                                         browser-result
                    {"type": "wheel", "op": "done"}      the row "You have the browser": the person is done
                                                         with it (its Continue is the prompt "continue")
+                   {"type": "wheel", "op": "show"}      ... a press on its words: the browser panel, from behind
+                                                        what is in front of it
                    {"type": "card_action", "card": id, "row"?: id, "action": "open"|"disconnect"|"connect"|
                     "copy_open"|"dismiss"|"pause"|"resume"|"stop"}
                                                         a button on a card or on one of its rows
@@ -989,8 +991,12 @@ class AgentD:
         elif t == "browser-tool":
             await self._send(writer, await self._browser_tool(msg))
         elif t == "wheel":
-            if msg.get("op") == "done" and await self._persons(writer):   # an agent does not put the row away
-                self.hands.done()
+            op = msg.get("op")
+            if op in ("done", "show") and await self._persons(writer):   # an agent does not put the row away
+                if op == "done":
+                    self.hands.done()
+                elif self.hands.wheel["on"]:
+                    self._background(self._show_browser())
         elif t == "proposal":
             await self._proposal_op(msg, writer)
         elif t == "card_action":
@@ -4281,6 +4287,13 @@ class AgentD:
                 kept = browser_tools.kept_error(ev.get("output"))
                 return {**ev, "output": kept, "error": kept != browser_tools.LEFT_FOR_YOU}
         return ev
+
+    async def _show_browser(self):
+        """The row's words were pressed: the browser is on the screen again. Nothing happens when it is already."""
+        try:
+            await asyncio.to_thread(self.panel.show)
+        except (OSError, RuntimeError, ValueError) as e:
+            print(f"agentd: show the browser: {type(e).__name__}: {e}", file=sys.stderr)
 
     def _hides_browser(self, ev: dict):
         """The agent puts another panel or an app of its own in front of the browser. The browser service sees

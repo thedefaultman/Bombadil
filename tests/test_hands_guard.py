@@ -196,6 +196,8 @@ Weekly</label> <input aria-label=Name><button>Send</button></form>""",
 <option>Choose<option>Accept<option>Decline</select><label><input type=radio name=a id=r checked> Not yet</label>
 <label><input type=radio name=a onchange="{SENT}"> Accept</label>
 <select id=c aria-label=Country><option>France<option>Spain</select>""",
+    "/asks": f"""<title>Asks</title><body onkeydown="if (event.key === 'Enter') {SENT}"><p>Notes</p>
+<div role=dialog id=box hidden><p>Invite all 40?</p><button onclick="{SENT}">OK</button></div>""",
     "/palette": """<title>Palette</title><input id=q role=combobox aria-expanded=true aria-controls=l
 aria-label="Type a command"><div id=l role=listbox><div role=option id=o1>Send invite to everyone</div>
 <div role=option id=o2>Settings</div></div><script>
@@ -582,6 +584,22 @@ def test_enter_after_a_choice_goes_to_what_was_chosen_and_not_to_the_box_with_th
     got = stage.refused("type", ref=stage.ref("Room number"), text="214", enter=True)
     assert (got.code, str(got)) == ("page", hands.KEYS_MOVED) and got.went["kind"] == "type"
     assert stage.js("n.value") == "214" and title(stage) == "Desk"
+
+
+def test_enter_with_no_box_that_has_the_keyboard_is_not_pressed_while_the_page_asks_something(stage):
+    stage.open("/asks")
+    stage.js("box.hidden = false")
+    e = stage.refused("key", key="Enter")
+    assert (e.code, str(e)) == ("bad_request", hands.NOBODYS) and title(stage) == "Asks"
+    stage.js("box.hidden = true; document.body.onkeydown = function (e) { document.title = 'heard ' + e.key; }")
+    assert stage.hand("key", key="Enter")["done"] is True
+    assert title(stage) == "heard Enter"
+
+
+def test_a_choice_that_was_left_to_the_person_is_not_said_to_have_been_made(stage):
+    stage.open("/answer")
+    yours(stage, stage.hand("type", ref=stage.ref("Will you come?"), text="Accept"), "Accept")
+    assert stage.runner.call(lambda: stage.service.hands.hand).went is None
 
 
 def test_space_ticks_a_box_in_a_form_that_sends_and_enter_there_is_the_persons(stage):

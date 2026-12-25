@@ -627,6 +627,15 @@ CALLS["page"] = """(function (a) {
           ready: document.readyState, size: document.getElementsByTagName('*').length,
           w: window.innerWidth, h: window.innerHeight};
 })"""
+# Is there a box in front of the page that asks something?
+CALLS["asks"] = """(function (a) {
+  var all = document.querySelectorAll('dialog[open], [role~=dialog], [role~=alertdialog], [aria-modal=true]');
+  for (var i = 0; i < all.length; i++) {
+    if (all[i].getClientRects().length && (!all[i].checkVisibility || all[i].checkVisibility({checkVisibilityCSS: true})))
+      return true;
+  }
+  return false;
+})"""
 CALLS["links"] = """(function (a) {
   var out = [], l = document.links;
   for (var i = 0; i < l.length && out.length < a.max; i++) {

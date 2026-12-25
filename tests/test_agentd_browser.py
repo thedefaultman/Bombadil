@@ -392,6 +392,23 @@ async def test_done_puts_the_row_away_for_everyone_and_the_next_turn_still_hears
 
 
 @pytest.mark.asyncio
+async def test_a_press_on_the_rows_words_shows_the_browser_only_while_the_row_is_there(browserd, person):
+    async with Bar() as bar:
+        shown = []
+        bar.d.panel.show = lambda: shown.append(bar.d.hands.wheel["on"])
+        await bar.ask("look at this page")
+        await bar.tool("look")
+        await _say(bar.w, {"type": "wheel", "op": "show"})
+        browserd.takes()
+        await bar.hears(lambda m: m == ROW)
+        assert shown == []
+        await _say(bar.w, {"type": "wheel", "op": "show"})
+        await until(lambda: shown == [True])
+        assert bar.d.hands.wheel["on"] and browserd.hand is not None
+        await bar.end()
+
+
+@pytest.mark.asyncio
 async def test_done_from_inside_an_agents_turn_does_nothing(browserd, agent):
     async with Bar() as bar:
         await bar.ask("look at this page", asked_by="builder")
