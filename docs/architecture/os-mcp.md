@@ -119,7 +119,7 @@ The executable is `bin/bombadil-os-mcp`; the `bombadil` package links it as `/us
 
 ### The tool catalogue
 
-`tools/list` returns 31 tools, in this order (checked on 2026-11-12): `show_panel`, `hide_panel`, `screenshot`, `snapshot`, `list_snapshots`, `rollback`, `notify`, `desk`, `job`, `show_card`, `system_map`, then the five mail tools `mail_search`, `mail_read`, `mail_mark`, `mail_draft`, `mail_show`, then the five connection tools `messages_unread`, `message_thread`, `tasks_waiting`, `connections`, `propose`, then the ten app tools `app_guide`, `create_app`, `check_app`, `open_app`, `show_app`, `hide_app`, `close_app`, `app_status`, `list_apps`, `app_template`. Every tool also appears to the CLIs as `mcp__bombadil-os__<name>`. "Needs" says whether the tool needs a running Hyprland, `agentd` or the mail service to do its job; tools marked "degrades" still answer without them.
+`tools/list` returns 32 tools, in this order (checked on 2026-12-25): `show_panel`, `hide_panel`, `screenshot`, `snapshot`, `list_snapshots`, `rollback`, `notify`, `desk`, `job`, `asks`, `show_card`, `system_map`, then the five mail tools `mail_search`, `mail_read`, `mail_mark`, `mail_draft`, `mail_show`, then the five connection tools `messages_unread`, `message_thread`, `tasks_waiting`, `connections`, `propose`, then the ten app tools `app_guide`, `create_app`, `check_app`, `open_app`, `show_app`, `hide_app`, `close_app`, `app_status`, `list_apps`, `app_template`. Every tool also appears to the CLIs as `mcp__bombadil-os__<name>`. "Needs" says whether the tool needs a running Hyprland, `agentd` or the mail service to do its job; tools marked "degrades" still answer without them.
 
 **Screen and system**
 
@@ -132,6 +132,7 @@ The executable is `bin/bombadil-os-mcp`; the `bombadil` package links it as `/us
 | `list_snapshots` | none | Lists up to 20 recent snapshots as `[{number, description}]`. | `snapshots.py` | none | Same. Degrades to `[]`. |
 | `rollback` | `number` (optional integer) | With a number: makes that snapshot the root at the next boot (`sudo bombadil-rollback <n>`) and returns `rolled back, reboot to apply`. Without: rolls back to the newest `turn:` snapshot older than `BOMBADIL_TURN_SNAPSHOT` (when it is set), so "undo that" skips the snapshot of its own turn. | `snapshots.py` | Changes the root subvolume on the next boot | `snapper`, passwordless `sudo` as above, and `bombadil-rollback`, an ISO script (`packaging/bombadil/root/usr/bin/bombadil-rollback`), not part of `src/` or `bin/`. Degrades: without snapper a numbered rollback returns `snapshots unavailable` and an unnumbered one `nothing to undo`. |
 | `notify` | `title` (required), `body` | Shows a desktop notification; returns `shown`. | `mcp_server.py` | Runs `notify-send` | The session's D-Bus and a notification daemon. A missing `notify-send` is an error; a failing one is not noticed. |
+| `asks` | `limit` (optional integer, 1 to 50; 10 when absent) | What the person asks most: each group of like asks with its count, its days and up to three of their own sentences, for "what do I ask you most?" ([the loop](loop.md)). | `mcp_server.py`, `loop/store.py` | none: `loop.db` is opened read-only and never made | Nothing. Degrades to a sentence when nothing is counted yet. |
 
 **Through `agentd`**
 

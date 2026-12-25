@@ -31,6 +31,7 @@ The only bind file on `main` is `share/hypr/bombadil.lua`, and it has no `hl.bin
 |---|---|---|---|
 | `Enter` | The pill's field | `pillState.submit(text)`. When it returns true the field is cleared and the keyboard goes back. A blank line, or one typed while the bar is not connected, sends nothing: the field and the keyboard stay, and the second case says `Not connected to the agent yet.`. A blank line also puts a greeting away (`dismissWelcome`). With the name card up, a line that is sent first skips the card (`personaSkip`: agentd keeps the defaults it saved) | `shell/shell.qml:775-782`, `shell/PillState.qml:805-842` |
 | `Esc` with the Widgets card up, before any other `Esc` row | The pill's field | `closeWidgets()` puts the card away and `release()` gives the keyboard back. It does not stop a turn: the words `widgets` do not wait for a turn, so the card can be up while one runs, and a second `Esc` stops it | `shell/shell.qml:806` |
+| `Esc` with a Noticed card a click kept up, before stopping a turn | The pill's field | Puts that card away and does nothing else with the press. The keyboard goes back when the field is empty, and stays with the field when text is typed. A card the pointer only peeks is not the pill's: it goes when the pointer leaves | `shell/shell.qml` (`onEscapePressed`), `shell/LoopState.qml` (`esc`) |
 | `Esc` while a turn runs, from the moment `Enter` shows `On it`, or while a sign-in is under way | The pill's field | `pillState.stop()` sends `stop`; the line reads `Stopping` and the pill keeps the keyboard | `shell/shell.qml:805, 807`, `shell/PillState.qml:131, 877-881` |
 | `Esc` with nothing to stop and the AI card open | The pill's field | `closeAi()` puts the card away and `release()` gives the keyboard back. Typing in the field puts the card away too | `shell/shell.qml:786, 808`, `shell/PillState.qml:923` |
 | `Esc` with text typed, nothing to stop and no AI card | The pill's field | Clears the text | `shell/shell.qml:809` |
@@ -99,6 +100,9 @@ A click on the pill moves the keys to its field and leaves the card up. `Esc` in
 | Click on the pill or its field | Hyprland only | The same as tapping `Super`: this screen's pill takes the keyboard (`focusPill`), and with the name card up the keys move from the card to the pill and the card stays. Elsewhere the layer takes clicks on demand by itself | `shell/shell.qml:455-463, 712, 774` |
 | Click on the name card or on a voice row | The name card | The card takes the keyboard (`wantKeys`: this screen's pill is summoned and the focus goes to the name field). A click on a row also picks that voice | `shell/PersonaCard.qml:133, 163-169`, `shell/shell.qml:438, 552-556` |
 | Click anywhere else | While the pill is summoned | The focus grab clears and `release()` gives the keyboard back, so typing meant for another window never lands in the pill, and a Widgets card that is up goes with it | `shell/shell.qml:465-471` |
+| Pointer resting on the `noticed` chip | Beside the pill, while something waits | The card peeks after `250` ms and goes `300` ms after the pointer has left the chip and the card | `shell/LoopState.qml`, `shell/NoticedChip.qml` |
+| Click on the `noticed` chip | The same | Keeps the card up, gives this screen's pill the keyboard and opens the Noticed window; a second click puts the card away | `shell/LoopState.qml` (`chipClicked`), `shell/shell.qml` |
+| A row's button, `Not now`, `Never`, `Other ways` | The Noticed card and the Noticed window | The button is the ask itself: `Make the word`, `Make an app`, `Got it`, `Send to the project` or `See the report`. Nothing asks again after it. Only the person's press does these: an agent's turn is answered `That is yours to press. It cannot be done from an agent's turn.` | `shell/NoticedCard.qml`, `share/apps/noticed/`, `src/bombadil/loop/service.py` |
 | Pointer over the stone, then a click | While a turn can be stopped | The stone becomes `Stop`; the click sends `stop`. The capsule never shows `Stop`, but a tap on its stone still stops a turn that can be stopped, because the tap handler has no capsule test | `shell/shell.qml:721-748` |
 | Click on the stone | While no turn can be stopped | `pillState.toggleAi()` asks agentd for fresh rows (`ai` with `op: get`) and opens the AI card: 360 px wide, one row per AI. Not connected, it says `Not connected to the agent yet.` instead. A second click puts the card away, and so do typing, a turn starting and a lost socket | `shell/shell.qml:747`, `shell/PillState.qml:132, 856, 915-923`, `shell/AiCard.qml:14-17` |
 | A part of a row on the Widgets card: `Keep`, `When needed` or `Off` | A part the widget can take and is not in (a part it cannot take is dimmed, and the part it is in is raised; neither does anything) | `DeskState.setWidget` sends `desk` with `op: set`, the widget and the state, and only while agentd is connected, the widget is on the card, the state is one its `can` lists and it is not already the widget's. The raised part follows agentd's `desk` message, not the press, and the line above the pill says what happened (`Machine stays on the desk.`) | `shell/WidgetsCard.qml:117-153`, `shell/DeskState.qml:1062-1067` |
@@ -200,6 +204,10 @@ Under reduced motion (`BOMBADIL_REDUCE_MOTION=1`, read once when the shell start
 | `20000` with an empty field, `60000` with text typed, `120000` while the person is in a card's box | How long a summoned pill is left alone before it gives the keyboard back. Typing, in the field or in a card's box, restarts the wait. Text already typed stays in the pill. The wait does not run while the name card is up. A box counts (`composing`) while it has the keyboard or has words in it | `shell/shell.qml:473-483, 783-788`, `shell/PillState.qml:115, 250-254` |
 | `30000`, repeating | The clock text in the pill | `shell/shell.qml:838` |
 | `300` s, from the environment `BOMBADIL_IDLE_SECONDS` | The bar's away timer (an `IdleMonitor`): after this long without input the bar tells agentd the person is away (`presence`), and the next input tells it they are back. `respectInhibitors` stays on, so a video being watched counts as present. agentd reads the same variable to work out how long the person was away | `shell/shell.qml:57-62`, `src/bombadil/voice.py:46, 161` |
+| `250` (`peekDelay`), `300` (`leaveDelay`) | The pointer resting on the `noticed` chip before the card peeks, so crossing it does not flash the card, and the time it may take to get from the chip to the card | `shell/LoopState.qml` |
+| `30000` (`aliveMs`), repeating | The bar telling agentd it is alive, one short line on the socket. The prober calls the bar silent after `75` s (`BAR_FRESH`), two of them missed | `shell/LoopState.qml`, `src/bombadil/loop/probes.py` |
+| `3000` (`focusWaitMs`), `1.5` s (`SUMMON_GRACE`) | How long after a summon the field may still say that it has the keyboard, and how soon it has to for the prober to call the summon good | `shell/LoopState.qml`, `src/bombadil/loop/probes.py` |
+| `10000` | Three presses of `Esc` this close, with a drawer or the Noticed card up, are told to agentd once as an `Esc` that does not help | `shell/LoopState.qml` (`esc`) |
 | `1` s | A second `IdleMonitor`, on only while a greeting waits for its first touch. Keys typed into other windows are invisible to the bar, so it watches for a pause of a second and the activity after it | `shell/shell.qml:64-71` |
 | `150` | The border colour of an app chip. It is neither `Theme.fast` nor `Theme.normal`, so it goes through `Theme.duration` | `shell/shell.qml:644` |
 | `300` (`Theme.slow`) | The pill's border colour change | `shell/shell.qml:711`, `share/qml/Bombadil/Theme.qml:95` |
@@ -414,6 +422,19 @@ The fades, slides and colour changes of the kit's components in `share/qml/Bomba
 
 The shell hides a finished row after `12000` ms (`doneStaysMs`) and the table drops it after `15.0` s, so a done row is listed for three seconds without being shown.
 
+### The loop
+
+What it counts and when it offers are in [the contract](../LOOP.md); these are its clocks.
+
+| Value | What it times | Defined in |
+|---|---|---|
+| `2` s (`DEBOUNCE`), `600` s (`INGEST_EVERY`) | After a turn's row is written, the look at what was asked, so a burst is one look; and a look at least this often | `src/bombadil/loop/service.py` |
+| `15` s (`TICK`), `60` s (`FINDINGS_EVERY`) | How often the service looks at what is due, and how often it reads what the prober found while a bar is connected | `src/bombadil/loop/service.py` |
+| `60` s (`PERIOD`, `PRESENCE_EVERY`) | The prober's run while the person is away, and the most often it asks whether they are. With no event from Hyprland it wakes once a minute | `src/bombadil/loop/runner.py` |
+| `600` s (`AWAY_AFTER`) | No ask and no tap of `Super` for this long, or a locked screen, counts as away for the prober | `src/bombadil/loop/runner.py` |
+| `0.5` s (`RETRY_AFTER`), `2` s (`DRAWER_GRACE`) | A state that looks wrong is looked at again this much later and counts only when it is wrong twice; the drawer has this long to take the keyboard | `src/bombadil/loop/probes.py` |
+| `1` new offer a day, `3` a week; `30` days | The most the loop offers, and how long `Not now` rests a row (or until its count has doubled) | [LOOP.md](../LOOP.md), `src/bombadil/loop/offers.py` |
+| `28` days (`UNUSED_DAYS`) | A word made from an offer and not used this long is put away, with a way back in the Noticed window | `src/bombadil/loop/words.py` |
 ### Notices from connections and notifications
 
 | Value | What it times | Defined in |
@@ -466,6 +487,7 @@ The shell hides a finished row after `12000` ms (`doneStaysMs`) and the table dr
 | `60` characters, `400` asks | A found chip's label (`LABEL`), and how many of the latest past asks the finder looks through (`PAST_ASKS`) | `src/bombadil/finder.py:32-33, 202-207` |
 | `8` notices, `3` chips each, `400` and `40` characters | What the bar keeps of agentd's notices (`maxNotices`), the chips on one, the cut of a notice's text and of a chip's label. agentd keeps `4` notices of `3` actions, lines of `200` characters and labels of `40` | `shell/PillState.qml:66, 736, 741, 743`, `src/bombadil/notices.py:30-33` |
 | `360` px wide, `36` by `20` px switch | The AI card, and a switch on it | `shell/AiCard.qml:16, 69-70` |
+| `300` px wide, at most `3` rows and `2` other ways a row | The Noticed card. The chip counts everything that waits, the card shows the first `3` (`maxRows`, `MAX_ROWS`) | `shell/NoticedCard.qml`, `shell/LoopState.qml`, `src/bombadil/loop/service.py` |
 | `24` px high | The `Undo` and `Details` buttons | `shell/LineButton.qml:11` |
 | `1` line while a turn runs, `2` for a flash, up to `4` once it ended | The line above the pill (`maximumLineCount`) | `shell/StatusLine.qml:137` |
 | `1` line each, `2` for the reason | The exact command, the `after reading` note and the reason (`because`) under a marked step | `shell/StatusLine.qml:182, 216, 199` |
@@ -656,8 +678,9 @@ agentd answers these without a model. A typed line is lowercased, its whitespace
 11. A brain word (418-420).
 12. A Tips word, the whole line and no other: `tips`, `the tips`, `open tips`, `show tips`, `open the tips`, `show the tips`, `what can you do`, `what can I ask` or `help` (421-423, the words at 76-84).
 13. The words of messages and connections: `connect <service>`, and the words that open the unread messages or `Connected here`, bare, with `the` before them or after an open verb (`_connect_action`, 450-463) (424-426).
-14. Each of the open, close and hide verbs, then no verb (427-446). For each, the Mail words come first, then an app, then a panel, then (open only) a utility command.
+14. Each of the open, close and hide verbs, then no verb (427-446). For each, the Mail words come first, then an app, then a panel, then (open only) a utility command, then `noticed` (open and hide, not close).
 15. A widget with a verb: `open`, `show` or `bring up`, `close`, `hide` or `put away`, or `keep`. A line that ends in `?` skips this step (447). The `open` verbs skip `tips`, whose open words are step 12's (`APP_WIDGETS`, 170-174, 495).
+16. A word the person made from an offer in Noticed (`words.toml`), the whole line and no other. It comes last, so a word can never take a name the launcher already knows (`_word_action`).
 
 Core commands, checked before app names:
 
@@ -669,6 +692,7 @@ Core commands, checked before app names:
 | `hide`, `hide it`, `hide that`, `hide everything`, `put it away`, `put that away` | Slides away every special workspace shown on any screen: panels, app drawers and the details drawer | `src/bombadil/launcher.py:54, 744-755` |
 | `desk` | Folds every desk card to its strip, and back. `desk?` goes to the agent | `src/bombadil/launcher.py:55, 408-409, 735-736` |
 | `widgets`, `my widgets`, `the widgets`, `show widgets`, `show my widgets`, `show the widgets`, `open widgets`, `open my widgets`, `open the widgets` | Opens the Widgets card above the pill and takes the keyboard for it ([On the Widgets card](#on-the-widgets-card)). The line says `Opening the widgets`, then `Here are the widgets.` `widgets?` goes to the agent | `src/bombadil/launcher.py:56-57, 408-409, 598, 631, 738-739` |
+| `noticed`, `open noticed`, `show noticed`; `hide noticed` | Opens the Noticed window and keeps its card up above the chip; `hide noticed` puts the chip away and holds offers until one of the other words is said. An app called Noticed keeps its name, because apps are tried first | `src/bombadil/launcher.py` (`NOTICED`), `src/bombadil/loop/service.py` (`noticed_word`) |
 | `lock`, `lock screen`, `lock the screen` | Runs `hyprlock`, or says it is not installed | `src/bombadil/launcher.py:58, 1129-1134` |
 | `restart`, `reboot`, `restart the computer` | `systemctl reboot`, after ending the running turn and holding the queue. `restart?` goes to the agent | `src/bombadil/launcher.py:59, 408-409, 1136-1138` |
 | `shut down`, `shutdown`, `power off`, `poweroff` | `systemctl poweroff`, handled as `restart` is. `shutdown?` goes to the agent | `src/bombadil/launcher.py:60, 408-409, 1140-1142` |
