@@ -36,7 +36,7 @@ setup() {
   local kvm=kvm_amd; grep -qw vmx /proc/cpuinfo && kvm=kvm_intel
   [[ -e /dev/kvm ]] || modprobe "$kvm"
   echo "$kvm" > /etc/modules-load.d/kvm.conf
-  git config --global --get-all safe.directory | grep -qxF '*' || git config --global --add safe.directory '*'
+  grep -qxF '*' < <(git config --global --get-all safe.directory) || git config --global --add safe.directory '*'
 }
 
 sync_tree() {
