@@ -188,7 +188,7 @@ A check is a script that ends with 0 when it is so and 1 when it is not. Anythin
 | … `was`, `said` | how the last look ended, and what it printed when it last spoke |
 | … `fails`, `broken` | looks in a row that could not look and since when; what to tell the user about it |
 | … `looked` | (its time) the last look that worked, for the ones that look seldom |
-| … `due`, `paused`, `last.json` | it came true and `agentd` has not read it; the person paused it; when it last spoke, or how a routine's last run went and how many in a row have failed |
+| … `due`, `paused`, `last.json` | it came true and `agentd` has not read it; the person paused it; when it last spoke, or how a routine's last run went, whether it has said how yet (`unfinished`) and how many in a row have failed |
 | … `asked` | somebody asked for a routine to run now, so it waits neither until they are away nor for a pause or a hold to end |
 | `~/.local/state/bombadil/standing/held.json` | since when everything is held, and the system's timers that were stopped for it. While it is there no timer of the system starts |
 | `~/.local/state/bombadil/standing/lines.json` | the lines nobody has put away: the words, when they came true, the time they were for, what Open opens, how often it has spoken since when, and whether it says that a routine was paused |

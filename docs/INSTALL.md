@@ -1,9 +1,9 @@
 # Installing Bombadil
 
 > **Status:** Partly shipped. Built: the workflow that makes the install image a signed GitHub release (none is published yet), the installer (a fresh install and a refresh), updates from a signed channel (the word "update" in the pill, or `pacman -Syu` typed by hand), and the Windows laptop VM. Not built: the install card in the pill (the word "install" opens the installer's own questions in a terminal drawer, and this page describes those), a download page, and a check of the image's signature by the installer itself. [Not built yet](#not-built-yet) has the rest.  
-> **Code:** `packaging/bombadil/root/usr/bin/bombadil-install`, `packaging/bombadil/root/usr/bin/bombadil-rollback`, `packaging/bombadil/root/usr/bin/bombadil-channel`, `packaging/bombadil/root/etc/pacman.d/bombadil.conf`, `packaging/bombadil/root/etc/pacman.d/bombadil-channel`, `packaging/bombadil-keyring/`, `src/bombadil/installplan.py`, `src/bombadil/launcher.py` (the words `install`, `wifi`, `remote`), `src/bombadil/remote.py`, `src/bombadil/homefix.py`, `install/carry.list`, `share/hypr/bombadil.lua`, `iso/profiledef.sh`, `iso/efiboot/loader/`, `.github/workflows/image.yml`, `scripts/build-in-container.sh`, `scripts/build-iso.sh`, `scripts/build-package.sh`, `scripts/release/`, `scripts/run-vm.sh`, `scripts/wsl-vm.sh`, `scripts/bombadil-vm.cmd`  
-> **Design:** [Releases](architecture/releases.md) (the key, the channels and the image's release), [Installed OS](architecture/installed-os.md) (the principles, the disk and why it is laid out so, Bombadil as a package), [ISO and install](architecture/iso-and-install.md) (the image and the installer's steps), [Session services](architecture/session-services.md) (the Super tap and updating a running system), [VM testing](contributing/vm-testing.md) (what the installer and the update were tested with)  
-> **Verified:** 2026-12-25 against the branch that made it. The page was written from the code and the documents, not from a run on a computer. **Nothing on it has been run on a real computer.** What was run, as [Releases](architecture/releases.md) records it, is the image in virtual machines on GitHub's runners: the three modes `live`, `install` and `update` booted with a signed repository, and the signed update was taken by the real `pacman` inside the guest. No image release was published when this page was written (a build is in `stable` since 2026-12-25, so the owner can publish one by running the Image workflow with publish on, from the main branch: [Releases](architecture/releases.md)), so no published image was downloaded, joined or checked for this page, and the file names in step 1 are the ones `.github/workflows/image.yml` makes. The `sha256sum`, `shasum` and `gpg` commands of step 2 were tried on Linux against a small file and a throwaway key of the same shape (GnuPG 2.4); the descriptions of a good and a bad result come from that, not from a release. `python3 docs/tools/check_docs.py` passes with no errors, and the two diagrams parse with Mermaid's parser (they were not rendered). Not run: the PowerShell and macOS lines, writing a stick, the firmware settings, the installer on a real disk, a refresh, the update on an installed computer, the keyboard-layout line, and the Windows launcher (the documents say its `update` and `refresh` have been run only against stand-ins). NVIDIA graphics and real hardware are unchecked.
+> **Code:** `packaging/bombadil/root/usr/bin/bombadil-install`, `packaging/bombadil/root/usr/bin/bombadil-rollback`, `packaging/bombadil/root/usr/bin/bombadil-channel`, `packaging/bombadil/root/etc/pacman.d/bombadil.conf`, `packaging/bombadil/root/etc/pacman.d/bombadil-channel`, `packaging/bombadil-keyring/`, `src/bombadil/installplan.py`, `src/bombadil/launcher.py` (the words `install`, `wifi`, `remote`), `src/bombadil/remote.py`, `src/bombadil/homefix.py`, `src/bombadil/hardware.py`, `packaging/bombadil/root/usr/bin/bombadil-lock`, `install/carry.list`, `share/hypr/bombadil.lua`, `iso/profiledef.sh`, `iso/efiboot/loader/`, `.github/workflows/image.yml`, `scripts/build-in-container.sh`, `scripts/build-iso.sh`, `scripts/build-package.sh`, `scripts/release/`, `scripts/run-vm.sh`, `scripts/wsl-vm.sh`, `scripts/bombadil-vm.cmd`  
+> **Design:** [Releases](architecture/releases.md) (the key, the channels and the image's release), [Installed OS](architecture/installed-os.md) (the principles, the disk and why it is laid out so, Bombadil as a package), [ISO and install](architecture/iso-and-install.md) (the image and the installer's steps), [Hardware](architecture/hardware.md) (the drivers, safe graphics, the lock, sleep, and what only a real laptop can prove), [Session services](architecture/session-services.md) (the Super tap and updating a running system), [VM testing](contributing/vm-testing.md) (what the installer and the update were tested with)  
+> **Verified:** 2026-12-25 against the branch that made it. The page was written from the code and the documents, not from a run on a computer. **Nothing on it has been run on a real computer.** What was run, as [Releases](architecture/releases.md) records it, is the image in virtual machines on GitHub's runners: the three modes `live`, `install` and `update` booted with a signed repository, and the signed update was taken by the real `pacman` inside the guest. No image release was published when this page was written (a build is in `stable` since 2026-12-25, so the owner can publish one by running the Image workflow with publish on, from the main branch: [Releases](architecture/releases.md)), so no published image was downloaded, joined or checked for this page, and the file names in step 1 are the ones `.github/workflows/image.yml` makes. The `sha256sum`, `shasum` and `gpg` commands of step 2 were tried on Linux against a small file and a throwaway key of the same shape (GnuPG 2.4); the descriptions of a good and a bad result come from that, not from a release. `python3 docs/tools/check_docs.py` passes with no errors, and the two diagrams parse with Mermaid's parser (they were not rendered). Not run: the PowerShell and macOS lines, writing a stick, the firmware settings, the installer on a real disk, a refresh, the update on an installed computer, the keyboard-layout line, and the Windows launcher (the documents say its `update` and `refresh` have been run only against stand-ins). What the page says about safe graphics, the drivers the installer adds and the lock was written from the code of the same day; [Hardware](architecture/hardware.md) says which of it ran in a virtual machine. An NVIDIA chip, and real hardware at all, are unchecked.
 
 This page puts Bombadil on a computer, keeps it up to date, and says what to do when a step goes wrong. It is written to be followed from another device, because the computer you install on is the one you cannot read it on.
 
@@ -31,7 +31,7 @@ flowchart TB
 
 ## Before you start
 
-**Bombadil has been installed only in virtual machines so far, never on a real computer.** The stick may not start on your laptop (NVIDIA graphics and unusual Wi-Fi chips are the likely trouble). Do not install it on a computer you cannot afford to lose or cannot get Windows back on.
+**Bombadil has been installed only in virtual machines so far, never on a real computer.** The stick may not start on your laptop, or start without a part of it (NVIDIA graphics and unusual Wi-Fi chips are the likely trouble). Do not install it on a computer you cannot afford to lose or cannot get Windows back on.
 
 The install **erases the whole disk you pick**. There is no dual boot: if Windows or another system is on that disk, it goes, with everything on it, including the recovery partition the maker put there, so "Reset this PC" will not bring Windows back. To go back to Windows later you need Windows installation media made on another computer. If you want to keep Windows, use [Path C](#path-c-the-windows-laptop-vm).
 
@@ -45,13 +45,13 @@ The install **erases the whole disk you pick**. There is no dual boot: if Window
 | A computer that starts in UEFI mode, x86_64 | The image has no legacy BIOS boot and no ARM build. The installer stops with "This computer did not start in UEFI mode" if it was started the old way. |
 | Secure Boot off, and kept off | The boot loaders on the stick and on the installed disk are not signed. Turning it on again later stops the installed system from starting. (The signatures in step 2 and in [Path B](#path-b-update-an-installed-computer) are another thing: GnuPG signatures on files, which Secure Boot does not look at.) |
 | A disk of 16 GiB or more that may be erased | 16 GiB is about 17.2 GB as drive makers count, so a drive sold as "16 GB" is too small: use 32 GB or more. A smaller disk is listed as "not offered, it is smaller than 16 GB". |
-| A USB stick of 8 GB or more | The image is about 3 GB; the release lists the size of each part. Everything on the stick is erased. |
+| A USB stick of 8 GB or more | The image is about 3.7 GB; the release lists the size of each part. Everything on the stick is erased. |
 | The charger | Keep the laptop plugged in, with the lid open, while the image is written and the whole install runs. A computer that sleeps or loses power in the middle of an install may not start afterwards. |
 | A network | Wi-Fi or a cable. Signing in to the AI needs it, and so does every update. |
 | An account that can use Claude Code or Codex | Claude Code needs a plan that includes it, and Codex a ChatGPT plan that includes it (a free chat account may not). The install does not check the plan: if the sign-in page says the plan does not include it, the AI will not run. Remote control, if you want it, needs a claude.ai account; an API key does not do. |
 | A second device | This page is open on it, since the computer you install on will be wiped. |
-| Intel or AMD graphics | What the tests used is a virtual display. NVIDIA is unchecked. |
-| 8 GB of memory | The install tests ran with 5 to 8 GB, and the live system with 4 GB. Installing on 4 GB, or on a smaller machine, is untested. |
+| Intel, AMD or NVIDIA graphics | One image for all three. The stick runs on the drivers Linux has, and the installer adds NVIDIA's open driver to a computer with a chip that can use it (GTX 16, RTX 20 and newer; older ones stay on Linux's own, at a low speed). What the tests used is a virtual display, so no real graphics chip has been tried. |
+| 8 GB of memory | The install tests ran with 5 to 8 GB, and the live system with 4 GB. Installing on 4 GB, or on a smaller machine, is untested. With less than about 5 GB free the stick is not copied into memory, so it has to stay in until the computer goes dark. |
 
 ## Path A: install on a computer
 
@@ -68,7 +68,7 @@ A release file can be at most 2 GiB, and the image is larger, so it is cut into 
 | `SHA256SUMS.asc` | A signature of `SHA256SUMS` by the owner's release key. |
 | `bombadil-signing-key.asc` | The public half of that key. |
 
-Keep about 6 GB free on the second device: the parts, and then the joined image beside them. The release's notes list the Linux form of the commands of step 2 and the key's fingerprint. (A fork that makes its own image gets one `.iso` and no parts: see [Build the image yourself](#build-the-image-yourself).)
+Keep about 8 GB free on the second device: the parts, and then the joined image beside them. The release's notes list the Linux form of the commands of step 2 and the key's fingerprint. (A fork that makes its own image gets one `.iso` and no parts: see [Build the image yourself](#build-the-image-yourself).)
 
 **Never use an image dated 2026.11.11 or earlier, wherever it came from.** Those could have damaged kernel modules: an option of the image builder wrote zeros over the end of some files, and nothing complained until a driver (a Wi-Fi card, the crypto engine) failed to load. The installer also reads every kernel module back, and stops with "write it again, or try another stick" if one is damaged.
 
@@ -203,19 +203,23 @@ Save the changes and exit. With the boot order set, the computer starts from the
 
 If the boot order is not set, open the **one-time boot menu** while the computer starts (usually F12, Esc or F9) and choose the stick. If the stick appears twice, choose the entry marked UEFI. (Some computers list the stick only if it was already plugged in when they were switched on.) You should see:
 
-1. A boot menu whose Bombadil line, **Bombadil**, is chosen by itself after 3 seconds. (Your firmware may add a line of its own, such as "Reboot Into Firmware Interface"; leave it alone.) If you see **more than one Bombadil line**, this is a test image: choose none of them, turn the computer off, take out the stick and write a release image (step 1) instead.
-2. A quiet screen in a dark ground colour with no boot text.
+1. A boot menu with two lines of Bombadil's: **Bombadil**, which is chosen by itself after 3 seconds, and **Bombadil (safe graphics)**, for a screen that stays black. (Your firmware may add a line of its own, such as "Reboot Into Firmware Interface"; leave it alone.) If a line says **smoke test**, this is a test image: choose none of them, turn the computer off, take out the stick and write a release image (step 1) instead.
+2. `Copying rootfs image to RAM...` on a dark screen: the computer copies the system into its memory first. With a slow stick this takes **up to three minutes**, so do not switch it off. Then the screen is quiet, in a dark ground colour.
 3. The desk: a wallpaper and a **pill** (a single input line) at the bottom. There is no login screen and no password on the stick; it signs `user` in by itself.
 
-Give it a minute or two. A slow stick is the usual reason a start is slow. This is the live system: it starts from the stick, what you change while it runs is held in memory, and the computer's disk is not touched. Nothing you do here survives power-off, except what the installer carries to the installed system (step 8).
+**If the screen stays black** for longer than that, hold the power button until the computer is off, start it again, and in the menu take the second line, `Bombadil (safe graphics)`, with the arrow keys and Enter. It uses no graphics driver, so it is slower and has one resolution, and everything else is the same ([the whole way](ux/flows.md#31-a-black-screen-and-safe-graphics)).
+
+This is the live system: it starts from the stick, what you change while it runs is held in memory, and the computer's disk is not touched. Nothing you do here survives power-off, except what the installer carries to the installed system (step 8).
 
 **Keys.** Tap **Super** (the key with the Windows logo) to type into the pill, or press **Alt+Space**. Tap again to give the keyboard back. **Super+Return** opens a terminal. **Super+Esc** stops whatever the AI is doing. When this page says "say `wifi`" (or `install`, `undo`, `remote`), it means: tap Super, type that word, press Enter. A **drawer** is the panel that slides up over the desk to show a text screen; Esc closes it (after a tap on Super).
+
+**What works on this computer?** Say `this computer`. The pill answers from what Linux finds, with no AI and no network, and draws a picture with a box for each part that needs something. On the stick it also says which driver the installer will add. Ask it before you erase anything. You can ask about one part, too: `will my wifi work`, `does the camera work`. "Works" means that a driver has the part, so play something to hear the speakers.
 
 **The keyboard is a US layout.** On a laptop with another layout, some keys print other characters than their caps show (for example Z and Y, A and Q, or @ and "). Look at what you type in the Wi-Fi password in step 6 and the e-mail address in step 7, and do not change the layout on the stick: the password you set in step 8 has to be typed the same way at the boot screen, which reads a US keyboard too. To change the layout, do it on the installed system (see [Another keyboard layout](#another-keyboard-layout)).
 
 ### 6. Join Wi-Fi (skip it with a cable)
 
-A cable connects by itself. For Wi-Fi: tap Super, type `wifi`, press Enter. A drawer slides up with a list of networks (this is NetworkManager). Move with the arrow keys to your network, press Enter, type its password, press Enter. When it shows as connected, quit the Wi-Fi screen (choose Back or Quit with Tab and Enter), or tap Super and press Esc, and carry on with step 7. If the list is empty, the laptop's Wi-Fi chip needs a driver the image does not have: use a network cable or a USB network adapter. The install itself needs no network.
+A cable connects by itself. For Wi-Fi: tap Super, type `wifi`, press Enter. A drawer slides up with a list of networks (this is NetworkManager). Move with the arrow keys to your network, press Enter, type its password, press Enter. When it shows as connected, quit the Wi-Fi screen (choose Back or Quit with Tab and Enter), or tap Super and press Esc, and carry on with step 7. When the Wi-Fi cannot work, the word `wifi` says why instead of showing an empty list. Some Broadcom chips need Broadcom's own driver, which the stick builds for itself in the first minute or two: wait and say `wifi` again. For a chip with no driver, use a network cable, a USB Wi-Fi adapter or your phone's USB sharing. The install itself needs no network.
 
 If you skip this and pick an AI in step 7 with no network, the pill says "No internet. Connect to a network to sign in to Claude." (Codex, if you picked Codex) and offers **Wi-Fi** and **Try again** buttons. Connect, and the sign-in starts by itself a few seconds later; **Try again** starts it at once.
 
@@ -248,7 +252,7 @@ These are the disks in this computer:
 Which disk? (1-1)
 ```
 
-- **Which disk?** Type its number. With only one disk offered, Enter picks it. The stick is listed but never offered. A disk that holds Windows says so on its line. A disk that is too small, or in use, is listed with the reason it is not offered. If the installer says "There is no disk here that Bombadil can be put on", the firmware's storage mode is hiding the disk: see [When something goes wrong](#when-something-goes-wrong).
+- **Which disk?** Type its number. With only one disk offered, Enter picks it. The stick is listed but never offered. A disk that holds Windows says so on its line. A disk that is too small, or in use, is listed with the reason it is not offered. If the installer says "There is no disk here that Bombadil can be put on", the firmware's storage mode is probably hiding the disk (it says so when it can tell): see [When something goes wrong](#when-something-goes-wrong).
 - **If Bombadil is already on that disk,** the installer next asks "Which? (1-2)": 1 is a refresh (see [Path B](#a-refresh-from-a-newer-image)), 2 carries on with the questions below and erases the disk.
 
 ```text
@@ -258,8 +262,8 @@ Password (empty for none):
 Again:
 ```
 
-- **Password.** **Nothing appears on the screen as you type it, not even dots. That is normal.** Type it, press Enter, then type the same thing again at "Again:". It encrypts everything on the disk except the small EFI partition that holds the boot loader. It is asked **once**, at the boot screen, every time the computer starts, and it is also the account's password. Use letters, numbers, symbols and spaces from a US keyboard, at most 254 characters: the boot screen cannot type an accented letter, so the installer refuses one rather than lock you out. If keys on your laptop print different characters than their caps show (for example Y and Z, or @ and "), pick a password made of letters and digits. (The screen is not locked by it yet: no lock screen is built.)
-- **An empty password** means **no encryption** and an account with no password. The installer asks "Without a password the disk is not encrypted and anyone holding this computer can read it. Install without one? (yes/no)". Only the full word `yes` goes on; anything else asks for the password again.
+- **Password.** **Nothing appears on the screen as you type it, not even dots. That is normal.** Type it, press Enter, then type the same thing again at "Again:". It encrypts everything on the disk except the small EFI partition that holds the boot loader. It is asked **once**, at the boot screen, every time the computer starts, and it is also the account's password. Use letters, numbers, symbols and spaces from a US keyboard, at most 254 characters: the boot screen cannot type an accented letter, so the installer refuses one rather than lock you out. If keys on your laptop print different characters than their caps show (for example Y and Z, or @ and "), pick a password made of letters and digits. It unlocks the screen as well ([the lock](#the-lock-the-lid-and-sleep)).
+- **An empty password** means **no encryption** and an account with no password. The installer asks "Without a password the disk is not encrypted and anyone holding this computer can read it. Install without one? (yes/no)". Only the full word `yes` goes on; anything else asks for the password again. Without a password the screen never locks, because nobody could open it.
 
 ```text
 Time zone, for example Europe/Lisbon [UTC]:
@@ -278,7 +282,9 @@ To go on, type the disk's name (/dev/nvme0n1):
 
 - **The last question.** Nothing has been changed until you type the disk's name in full (`/dev/nvme0n1`). Anything else stops with "nothing was changed". The checks for UEFI mode, a disk that is too small and a disk in use run when you have answered everything, and each stops with an `Error:` line before anything on the disk is touched (the one for a disk in use also says "nothing was changed").
 
-Then it works, printing a line that starts with `==>` for each stage: checking the disk, partitioning, locking the disk with your password (only if you set one), creating the filesystem, copying the system ("a few minutes"), setting up the system, preparing the home folder, bringing your things along, setting up undo, making it start, checking the result and keeping a record. If you installed programs on the stick, one more stage brings them in after that. **Do not turn the computer off, and leave the stick in until the installer says "Installed. Take out the USB stick":** it copies the system from the stick. Under a virtual machine without hardware acceleration this takes much longer than on real hardware; on real hardware it has not been timed.
+Then it works, printing a line that starts with `==>` for each stage: checking the disk, partitioning, locking the disk with your password (only if you set one), creating the filesystem, copying the system ("a few minutes"), setting up the system, preparing the home folder, bringing your things along, adding the drivers this computer needs (only where it needs one), setting up undo, making it start, checking the result and keeping a record. If you installed programs on the stick, one more stage brings them in after that. **Do not turn the computer off, and leave the stick in until the installer says "Installed. Take out the USB stick":** it copies the system from the stick. Under a virtual machine without hardware acceleration this takes much longer than on real hardware; on real hardware it has not been timed.
+
+**Drivers.** The stick carries two sets of drivers that Linux does not have: NVIDIA's open graphics driver, and Broadcom's own Wi-Fi driver. The installer adds a set only to a computer whose hardware needs it, with no network, and asks nothing. It says one line, for example "GeForce RTX 3060, so NVIDIA's open driver". If the driver does not fit, it comes out again, the installer says so in a line that starts with a warning, and the install goes on with what Linux has.
 
 **What comes along from the stick:** the sign-in and the chosen AI, the places on your desk and what Tips has taught, the apps made on the stick, the browser's own settings (`~/.config/chromium`; the browser panel's profile, with the sites you signed in to, stays behind), the Wi-Fi networks you joined, and any program you installed on the stick (put in from the packages the stick already downloaded, so no network is needed). **What stays behind:** Bombadil's own log of turns and the pill's conversation. The AI's own folders (`~/.claude`, `~/.codex`) are copied whole, so anything the stick's AI saved there comes along. The home-folder part of this is `install/carry.list`, one line per path; the Wi-Fi networks and the programs are brought by the installer itself.
 
@@ -290,15 +296,15 @@ Your recovery key. If you ever forget the password, this opens the disk. Write i
     abcdefgh-abcdefgh-abcdefgh-abcdefgh-abcdefgh-abcdefgh-abcdefgh-abcdefgh
 ```
 
-**Do not press Enter yet. Write the key on paper, or take a photo of the screen, and read it back to check it.** It is shown here once, and it is not in the install log. A copy is also kept in `/var/lib/bombadil/recovery-key` on the new disk (root only, so `sudo cat /var/lib/bombadil/recovery-key` shows it again after the first start). That copy sits inside the encrypted disk, so it cannot help if you have lost the password, and nothing removes or shows it for you yet. Keep the paper away from the computer. Without the password and without this key, the disk cannot be opened by anyone, you included.
+**Do not press Enter yet. Write the key on paper, or take a photo of the screen, and read it back to check it.** It is shown here once, and it is not in the install log. A copy is also kept in `/var/log/bombadil/recovery-key` on the new disk (root only) until you say you saved it: the installed system shows it again on a card ([first start](#9-first-start-of-the-installed-system)). That copy sits inside the encrypted disk, so it cannot help if you have lost the password. Keep the paper away from the computer. Without the password and without this key, the disk cannot be opened by anyone, you included.
 
 Last it says "Installed. Take out the USB stick, then Restart." and, in the terminal, "Take out the USB stick, then press Enter to restart." Pressing Enter restarts the computer at once. Take the stick out and press Enter.
 
 ### 9. First start of the installed system
 
 1. At power-on the boot screen shows the mark and **one password line**. Type the password and press Enter. You type it **once**: the system opens the disk a second time by itself. (A disk installed with no password shows no prompt.)
-2. The screen goes quiet, then the desk comes up **already signed in**, with a short welcome line from the voice you chose.
-3. If you ever need GRUB's menu, press **Esc** right after the password is accepted (on a disk with no password, hold **Esc** at power-on). The menu is hidden for one second and then Bombadil starts.
+2. The screen goes quiet, then the desk comes up **already signed in**, with a short welcome line from the voice you chose. On an encrypted disk, a card then shows the recovery key with a QR code of it. Press **I saved it** once you have it on paper or in a photo, which deletes the copy on the computer, or **Later** to see it again at the next start. Say `new recovery key` in the pill to make a fresh one at any time.
+3. **If the screen stays black,** or you need GRUB's menu for another reason: restart, and tap **F4** again and again from the maker's logo on (Fn+F4 on a laptop whose F keys set the brightness and the sound). The third line of the menu is **Bombadil (safe graphics)**: the same system, files and undo, with no graphics driver. With a disk password, tap F4 before the password is asked for, take the line, and type the password then. If the question is already there, press **Esc** and then Enter twice, and the menu shows. Without a key the menu stays hidden, and Bombadil starts after one second.
 4. **Leave Secure Boot off.** The installed disk's boot loader is not signed, so turning Secure Boot on again (a firmware update may do it) stops the system from starting. If that happens, open the firmware settings (step 4), turn it off again and restart.
 
 **Check that it is what you installed.** Press Super+Return for a terminal and type these three lines:
@@ -308,6 +314,14 @@ bombadil version                      # Bombadil, the build's date and commit, a
 bombadil-channel                      # stable: where this computer takes its updates from (Path B)
 sudo snapper -c root list             # the first restore point: "Bombadil <version>, as installed"
 ```
+
+Then say `this computer` in the pill, as on the stick: every part that still needs something has a box of its own, which says what to do.
+
+#### The lock, the lid and sleep
+
+The screen locks with **Super+L**, with the word `lock`, when you close the lid, before the computer sleeps, and after 10 minutes with nobody there. Type the password of step 8 to open it. On an install without a password nothing locks until you set one: say `set a password` (that one is the account's; the disk stays as it is).
+
+The computer sleeps when you close the lid, with a short press of the power button, and on battery after 20 minutes with nobody there. Plugged in, it stays awake with the lid closed as long as the AI works, and with another screen connected it stays awake too. Hold the power button for five seconds to power it off. [Hardware](architecture/hardware.md#the-keys-the-lid-and-the-power-button) has the whole table. None of it has met a real lid or battery.
 
 **Undo.** From now on every turn of the AI starts with a restore point of the whole system, kernel included. Say `undo` in the pill and the last change is taken back when you restart the computer: the pill says so ("Undone. System files go back to before ... when you restart."). The newest 30 are kept.
 
@@ -379,7 +393,7 @@ A **refresh** gives the computer a new system and keeps what is yours. Use it wh
 
 | Kept | Replaced |
 |---|---|
-| Your home folder: files, projects, apps the AI made, the sites you signed in to in the browser panel | The whole system outside home: programs, the kernel, the settings under `/etc` |
+| Your home folder: files, projects, apps the AI made, the sites you signed in to in the browser panel | The whole system outside home: programs, the kernel, the settings under `/etc`. The drivers this computer needs are added again from the stick. |
 | The sign-in and the chosen AI | The boot loader and the EFI partition's contents (the partition itself is emptied, not formatted again) |
 | The computer's name, time zone, language and console keyboard layout | The system's restore points: the new system starts with one, "Bombadil <version>, as installed". Undo cannot go back past the refresh; use the rollback below for that. |
 | The Wi-Fi networks, the SSH host keys, the machine id, the account's password | |
@@ -480,7 +494,7 @@ The installer does not ask for a keyboard layout, and the boot screen reads a US
 echo 'hl.config({ input = { kb_layout = "de" } })' >> ~/.config/hypr/hyprland.lua && hyprctl reload
 ```
 
-A second `hl.config` call sets only the values it names, so the rest stays Bombadil's. The password you set is typed on a US layout at the boot screen, so choose one whose characters you can find on yours.
+A second `hl.config` call sets only the values it names, so the rest stays Bombadil's. The password you set is typed on a US layout at the boot screen, so choose one whose characters you can find on yours. The lock screen is the other way round: it reads the layout you set, so after a change of layout a password with symbols (or with Y and Z, or A and Q) may be on other keys there. It names the layout after a wrong password. If it no longer fits, say `set a password` right after you change the layout and before the screen locks; that changes the account's password and not the disk's.
 
 ## When something goes wrong
 
@@ -490,8 +504,10 @@ A second `hl.config` call sets only the values it names, so the rest stays Bomba
 | `gpg --verify` does not say `Good signature`, or `sha256sum -c` says `FAILED` | A damaged download, a part missing, or files that are not the owner's | [Step 2](#2-join-the-parts-and-check-them): download again, and do not write a stick from files that failed. |
 | Windows asks for a BitLocker recovery key | Turning Secure Boot off changed what Windows checks | Type the key from aka.ms/myrecoverykey (see Before you start). |
 | "This computer did not start in UEFI mode, which Bombadil needs" | It started the stick through legacy boot | Restart, open the one-time boot menu and choose the entry marked UEFI. |
-| A black screen after the boot menu | A graphics driver the image does not carry | Intel and AMD are expected to work; NVIDIA is unchecked. Say what the machine is so it can be looked at. |
-| `wifi` shows no networks | The laptop's Wi-Fi chip needs a driver the image does not have | Use a network cable or a USB network adapter. The install itself needs no network. |
+| A black screen after the boot menu | From the stick, the first three minutes can be the copy into memory. After that, the graphics driver | Restart and take **Bombadil (safe graphics)**: the second line of the stick's menu ([step 5](#5-start-from-the-stick-and-see-the-desk)), or the third line of the menu F4 shows on an installed computer ([step 9](#9-first-start-of-the-installed-system)). There, say `this computer`. If an update or a change brought the black screen, say `undo` and restart. |
+| `wifi` says that the Wi-Fi does not work | The laptop's Wi-Fi chip has no driver, or a key or a switch on the laptop holds it off | The sentence says which. Use a network cable, a USB Wi-Fi adapter or your phone's USB sharing. If it is switched off, say `turn wi-fi on`. The install itself needs no network. |
+| The Wi-Fi is gone after an update (some Broadcom chips) | Broadcom's own driver is built again for each new Linux, and that failed | Say `undo` and restart; it needs no network. |
+| The lock screen says "That is not the password" and you are sure it is | The keyboard's layout changed since you set it | Look at the layout named after the sentence ([Another keyboard layout](#another-keyboard-layout)). |
 | The installer says "There is no disk here that Bombadil can be put on", or the disk is not in its list | A storage mode that hides it, or the disk is the stick | Power off, go back to step 4 and set the storage mode to AHCI, start the stick again, and redo steps 6 and 7: the stick forgets everything at power-off. A disk listed as "not offered" gives its reason on the same line. |
 | "`/dev/...` is smaller than 16 GB" or "in use (something on it is mounted)" | Too small, or something from it is mounted | Pick another disk. Nothing was changed. |
 | "a copied kernel module is damaged ... write it again, or try another stick" | A bad stick, a bad copy of the image, or an image dated 2026.11.11 or earlier (see step 1) | Check the checksums (step 2), write the stick again (or use another stick), and run the install again. The installer reads every kernel module back before it writes the boot loader, so a disk that failed this check has no boot loader and is not mistaken for a working install. |
@@ -499,6 +515,7 @@ A second `hl.config` call sets only the values it names, so the rest stays Bomba
 | "No internet. Connect to a network to sign in..." | No network | Say `wifi`, or plug in a cable, and press **Try again**. |
 | The installer stopped before "Installed." | A power cut, a pulled stick, a damaged image | Start the stick and run it again: a fresh install begins over, and a refresh starts over from the old system that is still aside. Its log is `/tmp/bombadil-install.log` on the stick and `/var/log/bombadil-install.log` on the installed disk (readable by its owner only). |
 | The boot screen does not accept the password | The keyboard layout (US at that screen), or a typing slip | Type it on a US layout. If it is lost, the recovery key opens the disk. |
+| The desktop does not come up after a change | The change broke the start | Start the computer again. The boot menu then shows, and after two starts that failed Bombadil goes back to before the newest change by itself. Your files stay as they are ([a start that fails](architecture/recovery.md)). |
 | After the install, a boot error screen and no desk | Secure Boot got turned on again | Open the firmware settings, turn Secure Boot off and restart. |
 | `pacman -Syu` stops with an error about a signature or a key, or with the errors of both servers | The update was refused, or the channel is not answering | [When an update is refused](#when-an-update-is-refused). |
 | The first letters after tapping Super are lost | An old Hyprland file, made before 2026-11-09, which still runs the slow path for the tap | [A refresh](#a-refresh-from-a-newer-image) brings the disk onto the package, and the first start after it loads Bombadil's part ([Your Hyprland file](#your-hyprland-file)). |
@@ -522,7 +539,7 @@ scripts/build-in-container.sh        # downloads packages, then builds: about 30
 ls -lh out/                          # bombadil-YYYY.MM.DD-x86_64.iso
 ```
 
-You need Docker or Podman and permission to run a privileged container (be in the `docker` group, or run the script with `sudo`). With neither installed the script stops without a word. Allow about 10 GB of free disk space for the build files. The result lands in `out/`.
+You need Docker or Podman and permission to run a privileged container (be in the `docker` group, or run the script with `sudo`). With neither installed the script stops without a word. Allow about 15 GB of free disk space for the build files (an estimate). (`BOMBADIL_NO_DRIVERS=1` in front of the command leaves the NVIDIA and Broadcom drivers out: a smaller image, for computers that need neither.) The result lands in `out/`.
 
 **On Windows, when it is the only computer you have.** The build runs in the WSL distro that `scripts\bombadil-vm.cmd` sets up (no Docker needed). You need:
 
@@ -577,7 +594,7 @@ flowchart LR
 
 The steps above follow the rules that [Installed OS](architecture/installed-os.md) lists, and a change to them has to keep them:
 
-- **One password, typed once.** The disk is encrypted by default and the password is asked a single time, at the boot loader. A recovery key is shown once, by the installer.
+- **One password, typed once.** The disk is encrypted by default and the password is asked a single time, at the boot loader. A recovery key is shown by the installer, and again on a card at the first start until the person says it is saved ([the recovery key](architecture/recovery.md#the-recovery-key)).
 - **A stop loses nothing.** Everything that reads comes before anything that writes, and each step that changes a disk is ordered so that stopping partway leaves the old system on the disk or a marker that says the new one is not whole. (After a late stop the computer may not start until the refresh is run again.)
 - **The person's files outlive the system.** Home is its own subvolume. A refresh replaces the system and keeps home, the sign-in and the Wi-Fi.
 - **Undo covers the whole system, kernel included.** The kernel lives inside the restore point, so an undo starts the kernel that goes with the modules on disk.
@@ -603,8 +620,8 @@ Where to change it:
 - **The installer checking the image's signature itself.** The checksums and the signature are checked by the person, as in step 2, before the stick is written. The installer reads every kernel module back, and does not know who made the image.
 - **Choosing a channel from the pill.** `update` takes whatever channel the computer is on and does not name it; `bombadil-channel` in a terminal shows and changes it.
 - **Protection against an older signed build.** A signature binds neither a channel nor a date, so someone who can write to the repository's releases, with no key, can put an older signed build back or copy `testing` into `stable`. Nothing unsigned installs. [Releases](architecture/releases.md#known-gaps) says what it costs and what would close it.
-- **A screen lock.** The installer's text says the password unlocks the screen, but no lock screen is on the image yet; the password opens the disk at power-on.
-- **A recovery key card at first start.** The key is shown by the installer, once; a root-only copy stays in `/var/lib/bombadil/recovery-key` and nothing shows or removes it.
 - **The cleanup of the old system after a refresh.** The installer says 14 days, but nothing removes it yet. Nothing reads the list of programs the refresh could not bring either.
 - **Installing next to another system.** The installer takes a whole disk.
-- **Installing on NVIDIA graphics, and on real hardware at all,** are unchecked.
+- **Starting with Secure Boot on.** The boot loaders, the kernel and the drivers are not signed for it.
+- **A question about the keyboard.** The layout is a US one until you change it ([Another keyboard layout](#another-keyboard-layout)).
+- **A real computer.** The drivers, the lock, the keys, the lid and sleep are built and were tried in containers and virtual machines. An install with NVIDIA's driver was done in a virtual machine, which has no NVIDIA chip. [What only a real laptop can prove](architecture/hardware.md#what-only-a-real-laptop-can-prove) is the list to go through on the first one.

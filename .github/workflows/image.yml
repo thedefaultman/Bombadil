@@ -55,8 +55,9 @@ jobs:
           retention-days: 2
           if-no-files-found: error
 
-  # The virtual machines: the stick boots and is checked, the installer installs to a disk that is then booted and checked,
-  # and an installed disk takes a newer signed package with pacman. KVM is on the runner once it is made writable.
+  # The virtual machines: the stick boots and is checked, the installer installs to a disk that is then booted and checked
+  # (once more with a password and NVIDIA's driver from the stick), an installed disk takes a newer signed package with pacman, and
+  # an installed desktop that is broken goes back by itself. KVM is on the runner once it is made writable.
   vm:
     needs: test-image
     runs-on: ubuntu-latest
@@ -64,7 +65,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [live, install, update]
+        mode: [live, install, install-encrypted, update, recover]
     steps:
       - uses: actions/checkout@v4
         with:

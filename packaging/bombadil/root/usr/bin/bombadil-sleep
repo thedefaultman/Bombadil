@@ -1,0 +1,102 @@
+#!/bin/bash
+# Sleep (suspend to memory). The screen locks first, if the account has a password.
+#
+#   bombadil-sleep          sleep now, also while something works: the person asked. Only not while Bombadil is being
+#                           installed: that would stop halfway
+#   bombadil-sleep --idle   hypridle, when nobody has been there for a while: sleep if it is time to
+#   bombadil-sleep --due    is it? 1 not yet, ask again; 0 it is, or on this machine it never will be; says nothing
+#
+# By itself a machine sleeps only when it runs on battery, Bombadil is installed on it (and not running from the live
+# stick), and nothing works or plays. What works is not asked of agentd: while a turn, a job or a coding session works
+# it holds systemd's `sleep` inhibitor (src/bombadil/awake.py), as any other program may for its own reasons, and
+# logind knows all of them.
+#
+# Exit: 0 asleep (or nothing to do), 1 it does not sleep, 2 no such option.
+export LC_ALL=C
+shopt -s nullglob
+
+supplies=${BOMBADIL_SYS:-/sys}/class/power_supply
+
+# value FILE: its first line, or nothing.
+value() { local line=""; { read -r line <"$1"; } 2>/dev/null; echo "$line"; }
+
+# How this machine is powered, in `power`: battery, external (it is plugged in) or mains (it has no battery at all).
+# The same reading as external_power() in src/bombadil/awake.py.
+read_power() {
+    local dir charging=false battery=false adapter=false
+    power=external
+    for dir in "$supplies"/*; do
+        [[ $(value "$dir/scope") == Device ]] && continue    # a mouse's battery, a phone on the cable
+        case $(value "$dir/type") in
+            Mains | USB* | Wireless)
+                adapter=true
+                [[ $(value "$dir/online") == [1-9]* ]] && return
+                ;;
+            Battery)
+                battery=true
+                [[ $(value "$dir/status") == @(Charging|Full|"Not charging") ]] && charging=true
+                ;;
+        esac
+    done
+    # (Some machines do not list their adapter; then the battery says whether it is being fed.)
+    if ! $battery; then power=mains; elif $adapter || ! $charging; then power=battery; fi
+}
+
+# Is this the live stick? BOMBADIL_LIVE says 1 or 0 in the tests, as it does to greet.is_live().
+live() {
+    case ${BOMBADIL_LIVE:-} in
+        0) false ;;
+        1) true ;;
+        *) [[ -e /run/archiso ]] ;;
+    esac
+}
+
+# Does anything hold WHAT (sleep, or a key) off? 0 yes, 1 no, 2 logind does not say.
+held() {
+    local what
+    what=$(timeout 2 busctl get-property org.freedesktop.login1 /org/freedesktop/login1 \
+        org.freedesktop.login1.Manager BlockInhibited 2>/dev/null) || return 2
+    [[ $what =~ [\":]$1[\":] ]]
+}
+
+# Music with the screen off: its program often says nothing to logind.
+playing() { [[ $'\n'$(timeout 2 playerctl --all-players status 2>/dev/null) == *$'\n'Playing* ]]; }
+
+never() { live || [[ $power == mains ]]; }
+# (A logind that does not answer would not put the machine to sleep either, so only a clear no counts.)
+due() {
+    [[ $power == battery ]] || return 1
+    held sleep
+    (($? == 1)) && ! playing
+}
+
+read_power
+case ${1:-} in
+    "")
+        # The installer holds the sleep key itself (stay_awake), so the word for it does not sleep either.
+        if held handle-suspend-key; then
+            echo "This computer stays awake: something is at work that must not stop halfway."
+            exit 1
+        fi
+        # hypridle locks before any sleep, and holds sleep until the lock is up. In case it is not running:
+        timeout 8 bombadil-lock >/dev/null 2>&1
+        # Without the check, or whatever Bombadil holds while something works would refuse this too. A person at the
+        # computer may do that (usr/share/polkit-1/rules.d/50-bombadil.rules); sudo is for one who came over ssh.
+        why=$(timeout 60 systemctl suspend --check-inhibitors=no 2>&1 </dev/null) && exit 0
+        why=$(timeout 60 sudo -n systemctl suspend --check-inhibitors=no 2>&1 </dev/null) && exit 0
+        echo "This computer did not go to sleep."
+        [[ -n $why ]] && echo "$why" >&2
+        exit 1
+        ;;
+    --due) never || due ;;
+    --idle)
+        never && exit 0
+        due || exit 1
+        # With the check: whatever took hold a moment ago still counts.
+        timeout 60 systemctl suspend >/dev/null 2>&1 </dev/null || exit 1
+        ;;
+    *)
+        echo "bombadil-sleep: no such option: $1" >&2
+        exit 2
+        ;;
+esac

@@ -2022,6 +2022,27 @@ async def test_a_picture_word_draws_the_machine_with_no_model_and_no_turn(home, 
 
 
 @pytest.mark.asyncio
+async def test_this_computer_has_its_answer_in_the_line(home, monkeypatch):
+    said = "Everything works but the Wi-Fi, which needs its driver: say install."
+
+    def capture(kind, target="", **kw):
+        card, _ = __import__("bombadil.cards", fromlist=["x"]).validate_diagram(
+            _diagram("This computer", nodes=[{"label": "Wi-Fi"}, {"label": "Everything else works"}], say=said))
+        card["source"] = kind
+        return {"card": card, "facts": [], "line": said}
+    _machine(monkeypatch, capture=capture)
+    d = agentd.AgentD(providers.Fake("x"), agentd._NoSnapshots())
+    server, r, w = await _start(d)
+    await _ask(w, "this computer")
+    await r.readline()
+    msgs = await _events_until(r, lambda m: m.get("kind") == "local" and m.get("phase") == "done")
+    assert msgs[1]["card"]["source"] == "computer" and d.turns == 0
+    assert msgs[2]["ok"] is True and msgs[2]["text"] == said
+    w.close()
+    server.cancel()
+
+
+@pytest.mark.asyncio
 async def test_a_picture_that_cannot_be_drawn_says_why_in_a_line(home, monkeypatch):
     from bombadil import sysmap
 

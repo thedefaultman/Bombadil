@@ -4,6 +4,7 @@ Nothing here builds a package or needs pacman: the PKGBUILD's package() is run i
 and the migrate steps on a fake root with a fake systemctl. A real build and install is checked in a container by hand.
 """
 
+import configparser
 import os
 import re
 import shutil
@@ -64,10 +65,6 @@ def pkgbuild_backup() -> list[str]:
 
 def has_install_section(path: Path) -> bool:
     return bool(re.search(r"^\[Install\]", path.read_text(), re.M))
-
-
-# Listed to be turned on, and shipped by a package Bombadil depends on.
-OUTSIDE_UNITS = {"linux-modules-cleanup.service": "kernel-modules-hook"}
 
 
 def enable_list(kind: str) -> list[str]:
@@ -259,7 +256,6 @@ def test_the_package_version_is_the_utc_day_of_the_build_time_in_every_time_zone
 LOCAL_CLOCK_STAMPS = {
     ("scripts/wsl-vm.sh", "%Y%m%d-%H%M%S"),
     ("packaging/bombadil/root/usr/bin/bombadil-install", "%Y%m%d-%H%M%S"),
-    ("packaging/bombadil/root/usr/bin/bombadil-rollback", "%Y%m%d-%H%M%S"),
     ("packaging/bombadil/root/usr/share/bombadil/migrate/run", "%Y-%m-%dT%H:%M:%S%z"),
 }
 
@@ -372,14 +368,31 @@ def test_the_image_pacman_conf_gets_the_repository_above_core_and_the_source_fil
 
 # -- the enable lists and the units -----------------------------------------------------------------------------------
 
+# Units of other packages that Bombadil turns on, and the package each is from (looked up on Arch, 2026-12-25: all three
+# have an [Install] section and are off by default there).
+def test_networkmanager_asks_nothing_of_broadcoms_own_driver_that_it_cannot_do():
+    c = configparser.ConfigParser()
+    c.read(PAYLOAD / "usr/lib/NetworkManager/conf.d/31-bombadil-broadcom-wl.conf")
+    assert {s.split("-")[0] for s in c.sections()} == {"device", "connection"}
+    assert all(c[s]["match-device"] == "driver:wl" for s in c.sections()), "every other chip keeps the defaults"
+    values = {k: v for s in c.sections() for k, v in c[s].items()}
+    assert values["wifi.scan-rand-mac-address"] == "no" and values["wifi-sec.pmf"] == "1"
+
+
+FOREIGN_UNITS = {"bluetooth.service": "bluez", "power-profiles-daemon.service": "power-profiles-daemon",
+                 "cups.socket": "cups", "linux-modules-cleanup.service": "kernel-modules-hook"}
+
+
 def test_the_enable_lists_name_units_that_exist_have_an_install_section_and_leave_out_the_ones_started_elsewhere():
     for kind in ("system", "user"):
         names = enable_list(kind)
         assert names and len(names) == len(set(names)), kind
         for name in names:
-            assert re.fullmatch(r"[\w@.-]+\.(service|timer)", name), name
-            if name in OUTSIDE_UNITS:
-                assert OUTSIDE_UNITS[name] in pkgbuild_depends(), name
+            assert re.fullmatch(r"[\w@.-]+\.(service|socket|timer)", name), name
+            if kind == "system" and name in FOREIGN_UNITS:
+                # Another package's: that package is always there, or enabling the unit would fail.
+                assert FOREIGN_UNITS[name] in pkgbuild_depends(), f"{name} needs {FOREIGN_UNITS[name]}"
+                assert not (UNITS / kind / name).exists(), f"{name} is {FOREIGN_UNITS[name]}'s to ship"
                 continue
             unit = UNITS / kind / name
             assert unit.is_file(), f"{name} is listed but there is no {kind} unit of that name"
@@ -392,15 +405,16 @@ def test_the_enable_lists_name_units_that_exist_have_an_install_section_and_leav
     for kind in ("system", "user"):
         wanted = sorted(p.name for unit in ("*.service", "*.timer") for p in (UNITS / kind).glob(unit)
                         if has_install_section(p))
-        assert wanted == sorted(set(enable_list(kind)) - set(OUTSIDE_UNITS)), kind
-    # The image keeps only its own two units and their links; none of the package's.
-    assert not [p for p in (AIROOTFS / "etc/systemd").rglob("bombadil-*") if p.name not in ("bombadil-live.service",)]
+        assert wanted == sorted(set(enable_list(kind)) - set(FOREIGN_UNITS)), kind
+    assert set(FOREIGN_UNITS) <= set(enable_list("system"))
+    # The image keeps only the stick's own units and their links; none of the package's.
+    assert {p.name for p in (AIROOTFS / "etc/systemd").rglob("bombadil-*")} == {"bombadil-live.service", "bombadil-live-drivers.service"}
 
 
 def test_every_unit_starts_a_command_the_package_links_or_ships():
     commands = {p.name for p in (ROOT / "bin").iterdir() if p.is_file()} | {p.name for p in (PAYLOAD / "usr/bin").iterdir()}
-    # greetd's own command, started by the drop-in: another package's, which this one depends on.
-    foreign = {"greetd": "greetd"}
+    # greetd's own command, started by the drop-in, and hypridle's: other packages', which this one depends on.
+    foreign = {"greetd": "greetd", "hypridle": "hypridle"}
     depends = set(pkgbuild_depends())
     seen = []
     for unit in [*UNITS.rglob("*.service"), *UNITS.rglob("*.conf")]:
@@ -420,8 +434,12 @@ def test_every_unit_starts_a_command_the_package_links_or_ships():
 def test_the_greetd_drop_in_runs_greetd_with_the_packages_config_after_clearing_the_one_it_has():
     drop_in = UNITS / "system/greetd.service.d/bombadil.conf"
     lines = [ln for ln in drop_in.read_text().splitlines() if ln.strip() and not ln.startswith("#")]
-    # An empty ExecStart= first, or systemd would refuse a second command for a service that has one.
-    assert lines == ["[Service]", "ExecStart=", "ExecStart=/usr/bin/greetd -c /usr/share/bombadil/greetd/config.toml"]
+    # An empty ExecStart= first, or systemd would refuse a second command for a service that has one. The wait for the
+    # graphics driver comes before it, with "-": whatever became of it, greetd starts.
+    wait = "/usr/share/bombadil/greetd/wait-for-graphics"
+    assert lines == ["[Service]", f"ExecStartPre=-{wait}", "ExecStart=",
+                     "ExecStart=/usr/bin/greetd -c /usr/share/bombadil/greetd/config.toml"]
+    assert os.access(PAYLOAD / wait.lstrip("/"), os.X_OK)
     assert (PAYLOAD / "usr/share/bombadil/greetd/config.toml").is_file()
     assert not (AIROOTFS / "etc/greetd").exists() and not (PAYLOAD / "etc/greetd").exists()
 
@@ -830,7 +848,8 @@ def test_a_unit_that_would_not_enable_stays_out_of_the_ledger_and_the_transactio
     assert r.stdout.strip() == "rc=0"
     assert r.stderr.strip().splitlines() == ["bombadil: could not enable bombadil-mail.service (user); it stays off"]
     ledger = (root / "var/lib/bombadil/enabled-units").read_text().splitlines()
-    assert "user bombadil-mail.service" not in ledger and len(ledger) == 7
+    assert "user bombadil-mail.service" not in ledger
+    assert len(ledger) == len(enable_list("system")) + len(enable_list("user")) - 1
     # The others were not held up by it, and the next upgrade tries it again.
     assert "--global enable bombadil-browserd.service" in calls(tmp_path)
     env["SYSTEMCTL_FAIL"] = ""

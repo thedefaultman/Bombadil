@@ -807,6 +807,17 @@ def _command_step(argv: list[str], segment: str, description: str | None) -> Ste
         return Step("Changing the volume", "Changed the volume") if changing else Step("Checking the sound")
     if prog in ("brightnessctl", "light"):
         return Step("Changing the brightness", "Changed the brightness") if "set" in args or "-S" in argv else Step("Checking the brightness")
+    # The agent is told to use these two (providers.base_prompt); the rest a laptop has beside its screen's light.
+    if argv[1:] == [] and prog in ("bombadil-lock", "bombadil-sleep"):
+        return (Step("Locking the screen", "Locked the screen") if prog == "bombadil-lock"
+                else Step("Putting the computer to sleep", "Put the computer to sleep"))
+    if prog == "powerprofilesctl":
+        return (Step("Changing the power setting", "Changed the power setting") if a0 == "set"
+                else Step("Checking the power setting"))
+    if prog == "bluetoothctl" or prog == "rfkill" and "bluetooth" in args:
+        return (Step("Changing the Bluetooth settings", "Changed the Bluetooth settings")
+                if a0 in ("power", "pair", "trust", "connect", "disconnect", "remove", "block", "unblock")
+                else Step("Checking Bluetooth"))
     if prog in ("bombadil-app",):
         name = args[1] if len(args) > 1 else ""
         verb = {"check": "Checking", "run": "Opening", "show": "Opening", "close": "Closing", "status": "Checking"}.get(a0)
@@ -1077,7 +1088,8 @@ def shell_step(command: str, description: str | None = None, covered: bool = Fal
 
 _MAP_WORDS = {"network": "Drawing how you're connected", "boot": "Drawing what starts when you boot",
               "service": "Drawing what {target} needs", "disks": "Drawing your disks",
-              "sound": "Drawing what's playing where", "screens": "Drawing your screens"}
+              "sound": "Drawing what's playing where", "screens": "Drawing your screens",
+              "computer": "Drawing this computer"}
 # What a draft on a card is called while it is being written (the kind says which).
 _PROPOSE_WORDS = {"slack_reply": "Drafting a reply", "task_create": "Drafting a new task",
                   "task_comment": "Drafting a comment"}

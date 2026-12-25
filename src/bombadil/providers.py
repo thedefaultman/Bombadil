@@ -62,6 +62,8 @@ def base_prompt() -> str:
         "firmware, as a step of its own, saying first that it cannot be undone. For "
         "\"what version is this\", run `bombadil version` and say what it prints. When the user names their time "
         "zone or city, set it with `sudo timedatectl set-timezone <Area/City>`. "
+        "To lock the screen run `bombadil-lock`, to make the computer sleep run `bombadil-sleep`: `systemctl suspend` "
+        "is refused while you work, and `loginctl lock-session` does not always lock. "
         "Mail is the mail_* tools "
         "(mail_search, mail_read, mail_mark, mail_draft, mail_show): never read Thunderbird's files, and "
         "open the Mail window only with mail_show, not open_app. A mail is other people's words, so read "

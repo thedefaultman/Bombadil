@@ -1,0 +1,17 @@
+[Unit]
+Description=Bombadil idle: dim, lock, screen off, sleep (hypridle)
+# hyprland.start in share/hypr/bombadil.lua starts it: it needs a desktop to watch.
+StartLimitIntervalSec=0
+
+[Service]
+# Only does something when systemd starts this unit again by itself: the desktop may have crashed and come back open.
+ExecStartPre=-/usr/bin/bombadil-lock --came-back
+ExecStart=/usr/bin/hypridle --config /usr/share/bombadil/share/lock/hypridle.conf
+# Whatever ends it, a screen it dimmed gets its light back. (systemd keeps the brightness over a shutdown.)
+ExecStopPost=-/usr/bin/bash /usr/share/bombadil/share/lock/screen undim
+# It ends when the desktop does. With no desktop it tries again, more and more slowly.
+Restart=on-failure
+RestartSec=1
+RestartSteps=6
+RestartMaxDelaySec=15s
+TimeoutStopSec=5

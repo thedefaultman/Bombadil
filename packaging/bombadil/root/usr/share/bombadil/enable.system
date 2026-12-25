@@ -1,8 +1,16 @@
 # System units the package turns on once (bombadil.install). One name per line.
-# Not listed: bombadil-live and pacman-init, which only the live stick has.
+# Not listed: bombadil-live, bombadil-live-drivers and pacman-init, which only the live stick has.
 bombadil-brain-watch.service
 bombadil-connect.service
 bombadil-smoke.service
+# Other packages' units, off by default on Arch and on in Bombadil: Bluetooth, the power profiles, and printing (the
+# socket: cups itself runs only while something prints).
+bluetooth.service
+power-profiles-daemon.service
+cups.socket
+# The way back from a failed start (docs/architecture/recovery.md): each does nothing off an installed system.
+bombadil-boot-snapshot.service
+bombadil-boot-ok.service
 # Looks for updates and fetches them; installs nothing (docs/architecture/updates.md).
 bombadil-updates-check.timer
 # kernel-modules-hook's: clears the modules it keeps for the running kernel after an update, at the next start.

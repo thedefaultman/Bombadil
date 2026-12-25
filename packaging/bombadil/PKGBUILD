@@ -14,6 +14,8 @@ depends=(sudo pacman systemd python python-cryptography python-httpx python-mcp 
          qt6-declarative qt6-5compat qt6-wayland hyprland greetd foot tmux nodejs chromium thunderbird
          poppler grim slurp wl-clipboard libnotify snapper btrfs-progs cryptsetup gptfdisk parted
          dosfstools grub efibootmgr mkinitcpio arch-install-scripts networkmanager bombadil-keyring
+         hyprlock hypridle brightnessctl playerctl bluez bluez-utils bluetui power-profiles-daemon
+         python-gobject upower wireless-regdb udisks2 cups polkit qrencode
          pacman-contrib fakeroot arch-audit kernel-modules-hook)
 source=()
 options=(!strip !debug !docs !emptydirs)

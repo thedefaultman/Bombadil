@@ -659,3 +659,7 @@ def test_the_three_kinds_leave_the_diagram_path_as_it_was():
     assert cards.accept({"type": "message"}, now=NOW)[0] is None
     assert cards.accept({"type": "task"}, now=NOW)[0] is None
     assert cards.accept({"type": "list"}, now=NOW)[0] is None
+
+
+def test_the_picture_of_the_computer_is_the_machines_own():
+    assert cards.accept(diagram(source="computer"))[0]["source"] == "computer"

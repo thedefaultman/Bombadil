@@ -1,0 +1,201 @@
+#!/bin/bash
+# Lock the screen: hyprlock with Bombadil's look (share/lock/hyprlock.conf), run as the user unit bombadil-lock.service,
+# so systemd starts it again when it crashes and closing whatever asked for it does not take the lock away.
+#
+#   bombadil-lock                  lock now; 0 once the screen is locked, and when it already was
+#   bombadil-lock --again          at every start of the desktop: nothing the first time in a boot, later lock at once
+#   bombadil-lock --has-password   0 the account has a password, 1 it has none, 2 it cannot be told; says nothing
+#   bombadil-lock --came-back      bombadil-idle.service, before it starts: lock if the desktop went away under it
+#   bombadil-lock --screen         bombadil-lock.service itself: become hyprlock
+#
+# Exit: 0 done, 1 the lock screen did not start, 2 no such option, 3 no password, 4 no hyprlock, 5 cannot tell whether
+# there is a password. Each but 0 comes with one line that says why. Whatever cannot be read or asked means "do not
+# lock": a lock nobody can open is worse than an open desk.
+export LC_ALL=C
+
+unit=bombadil-lock.service
+share=${BOMBADIL_SHARE:-/usr/share/bombadil}
+[[ -d $share/share ]] && share+=/share    # (dev-session.sh names the folder itself)
+runtime=${XDG_RUNTIME_DIR:-/run/user/$UID}
+run=$runtime/bombadil
+# There once the desktop has started in this boot; in it the name of the Hyprland that was last seen, or nothing.
+started=$run/desktop-started
+
+# Ask Hyprland. After a crash this session still names the one that is gone; then whichever is running answers.
+# (hyprctl writes its errors where its answers go: only a call that ended well has said anything.)
+hypr() {
+    local said
+    said=$(timeout 1 hyprctl "$@" 2>/dev/null) || said=$(timeout 1 hyprctl -i 0 "$@" 2>/dev/null) || return
+    printf '%s\n' "$said"
+}
+
+# Is the Hyprland of that name running? Its own file says so, and hyprctl is not asked: right after an update it may be
+# the very thing that does not start.
+runs() {
+    local pid=""
+    { read -r pid <"$runtime/hypr/$1/hyprland.lock"; } 2>/dev/null
+    [[ $pid =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null
+}
+
+# Does the account have a password? 0 yes, 1 no (none, or the account is locked, so no password opens it), 2 who knows.
+password() {
+    local me hash
+    me=$(id -un) || return 2
+    # passwd tells everybody about their own account: "name P 2026-01-01 ...".
+    case $(timeout 3 passwd -S "$me" 2>/dev/null </dev/null) in
+        "$me P"*) return 0 ;;
+        "$me NP"* | "$me L"*) return 1 ;;
+    esac
+    hash=$(timeout 3 sudo -n getent shadow "$me" 2>/dev/null </dev/null) || return 2
+    [[ $hash == "$me":*:* ]] || return 2
+    hash=${hash#*:} hash=${hash%%:*}
+    [[ -n $hash && $hash != [\!\*]* ]]
+}
+
+running() { timeout 2 systemctl --user is-active --quiet "$unit"; }
+# Running since it was asked to, without having crashed and come back.
+steady() {
+    local state
+    state=$(timeout 2 systemctl --user show -p ActiveState -p NRestarts "$unit" 2>/dev/null)
+    [[ $state == *ActiveState=active* && $state == *NRestarts=0* ]]
+}
+
+# lock [restart]: with the word an active unit is not enough, it may still hold on to a desktop that is gone; unless
+# this desktop says it is locked.
+lock() {
+    local i
+    if running && [[ ${1:-} != restart || $(hypr locked) == true ]]; then return 0; fi
+    if ! command -v hyprlock >/dev/null; then
+        echo "The screen cannot be locked: the program hyprlock is missing."
+        return 4
+    fi
+    password
+    case $? in
+        1) echo 'Set a password first: type "set a password".'; return 3 ;;
+        2) echo "The screen is not locked: it could not be told whether you have a password."; return 5 ;;
+    esac
+    timeout 5 systemctl --user "${1:-start}" "$unit" >/dev/null 2>&1
+    # The unit is up at once, the lock a moment later. Hyprland knows; when it does not say, a second without a crash
+    # will do.
+    for ((i = 0; i < 30; i++)); do
+        case $(hypr locked) in
+            true) return 0 ;;
+            false) ;;
+            *) ((i >= 10)) && steady && return 0 ;;
+        esac
+        sleep 0.1
+    done
+    steady && return 0    # (a slow machine: hyprlock is still at it)
+    # It keeps crashing. Do not let it lock all by itself some minutes from now; but a screen that is locked with nobody
+    # drawing on it (Hyprland says true, above) needs every further try.
+    [[ $(hypr locked) == false ]] && ! running && timeout 5 systemctl --user stop "$unit" >/dev/null 2>&1
+    echo "The lock screen did not start, so the screen is not locked."
+    return 1
+}
+
+# hyprlock counts in the screen's own pixels, so on a dense laptop screen hyprlock.conf as it is would come out at half
+# its size. Write a copy with its measures multiplied by the scale Hyprland draws at. Screens that differ in scale get
+# one copy of every block each. Prints the file to use; false when there is nothing to go by.
+scaled() {
+    local screens
+    # A screen a line: its name, its width in pixels as it hangs (a turned one is as wide as it was high), its scale.
+    screens=$(hypr monitors | awk '
+        /^Monitor / { name = $2 }
+        /^\t[0-9]+x[0-9]+@/ { split($1, px, /[x@]/) }
+        /^\tscale: / { scale = $2 }
+        /^\ttransform: / { if (scale + 0 > 0) print name, ($2 % 2 ? px[2] : px[1]), scale }')
+    [[ -n $screens ]] || return 1
+    mkdir -p "$run" 2>/dev/null
+    screens=$screens awk '
+        BEGIN {
+            screens = split(ENVIRON["screens"], row, "\n")
+            same = 1
+            for (i = 1; i <= screens; i++) {
+                split(row[i], f, " ")
+                name[i] = f[1]; wide[i] = f[2]; scale[i] = f[3]
+                if (scale[i] != scale[1]) same = 0
+                if (i == 1 || wide[i] < least) least = wide[i]
+            }
+            # Without a name a block is for every screen, one that is plugged in later too.
+            if (same) { screens = 1; name[1] = ""; wide[1] = least }
+        }
+        function whole(x) { return x < 0 ? -int(0.5 - x) : int(x + 0.5) }
+        function times(line, s,   head, value, n, i, part, out) {
+            match(line, /^[^=]*= */)
+            head = substr(line, 1, RLENGTH)
+            n = split(substr(line, RLENGTH + 1), part, /, */)
+            for (i = 1; i <= n; i++) {
+                value = part[i]
+                if (value ~ /^-?[0-9.]+$/) {
+                    value = whole(value * scale[s])
+                    # The field is never wider than the screen less 14 on either side, as the pill.
+                    if (block == "input-field" && $1 == "size" && i == 1 && value > wide[s] - whole(28 * scale[s]))
+                        value = wide[s] - whole(28 * scale[s])
+                }
+                out = out (i > 1 ? ", " : "") value
+            }
+            return head out
+        }
+        /^[a-z-]+ \{$/ { block = $1; held = 0; each = 0 }
+        block == "" { print; next }
+        { held++; line[held] = $0; if ($1 == "monitor") each = 1 }
+        /^}$/ {
+            for (s = 1; s <= (each ? screens : 1); s++) {
+                for (k = 1; k <= held; k++) {
+                    $0 = line[k]
+                    if (each && $1 == "monitor") print "    monitor = " name[s]
+                    else if (each && $1 ~ /^(size|position|font_size|outline_thickness)$/) print times($0, s)
+                    else print
+                }
+            }
+            block = ""
+        }' "$share/lock/hyprlock.conf" >"$run/hyprlock.conf" 2>/dev/null || return 1
+    grep -q '^input-field {' "$run/hyprlock.conf" || return 1
+    echo "$run/hyprlock.conf"
+}
+
+case ${1:-} in
+    "") lock ;;
+    --has-password) password ;;
+    --again)
+        [[ -e $started ]] && first=false || first=true
+        mkdir -p "$run" && echo "${HYPRLAND_INSTANCE_SIGNATURE:-}" >"$started"
+        $first && exit 0
+        # No password is no news here: there was nothing to lock with before either.
+        password || exit 0
+        lock restart
+        ;;
+    --came-back)
+        # Hyprland's own starter brings it back after a crash without its config, so nothing runs --again. But hypridle
+        # ends with the desktop it watched and systemd starts it again, by itself, which it counts.
+        restarts=$(timeout 2 systemctl --user show -P NRestarts bombadil-idle.service 2>/dev/null)
+        [[ $restarts =~ ^[1-9] ]] || exit 0
+        # hypridle can also end all by itself, over and over when an update broke it. With the desktop still there that is
+        # no reason to lock: it would lock a person out every few seconds.
+        desktop=""
+        { read -r desktop <"$started"; } 2>/dev/null
+        [[ -n $desktop ]] && ! runs "$desktop" || exit 0
+        password || exit 0
+        # The new desktop can take some seconds. No lock screen starts before it is there, and lock() would give up on
+        # one just as it comes.
+        SECONDS=0
+        while ((SECONDS < 20)) && [[ -z $(hypr locked) ]]; do sleep 0.1; done
+        lock
+        ;;
+    --screen)
+        # This lock is for the Hyprland that runs now: --came-back has nothing left to do for it.
+        for desktop in "$runtime"/hypr/*/hyprland.lock; do
+            desktop=${desktop%/*} desktop=${desktop##*/}
+            [[ -e $started ]] && runs "$desktop" && { echo "$desktop" >"$started"; break; }
+        done
+        # A Hyprland that came back from a crash without its config refuses every lock screen after the first ("Cannot
+        # re-lock"), and one that crashed while locked refuses the first as well: a lock that no password opens.
+        hypr eval 'hl.config({ misc = { allow_session_lock_restore = true } })' >/dev/null
+        conf=$(scaled) || conf=$share/lock/hyprlock.conf
+        exec hyprlock --config "$conf"
+        ;;
+    *)
+        echo "bombadil-lock: no such option: $1" >&2
+        exit 2
+        ;;
+esac

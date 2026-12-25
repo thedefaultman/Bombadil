@@ -34,6 +34,7 @@ ShellRoot {
     // or was clicked. Super and a click on the pill clear it, so they always mean the pill.
     property bool cardKeys: false
     property string welcomeOn: ""
+    property string keyOn: ""      // the screen the recovery key card came up on
     // Reduced motion (BOMBADIL_REDUCE_MOTION=1): the stone pulses instead of rolling and knocking, and
     // everything else that moves goes instant. The kit's Theme holds the switch for every surface.
     readonly property bool reducedMotion: Quickshell.env("BOMBADIL_REDUCE_MOTION") === "1"
@@ -52,6 +53,8 @@ ShellRoot {
         onAiOpenChanged: if (aiOpen) { deskState.closeWidgets(); loopState.closeCard() }   // one card over the pill at a time
         onAsked: root.summonKeep()
         onWelcomeShown: root.welcomeOn = root.focusedScreen()
+        // The recovery key card comes up on the focused screen; it takes no keyboard.
+        onRecoveryKeyChanged: if (recoveryKey !== null) root.keyOn = root.focusedScreen()
         // A full-screen window in front: a greeting is dropped rather than drawn over it.
         fullscreen: !!(Hyprland.focusedMonitor && Hyprland.focusedMonitor.activeWorkspace && Hyprland.focusedMonitor.activeWorkspace.hasFullscreen)
     }
@@ -122,6 +125,7 @@ ShellRoot {
     DeskState {
         id: deskState
         pill: pillState
+        cardsUp: pillState.recoveryKey !== null && !pillState.busy   // the Tips card waits for the key card
         onOutgoing: msg => root.write(msg)
         onWindowOpened: pillState.windowOpened()
         // The words "widgets" put the card above the pill, and the pill takes the keyboard for it (every time:
@@ -202,6 +206,21 @@ ShellRoot {
         // What the line above the pill is saying, notices included, as JSON: for the VM smoke test and the
         // desktop test.
         function state(): string { return JSON.stringify(pillState.snapshot()) }
+    }
+
+    // The keys for the sound and the screen's light: bombadil-key makes the change and says here how things stand, and
+    // the line above the pill shows it for a moment, on the screen the person is on. It takes no keyboard.
+    LevelState { id: levelState }
+    IpcHandler {
+        target: "level"
+        function show(kind: string, value: int, muted: bool): void {
+            levelState.show(kind, value, muted, root.focusedScreen())
+        }
+        // What it is showing, as JSON, for the tests of the whole desktop.
+        function state(): string {
+            return JSON.stringify({ on: levelState.on, kind: levelState.kind, value: levelState.value,
+                                    muted: levelState.muted, words: levelState.words, screen: levelState.screen })
+        }
     }
 
     // The coding sessions (dev.py): their dots, and the line the pill shows while one waits.
@@ -389,6 +408,7 @@ ShellRoot {
             readonly property bool summoned: root.summonedOn !== "" && root.summonedOn === modelData.name
             readonly property bool cardHere: root.cardOn === "" || root.cardOn === modelData.name || !root.hasScreen(root.cardOn)
             readonly property bool welcomeHere: root.welcomeOn === "" || root.welcomeOn === modelData.name || !root.hasScreen(root.welcomeOn)
+            readonly property bool keyHere: root.keyOn === "" || root.keyOn === modelData.name || !root.hasScreen(root.keyOn)
             // The desk narrows the pill and turns it into a capsule under a full-screen window on the
             // screen it lives on; the pill on another screen is as it always was.
             readonly property bool onDesk: modelData.name === root.deskScreen
@@ -434,6 +454,7 @@ ShellRoot {
                 Region { item: statusLine }
                 // (a hidden item keeps its last place)
                 Region { item: personaCard.visible ? personaCard : null }
+                Region { item: recoveryCard.visible ? recoveryCard : null }
                 Region { item: foundChips.visible ? foundChips : null }
                 Region { item: noticedChip }
                 Region { item: noticedCard }
@@ -555,16 +576,17 @@ ShellRoot {
                 onCleared: root.release()
             }
 
-            Timer {
+            Wait {
                 // Summoned and left alone: give the keyboard back to the windows. Typing starts
-                // the wait again; text already typed stays in the pill.
+                // the wait again; text already typed stays in the pill. In real time (Wait.qml): given back too
+                // early, the words typed next go to the window underneath.
                 id: idle
                 // (a person writing a reply in a card is not idle, and a longer pause is a person thinking)
-                interval: pillState.composing ? 120000 : (input.text === "" ? 20000 : 60000)
+                wait: pillState.composing ? 120000 : (input.text === "" ? 20000 : 60000)
                 // Not while a card is up: the Widgets card and the Noticed card are read at the person's pace, and
                 // the persona card is waiting for an answer that is slow to type; the keyboard stays.
                 running: win.summoned && !widgetsCard.shown && !personaCard.shown && !noticedCard.shown
-                onTriggered: root.release()
+                onOver: root.release()
             }
 
             // The cards that folded, beside the pill. A drag from them reports the screen's coordinates,
@@ -622,6 +644,9 @@ ShellRoot {
                     id: statusLine
                     pill: pillState
                     here: win.welcomeHere
+                    level: levelState
+                    // (a screen unplugged meanwhile: show it everywhere, not nowhere)
+                    levelHere: levelState.screen === "" || levelState.screen === win.modelData.name || !root.hasScreen(levelState.screen)
                     Layout.fillWidth: true
                     Layout.maximumWidth: Math.max(360, win.pillMax)
                     Layout.alignment: Qt.AlignHCenter
@@ -644,6 +669,17 @@ ShellRoot {
                         root.release()
                         input.forceActiveFocus()
                     }
+                }
+
+                // The disk's recovery key, once, after the first installed start (recovery_card.py in agentd).
+                RecoveryCard {
+                    id: recoveryCard
+                    pill: pillState
+                    here: win.keyHere
+                    suppressed: win.capsule || widgetsCard.shown || (noticedCard.shown && loopState.kept)
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: 560
+                    Layout.alignment: Qt.AlignHCenter
                 }
 
                 // While the AI rests: what the sentence you typed nearly names on this computer (an app, a

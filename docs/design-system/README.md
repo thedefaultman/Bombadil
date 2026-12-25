@@ -136,7 +136,7 @@ The shell's surfaces float over windows: `panel` at a set opacity. Apps are opaq
 | `glassPill` | `#f01a1d21` | `#1a1d21f0` | 94% | The prompt bar; the default `ground` of the stone; the peek over a session's dot. |
 | `glassLine` | `#e61a1d21` | `#1a1d21e6` | 90% | The line above the pill, the picture above it, the AI card and the Widgets card (`StatusLine`, `CardHost`, `AiCard`, `WidgetsCard`). |
 | `glassChip` | `#d91a1d21` | `#1a1d21d9` | 85% | Queued prompts, running-app chips, quiet setup chips, found chips, quiet notice chips, a project's chip of coding sessions and the chip that folds them. |
-| `glassCard` | `#f51a1d21` | `#1a1d21f5` | 96% | The desk's cards, through `DeskTheme.panel`. |
+| `glassCard` | `#f51a1d21` | `#1a1d21f5` | 96% | The desk's cards, through `DeskTheme.panel`, and the recovery key's card. |
 | `glassStrip` | `#f21a1d21` | `#1a1d21f2` | 95% | The desk's strips, through `DeskTheme.strip`. |
 | `glassRaised` | `#f022262b` | `#22262bf0` | 94% of `raised` | A chosen chip: the app chip whose window is shown, big and primary setup chips, a primary notice chip. |
 
@@ -445,7 +445,7 @@ The set is [Lucide](https://lucide.dev) (ISC licence, `lucide-static` 0.544.0, t
 
 ## Light-page use
 
-The OS has one dark ground and no theme switch. Three tokens exist for the places that have a light ground: the README, the design pages and print.
+The OS has one dark ground and no theme switch. Three tokens exist for the places that have a light ground: the README, the design pages, print and the QR code on the recovery key's card, which a phone reads best dark on light.
 
 | Token | Value | For |
 |---|---|---|
@@ -529,6 +529,7 @@ This table is the reference for what repeats a value and what checks it. The ord
 | The kernel parameters in `iso/efiboot/loader/entries/01-bombadil.conf` and `packaging/bombadil/root/etc/default/grub.d/zz-bombadil-console.cfg` | The console palette: `bg`, `bad`, `good`, `warn`, `info`, `fg`, `faint`, `badInk`, `warnInk`, `groundLight` | `tests/test_boot_console.py`: both files equal the output of `scripts/console-palette.py`. Paste its output after a change. |
 | `share/hypr/bombadil.lua` | `bg` as `background_color`, written `0xff101214` | `test_hyprlands_own_background_is_the_opaque_ground` (the alpha byte `ff`, then `bg`) |
 | The same file | `accent` and `border` as window border colours (with an alpha byte), 12 px rounding, gaps 6 and 12 | Nothing. |
+| `share/lock/hyprlock.conf`, the lock screen | `bg`, `fg`, `panel`, `borderActive`, `muted`, `warn` and `warnInk`, written `rgb(101214)` | `tests/test_lock.py` compares each with `Theme.qml` |
 | The installed icon `packaging/bombadil/root/usr/share/icons/hicolor/scalable/apps/bombadil.svg` | `panel`, `fg` | `test_installed_icons_need_no_svg_mask` in `tests/test_brand.py` |
 | `share/grub/bombadil/theme.txt` | `bg` as `desktop-color`; `Inter Regular 16`. The file is in the tree and tested, but GRUB does not read it: the installer copies `background.png` (the ground with the mark) and makes the font, and `packaging/bombadil/root/etc/grub.d/000_bombadil_screen` uses those two for the disk-password screen ([the brand page](../brand/README.md#where-the-mark-is-used-in-the-product)) | `test_the_grub_theme_names_its_files_and_the_ground` |
 | `docs/brand/*.svg` | `fg`, `accent`, `panel`, `border`, `inkOnLight`, `accentOnLight` | Only that they parse. |

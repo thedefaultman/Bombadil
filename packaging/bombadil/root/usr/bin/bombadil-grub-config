@@ -2,13 +2,40 @@
 # (Re)write GRUB's menu file on the EFI partition the way Bombadil wants it: nothing on the screen
 # between the firmware logo and the desk.
 #
-#   bombadil-grub-config            writes /efi/grub/grub.cfg
+#   bombadil-grub-config                  writes /efi/grub/grub.cfg
+#   bombadil-grub-config --if-installed   the same, on an installed system only, and never fails: pacman's hook,
+#                                         so an update that changes what GRUB reads takes effect
 #
 # grub-mkconfig puts two echo lines before every kernel ("Loading Linux linux ...", "Loading initial
 # ramdisk ..."), and Arch's GRUB has no switch for them, so they are cut from the file it wrote. It is
 # run in the C locale so that the text is the English one the cut looks for. Run this, not grub-mkconfig,
 # whenever the file is written again (a kernel argument changed, a theme was added); the installer does.
+#
+# Beside it is grubenv, the 1 KiB block where GRUB counts the starts that did not work and where the boot
+# menu's ways back are named (docs/architecture/recovery.md).
 set -euo pipefail
 cfg="${BOMBADIL_GRUB_CFG:-/efi/grub/grub.cfg}"
-LC_ALL=C grub-mkconfig -o "$cfg"
-sed -i "/^[[:space:]]*echo[[:space:]]*'Loading /d" "$cfg"
+
+# Chained, so a failure stops the rest even where `set -e` does not reach (inside an `if`).
+write() {
+  local env="${cfg%/*}/grubenv"
+  # Without grubenv the menu only counts nothing: GRUB checks for it.
+  [[ -s "$env" ]] || grub-editenv "$env" create || echo "bombadil: no grubenv beside $cfg" >&2
+  LC_ALL=C grub-mkconfig -o "$cfg" &&
+    sed -i "/^[[:space:]]*echo[[:space:]]*'Loading /d" "$cfg"
+}
+
+if [[ "${1:-}" == --if-installed ]]; then
+  # The live stick and a package build have no EFI partition of their own to write to.
+  [[ -s "$cfg" && ! -e /run/archiso ]] || exit 0
+  mountpoint -q "${BOMBADIL_ESP:-/efi}" || exit 0
+  # After an undo, until the restart, / is the root that was put away: a menu written from here would start it
+  # again. The menu that is there already names @, which is the right one.
+  [[ "$(findmnt -no FSROOT / 2>/dev/null)" == /@ ]] || exit 0
+  # Nothing here can fail the transaction.
+  if ! write; then
+    echo "bombadil: the boot menu could not be written again; the computer starts as before" >&2
+  fi
+  exit 0
+fi
+write

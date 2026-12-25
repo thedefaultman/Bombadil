@@ -7,11 +7,13 @@ file is given, what a refresh keeps and what it never replaces.
 
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
 from pathlib import Path
 
+import fake_sys
 import pytest
 from payload import PAYLOAD
 
@@ -20,6 +22,7 @@ BIN = PAYLOAD / "usr/bin"
 INSTALL = BIN / "bombadil-install"
 ROLLBACK = BIN / "bombadil-rollback"
 GRUB_CONFIG = BIN / "bombadil-grub-config"
+SAFE_GRAPHICS = PAYLOAD / "etc/grub.d/11_bombadil_safe_graphics"
 
 
 def sh(script: str, *, env: dict | None = None, path_first: Path | None = None, check: bool = True,
@@ -45,13 +48,13 @@ def shim(directory: Path, name: str, body: str) -> None:
 
 # -- the scripts themselves ------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("script", [INSTALL, ROLLBACK, GRUB_CONFIG])
+@pytest.mark.parametrize("script", [INSTALL, ROLLBACK, GRUB_CONFIG, SAFE_GRAPHICS])
 def test_the_scripts_parse(script):
     subprocess.run(["bash", "-n", str(script)], check=True)
 
 
 @pytest.mark.skipif(not shutil.which("shellcheck"), reason="shellcheck is not installed")
-@pytest.mark.parametrize("script", [INSTALL, ROLLBACK, GRUB_CONFIG])
+@pytest.mark.parametrize("script", [INSTALL, ROLLBACK, GRUB_CONFIG, SAFE_GRAPHICS])
 def test_the_scripts_pass_shellcheck(script):
     subprocess.run(["shellcheck", "-x", str(script)], check=True)
 
@@ -268,14 +271,14 @@ def test_grub_gets_the_mark_and_a_font_for_its_password_screen(tmp_path):
     assert terminal_after("GRUB_TERMINAL_OUTPUT=console") == "gfxterm"
     # A test install that asked for the serial line keeps it.
     assert terminal_after('GRUB_TERMINAL_OUTPUT="console serial"') == "console serial"
-    # No theme: GRUB applies one only once its menu shows, which is after the password, and this one has no
+    # No theme: GRUB applies one only once its menu shows, which it does not unless F4 is tapped, and this one has no
     # menu components, so the menu held open with Esc would be empty.
     assert "GRUB_THEME" not in dropin.read_text()
 
 
-def test_the_password_screen_is_set_before_the_header_asks_for_the_password():
+def test_the_password_screen_is_set_before_any_entry_asks_for_the_password():
     script = PAYLOAD / "etc/grub.d/000_bombadil_screen"
-    assert sorted(["00_header", script.name])[0] == script.name   # grub-mkconfig runs them in name order
+    assert sorted(["00_header", "10_linux", script.name])[0] == script.name   # grub-mkconfig runs them in name order
 
     def block(terminal: str | None) -> str:
         env = {"PATH": "/usr/bin:/bin", **({} if terminal is None else {"GRUB_TERMINAL_OUTPUT": terminal})}
@@ -546,7 +549,8 @@ def test_the_refresh_note_names_the_programs_the_old_system_had_that_the_new_one
 
 # -- the record -----------------------------------------------------------------------------------------------
 
-def record(tmp_path, *, mode="fresh", zone="Europe/Lisbon", source="detected", recovery="", old="", work=None):
+def record(tmp_path, *, mode="fresh", zone="Europe/Lisbon", source="detected", recovery="", old="", work=None,
+           drivers=""):
     target = tmp_path / "target"
     (target / "etc").mkdir(parents=True, exist_ok=True)
     link = target / "etc/localtime"
@@ -554,7 +558,8 @@ def record(tmp_path, *, mode="fresh", zone="Europe/Lisbon", source="detected", r
     link.symlink_to(f"/usr/share/zoneinfo/{zone}")
     where = f'work="{work}"; ' if work else ""
     sh(f'{where}target="{target}"; mode={mode}; version="Bombadil 0.1"; encrypt={"yes" if recovery else "no"}; '
-       f'kind=usb; recovery="{recovery}"; old="{old}"; stick_brought=(); P_TIMEZONE_SOURCE={source}; record')
+       f'kind=usb; recovery="{recovery}"; old="{old}"; stick_brought=(); drivers_added=({drivers}); '
+       f'P_TIMEZONE_SOURCE={source}; record')
     return json.loads((target / "var/lib/bombadil/install.json").read_text()), target
 
 
@@ -563,7 +568,15 @@ def test_the_record_says_what_was_installed_where_the_zone_came_from_and_what_is
     assert rec["layout"] == 1 and rec["mode"] == "fresh" and rec["encrypted"] is False
     assert rec["timezone"] == "Europe/Lisbon" and rec["timezone_source"] == "detected"
     assert rec["target_kind"] == "usb" and rec["recovery_key_pending"] is False and rec["kept_aside"] == []
-    assert not (target / "var/lib/bombadil/recovery-key").exists()
+    assert not (target / "var/log/bombadil/recovery-key").exists()
+    assert rec["drivers"] == []
+
+
+def test_the_record_names_the_drivers_the_installer_added(tmp_path):
+    rec, _ = record(tmp_path, drivers="nvidia")
+    assert rec["drivers"] == ["nvidia"]
+    rec, _ = record(tmp_path, drivers="nvidia broadcom")
+    assert rec["drivers"] == ["nvidia", "broadcom"]
 
 
 OLD_ROOT = "@.before-refresh-20261001-120000"
@@ -607,11 +620,23 @@ def test_a_refresh_with_no_usable_old_record_starts_the_count_from_now(tmp_path,
 
 def test_a_recovery_key_waits_for_its_first_showing_and_only_the_owner_can_read_it(tmp_path):
     rec, target = record(tmp_path, recovery="abcdefgh-abcdefgh-abcdefgh-abcdefgh-abcdefgh-abcdefgh-abcdefgh-abcdefgh")
-    key = target / "var/lib/bombadil/recovery-key"
+    key = target / "var/log/bombadil/recovery-key"
     assert rec["recovery_key_pending"] is True and rec["encrypted"] is True
     assert stat.S_IMODE(key.stat().st_mode) == 0o600 and key.read_text().startswith("abcdefgh-")
+    assert stat.S_IMODE(key.parent.stat().st_mode) == 0o700
+    # /var/log is its own subvolume, so no restore point of the system keeps a copy.
+    assert not (target / "var/lib/bombadil/recovery-key").exists()
     # The record itself never holds the key.
     assert "abcdefgh" not in (target / "var/lib/bombadil/install.json").read_text()
+
+
+def test_a_key_that_was_not_shown_yet_moves_out_of_the_new_system_in_a_refresh(tmp_path):
+    early = tmp_path / "target/var/lib/bombadil/recovery-key"
+    early.parent.mkdir(parents=True)
+    early.write_text("abcdefgh-abcdefgh-abcdefgh-abcdefgh-abcdefgh-abcdefgh-abcdefgh-abcdefgh\n")
+    rec, target = record(tmp_path, mode="refresh")
+    assert rec["recovery_key_pending"] is True and not early.exists()
+    assert (target / "var/log/bombadil/recovery-key").read_text().startswith("abcdefgh-")
 
 
 def test_the_recovery_key_is_shown_on_the_screen_and_never_goes_through_the_log(tmp_path):
@@ -669,6 +694,76 @@ def rollback_fixture(tmp_path, *, with_kernel=True):
     shim(shims, "btrfs", '[[ "$1 $2" == "subvolume snapshot" ]] || exit 1\ncp -a "$3" "$4"')
     shim(shims, "findmnt", "echo /dev/mapper/root")
     return top, shims
+
+
+def test_a_second_way_back_keeps_the_root_the_first_one_put_in_out_of_undones_reach(tmp_path):
+    top, shims = rollback_fixture(tmp_path)
+    r, after = run_rollback(tmp_path, top, shims, "--way-back", "12")
+    assert r.returncode == 0, r.stderr
+    # What the person had is kept as usual, and the root put in says it has not reached the desktop yet.
+    assert [(p / "marker").read_text() for p in after.glob("@.undone-*")] == ["current"]
+    assert (after / "@/var/lib/bombadil/recovery/untried").is_file()
+
+    again = tmp_path / "again"
+    again.mkdir()
+    top, shims = rollback_fixture(again)
+    (top / "@/var/lib/bombadil/recovery").mkdir(parents=True)
+    (top / "@/var/lib/bombadil/recovery/untried").write_text("")   # it did not start either
+    r, after = run_rollback(again, top, shims, "--way-back", "12")
+    assert r.returncode == 0, r.stderr
+    assert not list(after.glob("@.undone-*")) and len(list(after.glob("@.tried-*"))) == 1
+
+
+def test_a_plain_undo_marks_nothing(tmp_path):
+    top, shims = rollback_fixture(tmp_path)
+    r, after = run_rollback(tmp_path, top, shims, "12")
+    assert r.returncode == 0, r.stderr
+    assert not (after / "@/var/lib/bombadil/recovery/untried").exists()
+
+
+def carries_a_way_back(root):
+    """The files a restore point, or a root kept aside, can bring with it from an earlier way back."""
+    there = root / "var/lib/bombadil/recovery"
+    there.mkdir(parents=True, exist_ok=True)
+    (there / "note.json").write_text('{"id": "an-older-boot"}')
+    (there / "untried").write_text("")
+
+
+@pytest.mark.parametrize("args", [("12",), ("--way-back", "12"), ("undone",), ("refresh",)])
+def test_each_root_put_in_writes_the_boot_menu_again_and_says_no_older_way_back(tmp_path, args):
+    top, shims = rollback_fixture(tmp_path)
+    if args == ("undone",):
+        carries_a_way_back(kept_root(top, "20261001-100000", "kept"))
+    elif args == ("refresh",):
+        carries_a_way_back(old_system(top, "20261001-100000", "old"))
+    else:
+        carries_a_way_back(top / "@snapshots/12/snapshot")
+    r, after = run_rollback(tmp_path, top, shims, *args)
+    assert r.returncode == 0, r.stderr
+    there = after / "@/var/lib/bombadil/recovery"
+    assert (there / "menu-due").is_file() and not (there / "note.json").read_text()
+    assert (there / "untried").exists() == (args[0] == "--way-back")
+
+
+def test_cancelling_an_undo_before_the_restart_keeps_the_line_of_the_latest_way_back(tmp_path):
+    top, shims = rollback_fixture(tmp_path)
+    kept = kept_root(top, "20261001-100000", "the root before the undo")
+    for root in (kept, top / "@"):
+        (root / "var/lib/bombadil/recovery").mkdir(parents=True)
+        (root / "var/lib/bombadil/recovery/note.json").write_text('{"id": "the-latest-boot"}')
+    r, after = run_rollback(tmp_path, top, shims, "undone")
+    assert r.returncode == 0, r.stderr
+    assert (after / "@/var/lib/bombadil/recovery/note.json").read_text() == '{"id": "the-latest-boot"}'
+
+
+def test_an_undo_by_number_keeps_the_line_of_the_latest_way_back(tmp_path):
+    top, shims = rollback_fixture(tmp_path)
+    carries_a_way_back(top / "@snapshots/12/snapshot")
+    (top / "@/var/lib/bombadil/recovery").mkdir(parents=True)
+    (top / "@/var/lib/bombadil/recovery/note.json").write_text('{"id": "the-latest-boot"}')
+    r, after = run_rollback(tmp_path, top, shims, "12")
+    assert r.returncode == 0, r.stderr
+    assert (after / "@/var/lib/bombadil/recovery/note.json").read_text() == '{"id": "the-latest-boot"}'
 
 
 def old_system(top, stamp, marker, *, complete=True, incomplete=False):
@@ -1195,7 +1290,7 @@ else printf 'base 1-1\\nvim 9-1\\nspotify 2-1\\nlibfoo 3-2\\nmissing 1-1\\n'; fi
     assert (target / "var/cache/pacman/pkg/spotify-2-1-x86_64.pkg.tar.zst.sig").exists()
 
 
-def replay_fixture(tmp_path, stick: str, image: str, cache_files):
+def replay_fixture(tmp_path, stick: str, image: str, cache_files, drivers: str = ""):
     target = tmp_path / "target"
     (target / "var/cache/pacman/pkg").mkdir(parents=True)
     cache = tmp_path / "cache"
@@ -1207,9 +1302,25 @@ def replay_fixture(tmp_path, stick: str, image: str, cache_files):
     shim(shims, "pacman", f"""if [[ "$1" == --dbpath ]]; then printf '{image}'; else printf '{stick}'; fi""")
     shim(shims, "arch-chroot", f'echo "CHROOT $*" >>"{log}"')
     r = sh(f'target="{target}"; image=/run/img; record() {{ echo RECORD >>"{log}"; }}; snapshot() {{ echo "SNAP $1" >>"{log}"; }}; '
-           'replay_stick_packages; echo "brought=${stick_brought[*]:-}"',
+           f'drivers_added=({drivers}); replay_stick_packages; echo "brought=${{stick_brought[*]:-}}"',
            env={"BOMBADIL_STICK_CACHE": str(cache)}, path_first=shims)
     return r, (log.read_text() if log.exists() else "")
+
+
+@pytest.mark.parametrize("driver", ["nvidia", "broadcom", ""])
+def test_a_newer_linux_from_the_stick_does_not_replace_the_one_a_driver_was_made_for(tmp_path, driver):
+    # "Update everything" on the stick, then install: nvidia's module fits one kernel only, and nouveau is off.
+    r, log = replay_fixture(
+        tmp_path, stick="base 1-1\\nlinux 7.3.11.arch1-1\\nlinux-headers 7.3.11.arch1-1\\nspotify 2-1\\n",
+        image="base 1-1\\nlinux 7.3.10.arch1-1\\n", drivers=driver,
+        cache_files=["linux-7.3.11.arch1-1-x86_64.pkg.tar.zst", "linux-headers-7.3.11.arch1-1-x86_64.pkg.tar.zst",
+                     "spotify-2-1-x86_64.pkg.tar.zst"])
+    if driver:
+        assert "brought=spotify\n" in r.stdout and "linux-" not in log
+        assert "Linux stays at the version the driver was made for" in r.stdout
+    else:
+        assert "brought=linux linux-headers spotify\n" in r.stdout and "linux-7.3.11" in log
+        assert "Linux stays" not in r.stdout
 
 
 def test_a_newer_bombadil_on_the_stick_is_not_brought_along_as_a_program_from_the_stick(tmp_path):
@@ -1269,7 +1380,7 @@ def test_the_smoke_test_recognises_the_stick_refusal_by_its_own_words_not_by_a_p
 
 # -- the check at the end of an install -----------------------------------------------------------------
 
-def _finished_install(tmp_path: Path, cryptomount: str | None):
+def _finished_install(tmp_path: Path, cryptomount: str | None, *, safe: bool = True):
     """A target that looks like a finished install, and the shims verify() asks for."""
     t = tmp_path / "target"
     for f in ("boot/vmlinuz-linux", "boot/initramfs-linux.img", "boot/initramfs-linux-fallback.img",
@@ -1280,6 +1391,11 @@ def _finished_install(tmp_path: Path, cryptomount: str | None):
              "initrd /@/boot/initramfs-linux.img", "initrd /@/boot/initramfs-linux-fallback.img"]
     if cryptomount:
         lines += ["\tinsmod luks2", f"\tcryptomount -u {cryptomount}", "\tset root='cryptouuid/x'"]
+    if safe:   # what /etc/grub.d/11_bombadil_safe_graphics adds
+        lines += ["menuentry 'Bombadil (safe graphics)' --class bombadil {",
+                  *([f"\tcryptomount -u {cryptomount}"] if cryptomount else []),
+                  "\tlinux\t/@/boot/vmlinuz-linux root=UUID=1 rootflags=subvol=@ quiet nomodeset",
+                  "\tinitrd\t/@/boot/initramfs-linux.img", "}"]
     (t / "efi/grub").mkdir(parents=True, exist_ok=True)
     (t / "efi/grub/grub.cfg").write_text("\n".join(lines) + "\n")
     for m in ("good.ko.zst", "also-good.ko.zst"):
@@ -1315,6 +1431,34 @@ def test_the_check_wants_no_disk_to_be_opened_when_nothing_is_encrypted(tmp_path
     t, shims = _finished_install(tmp_path, None)
     r = sh(f"target={t}; encrypt=no; verify", path_first=shims, check=False)
     assert r.returncode == 0, r.stderr
+
+
+def test_the_check_looks_at_the_safe_graphics_entry_and_a_bad_one_does_not_stop_the_install(tmp_path):
+    uuid = "3fd2b9ec-88c2-4c23-b979-2aa13b001965"
+    want = "no working safe graphics entry"
+
+    def verify(encrypt: str, *, edit=lambda text: text, safe: bool = True, name: str) -> subprocess.CompletedProcess:
+        (tmp_path / name).mkdir()
+        t, shims = _finished_install(tmp_path / name, uuid if encrypt == "yes" else None, safe=safe)
+        cfg = t / "efi/grub/grub.cfg"
+        cfg.write_text(edit(cfg.read_text()))
+        r = sh(f'target={t}; encrypt={encrypt}; luks_uuid={uuid}; '
+               f'chroot_run() {{ printf "%s\\n" "{LISTING}"; }}; verify', path_first=shims, check=False)
+        assert r.returncode == 0, r.stderr
+        return r
+
+    for encrypt in ("no", "yes"):
+        r = verify(encrypt, name=f"good-{encrypt}")
+        assert want not in r.stdout + r.stderr
+    assert want in (r := verify("no", safe=False, name="none")).stdout + r.stderr
+    # An entry with a graphics driver in it, or one that starts another system, is no way out of a black screen.
+    r = verify("no", edit=lambda c: c.replace(" nomodeset", ""), name="driver")
+    assert want in r.stdout + r.stderr
+    r = verify("no", edit=lambda c: c.replace("rootflags=subvol=@ quiet", "quiet"), name="root")
+    assert want in r.stdout + r.stderr
+    # On an encrypted disk it has to open the disk itself: the lines of the entry above are not run for it.
+    r = verify("yes", edit=lambda c: "".join(c.rpartition(f"\tcryptomount -u {uuid}")[::2]), name="locked")
+    assert want in r.stdout + r.stderr
 
 
 def test_a_damaged_kernel_module_is_found_and_named_so_a_bad_stick_is_not_installed_from_twice(tmp_path):
@@ -1483,3 +1627,439 @@ def test_a_single_disk_is_chosen_by_pressing_enter(tmp_path):
     one = {"blockdevices": [DISKS["blockdevices"][0]]}
     plan, _, _ = _decided(guided_session(tmp_path, "\npw-one-two\npw-one-two\nUTC\nhost1\n/dev/nvme0n1\n", disks=one))
     assert plan["disk"] == "/dev/nvme0n1"
+
+
+# -- what the image holds for the installer alone is not copied to the disk ----------------------------------------
+
+def test_the_copy_leaves_one_folder_out_and_keeps_everything_else_as_it_is(tmp_path):
+    src, dst = tmp_path / "image", tmp_path / "target"
+    for f in ("etc/hostname", "var/log/x", "var/lib/pacman/db", "var/lib/bombadil/repo/a.pkg",
+              "var/lib/bombadil/drivers/nvidia/big.pkg", "var/lib/bombadil/.hidden", "var/lib/bombadil drivers/y"):
+        (src / f).parent.mkdir(parents=True, exist_ok=True)
+        (src / f).write_text(f)
+    (src / "bin").symlink_to("usr/bin")
+    os.link(src / "etc/hostname", src / "etc/same")
+    (src / "var/lib/bombadil").chmod(0o710)
+    (src / "var").chmod(0o751)
+    os.utime(src / "var/lib/bombadil", (1_000_000_000, 1_000_000_000))
+    os.utime(src / "var/log/x", (1_100_000_000, 1_100_000_000))
+    dst.mkdir()
+    sh(f'copy_without "{src}" "{dst}" var/lib/bombadil/drivers')
+    names = {p.relative_to(src).as_posix() for p in src.rglob("*")}
+    assert {p.relative_to(dst).as_posix() for p in dst.rglob("*")} == {
+        n for n in names if n != "var/lib/bombadil/drivers" and not n.startswith("var/lib/bombadil/drivers/")}
+    assert os.readlink(dst / "bin") == "usr/bin"
+    assert (dst / "etc/same").stat().st_ino == (dst / "etc/hostname").stat().st_ino
+    assert oct((dst / "var/lib/bombadil").stat().st_mode & 0o777) == "0o710"
+    assert oct((dst / "var").stat().st_mode & 0o777) == "0o751"
+    assert (dst / "var/lib/bombadil").stat().st_mtime == 1_000_000_000
+    assert (dst / "var/log/x").stat().st_mtime == 1_100_000_000
+
+
+def test_a_copy_that_fails_stops_the_install(tmp_path):
+    (tmp_path / "image/var/lib/bombadil/drivers").mkdir(parents=True)
+    (tmp_path / "image/etc").mkdir()
+    (tmp_path / "target").mkdir()
+    (tmp_path / "target/etc").write_text("a file in the way")
+    r = sh(f'image="{tmp_path}/image"; target="{tmp_path}/target"; kernel=/dev/null; copy_system; echo went on', check=False)
+    assert r.returncode != 0 and "went on" not in r.stdout
+
+
+@pytest.mark.parametrize("with_sets", [True, False])
+def test_the_drivers_and_the_live_sticks_own_units_do_not_reach_the_disk(tmp_path, with_sets):
+    image, target = tmp_path / "image", tmp_path / "target"
+    shutil.copytree(ROOT / "iso/airootfs", image, symlinks=True)
+    (image / "usr/bin").mkdir(parents=True)
+    (image / "usr/bin/tool").write_text("x")
+    if with_sets:
+        (image / "var/lib/bombadil/drivers/nvidia").mkdir(parents=True)
+        (image / "var/lib/bombadil/drivers/nvidia/a.pkg.tar.zst").write_text("x")
+    target.mkdir()
+    sh(f'image="{image}"; target="{target}"; work="{tmp_path}"; mode=fresh; old=""; kernel="{image}/usr/bin/tool"; '
+       'copy_system')
+    assert (target / "usr/bin/tool").exists() and (target / "etc/pacman.d/mirrorlist").exists()
+    left = [p.relative_to(target).as_posix() for p in target.rglob("*") if "live" in p.name or p.name == "drivers"]
+    assert left == []
+
+
+# -- the drivers only some computers need ----------------------------------------------------------------------------
+
+LINE = {"nvidia": "nvidia\\tGeForce RTX 3060\\tNVIDIA's open driver\\n",
+        "broadcom": "broadcom\\tBCM4360\\tBroadcom's own Wi-Fi driver\\n"}
+SET_FILES = {"nvidia": ["egl-gbm", "nvidia-open", "nvidia-utils"], "broadcom": ["broadcom-wl-dkms", "dkms", "gcc"]}
+ASKED_FOR = {"nvidia": "nvidia-open\nnvidia-utils\n", "broadcom": "broadcom-wl-dkms\n"}
+RELEASE = "7.3.10-arch1-1"
+# The new system as the driver step sees it: a list of packages, and a file for each module. `chroot_run` is what runs
+# in it, and like the real one it reads its standard input.
+FAKE_TARGET = r"""
+chroot_run() {
+  echo "$*" >>"$CALLS"; cat >/dev/null
+  local db="$target/db" mods="$target/mods" f n
+  case "$1 $2" in
+    "pacman -U")
+      [[ "${PACMAN_FAILS:-}" != early ]] || return 1
+      for f in "$@"; do
+        [[ "$f" == /var/cache/* ]] || continue
+        [[ -f "$target$f" ]] || { echo "no such file $f"; return 1; }
+        n=${f##*/}; echo "${n%-1-any.pkg.tar.zst}" >>"$db"
+        case "$n" in
+          nvidia-utils-*) echo 'blacklist nouveau' >"$target/usr/lib/modprobe.d/nvidia-utils.conf" ;;
+          broadcom-wl-dkms-*) echo 'blacklist b43' >"$target/usr/lib/modprobe.d/broadcom-wl-dkms.conf" ;;
+        esac
+      done
+      [[ "${PACMAN_FAILS:-}" != half ]] || { touch "$target/var/lib/pacman/db.lck"; return 1; }
+      for n in ${MODULES_MADE:-}; do echo "${MODULES_FOR:-$RELEASE} SMP preempt" >"$mods/$n"; done ;;
+    "pacman -Rn")
+      [[ ! -e "$target/var/lib/pacman/db.lck" ]] || { echo "locked"; return 1; }
+      [[ -z "${REMOVE_FAILS:-}" ]] || return 1
+      for n in "${@:6}"; do sed -i "/^$n\$/d" "$db"; done ;;
+    "modinfo -k") [[ "$3" == "$RELEASE" && -f "$mods/$6" ]] && cat "$mods/$6" ;;
+    "bash -c") [[ -z "${DKMS_MAKES:-}" ]] || echo "$5 SMP preempt" >"$mods/$DKMS_MAKES" ;;
+  esac
+}
+pacman() { [[ "$*" == "--dbpath $target/var/lib/pacman -Qq" ]] && cat "$target/db"; }
+needed_drivers() { printf '%b' "$NEEDS"; return "${HARDWARE_RC:-0}"; }
+df() { printf 'Avail\n%sM\n' "${FREE:-90000}"; }
+"""
+
+
+def drivers(tmp_path, needs: list[str], *, sets=("nvidia", "broadcom"), mode="fresh", before=("base", "linux"), **env):
+    """add_drivers against that new system. Gives what it said, the calls it made in there, and the target."""
+    target, image = tmp_path / "target", tmp_path / "image"
+    for d in ("var/lib/pacman", "var/lib/bombadil", "var/cache/pacman/pkg", "usr/lib/modprobe.d", "mods"):
+        (target / d).mkdir(parents=True, exist_ok=True)
+    (target / "db").write_text("".join(f"{n}\n" for n in before))
+    for s in sets:
+        folder = image / "var/lib/bombadil/drivers" / s
+        folder.mkdir(parents=True, exist_ok=True)
+        for n in SET_FILES[s]:
+            (folder / f"{n}-1-any.pkg.tar.zst").write_text("package")
+        (folder / "packages").write_text(ASKED_FOR[s])
+    calls = tmp_path / "calls"
+    calls.write_text("")
+    old = OLD_ROOT if mode == "refresh" else ""
+    r = sh(f'{FAKE_TARGET}\ntarget="{target}"; image="{image}"; work="{tmp_path}/work"; mode={mode}; old="{old}"\n'
+           f'kernel="{image}/usr/lib/modules/{RELEASE}/vmlinuz"\nadd_drivers\necho "added: ${{drivers_added[*]}}|"',
+           env={"CALLS": str(calls), "RELEASE": RELEASE, "NEEDS": "".join(LINE.get(n, n) for n in needs),
+                **{k: str(v) for k, v in env.items()}}, input="")
+    return r.stdout + r.stderr, calls.read_text().splitlines(), target
+
+
+NVIDIA_MODULES = "nvidia nvidia_modeset nvidia_drm"
+
+
+def untouched(target: Path) -> None:
+    """The new system as it was before: its packages, no driver switched off, no lock, nothing left in the cache."""
+    assert (target / "db").read_text().split() == ["base", "linux"]
+    assert list((target / "usr/lib/modprobe.d").iterdir()) == []
+    assert not (target / "var/lib/pacman/db.lck").exists()
+    assert list((target / "var/cache/pacman/pkg").iterdir()) == []
+
+
+def test_a_computer_that_needs_no_driver_gets_none_and_hears_nothing_about_it(tmp_path):
+    said, calls, target = drivers(tmp_path, [])
+    assert said == "added: |\n" and calls == []
+    untouched(target)
+
+
+def test_the_driver_is_put_in_from_the_stick_and_named_with_the_device_it_is_for(tmp_path):
+    said, calls, target = drivers(tmp_path, ["nvidia"], MODULES_MADE=NVIDIA_MODULES)
+    assert "Adding the drivers this computer needs" in said and "added: nvidia|" in said
+    assert "GeForce RTX 3060, so NVIDIA's open driver" in said
+    install = calls[0].split()
+    # From the files alone (-U, not -S), and every one of the set. The initramfs is made once, later.
+    assert install[:4] == ["pacman", "-U", "--noconfirm", "--needed"]
+    assert install[-3:] == [f"/var/cache/pacman/pkg/{n}-1-any.pkg.tar.zst" for n in SET_FILES["nvidia"]]
+    hooks = Path(install[install.index("--hookdir") + 1])
+    assert os.readlink(hooks / "90-mkinitcpio-install.hook") == "/dev/null"
+    assert (target / "usr/lib/modprobe.d/nvidia-utils.conf").exists()
+    # Half a gigabyte is not left in the package cache, and what the driver pulled in is not a program somebody chose.
+    assert list((target / "var/cache/pacman/pkg").iterdir()) == []
+    assert calls[-1] == "pacman -D --asdeps egl-gbm"
+
+
+def test_both_drivers_go_in_when_both_are_needed(tmp_path):
+    # What runs in the new system reads its input: the second line must not be lost to it.
+    said, _, target = drivers(tmp_path, ["nvidia", "broadcom"], MODULES_MADE=NVIDIA_MODULES + " wl")
+    assert "added: nvidia broadcom|" in said and "BCM4360, so Broadcom's own Wi-Fi driver" in said
+    assert (target / "db").read_text().split() == ["base", "linux", *SET_FILES["nvidia"], *SET_FILES["broadcom"]]
+
+
+@pytest.mark.parametrize("fails", ["early", "half"])
+def test_a_driver_pacman_cannot_put_in_comes_out_again_and_the_install_goes_on(tmp_path, fails):
+    said, _, target = drivers(tmp_path, ["nvidia"], PACMAN_FAILS=fails, MODULES_MADE=NVIDIA_MODULES)
+    assert "NVIDIA's open driver could not be installed" in said and "the install goes on without it" in said
+    assert 'type "this computer"' in said and "added: |" in said
+    untouched(target)
+
+
+@pytest.mark.parametrize("env", [
+    {}, {"MODULES_MADE": "nvidia nvidia_modeset"}, {"MODULES_MADE": NVIDIA_MODULES, "MODULES_FOR": "7.3.9-arch1-1"}])
+def test_a_driver_with_no_module_for_the_new_systems_kernel_does_not_leave_nouveau_switched_off(tmp_path, env):
+    said, calls, target = drivers(tmp_path, ["nvidia"], **env)
+    assert f"does not work with this version of Linux ({RELEASE})" in said and "added: |" in said
+    untouched(target)
+    # Exactly what came with the set is removed, by name: never "and what nothing needs any more".
+    removed = next(c for c in calls if c.startswith("pacman -R")).split()
+    assert removed[1] == "-Rn" and removed[-3:] == SET_FILES["nvidia"]
+
+
+def test_when_pacman_cannot_remove_a_driver_either_the_kernels_own_is_on_again_all_the_same(tmp_path):
+    said, _, target = drivers(tmp_path, ["nvidia"], REMOVE_FAILS="1")
+    assert "added: |" in said and list((target / "usr/lib/modprobe.d").iterdir()) == []
+
+
+def test_broadcoms_driver_is_built_for_the_new_systems_kernel_when_pacmans_hook_did_not(tmp_path):
+    said, calls, _ = drivers(tmp_path / "a", ["broadcom"], DKMS_MAKES="wl")
+    assert "added: broadcom|" in said
+    build = "\n".join(calls)
+    assert "dkms autoinstall -k" in build and "dkms add" in build and build.count(f"_ {RELEASE}") == 1
+    # The hook built it: not a second time.
+    said, calls, _ = drivers(tmp_path / "b", ["broadcom"], MODULES_MADE="wl")
+    assert "added: broadcom|" in said and "autoinstall" not in "\n".join(calls)
+
+
+def test_broadcoms_driver_that_does_not_build_leaves_the_kernels_own_wifi_drivers_on(tmp_path):
+    said, _, target = drivers(tmp_path, ["broadcom"])
+    assert "Broadcom's own Wi-Fi driver does not work with this version of Linux" in said and "added: |" in said
+    untouched(target)
+
+
+@pytest.mark.parametrize("why,kw,words", [
+    ("no files", {"sets": ()}, "does not carry NVIDIA's open driver"),
+    ("a full disk", {"FREE": 900}, "not room on the disk"),
+    ("a list of packages that cannot be read", {"before": ()}, "list of packages cannot be read"),
+])
+def test_a_driver_that_cannot_go_in_is_not_begun(tmp_path, why, kw, words):
+    said, calls, target = drivers(tmp_path, ["nvidia"], MODULES_MADE=NVIDIA_MODULES, **kw)
+    assert words in said and "added: |" in said and calls == [], why
+    assert list((target / "var/cache/pacman/pkg").iterdir()) == []
+
+
+def test_a_computer_that_cannot_be_read_is_installed_with_the_drivers_linux_has(tmp_path):
+    said, calls, _ = drivers(tmp_path / "a", [], HARDWARE_RC=1)
+    assert "could not tell which drivers this computer needs" in said and "added: |" in said and calls == []
+    # A set this version does not know is passed over.
+    said, calls, _ = drivers(tmp_path / "b", ["other\\tX\\tY\\n"])
+    assert "added: |" in said and calls == []
+
+
+def test_the_drivers_a_refresh_brings_back_are_not_on_its_list_of_missing_programs(tmp_path):
+    note = tmp_path / "target/var/lib/bombadil" / (OLD_ROOT.removeprefix("@.before-") + ".txt")
+    note.parent.mkdir(parents=True)
+    note.write_text("egl-gbm\nhtop\nnvidia-open\nnvidia-utils\n")
+    drivers(tmp_path, ["nvidia"], mode="refresh", MODULES_MADE=NVIDIA_MODULES)
+    assert note.read_text() == "htop\n"
+
+
+def test_the_hardware_is_asked_through_bombadils_own_module(tmp_path):
+    shim(tmp_path / "bin", "python3", 'echo "$PYTHONPATH $*"')
+    out = sh("needed_drivers", path_first=tmp_path / "bin").stdout
+    assert out.strip() == f"{ROOT / 'src'} -m bombadil.hardware --drivers"
+
+
+def test_the_drivers_go_in_after_the_account_and_before_the_first_restore_point_and_the_boot_files():
+    body = INSTALL.read_text().split("\nrun() {")[1].split("\n}\n")[0]
+    order = ["configure", "prepare_home", "carry", "add_drivers", "snapper_setup", "boot", "verify", "record"]
+    assert [s for s in (ln.strip() for ln in body.splitlines()) if s in order] == order
+
+
+# -- the computer stays awake while it is installed ------------------------------------------------------------------
+
+def test_the_computer_does_not_sleep_while_the_install_runs_and_may_again_after_it(tmp_path):
+    # Like the real one: it holds the lock while the command it was given runs, and ends with it.
+    shim(tmp_path / "bin", "systemd-inhibit", 'echo "$*" >"$T/args"; echo $$ >"$T/pid"\n'
+         'while [[ "$1" == --* ]]; do shift; done\n"$@"')
+    r = sh('exec 7< <(echo secret); stay_awake\n'
+           'for _ in $(seq 100); do [[ -s "$T/pid" ]] && break; sleep 0.05; done; pid=$(cat "$T/pid")\n'
+           'kill -0 "$pid" && echo held\n'
+           # The password still comes on its descriptor, which running the script under systemd-inhibit would close.
+           'read -r -u 7 line; echo "password: $line"\n'
+           'may_sleep\nfor _ in $(seq 100); do kill -0 "$pid" 2>/dev/null || break; sleep 0.05; done\n'
+           'kill -0 "$pid" 2>/dev/null || echo free\nmay_sleep; echo "rc $?"',
+           env={"T": str(tmp_path)}, path_first=tmp_path / "bin")
+    assert r.stdout.splitlines() == ["held", "password: secret", "free", "rc 0"], r.stderr
+    args = (tmp_path / "args").read_text()
+    assert "--what=sleep:idle:handle-lid-switch:handle-power-key:handle-suspend-key" in args and "--mode=block" in args and "--who=Bombadil" in args
+
+
+def test_a_computer_without_systemd_inhibit_is_installed_all_the_same(tmp_path):
+    (tmp_path / "bin").mkdir()
+    for tool in ("dirname", "readlink"):
+        (tmp_path / "bin" / tool).symlink_to(shutil.which(tool))
+    r = subprocess.run([shutil.which("bash"), "-c", f'source "{INSTALL}"; stay_awake; may_sleep; echo "rc $?"'],
+                       env={"PATH": str(tmp_path / "bin")}, capture_output=True, text=True)
+    assert r.stdout == "rc 0\n", r.stderr
+
+
+def test_the_lock_is_taken_before_the_disk_is_touched_and_given_back_however_the_install_ends():
+    text = INSTALL.read_text()
+    body = text.split("\nrun() {")[1].split("\n}\n")[0]
+    assert body.index("trap cleanup EXIT") < body.index("stay_awake") < body.index("refresh_open")
+    assert "\n  may_sleep\n" in text.split("\ncleanup() {")[1].split("\n}\n")[0]
+
+
+# -- the safe graphics entry of the installed system ----------------------------------------------------------------
+
+LINUX_10 = r"""#!/bin/sh
+# What 10_linux writes, in its order: the plain entry, then the menu with every kernel.
+[ -z "$GRUB_DISABLE_SUBMENU" ] || exit 1
+echo "Found linux image: /boot/vmlinuz-linux" >&2
+cat <<X
+menuentry 'Bombadil Linux' --class bombadil \$menuentry_id_option 'gnulinux-simple-1' {
+	load_video
+	# savedefault: $GRUB_SAVEDEFAULT
+	insmod luks2
+	cryptomount -u 3fd2b9ec88c24c23b9792aa13b001965
+	linux	/@/boot/vmlinuz-linux root=/dev/mapper/root rw rootflags=subvol=@ $GRUB_CMDLINE_LINUX $GRUB_CMDLINE_LINUX_DEFAULT
+	initrd	/@/boot/intel-ucode.img /@/boot/initramfs-linux.img
+}
+submenu 'Advanced options for Bombadil Linux' {
+	menuentry 'Bombadil Linux, with Linux linux (fallback initramfs)' {
+		linux	/@/boot/vmlinuz-linux $GRUB_CMDLINE_LINUX
+		initrd	/@/boot/initramfs-linux-fallback.img
+	}
+}
+X
+"""
+GRUB_ENV = {"PATH": "/usr/bin:/bin", "GRUB_CMDLINE_LINUX": "audit=0",
+            "GRUB_CMDLINE_LINUX_DEFAULT": "quiet vt.default_red=0x10"}
+
+
+def safe_graphics(tmp_path, linux: str | None, **env) -> subprocess.CompletedProcess:
+    folder = tmp_path / "grub.d"
+    folder.mkdir(parents=True)
+    shutil.copy(SAFE_GRAPHICS, folder)
+    if linux is not None:
+        shim(folder, "10_linux", "")
+        (folder / "10_linux").write_text(linux)
+    return subprocess.run([str(folder / SAFE_GRAPHICS.name)], capture_output=True, text=True, env={**GRUB_ENV, **env})
+
+
+def test_the_safe_graphics_entry_is_the_normal_entry_without_a_graphics_driver(tmp_path):
+    r = safe_graphics(tmp_path, LINUX_10, GRUB_SAVEDEFAULT="true", GRUB_DISABLE_SUBMENU="y")
+    assert r.returncode == 0 and r.stderr == ""
+    normal = subprocess.run([str(tmp_path / "grub.d/10_linux")], capture_output=True, text=True,
+                            env={**GRUB_ENV, "GRUB_SAVEDEFAULT": "false"}).stdout.split("submenu")[0].splitlines()
+    safe = r.stdout.splitlines()
+    assert safe[0].startswith("menuentry 'Bombadil (safe graphics)' ")
+    assert safe[0].endswith("$menuentry_id_option 'bombadil-safe-graphics' {")
+    # Line for line the same disk, password, kernel and initramfs. It is never remembered as the entry to start.
+    differ = [(a, b) for a, b in zip(normal[1:], safe[1:], strict=True) if a != b]
+    assert len(differ) == 1 and "\tcryptomount -u 3fd2b9ec88c24c23b9792aa13b001965" in safe
+    # nvidia does not look at nomodeset: its modules are named.
+    # ...and bombadil.safe=1, so that a start with it is not taken for the last one that worked (recovery.py).
+    assert differ[0][1] == differ[0][0] + " nomodeset module_blacklist=nvidia,nvidia_modeset,nvidia_drm,nvidia_uvm bombadil.safe=1"
+    assert r.stdout.count("menuentry ") == 1 and r.stdout.endswith("}\n") and "submenu" not in r.stdout
+
+
+@pytest.mark.parametrize("linux", [None, "#!/bin/sh\nexit 1\n", "#!/bin/sh\necho 'submenu {'\necho '}'\n",
+                                   LINUX_10.split("submenu")[0].replace("\n}\n", "\n") + "X\n"],
+                         ids=["none", "fails", "no plain entry", "half an entry"])
+def test_no_safe_graphics_entry_is_better_than_no_menu(tmp_path, linux):
+    # grub-mkconfig stops at a script that fails and refuses a menu with a bracket missing, and the install with it.
+    r = safe_graphics(tmp_path, linux)
+    assert (r.returncode, r.stdout) == (0, "")
+
+
+def test_the_normal_entry_stays_the_first_one():
+    # grub-mkconfig runs the files in name order and GRUB starts the first entry (GRUB_DEFAULT=0).
+    names = sorted([p.name for p in (PAYLOAD / "etc/grub.d").iterdir()] + ["00_header", "10_linux", "20_linux_xen"])
+    assert names.index("10_linux") + 1 == names.index(SAFE_GRAPHICS.name) and os.access(SAFE_GRAPHICS, os.X_OK)
+    assert [n for n in names if n < "10_linux"] == ["000_bombadil_screen", "00_header"]
+
+
+# -- the last words, and what a real laptop brings along --------------------------------------------------------------
+
+@pytest.mark.parametrize("copied", [True, False])
+def test_the_stick_is_taken_out_before_the_restart_only_when_nothing_runs_from_it(tmp_path, copied):
+    shims = tmp_path / "shims"
+    shim(shims, "mountpoint", f'[[ "$*" == *"/run/archiso/copytoram" ]] && exit {0 if copied else 1}; exit 1')
+    assert (sh("runs_from_memory", path_first=shims, check=False).returncode == 0) is copied
+    assert INSTALL.read_text().count("if runs_from_memory; then") == 2
+
+
+def test_broadcoms_compiler_keeps_the_libraries_it_was_made_with(tmp_path):
+    r, log = replay_fixture(
+        tmp_path, stick="base 1-1\\nlibgcc 16.3-1\\nlibstdc++ 16.3-1\\nspotify 2-1\\n",
+        image="base 1-1\\nlibgcc 16.2-1\\nlibstdc++ 16.2-1\\n", drivers="broadcom",
+        cache_files=["libgcc-16.3-1-x86_64.pkg.tar.zst", "libstdc++-16.3-1-x86_64.pkg.tar.zst",
+                     "spotify-2-1-x86_64.pkg.tar.zst"])
+    assert "brought=spotify\n" in r.stdout and "libgcc" not in log and "libstdc" not in log
+
+
+def test_with_the_disk_behind_intels_raid_mode_it_says_where_to_look(tmp_path):
+    s = fake_sys.Sys(tmp_path / "s")
+    s.pci("00:17.0", 0x8086, 0x282A, 0x0104, "ahci")
+    (s.root / "block").mkdir(parents=True, exist_ok=True)
+    shims = tmp_path / "shims"
+    shim(shims, "lsblk", f"cat <<'EOF'\n{json.dumps({'blockdevices': [DISKS['blockdevices'][2]]})}\nEOF")
+    r = sh("guided", env={"BOMBADIL_SYS": str(s.root), "BOMBADIL_CMDLINE_FILE": "/dev/null"}, path_first=shims,
+           input="", check=False)
+    assert r.returncode != 0 and "no disk here" in r.stderr and "AHCI" in r.stderr
+
+
+def kept_root(top, stamp, marker, *, kernel=True):
+    """A root an undo or a way back kept aside."""
+    d = top / f"@.undone-{stamp}"
+    (d / "boot").mkdir(parents=True)
+    if kernel:
+        (d / "boot/vmlinuz-linux").write_text("kernel")
+    (d / "marker").write_text(marker)
+    return d
+
+
+def test_undone_puts_back_what_the_last_way_back_took_away(tmp_path):
+    top, shims = rollback_fixture(tmp_path)
+    kept_root(top, "20260930-100000", "an older one")
+    kept_root(top, "20261001-100000", "the one before the way back")
+    r, after = run_rollback(tmp_path, top, shims, "undone")
+    assert r.returncode == 0, r.stderr
+    assert (after / "@/marker").read_text() == "the one before the way back"
+    # Nothing is lost: the current root is kept in turn, and the older one stays where it was.
+    kept = sorted((p / "marker").read_text() for p in after.iterdir() if p.name.startswith("@.undone-"))
+    assert kept == ["an older one", "current"]
+
+
+def test_undone_is_refused_when_nothing_was_undone_or_the_kept_root_cannot_start(tmp_path):
+    top, shims = rollback_fixture(tmp_path)
+    r, _ = run_rollback(tmp_path, top, shims, "undone")
+    assert r.returncode == 1 and "nothing was undone" in r.stderr
+    kept_root(top, "20261001-100000", "no kernel", kernel=False)
+    r, after = run_rollback(tmp_path, top, shims, "undone")
+    assert r.returncode == 1 and "no kernel" in r.stderr and (after / "@/marker").read_text() == "current"
+
+
+def test_the_way_back_in_the_initramfs_needs_no_date_and_names_what_it_keeps_in_utc(tmp_path):
+    top, shims = rollback_fixture(tmp_path)
+    shim(shims, "date", f'touch "{tmp_path}/date-was-run"; exit 127')   # the initramfs has no date command
+    r, after = run_rollback(tmp_path, top, shims, "12")
+    assert r.returncode == 0, r.stderr
+    assert not (tmp_path / "date-was-run").exists() and (after / "@/marker").read_text() == "snapshot 12"
+    [kept] = [p.name for p in after.iterdir() if p.name.startswith("@.undone-")]
+    assert re.fullmatch(r"@\.undone-\d{8}-\d{6}", kept), kept
+
+
+def test_putting_back_the_system_from_before_a_refresh_stops_the_boot_menus_count(tmp_path):
+    top, shims = rollback_fixture(tmp_path)
+    old = old_system(top, "20261001-100000", "old")
+    (old / "var/lib/bombadil/recovery").mkdir(parents=True)
+    (old / "var/lib/bombadil/recovery/armed").write_text("x")
+    r, after = run_rollback(tmp_path, top, shims, "refresh")
+    assert r.returncode == 0, r.stderr
+    assert (after / "@/marker").read_text() == "old" and not (after / "@/var/lib/bombadil/recovery/armed").exists()
+
+
+@pytest.mark.parametrize("root, written", [("/@", True), ("/@.undone-20261001-100000", False)])
+def test_the_pacman_hook_does_not_write_a_menu_from_a_root_that_was_put_away(tmp_path, root, written):
+    shims = tmp_path / "shims"
+    cfg = tmp_path / "grub.cfg"
+    cfg.write_text("# the menu that is there\n")
+    shim(shims, "mountpoint", "exit 0")
+    shim(shims, "findmnt", f"echo {root}")
+    shim(shims, "grub-editenv", ':')
+    shim(shims, "grub-mkconfig", f'touch "{tmp_path}/ran"; echo "# new" >"$2"')
+    r = subprocess.run(["bash", str(GRUB_CONFIG), "--if-installed"], capture_output=True, text=True,
+                       env={"PATH": f"{shims}:/usr/bin:/bin", "BOMBADIL_GRUB_CFG": str(cfg)})
+    assert r.returncode == 0, r.stderr
+    assert (tmp_path / "ran").exists() == written

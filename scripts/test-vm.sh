@@ -12,12 +12,16 @@
 #                                     # installed disk: it updates with pacman, checks the result, undoes it over a reboot
 #   REUSE_DISK=1 MODE=update scripts/test-vm.sh
 #                                     # the same on the disk an earlier MODE=update run left, without the install
+#   MODE=recover scripts/test-vm.sh   # install, break the installed desktop, and watch it go back on the third start
+#                                     # after two that did not work (four starts: give it a long TIMEOUT)
 #   MODE=installed scripts/test-vm.sh # boot the disk the last install run left (its second boot), at the password prompt too
 #   TIMEOUT=2400 scripts/test-vm.sh   # uses KVM if /dev/kvm exists, else software emulation (slow)
 #
 # The install modes need an ISO built with BOMBADIL_TEST_ENTRIES=1 (scripts/build-in-container.sh), which has
 # the boot entries that run them. The ISO is attached as a USB stick with 8 GB of memory, which is how the
-# installer meets copy-to-RAM on a real stick.
+# installer meets copy-to-RAM on a real stick. (MENU_DOWN counts from the first entry; the safe graphics entry sorts
+# after them all. BOMBADIL_NO_DRIVERS=1 makes that ISO about 490 MB smaller. Every mode runs on it too, but then
+# MODE=install-encrypted cannot add NVIDIA's driver from the stick, which it does when the ISO has it.)
 # MODE=update builds the package a second time (scripts/build-in-container.sh package, into out/repo) with a newer
 # release number and a commit that ends in +update, and serves out/repo on 127.0.0.1:8123 while the VM runs: QEMU's
 # user network shows the host to the guest as 10.0.2.2, which is where /etc/pacman.d/bombadil.conf looks first. That line
@@ -71,7 +75,7 @@ trap cleanup EXIT
 disk="$out/disk.qcow2"
 case "$mode" in
   live|installed) ;;
-  install|install-encrypted|refresh) rm -f "$disk"; qemu-img create -q -f qcow2 "$disk" 40G ;;
+  install|install-encrypted|refresh|recover) rm -f "$disk"; qemu-img create -q -f qcow2 "$disk" 40G ;;
   update)
     need_entries "$iso" "bombadil.smoke=install-update"
     need_dev_key
@@ -262,6 +266,17 @@ case "$mode" in
       MENU_DOWN="" boot installed "BOMBADIL-SMOKE: DONE" -drive file="$disk",if=virtio,format=qcow2
     grep -aq "Enter passphrase" "$out/installed.serial.log" || { echo "GRUB never asked for the password"; exit 1; }
     ! grep -aqiE "Please enter passphrase|Enter passphrase for /dev" "$out/installed.serial.log" || { echo "a second password prompt"; exit 1; }
+    logs=("$out/live-install.serial.log" "$out/installed.serial.log")
+    ;;
+  recover)
+    need_entries "$iso" "bombadil.smoke=install-recover"
+    stick_for "$iso"
+    MENU_DOWN=6 WANT_START=install-recover boot live-install "BOMBADIL-SMOKE: DONE" "${STICK[@]}" -drive file="$disk",if=virtio,format=qcow2 -boot menu=off -no-reboot
+    grep -aqE "BOMBADIL-SMOKE: PASS install-recover[[:space:]]*$" "$out/live-install.serial.log" || exit 1
+    # The installed system restarts itself three times; the third start after the first is the one GRUB sends back.
+    MENU_DOWN="" boot installed "BOMBADIL-SMOKE: DONE" -drive file="$disk",if=virtio,format=qcow2
+    grep -aq "Go back to before" "$out/installed.serial.log" || { echo "GRUB never showed the way back"; exit 1; }
+    ! grep -aqE "BOMBADIL-SMOKE: REBOOT pass=[0-9]+ fail=[1-9]" "$out/installed.serial.log" || { echo "a start before the last did not finish clean"; exit 1; }
     logs=("$out/live-install.serial.log" "$out/installed.serial.log")
     ;;
   refresh)
