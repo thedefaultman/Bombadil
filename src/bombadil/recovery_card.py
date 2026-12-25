@@ -176,43 +176,104 @@ class Recovered:
         self.agentd = agentd
         self.note_path = note_path or recovery.Paths().note
         self.seen_path = seen_path or paths.state_dir() / "recovery-seen"
+        self.held_path = self.seen_path.with_name("recovery-held")   # what was paused for which way back
         self._notice: int | None = None
         self._id = ""
+        self._line = ""
+        self._waiting = False   # the line made room for others and comes back when there is a place
+
+    def _read_note(self) -> dict | None:
+        try:
+            note = json.loads(self.note_path.read_text())
+            str(note["id"])
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+        return note
 
     def note(self) -> dict | None:
         """What the last way back undid, when the person has not yet put it away."""
-        try:
-            note = json.loads(self.note_path.read_text())
-            ident = str(note["id"])
-        except (OSError, ValueError, KeyError, TypeError):
+        note = self._read_note()
+        if note is None:
             return None
         try:
-            if self.seen_path.read_text().strip() == ident:
+            if self.seen_path.read_text().strip() == str(note["id"]):
                 return None
         except OSError:
             pass
         return note
+
+    def held(self, note: dict) -> list[str] | None:
+        """The titles paused for this way back, or None when that has not been looked at yet."""
+        try:
+            got = json.loads(self.held_path.read_text())
+            return [str(t) for t in got["paused"]] if got["id"] == str(note["id"]) else None
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+
+    async def hold_back(self) -> None:
+        """Autopilot is kept in the home folder, which no way back changes. So once for each way back, what the
+        taken-back turns set up there is paused, and so is a routine whose run changed the system in one of them:
+        it must not do again what may have stopped the start. Paused, not stopped: the person can resume it."""
+        note = self._read_note()
+        if note is None or not note.get("ok") or self.held(note) is not None:
+            return
+        standing = self.agentd.autopilot.standing
+        paused: list[str] = []
+        try:
+            names = [n for n in note.get("routines") or [] if isinstance(n, str)]
+            for turn, since in note.get("turns") or []:
+                names += [i.name for i in await asyncio.to_thread(standing.made_in, turn, since)]
+            for name in dict.fromkeys(names):
+                item = await asyncio.to_thread(standing.get, name)
+                if item is None or item.own or item.paused:
+                    continue
+                ok, why = await self.agentd.autopilot.act(name, "pause", speak=False)
+                if ok:
+                    paused.append(item.title)
+                else:
+                    print(f"agentd: could not pause {name} after the way back: {why}", file=sys.stderr)
+            self.held_path.parent.mkdir(parents=True, exist_ok=True)
+            self.held_path.write_text(json.dumps({"id": str(note["id"]), "paused": paused}) + "\n")
+        except Exception as e:  # noqa: BLE001 - agentd starts whatever Autopilot's folders hold
+            print(f"agentd: after the way back: {type(e).__name__}: {e}", file=sys.stderr)
 
     def say(self) -> None:
         note = self.note()
         if note is None:
             return
         line = recovery.note_line(note)
-        self._id = str(note["id"])
-        self._notice = self.agentd.notices.post("recovery", line, "ask", ttl=0, keep=True)
+        paused = self.held(note) or []
+        if paused:
+            more = f" and {len(paused) - 2} more" if len(paused) > 2 else ""
+            line += f" Paused in Autopilot: {', '.join(paused[:2])}{more}."
+        self._id, self._line = str(note["id"]), line
+        self._post()
         undone = ", ".join(f"“{p}”" for p in note.get("undone") or [] if isinstance(p, str))
         said = f"at this start: {line}"
         if undone:
             said += f" Asks whose system changes were taken back: {undone}."
+        if paused:
+            said += (f" Autopilot items paused because of it: {', '.join(paused)}. Resume one only when asked.")
         if note.get("ok"):
             said += (" The system from before is kept; `sudo bombadil-rollback undone` puts it back at the next "
                      "restart. Do not do that unless asked, and say what broke before trying the same change again.")
         self.agentd._tell(said)
 
+    def _post(self) -> None:
+        self._waiting = False
+        self._notice = self.agentd.notices.post("recovery", self._line, "ask", ttl=0, keep=True)
+
     def notice_ended(self, notice_id: int, room: bool) -> None:
-        if notice_id != self._notice or room:
+        """A notice, ours or another's, is off the screen. Ours, put away by the person, is not said again; one
+        that only made `room` comes back when another notice ends and leaves a place."""
+        if notice_id != self._notice:
+            if self._waiting and not room and not self.agentd.notices.full():
+                self._post()
             return
         self._notice = None
+        if room:
+            self._waiting = True
+            return
         try:
             self.seen_path.parent.mkdir(parents=True, exist_ok=True)
             self.seen_path.write_text(self._id + "\n")

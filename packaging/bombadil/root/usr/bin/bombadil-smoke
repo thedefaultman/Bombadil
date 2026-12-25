@@ -16,6 +16,8 @@ diag() {
   say "DIAG $1 programs: $(for n in Hyprland quickshell foot footclient zellij; do printf '%s=%s ' "$n" "$(pgrep -x "$n" | tr '\n' ,)"; done) agentd=$(pgrep -f agentd | head -3 | tr '\n' ,) chromium=$(pgrep -xc chromium)"
 }
 wait_for() { local n=$1; shift; for _ in $(seq "$n"); do "$@" && return 0; sleep 1; done; return 1; }
+# Ask the host (scripts/test-vm.sh) for a screenshot of the VM screen.
+shot() { say "SHOT $1"; sleep "${SHOT_WAIT:-8}"; }
 # bombadil.smoke          live checks, then power off
 # bombadil.smoke=install  live checks, install to /dev/vda, power off (the host then boots the disk)
 # bombadil.smoke=install-encrypted
@@ -53,7 +55,8 @@ as_user() {
     WAYLAND_DISPLAY="$(cd "$run" 2>/dev/null && ls wayland-* 2>/dev/null | grep -v lock | head -1)" "$@"
 }
 # A start that fails goes back (docs/contributing/vm-testing.md). The installed system takes a restore point, masks
-# greetd (so its desktop never comes up), and restarts until GRUB goes back by itself. A file in the home folder, which
+# greetd (so its desktop never comes up), adds a kernel argument that stands for a bad one, and restarts until GRUB
+# goes back by itself, which must boot without that argument and write the menu again. A file in the home folder, which
 # no undo rolls back, says which start this is; the log accumulates across the restarts. Nothing here needs the
 # desktop on the two starts that have none, so this runs before the checks of a desktop and ends the script.
 if [[ "$mode" == "recover" ]]; then
@@ -80,8 +83,10 @@ if [[ "$mode" == "recover" ]]; then
       check recover-initramfs bash -c 'l=$(lsinitcpio /boot/initramfs-linux.img) && grep -q "usr/lib/bombadil/recover$" <<<"$l" && grep -q initrd.target.wants/bombadil-rollback.service <<<"$l" && grep -q "usr/lib/bombadil/bin/mv$" <<<"$l"'
       check recover-menu bash -c 'grep -q "bombadil.rollback=" /efi/grub/grub.cfg && grep -q "bombadil-step" /efi/grub/grub.cfg'
       check recover-marked wait_for 300 marked_good
+      check recover-kernel-line-kept wait_for 60 bash -c 'grub-editenv /var/log/bombadil/boot-args.env list | grep "^bombadil_args=.*bombadil.smoke=recover"'
       check recover-restore-point bash -c 'n=$(snapper -c root create --description "turn:1: break the desktop" --print-number) && echo "$n" >/home/user/.bombadil-smoke-recover-n'
       check recover-break bash -c 'systemctl mask greetd && touch /etc/bombadil-smoke-broke'
+      check recover-bad-argument bash -c 'mkdir -p /etc/default/grub.d && echo '\''GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT bombadil_smoke_bad=1"'\'' >/etc/default/grub.d/zzz-smoke-bad.cfg && bombadil-grub-config && grep -q bombadil_smoke_bad /efi/grub/grub.cfg'
       n=$(cat /home/user/.bombadil-smoke-recover-n 2>/dev/null)
       check recover-offered wait_for 60 env_has "bombadil_t1=$n"
       restart_after_a_moment 1 ;;
@@ -92,12 +97,16 @@ if [[ "$mode" == "recover" ]]; then
       restart_after_a_moment 2 ;;
     2)
       check recover-second-failure-counted env_has bombadil_try=2
+      check recover-bad-argument-in-use grep -w bombadil_smoke_bad=1 /proc/cmdline
       restart_after_a_moment 3 ;;
     3)
       n=$(cat /home/user/.bombadil-smoke-recover-n 2>/dev/null)
       check recover-went-back bash -c '! test -e /etc/bombadil-smoke-broke'
       check recover-greetd-back greetd_is enabled
       check recover-kernel-line bash -c "cat /proc/cmdline; grep -q 'bombadil.rollback=$n' /proc/cmdline && grep -q 'bombadil.auto=1' /proc/cmdline"
+      # The arguments are those that last reached the desktop, each a word of its own.
+      check recover-without-the-bad-argument bash -c "cat /proc/cmdline; grep -qw 'bombadil.smoke=recover' /proc/cmdline && ! grep -q -e bombadil_smoke_bad -e '\"' /proc/cmdline"
+      check recover-menu-written-again wait_for 120 bash -c '! grep -q bombadil_smoke_bad /efi/grub/grub.cfg'
       check recover-note python3 -c 'import json; d=json.load(open("/var/lib/bombadil/recovery/note.json")); print(d); assert d["ok"] and d["auto"] and d["kind"] == "change" and d["label"] == "break the desktop", d'
       check recover-keeps-the-broken-root bash -c 'top=$(mktemp -d); mount -o subvolid=5 "$(findmnt -no SOURCE / | sed "s/\[.*//")" "$top" && ls -d "$top"/@.undone-* && test -e "$(ls -d "$top"/@.undone-* | tail -n 1)/etc/bombadil-smoke-broke"; r=$?; umount "$top"; exit $r'
       check recover-desktop-back wait_for 300 desktop_up
@@ -156,8 +165,6 @@ drawer_gone() {
   python3 -c 'import json,sys; c, m = json.loads(sys.argv[1]), json.loads(sys.argv[2]); sys.exit(any(x["class"] == "bombadil-details" for x in c) or any((x.get("specialWorkspace") or {}).get("name") == "special:details" for x in m))' "$c" "$m"
 }
 grab() { as_user grim /tmp/smoke.png && test -s /tmp/smoke.png; }
-# Ask the host (scripts/test-vm.sh) for a screenshot of the VM screen.
-shot() { say "SHOT $1"; sleep "${SHOT_WAIT:-8}"; }
 # Ask the host to press keys on the VM's keyboard, over QMP: "meta_l" taps Super, "meta_l+esc"
 # is Super+Escape, "b r o w s e r ret" types a word and Enter.
 nkeys=0

@@ -9,11 +9,15 @@
 #   bombadil-rollback --device DEV refresh    put back the system that a refresh moved aside
 #   bombadil-rollback [--device DEV] undone   put back what the last way back took away (@.undone-*), say
 #                                             after the computer went back by itself from a start that failed
+#
+# --way-back is the early boot's (/usr/lib/initcpio/bombadil/recover): it marks the root it puts in as not yet
+# tried, and one that is put away still untried is kept as @.tried-<time>, which `undone` passes by.
 set -euo pipefail
-dev=""
+dev="" way_back=""
 while [[ "${1:-}" == --* ]]; do
   case "$1" in
     --device) dev="${2:?--device needs a device}"; shift 2 ;;
+    --way-back) way_back=1; shift ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
@@ -27,6 +31,7 @@ trap 'umount "$top"; rmdir "$top"' EXIT
 # bash's own clock, because the initramfs has no date command.
 stamp="$(export TZ=UTC0; printf '%(%Y%m%d-%H%M%S)T' -1)"
 INCOMPLETE=var/lib/bombadil/install-incomplete
+UNTRIED=var/lib/bombadil/recovery/untried
 
 # Put $top/NEW in as $top/NAME and keep what was there as $top/ASIDE. One exchange where the system has it,
 # so there is never a moment with no NAME; with two renames, a stop between them leaves NAME missing, and
@@ -83,5 +88,11 @@ fi
 # The snapshot is made beside @ first, so a failure leaves @ as it was.
 new="@.new-$stamp"
 btrfs subvolume snapshot "$src" "$top/$new" >/dev/null
-swap_in @ "$new" "@.undone-$stamp"
-echo "root is snapshot $n from the next boot; the previous root is kept as @.undone-$stamp"
+aside="@.undone-$stamp"
+if [[ -n "$way_back" ]]; then
+  # The root an earlier way back put in, which never reached the desktop, is not what the person had.
+  [[ ! -e "$top/@/$UNTRIED" ]] || aside="@.tried-$stamp"
+  { mkdir -p "$top/$new/${UNTRIED%/*}" && : >"$top/$new/$UNTRIED"; } || echo "could not mark the root as not yet tried" >&2
+fi
+swap_in @ "$new" "$aside"
+echo "root is snapshot $n from the next boot; the previous root is kept as $aside"

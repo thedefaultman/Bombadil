@@ -214,6 +214,22 @@ def test_a_start_that_went_back_is_said_until_the_person_puts_it_away(tmp_path):
     assert Recovered(agentd, note(tmp_path, id="boot-8"), tmp_path / "seen").note() is not None
 
 
+def test_the_line_comes_back_after_making_room_for_other_lines(tmp_path):
+    agentd = Agentd()
+    r = Recovered(agentd, note(tmp_path), tmp_path / "seen")
+    agentd.notices.emit = lambda m: m["type"] == "notice_end" and r.notice_ended(m["id"], bool(m.get("room")))
+    r.say()
+    others = [agentd.notices.post("autopilot", f"routine {i} failed", "error", keep=True)
+              for i in range(agentd.notices.limit)]
+    assert not [n for n in agentd.notices.live() if n["source"] == "recovery"]
+    agentd.notices.dismiss(others[-1])          # the person puts one of the others away
+    [back] = [n for n in agentd.notices.live() if n["source"] == "recovery"]
+    assert "went back to before" in back["line"] and len(agentd.told) == 1
+    assert not (tmp_path / "seen").exists()
+    agentd.notices.dismiss(back["id"])
+    assert (tmp_path / "seen").read_text() == "boot-7\n"
+
+
 def test_with_no_note_or_a_broken_one_nothing_is_said(tmp_path):
     agentd = Agentd()
     Recovered(agentd, tmp_path / "none", tmp_path / "seen").say()

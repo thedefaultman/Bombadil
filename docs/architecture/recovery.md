@@ -16,13 +16,14 @@ The same page covers the disk's recovery key, which is the other half of getting
 | Every ordinary start | Nothing new. GRUB asks for the disk's password as before and the desktop opens. |
 | One start did not reach the desktop | The next start shows the boot menu for 10 seconds, with the usual entry first and, under it, the ways back. Doing nothing starts as usual. |
 | Two starts in a row did not | The menu shows for 10 seconds and "Go back to before: install nvidia-open" is already chosen. Doing nothing goes back. |
-| The computer went back | The desktop opens with one line above the pill, for example "Bombadil did not start, so it went back to before “install nvidia-open”. Your files stayed as they are." It stays until they put it away. |
+| The computer went back | The desktop opens with one line above the pill, for example "Bombadil did not start, so it went back to before “install nvidia-open”. Your files stayed as they are." It stays until they put it away, and comes back if other lines pushed it off. |
+| It went back over something that runs on its own | The same line ends "Paused in Autopilot: update the computer." That item does not run until the person resumes it. |
 | The way back did not work | The system starts as it was, and the line says so. |
 | Nothing is left to try | The menu waits 30 seconds and the person chooses. |
 | A start with safe graphics that reaches the desktop | Nothing new. It does not count as failed, and it does not become "the last start that worked" either, because the usual start may be what a change broke. |
 | First installed start of an encrypted disk | A card shows the recovery key as eight groups of letters, joined by hyphens as they are typed, and as a QR code, with "I saved it" (a photo counts) and "Later". |
 
-Only the system goes back. The home folder is on its own subvolume and keeps its files, and the system that was there before the way back is kept as `@.undone-<time>`, so `sudo bombadil-rollback undone` puts it back.
+Only the system goes back. The home folder is on its own subvolume and keeps its files, and the system that was there before the way back is kept as `@.undone-<time>`, so `sudo bombadil-rollback undone` puts it back. When the first way back does not start either and a second one follows, the root the first one put in is kept as `@.tried-<time>` instead, so `undone` still gives back the system the person had.
 
 ## How it works
 
@@ -36,6 +37,8 @@ flowchart LR
     EARLY --> WATCH["bombadil-boot watch: desktop up for 15 s means this start worked"]
     WATCH --> ENV["grubenv: count back to 0, the picture becomes the last good start"]
     ENV --> GRUB
+    WATCH --> ARGS["boot-args.env: the kernel line of this start"]
+    ARGS -->|"the ways back boot with it"| GRUB
     CHANGES["a turn makes a restore point"] --> LIST["bombadil-restore-points.path: bombadil-boot note"]
     LIST --> ENV
 ```
@@ -85,13 +88,15 @@ Details that keep the count honest:
 | `bombadil-good` | Go back to the last start that worked (*day and time*) | `bombadil_good`, `bombadil_good_at` | after three |
 | `bombadil-prev` | Go back to an earlier start (*day and time*) | `bombadil_prev`, `bombadil_prev_at` | never |
 
-The newest changes are the restore points a turn made (`turn:` in their description) after the last good start, newest first, up to three. A turn that changed nothing is left out, and so is everything an earlier undo already took back, because going back to it would put the change in again. A label is at most 40 characters of plain ASCII (accents are folded, so "é" reads as "e"), so GRUB's font can draw it and nothing in it can break the script.
+The newest changes are the restore points a turn made (`turn:` in their description) after the last good start, newest first, up to three. A turn that changed nothing is left out, and so is everything an earlier undo already took back, because going back to it would put the change in again. A routine that runs a command always counts as a change, because a script can change the system without saying so. A restore point is matched to its turn by its number and by the turn's: after a refresh the restore points are numbered from one again while the turns are not, so an old row never stands for a new restore point. A label is at most 40 characters of plain ASCII (accents are folded, so "é" reads as "e"), so GRUB's font can draw it and nothing in it can break the script.
 
 The labels are what the person asked for, so they are not in `grubenv` on the EFI partition, which anyone holding the disk can read. They are in a second block of the same form, `/var/log/bombadil/boot-menu.env`, inside the encrypted disk, which GRUB loads after the password has opened it.
 
+**The ways back boot with the kernel line that last worked**, not with what `grub.cfg` says now. A change that broke a start may be a kernel argument, and `grub.cfg` on the EFI partition is written by the system that is being left. When a start is marked good, `watch` keeps its kernel line, without what GRUB adds for one start (`root=`, `rootflags=`, `bombadil.rollback=`, `bombadil.auto=`, `bombadil.safe=`), in a block of its own, `/var/log/bombadil/boot-args.env`. Each entry uses it after `root=... rw rootflags=subvol=@`, and falls back to the line `grub.cfg` was written with when there is none. GRUB splits it at spaces, so a line with quotes or a backslash in it is not kept.
+
 ### The swap
 
-`mkinitcpio` gets the hook `bombadil-recovery` from the drop-in `zz-bombadil-recovery.conf`. The hook adds `btrfs`, coreutils' `mv` (busybox's cannot exchange two names in one step) and `bombadil-rollback` itself to the initramfs, and a unit that runs after the root device appears and before it is mounted. The unit does nothing unless the kernel line has `bombadil.rollback=N`, never stops the start, and leaves a small file in `/run` that says whether it worked. It also leaves `initrd-ready` there, which tells the started system that its initramfs can do a way back.
+`mkinitcpio` gets the hook `bombadil-recovery` from the drop-in `zz-bombadil-recovery.conf`. The hook adds `btrfs`, coreutils' `mv` (busybox's cannot exchange two names in one step) and `bombadil-rollback` itself to the initramfs, and a unit that runs after the root device appears and before it is mounted. The unit does nothing unless the kernel line has `bombadil.rollback=N`, never stops the start, and leaves a small file in `/run` that says whether it worked. It calls `bombadil-rollback --way-back`, which leaves the marker `var/lib/bombadil/recovery/untried` in the root it puts in; `watch` deletes it once the desktop is up, and a root set aside while it still has it is named `@.tried-<time>`. It also leaves `initrd-ready` there, which tells the started system that its initramfs can do a way back.
 
 The alpm hook `bombadil-boot-menu.hook` writes `grub.cfg` again when a package update changes the script or the kernel line, and the initramfs is rebuilt by mkinitcpio's own hook because the package's files under `usr/lib/initcpio/` changed.
 
@@ -101,7 +106,7 @@ The alpm hook `bombadil-boot-menu.hook` writes `grub.cfg` again when a package u
 
 | Command | Unit | What it does |
 |---|---|---|
-| `early` | `bombadil-boot-snapshot.service`, before greetd | If the initramfs just did a way back, writes `note.json` and the undo marker. Deletes pictures no start turned out good for. Takes a restore point called "Bombadil started" and, where `bombadil-boot-ok.service` is enabled and the way back is on, arms the count; where not, disarms it. |
+| `early` | `bombadil-boot-snapshot.service`, before greetd | If the initramfs just did a way back, writes `note.json` and the undo marker, and writes `grub.cfg` again from the system that is back. Deletes pictures no start turned out good for. Takes a restore point called "Bombadil started" and, where `bombadil-boot-ok.service` is enabled and the way back is on, arms the count; where not, disarms it. |
 | `watch` | `bombadil-boot-ok.service` | Waits up to 30 minutes for the desktop: Hyprland answers, the bar has a surface on a screen and `agentd` answers `bombadil status`. Held for 15 seconds (90 with no screen, a closed lid), the start is good. |
 | `note` | `bombadil-restore-points.service`, started when `turns.jsonl` or `/.snapshots` changes | Writes the newest changes into `grubenv`. |
 | `off`, `on`, `status` | by hand | Turn the automatic way back off until `on`, turn it on again, or print the variables. |
@@ -112,7 +117,9 @@ The picture taken at the start becomes "the last start that worked" only if it c
 
 ### After a way back
 
-`note_way_back` writes `/var/lib/bombadil/recovery/note.json`: whether it worked, whether GRUB chose it by itself, the restore point, its label or its day and time, and the prompts of the turns it took back. It also writes the undo marker `launcher.py` reads, so the next `undo` goes further back instead of to what was just taken away. `agentd` turns the note into one `recovery` notice that stays until the person puts it away, and tells the model on the next turn what happened, which turns' changes are gone, and how to bring them back if asked.
+`note_way_back` writes `/var/lib/bombadil/recovery/note.json`: whether it worked, whether GRUB chose it by itself, the restore point, its label or its day and time, and the prompts of the turns it took back. It also writes the undo marker `launcher.py` reads, so the next `undo` goes further back instead of to what was just taken away. `agentd` turns the note into one `recovery` notice that stays until the person puts it away, and tells the model on the next turn what happened, which turns' changes are gone, and how to bring them back if asked. When other notices push the line off, it is posted again as soon as one of them ends.
+
+**What runs on its own is paused.** [Autopilot](autopilot.md) keeps its promises, watchers and routines in the home folder, which a way back does not change, so a routine whose run broke the start would break it again the next night. The note also names the turns that were taken back and the routines whose runs among them changed the system. Before `agentd` looks at any routine's time, it pauses what those turns set up and those routines, once for each way back (`~/.local/state/bombadil/recovery-held`), names them in the line and tells the model. Paused and not stopped: the person can resume one, and `bombadil-rollback undone` can bring the system back.
 
 ### The recovery key
 
@@ -149,11 +156,13 @@ sequenceDiagram
 |---|---|---|
 | `grubenv` variables `bombadil_try`, `bombadil_good`, `bombadil_good_at`, `bombadil_prev`, `bombadil_prev_at`, `bombadil_t1`..`t3` | the count and the ways back | GRUB script, `recovery.py` |
 | `boot-menu.env` variables `bombadil_l1`..`l3` | the words of the newest changes | GRUB script, `recovery.py` |
+| `boot-args.env` variable `bombadil_args` | the kernel line of the last start that worked | GRUB script, `recovery.py` |
 | Kernel arguments `bombadil.rollback=N`, `bombadil.auto=1` | which restore point to put back, and whether GRUB chose it | initramfs unit |
 | Kernel argument `bombadil.safe=1` | this start is the safe graphics one | `/etc/grub.d/11_bombadil_safe_graphics`, `recovery.py` |
 | `/run/bombadil-recovery/initrd-ready`, `rolled-back`, `candidate` | what this start's initramfs can do and did, and the picture taken | `recovery.py` |
-| `/var/lib/bombadil/recovery/armed`, `note.json` | GRUB counts; what the last way back undid | GRUB script, `agentd` |
-| `bombadil-rollback N`, `--device DEV N`, `undone` | the swap, from the initramfs, from the stick or by hand | initramfs unit, Repair on the stick (designed) |
+| `/var/lib/bombadil/recovery/armed`, `note.json` | GRUB counts; what the last way back undid (`ok`, `auto`, `kind`, `label`, `when`, `undone`, `turns`, `routines`) | GRUB script, `agentd` |
+| `/var/lib/bombadil/recovery/untried` | a way back put this root in and it has not reached the desktop | `bombadil-rollback`, `recovery.py` |
+| `bombadil-rollback N`, `--device DEV N`, `--way-back`, `undone` | the swap, from the initramfs, from the stick or by hand | initramfs unit, Repair on the stick (designed) |
 | `recovery_key` message (`card`, `key`, `qr`, `again`, `problem`) and the bar's `recovery_saved`, `recovery_later` (each with `card`) | the card | `shell/PillState.qml`, `RecoveryCard.qml` |
 | `recovery = false` in `/etc/bombadil/config.toml` or the person's config, or `bombadil-boot off` | no automatic way back | `recovery.py` |
 
@@ -163,11 +172,13 @@ sequenceDiagram
 |---|---|---|
 | The count, the ways back | `/efi/grub/grubenv` | yes, the EFI partition is outside every restore point |
 | The words of the newest changes | `/var/log/bombadil/boot-menu.env` in `@log` | yes |
+| The kernel line that last worked | `/var/log/bombadil/boot-args.env` in `@log` | yes |
+| What was paused after a way back | `~/.local/state/bombadil/recovery-held` | yes |
 | `bombadil-boot off` | `/var/log/bombadil/recovery-off` in `@log` | yes |
 | The armed marker, the note | `/var/lib/bombadil/recovery/` in `@` | goes back with the system (the marker is written again at the next good start) |
 | Whether the person read the line | `~/.local/state/bombadil/recovery-seen` | yes |
 | The recovery key, until saved | `/var/log/bombadil/recovery-key` in `@log` | yes |
-| The system from before a way back | `@.undone-<time>` in the btrfs top level | yes, pruned by nothing yet ([known issues](../known-issues.md)) |
+| The system from before a way back | `@.undone-<time>` in the btrfs top level; `@.tried-<time>` for a root a way back put in that never started | yes, pruned by nothing yet ([known issues](../known-issues.md)) |
 
 ## Principles it keeps
 
@@ -188,13 +199,17 @@ sequenceDiagram
 |---|---|
 | `tests/test_recovery.py` | The GRUB script's output with a stand-in library, the state machine run in bash, `recovery.py` against a stand-in machine, the units and the initramfs script |
 | `tests/test_recovery_key.py` | Reading, migrating, showing, saving and renewing the key with stand-ins for `qrencode` and `systemd-cryptenroll` |
-| `tests/test_recovery_card.py`, `test_recovery_card_qml.py` | What `agentd` sends and to whom, and the card drawn off screen (the QR code is checked square for square) |
-| `tests/test_installer.py` | Where the installer keeps the key, a refresh that moves an old one, `bombadil-rollback undone` |
-| `scripts/test-vm.sh MODE=recover` | A real installed system whose desktop is broken restarts until GRUB takes the change back, and the line says so ([VM testing](../contributing/vm-testing.md)) |
+| `tests/test_recovery_card.py`, `test_recovery_card_qml.py` | What `agentd` sends and to whom, the line after a way back, and the card drawn off screen (the QR code is checked square for square) |
+| `tests/test_routines.py` | What a way back pauses in Autopilot, and that it does so once |
+| `tests/test_installer.py` | Where the installer keeps the key, a refresh that moves an old one, `bombadil-rollback undone` and `--way-back` |
+| `scripts/test-vm.sh MODE=recover` | A real installed system whose desktop is broken, with a kernel argument added, restarts until GRUB takes the change back, boots without the argument, and the line says so ([VM testing](../contributing/vm-testing.md)) |
 
 ## Known gaps
 
 - A start that hangs before GRUB, or a disk that will not open, is outside this piece: the stick's Repair (designed) is for that.
+- A kernel line with quotes in it (`acpi_osi="Windows 2015"`) is not kept, so the ways back then use the line `grub.cfg` was written with, which the change that broke the start may have written.
+- A way back pauses in Autopilot by what the turns recorded. A routine whose run was not seen to change the system (an AI run whose commands the narrator did not count) is not paused.
+- `bombadil-rollback undone` puts the system back and leaves paused items paused.
 - The menu offers the three newest changes and two good starts, not every restore point.
 - The count is on the EFI partition, so someone who can write that partition can change it. It only chooses which of the computer's own restore points starts.
 - Only the system goes back. A start that fails because of a file in the home folder (the person's own Hyprland or shell setting, say) is not fixed by it: the computer still goes back after two, and `sudo bombadil-rollback undone` puts the newer system back. A mistake in the syntax of the person's `config.toml` no longer stops `agentd`; the file is skipped with a warning.

@@ -29,6 +29,6 @@ esac
 for _ in {1..300}; do [[ -e "$device" ]] && break; sleep 0.1; done
 
 ok=0
-if bash /usr/lib/bombadil/bombadil-rollback --device "$device" "$n"; then ok=1; fi
+if bash /usr/lib/bombadil/bombadil-rollback --device "$device" --way-back "$n"; then ok=1; fi
 printf 'n=%s\nauto=%s\nok=%s\n' "$n" "${auto:-0}" "$ok" >"$run/rolled-back"
 exit 0

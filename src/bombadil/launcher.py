@@ -244,7 +244,7 @@ APP_WIDGETS = {w for w in WIDGETS if w in TIPS_COMMANDS}
 # Not offered as completions: Tab should never land on these by accident, and a question
 # is typed rather than completed.
 NO_COMPLETE = {"restart", "shutdown", "lock", "sleep", "stop", "wifi_on", "bluetooth_on", "volume_up", "volume_down",
-               "mute", "unmute",
+               "mute", "unmute", "newkey",
                "brightness_up", "brightness_down", "power_saver", "power_balanced", "power_full", "password",
                "why", "whyhere", "version"}
 # Words that change something about the computer, or put it away: with a question mark they ask, and the agent answers.

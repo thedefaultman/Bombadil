@@ -15,8 +15,9 @@
 #   try 4     nothing left to try by itself: the menu waits 30 seconds
 #
 # Each entry starts the restore point's own kernel and initramfs with bombadil.rollback=N; the initramfs
-# swaps @ for it before the system is mounted (/usr/lib/initcpio/bombadil). Nothing here may stop
-# grub-mkconfig: a menu without this still starts the computer.
+# swaps @ for it before the system is mounted (/usr/lib/initcpio/bombadil). The rest of its kernel line is
+# the one that last reached the desktop (/var/log/bombadil/boot-args.env), since a change that broke a start
+# may be a kernel argument. Nothing here may stop grub-mkconfig: a menu without this still starts the computer.
 lib="${pkgdatadir:-/usr/share/grub}/grub-mkconfig_lib"
 [ -r "$lib" ] || exit 0
 # shellcheck source=/dev/null
@@ -48,6 +49,11 @@ ${access}
 # The words of the changes are kept inside the disk, which the password just opened, not on the EFI partition.
 if [ -s /@log/bombadil/boot-menu.env ]; then
   load_env -f /@log/bombadil/boot-menu.env bombadil_l1 bombadil_l2 bombadil_l3
+fi
+# The kernel line that last reached the desktop, which the ways back boot with.
+set bombadil_args=
+if [ -s /@log/bombadil/boot-args.env ]; then
+  load_env -f /@log/bombadil/boot-args.env bombadil_args
 fi
 set bombadil_auto=
 if [ -f /@/var/lib/bombadil/recovery/armed -a -s "\$prefix/grubenv" ]; then
@@ -87,7 +93,7 @@ if [ -f /@/var/lib/bombadil/recovery/armed -a -s "\$prefix/grubenv" ]; then
 fi
 set root="\$bombadil_root"
 # A menu entry sees only what is exported.
-export bombadil_auto bombadil_t1 bombadil_t2 bombadil_t3 bombadil_good bombadil_prev
+export bombadil_auto bombadil_args bombadil_t1 bombadil_t2 bombadil_t3 bombadil_good bombadil_prev
 EOF
 
 # entry VARIABLE ID TITLE [auto]: one way back, shown only when VARIABLE names a restore point. `auto`
@@ -99,7 +105,11 @@ entry() {
 if [ -n "\$$1" ]; then
   menuentry "$3" --class bombadil --class gnu-linux --class os \$menuentry_id_option '$2' {
 $(printf '%s\n' "$access" | sed 's/^/    /')
-    linux /@snapshots/\$$1/snapshot/boot/vmlinuz-linux ${args} bombadil.rollback=\$$1${auto}
+    if [ -n "\$bombadil_args" ]; then
+      linux /@snapshots/\$$1/snapshot/boot/vmlinuz-linux root=${device} rw rootflags=subvol=@ \$bombadil_args bombadil.rollback=\$$1${auto}
+    else
+      linux /@snapshots/\$$1/snapshot/boot/vmlinuz-linux ${args} bombadil.rollback=\$$1${auto}
+    fi
     initrd /@snapshots/\$$1/snapshot/boot/initramfs-linux.img
   }
 fi

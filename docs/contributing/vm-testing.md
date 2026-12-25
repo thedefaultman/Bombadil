@@ -347,15 +347,17 @@ restart within 30 seconds of power-on does not count against the start
 
 | Start | What GRUB does | What the smoke does and checks |
 |---|---|---|
-| 1 | Its menu stays hidden. The new system is not armed yet, so nothing is counted | Waits up to 300 s for Hyprland and agentd's socket (`recover-desktop-up`), checks that the initramfs carries the swap (`recover-initramfs`) and that `grub.cfg` names the ways back (`recover-menu`), waits up to 300 s for the start to be marked good (`recover-marked`), takes a restore point named `turn:1: break the desktop` (`recover-restore-point`), masks `greetd` and writes `/etc/bombadil-smoke-broke` (`recover-break`), waits up to 60 s for the restore point to reach `grubenv` (`recover-offered`) and restarts |
+| 1 | Its menu stays hidden. The new system is not armed yet, so nothing is counted | Waits up to 300 s for Hyprland and agentd's socket (`recover-desktop-up`), checks that the initramfs carries the swap (`recover-initramfs`) and that `grub.cfg` names the ways back (`recover-menu`), waits up to 300 s for the start to be marked good (`recover-marked`), waits for that start's kernel line in `boot-args.env` (`recover-kernel-line-kept`), takes a restore point named `turn:1: break the desktop` (`recover-restore-point`), masks `greetd` and writes `/etc/bombadil-smoke-broke` (`recover-break`), adds the kernel argument `bombadil_smoke_bad=1` through `/etc/default/grub.d/` and writes `grub.cfg` again (`recover-bad-argument`), waits up to 60 s for the restore point to reach `grubenv` (`recover-offered`) and restarts |
 | 2 | Counts the start (`bombadil_try=1`), menu hidden | `recover-first-failure-counted`, `recover-first-failure-broken` (greetd is masked) and `recover-no-desktop`, then restarts |
-| 3 | Counts two (`bombadil_try=2`) and shows the menu for 10 s | `recover-second-failure-counted`, then restarts |
+| 3 | Counts two (`bombadil_try=2`) and shows the menu for 10 s | `recover-second-failure-counted` and `recover-bad-argument-in-use` (the start is running with the added argument), then restarts |
 | 4 | Shows the menu for 10 s and picks `Go back to before: break the desktop` by itself, adding `bombadil.auto=1` | The initramfs puts the restore point back, and the checks of the way back run |
 
 The checks of the last start are:
 
 - `recover-went-back` and `recover-greetd-back`: the marker file is gone and `greetd` is enabled again.
 - `recover-kernel-line`: the kernel command line names the restore point (`bombadil.rollback=<n>`) and `bombadil.auto=1`.
+- `recover-without-the-bad-argument`: the kernel line is the one that last reached the desktop, without `bombadil_smoke_bad` and each argument a word of its own.
+- `recover-menu-written-again`: `grub.cfg` no longer names the argument, because it was written again from the system that is back.
 - `recover-note`: `/var/lib/bombadil/recovery/note.json` says that GRUB went back by itself, to before `break the desktop`.
 - `recover-keeps-the-broken-root`: the broken system is kept in a `@.undone-<time>` subvolume.
 - `recover-desktop-back` and `recover-marked-again`: the desktop comes up and the start is marked good.

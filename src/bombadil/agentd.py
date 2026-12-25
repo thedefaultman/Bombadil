@@ -680,7 +680,10 @@ class AgentD:
                   "processes stands between a shell and a press", file=sys.stderr, flush=True)
         self._loop = asyncio.get_running_loop()
         self._say_recovered()
-        self.recovered.say()   # a start that went back by itself says so, before anybody is here to hear it
+        # A start that went back by itself first pauses what could redo the change, and then says so, before
+        # anybody is here to hear it and before any routine's time is looked at.
+        await self.recovered.hold_back()
+        self.recovered.say()
         server = await asyncio.start_unix_server(self._client, path=str(self.socket_path), limit=LINE_LIMIT)
         tasks = [asyncio.create_task(t) for t in (self._worker(), self._watch_apps(), self._mail_watch.run(),
                                                   self._connect_watch.run(), self._dev_signals(), self._dev_watch(),
@@ -1910,8 +1913,8 @@ class AgentD:
             self._notices_kick()
         elif msg["type"] == "notice_end":
             self.notifier.notice_ended(msg["id"])
+            self.recovered.notice_ended(msg["id"], bool(msg.get("room")))   # first: its line takes a free place
             self.autopilot.notice_ended(msg["id"], bool(msg.get("room")))
-            self.recovered.notice_ended(msg["id"], bool(msg.get("room")))
 
     def _notices_kick(self):
         if self.notices.next_expiry() is not None and (self._notices_task is None or self._notices_task.done()):

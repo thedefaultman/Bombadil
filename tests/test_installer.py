@@ -696,6 +696,31 @@ def rollback_fixture(tmp_path, *, with_kernel=True):
     return top, shims
 
 
+def test_a_second_way_back_keeps_the_root_the_first_one_put_in_out_of_undones_reach(tmp_path):
+    top, shims = rollback_fixture(tmp_path)
+    r, after = run_rollback(tmp_path, top, shims, "--way-back", "12")
+    assert r.returncode == 0, r.stderr
+    # What the person had is kept as usual, and the root put in says it has not reached the desktop yet.
+    assert [(p / "marker").read_text() for p in after.glob("@.undone-*")] == ["current"]
+    assert (after / "@/var/lib/bombadil/recovery/untried").is_file()
+
+    again = tmp_path / "again"
+    again.mkdir()
+    top, shims = rollback_fixture(again)
+    (top / "@/var/lib/bombadil/recovery").mkdir(parents=True)
+    (top / "@/var/lib/bombadil/recovery/untried").write_text("")   # it did not start either
+    r, after = run_rollback(again, top, shims, "--way-back", "12")
+    assert r.returncode == 0, r.stderr
+    assert not list(after.glob("@.undone-*")) and len(list(after.glob("@.tried-*"))) == 1
+
+
+def test_a_plain_undo_marks_nothing(tmp_path):
+    top, shims = rollback_fixture(tmp_path)
+    r, after = run_rollback(tmp_path, top, shims, "12")
+    assert r.returncode == 0, r.stderr
+    assert not (after / "@/var/lib/bombadil/recovery/untried").exists()
+
+
 def old_system(top, stamp, marker, *, complete=True, incomplete=False):
     """A system a refresh put aside."""
     d = top / f"@.before-refresh-{stamp}"

@@ -59,12 +59,15 @@ def test_each_way_back_starts_the_restore_points_own_kernel_and_says_which_one(t
                        ("bombadil_good", "bombadil-good"), ("bombadil_prev", "bombadil-prev")):
         block = text.split(f"'{entry}' {{", 1)[1].split("\n  }\n", 1)[0]
         assert f"/@snapshots/${var}/snapshot/boot/vmlinuz-linux root=UUID=1111-2222 rw rootflags=subvol=@" in block
+        # With the line that last reached the desktop when there is one, else with what grub.cfg was written with.
+        assert "rw rootflags=subvol=@ $bombadil_args bombadil.rollback=" in block
+        assert "rw rootflags=subvol=@ quiet loglevel=3 vt.default_red=0x10,0xd0 bombadil.rollback=" in block
         assert f"bombadil.rollback=${var}" in block
         assert f"initrd /@snapshots/${var}/snapshot/boot/initramfs-linux.img" in block
         assert "cryptomount -u 0123abcd" in block
-    assert text.count("rootflags=subvol=@") == 5 and "vt.default_red=0x10,0xd0" in text
+    assert text.count("rootflags=subvol=@") == 10 and "vt.default_red=0x10,0xd0" in text
     # Only the entries GRUB picks by itself say that the computer went back on its own.
-    assert text.count("$bombadil_auto") == 2
+    assert text.count("$bombadil_auto") == 4   # each of those two entries has its two kernel lines
 
 
 def test_the_disk_is_opened_before_a_start_is_counted(tmp_path):
@@ -171,6 +174,7 @@ class Machine:
         self.now = 1_000_000.0
         self.seconds = 0.0
         self.said: list[str] = []
+        self.grub_configs = 0
 
     def paths_of(self, number):
         return self.paths.snapshots / str(number) / "snapshot"
@@ -187,10 +191,11 @@ class Machine:
                 path.write_text("x")
         return number
 
-    def turn(self, description, changed=True):
+    def turn(self, description, changed=True, **row):
         number = self.add_point(f"turn:{self.next}: {description}")
         with self.paths.turns.open("a") as f:
-            f.write(json.dumps({"t": self.now, "prompt": description, "snapshot": number, "changed": changed}) + "\n")
+            f.write(json.dumps({"t": self.now, "prompt": description, "snapshot": number, "changed": changed,
+                                **row}) + "\n")
         return number
 
     def numbers(self):
@@ -211,6 +216,9 @@ class Machine:
             else:
                 for name in cmd[3:]:
                     self.env.pop(name, None)
+            return done()
+        if cmd == ["bombadil-grub-config", "--if-installed"]:
+            self.grub_configs += 1
             return done()
         if cmd[0] == "snapper":
             if "list" in cmd:
@@ -585,7 +593,7 @@ def test_the_initramfs_script_names_the_restore_point_and_always_lets_the_start_
     shims = tmp_path / "shims"
     shims.mkdir()
     rollback = shims / "bombadil-rollback"
-    rollback.write_text(f'#!/usr/bin/env bash\necho "$@" >"{called}"\n[[ "$3" != 99 ]]\n')
+    rollback.write_text(f'#!/usr/bin/env bash\necho "$@" >"{called}"\n[[ "${{@: -1}}" != 99 ]]\n')
     rollback.chmod(0o755)
     disk = tmp_path / "disk"
     disk.write_text("")
@@ -605,6 +613,103 @@ def test_the_initramfs_script_names_the_restore_point_and_always_lets_the_start_
     assert go("root=/dev/mapper/root rw quiet") is None and not called.exists()
     assert (run / "initrd-ready").exists()
     assert go(f"root={disk} rw bombadil.rollback=12 bombadil.auto=1") == "n=12\nauto=1\nok=1\n"
-    assert called.read_text().split() == ["--device", str(disk), "12"]
+    assert called.read_text().split() == ["--device", str(disk), "--way-back", "12"]
     assert go(f"root={disk} rw bombadil.rollback=99") == "n=99\nauto=0\nok=0\n"
     assert go(f"root={disk} rw bombadil.rollback=; rm -rf /") is None
+
+
+def test_the_kernel_line_of_a_start_that_worked_is_what_the_ways_back_boot_with(machine):
+    machine.paths.cmdline.write_text(
+        "BOOT_IMAGE=/@/boot/vmlinuz-linux root=UUID=1 rw rootflags=subvol=@ rd.luks.name=abc=root quiet "
+        "vt.default_red=0x10,0xd0 bombadil.rollback=4 bombadil.auto=1 bombadil.smoke=recover\n")
+    start(machine)
+    assert machine.env["bombadil_args"] == "rd.luks.name=abc=root quiet vt.default_red=0x10,0xd0 bombadil.smoke=recover"
+    assert machine.written[str(machine.paths.args_env)] == {"bombadil_args"}
+    # A line GRUB could not split into its words again is not kept, and the old one goes with it.
+    machine.paths.cmdline.write_text('root=UUID=1 rw acpi_osi="Windows 2015" quiet\n')
+    start(machine)
+    assert "bombadil_args" not in machine.env
+
+
+def test_a_start_with_safe_graphics_does_not_change_the_kept_kernel_line(machine):
+    machine.hyprland()
+    start(machine)
+    machine.paths.cmdline.write_text("root=UUID=1 rw quiet nomodeset bombadil.safe=1\n")
+    r = machine.recovery()
+    r.early()
+    assert r.watch() is False and machine.env["bombadil_args"] == "quiet"
+
+
+def test_after_a_way_back_the_menu_is_written_from_the_system_that_is_back(machine):
+    start(machine)
+    broke = machine.turn("add a kernel argument")
+    machine.paths.rolled_back.write_text(f"n={broke}\nauto=1\nok=1\n")
+    machine.recovery().early()
+    assert machine.grub_configs == 1
+    machine.paths.rolled_back.write_text("n=99\nauto=1\nok=0\n")
+    machine.recovery().early()
+    assert machine.grub_configs == 1   # nothing moved, so what is there stands
+
+
+def test_after_a_way_back_the_earlier_good_start_is_not_lost_to_what_was_taken_back(machine):
+    start(machine)
+    first = machine.env[GOOD]
+    machine.turn("install one")
+    start(machine)
+    good = machine.env[GOOD]
+    broke = machine.turn("install two")
+    machine.recovery().note()
+    machine.paths.rolled_back.write_text(f"n={broke}\nauto=1\nok=1\n")
+    start(machine)
+    # The system now is the one of the last good start: the earlier one stays the earlier one.
+    assert machine.env[PREV] == first and int(first) in machine.numbers() and int(good) not in machine.numbers()
+
+
+def test_a_routines_own_command_counts_as_a_change_whatever_the_narrator_made_of_it(machine):
+    start(machine)
+    machine.turn("install gimp")
+    machine.turn("!~/bin/update.sh", changed=False, routine="routine-update", provider="shell", undo=False)
+    machine.turn("!ls", changed=False, provider="shell")
+    machine.recovery().note()
+    assert machine.env["bombadil_l1"] == "!~/bin/update.sh" and machine.env["bombadil_l2"] == "install gimp"
+    assert "bombadil_t3" not in machine.env
+
+
+def test_a_row_from_before_a_refresh_is_not_the_row_of_a_new_restore_point(machine):
+    start(machine)
+    # The turns are counted on over a refresh; the restore points are numbered from one again.
+    with machine.paths.turns.open("a") as f:
+        f.write(json.dumps({"n": 3, "prompt": "an old ask", "snapshot": machine.next, "changed": False}) + "\n")
+        f.write(json.dumps({"n": 4, "prompt": "another old ask", "snapshot": machine.next + 1, "changed": True}) + "\n")
+    cut_off = machine.add_point("turn:41: install docker")   # no row of its own: the start died under it
+    machine.recovery().note()
+    assert machine.env["bombadil_t1"] == str(cut_off)
+    machine.paths.rolled_back.write_text(f"n={cut_off}\nauto=1\nok=1\n")
+    machine.recovery().early()
+    note = json.loads(machine.paths.note.read_text())
+    assert note["undone"] == ["install docker"] and [t for t, _ in note["turns"]] == [41]
+
+
+def test_the_note_names_the_turns_and_the_routines_that_were_taken_back(machine):
+    start(machine)
+    good = machine.env[GOOD]
+    machine.turn("set up printing", n=2)
+    machine.turn("update the computer", n=3, routine="routine-update", provider="claude", undo=True)
+    machine.turn("tidy downloads", n=4, routine="routine-tidy", provider="claude", undo=False)
+    machine.turn("look around", n=5, changed=False)
+    machine.turn("back up", n=6, routine="routine-backup", provider="shell", changed=False)
+    machine.paths.rolled_back.write_text(f"n={good}\nauto=1\nok=1\n")
+    machine.recovery().early()
+    note = json.loads(machine.paths.note.read_text())
+    assert note["routines"] == ["routine-backup", "routine-update"]
+    numbers = [turn for turn, _ in note["turns"]]
+    assert len(numbers) == 4 and all(isinstance(at, float) for _, at in note["turns"])
+
+
+def test_the_desktop_coming_up_says_the_root_a_way_back_put_in_has_been_tried(machine):
+    machine.hyprland()
+    machine.paths.state.mkdir(parents=True, exist_ok=True)
+    machine.paths.untried.write_text("")
+    r = machine.recovery()
+    r.early()
+    assert r.watch() is True and not machine.paths.untried.exists()

@@ -185,6 +185,16 @@ def modes_the_smoke_handles() -> set[str]:
     return words
 
 
+def test_what_the_way_back_part_of_the_smoke_calls_is_defined_before_it_runs():
+    # It ends the script, so bash has read nothing further down: a function from there is "command not found".
+    text = SMOKE.read_text()
+    begin = text.index('if [[ "$mode" == "recover" ]]; then')
+    block = text[begin:text.index("\ncheck user-exists", begin)]
+    words = set(re.findall(r"[a-z_]+", re.sub(r"(?m)(^|\s)#.*$", "", block)))
+    late = [f for f in re.findall(r"^([a-z_]+)\(\)", text[begin + len(block):], re.MULTILINE) if f in words]
+    assert not late, late
+
+
 def test_every_mode_word_an_entry_or_the_host_names_is_handled_by_the_smoke():
     handled = modes_the_smoke_handles()
     named = {smoke_word(entry(f)["options"]) for f in entry_files()} - {None, ""}

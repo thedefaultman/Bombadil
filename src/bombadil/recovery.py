@@ -37,6 +37,9 @@ STEPS = 3   # the newest changes the menu offers to take back, bombadil_t1..t3 w
 ALL_VARS = [GOOD, GOOD_AT, PREV, PREV_AT] + [f"bombadil_{k}{i}" for i in range(1, STEPS + 1) for k in "tl"]
 WORDS = tuple(f"bombadil_l{i}" for i in range(1, STEPS + 1))
 SAFE = "bombadil.safe=1"   # the safe graphics entry's (/etc/grub.d/11_bombadil_safe_graphics)
+ARGS = "bombadil_args"     # the kernel line that last reached the desktop, for the ways back (its own block)
+# What the boot loader and the ways back put on the kernel line for one start, which is not kept in ARGS.
+ONE_START = ("BOOT_IMAGE=", "initrd=", "root=", "rootflags=", "bombadil.rollback=", "bombadil.auto=", "bombadil.safe=")
 
 PICTURE = "Bombadil started"          # the description of the restore point of a start
 LABEL_CHARS = 40                      # a label in grubenv and in the boot menu
@@ -58,8 +61,10 @@ class Paths:
         self.esp = root / "efi"
         self.grubenv = self.esp / "grub" / "grubenv"
         self.menu_env = root / "var/log/bombadil/boot-menu.env"   # in @log: no undo changes it
+        self.args_env = root / "var/log/bombadil/boot-args.env"   # a block of its own: a kernel line is long
         self.state = root / "var/lib/bombadil/recovery"
         self.armed = self.state / "armed"         # this system can mark a start as good (GRUB reads it)
+        self.untried = self.state / "untried"     # a way back put this system in and it has not reached the desktop
         self.switched_off = root / "var/log/bombadil/recovery-off"   # `bombadil-boot off`; in @log, so no undo lifts it
         self.note = self.state / "note.json"      # what the last way back undid
         self.run = root / "run/bombadil-recovery"
@@ -123,6 +128,19 @@ class Recovery:
         return r.returncode != 0 or r.stdout.strip() in ("", "graphical.target")
 
     # -- GRUB's blocks -------------------------------------------------------------------------------
+
+    def record_args(self) -> None:
+        """Keep the kernel line of this start, which reached the desktop: the ways back boot with it, not with
+        what grub.cfg says now, which the change that broke a start may have written. GRUB splits the line at
+        spaces, so one with quotes in it is not kept and the ways back use grub.cfg's."""
+        words = [w for w in _read(self.p.cmdline).split() if w not in ("rw", "ro") and not w.startswith(ONE_START)]
+        line = " ".join(words)
+        if not self.p.args_env.is_file():
+            self.p.args_env.parent.mkdir(parents=True, exist_ok=True)
+            self.run(["grub-editenv", str(self.p.args_env), "create"])
+        splits = bool(line) and not set(line) & set("\"'\\")
+        if not splits or self.run(["grub-editenv", str(self.p.args_env), "set", f"{ARGS}={line}"]).returncode != 0:
+            self.run(["grub-editenv", str(self.p.args_env), "unset", ARGS])   # none is better than an old one
 
     def ensure_env(self) -> None:
         if not self.p.grubenv.is_file():
@@ -193,13 +211,16 @@ class Recovery:
                 rows.append(row)
         return rows
 
+    def rows_by_point(self) -> dict[int, dict]:
+        return {row["snapshot"]: row for row in self.turns()}
+
     def changes_since(self, number: int, points: list[dict], include: bool = False) -> list[dict]:
         """The restore points of turns (undo's own prefix) after `number` that stand before a change,
         newest first. A turn with no row was cut off, so what it did is not known: it counts."""
-        changed = {row["snapshot"]: bool(row.get("changed", True)) for row in self.turns()}
+        rows = self.rows_by_point()
         return [s for s in reversed(points)
                 if (s["number"] > number or (include and s["number"] == number))
-                and s["description"].startswith("turn:") and changed.get(s["number"], True)]
+                and s["description"].startswith("turn:") and _changed(row_of(s, rows))]
 
     # -- the start that worked -----------------------------------------------------------------------
 
@@ -248,8 +269,11 @@ class Recovery:
             new_prev, prev_at = old_prev, env.get(PREV_AT, "")
             # The last good start stays as the earlier one only when something changed since: two pictures of the
             # same system would offer the same way back twice.
+            # What an undo or a way back took back is not in this system, so it is no change between the two.
+            gone_from = self.undone_from()
+            before = int(picture) if gone_from is None else min(int(picture), gone_from)
             if old_good.isdigit() and old_good != picture and any(
-                    s["number"] < int(picture) for s in self.changes_since(int(old_good), points)):
+                    s["number"] < before for s in self.changes_since(int(old_good), points)):
                 new_prev, prev_at = old_good, env.get(GOOD_AT, "")
             when = next((s["date"] for s in points if str(s["number"]) == picture), "")
             values.update({GOOD: picture, GOOD_AT: day_and_time(when) or day_and_time_of(self.now()),
@@ -257,6 +281,7 @@ class Recovery:
             dropped = [n for n in (old_good, old_prev) if n.isdigit() and n not in (picture, new_prev)]
         if not self.write_env(values):
             return
+        self.record_args()
         for number in dict.fromkeys(dropped):
             self.delete(int(number))
         self.p.candidate.unlink(missing_ok=True)
@@ -329,8 +354,13 @@ class Recovery:
             if not label:
                 label = menu_label(next((s["description"] for s in points if s["number"] == n), ""))
         when = env.get(GOOD_AT, "") if env.get(GOOD) == str(n) else env.get(PREV_AT, "")
-        undone = [row.get("prompt", "") for row in self.turns()
-                  if (row["snapshot"] > n or (not start and row["snapshot"] == n)) and row.get("changed", True)]
+        rows = self.rows_by_point()
+        taken = [(s, row_of(s, rows)) for s in reversed(self.changes_since(n, points, include=not start))]
+        undone = [(row or {}).get("prompt") or s["description"] for s, row in taken]
+        # For agentd, which pauses what these turns set up in Autopilot and the routines that changed the system.
+        turns = [[turn, _epoch(s["date"])] for s, _ in taken if (turn := turn_number(s["description"])) is not None]
+        routines = sorted({str(row["routine"]) for _, row in taken
+                           if row and row.get("routine") and (row.get("undo") or row.get("provider") == "shell")})
         note = {
             "id": _read(self.p.boot_id) or str(int(self.now())),
             "at": int(self.now()),
@@ -341,6 +371,8 @@ class Recovery:
             "label": label,
             "when": when,
             "undone": [menu_label(p) for p in undone if p][-5:],
+            "turns": turns,
+            "routines": routines,
         }
         self.p.state.mkdir(parents=True, exist_ok=True)
         self.p.note.write_text(json.dumps(note) + "\n")
@@ -348,6 +380,8 @@ class Recovery:
         self.p.rolled_back.unlink(missing_ok=True)
         if note["ok"]:
             self._write_undo_marker(n, label)
+            # The menu on the EFI partition was written by the system that was put away; write it from this one.
+            self.run(["bombadil-grub-config", "--if-installed"])
 
     def undone_from(self) -> int | None:
         """The restore point the last undo went back to (launcher.py's marker), or None."""
@@ -459,6 +493,7 @@ class Recovery:
                 elif since is None or since[1] != pid or since[2] != state:
                     since = (self.clock(), pid, state)
                 elif self.clock() - since[0] >= (STABLE_SECONDS if state == "up" else NO_SCREEN_STABLE_SECONDS):
+                    self.p.untried.unlink(missing_ok=True)
                     if SAFE in _read(self.p.cmdline).split():
                         # Not a failed start, and not one to go back to: the usual start may be what is broken.
                         self.write_env({TRY: "0"})
@@ -493,6 +528,38 @@ def _has_bar(surfaces) -> bool:
                for monitor in surfaces.values()
                for level in (monitor.get("levels") or {}).values()
                for layer in level)
+
+
+def turn_number(description: str) -> int | None:
+    """'turn:12: install docker' -> 12."""
+    m = re.match(r"turn:(\d+):", description)
+    return int(m[1]) if m else None
+
+
+def row_of(point: dict, rows: dict[int, dict]) -> dict | None:
+    """The turns.jsonl row of a restore point, when there is one. A refresh numbers the restore points from one
+    again but not the turns, so a row that names another turn than the point does is not its row."""
+    row = rows.get(point["number"])
+    if row is not None and isinstance(row.get("n"), int) and row["n"] != turn_number(point["description"]):
+        return None
+    return row
+
+
+def _changed(row: dict | None) -> bool:
+    """Did this turn change the system? A routine's own command counts whatever the narrator made of it: it can be
+    a script that says nothing of what it does."""
+    if row is None:
+        return True
+    return bool(row.get("changed", True) or row.get("undo")
+                or (row.get("routine") and row.get("provider") == "shell"))
+
+
+def _epoch(date: str) -> float | None:
+    """snapper's date, which is this machine's time, as seconds."""
+    try:
+        return datetime.fromisoformat(date.strip()).timestamp()
+    except ValueError:
+        return None
 
 
 def menu_label(description: str) -> str:

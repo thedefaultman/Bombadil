@@ -24,6 +24,7 @@ from bombadil import (
     paths,
     procs,
     providers,
+    recovery_card,
     rest,
     routines,
     standing,
@@ -909,3 +910,40 @@ async def wait_for(ready):
     async with asyncio.timeout(15):
         while not ready():
             await asyncio.sleep(0.02)
+
+
+@pytest.mark.asyncio
+async def test_after_a_way_back_what_could_redo_the_change_is_paused_once(tmp_path, home):
+    kept = registry()
+    made = kept.add("watch", "The site", "It is down.", check="exit 1", turn=4).item
+    update = kept.add_routine("Update the computer", NIGHTLY, run="sudo pacman -Syu --noconfirm", turn=1)
+    other = kept.add_routine("Read the news", HOURLY, do="Read it.", turn=1)
+    reminder = kept.add("promise", "Call home", "Call home.", at="17:00", turn=1).item
+    d, _ = make(kept)
+    note = tmp_path / "note.json"
+    note.write_text(json.dumps({"id": "boot-7", "ok": True, "auto": True, "snapshot": 9, "kind": "change",
+                                "label": "set up the site watcher", "when": "", "undone": ["set up the site watcher"],
+                                "turns": [[4, NOON - 100]], "routines": [update.name, "routine-long-gone"]}))
+    d.recovered = recovery_card.Recovered(d, note, tmp_path / "seen")
+    await d.recovered.hold_back()
+    assert kept.get(update.name).paused and kept.get(made.name).paused
+    assert not kept.get(other.name).paused and not kept.get(reminder.name).paused
+    d.recovered.say()
+    [line] = [n["line"] for n in d.notices.live() if n["source"] == "recovery"]
+    assert line.endswith(" Paused in Autopilot: Update the computer, The site.")
+    assert "Resume one only when asked." in " ".join(d.notes)
+    # Once: what the person resumes stays resumed at the next start.
+    kept.resume(update.name)
+    await recovery_card.Recovered(d, note, tmp_path / "seen").hold_back()
+    assert not kept.get(update.name).paused
+
+
+@pytest.mark.asyncio
+async def test_a_way_back_that_did_not_work_pauses_nothing(tmp_path, home):
+    kept = registry()
+    update = kept.add_routine("Update the computer", NIGHTLY, run="sudo pacman -Syu", turn=1)
+    d, _ = make(kept)
+    note = tmp_path / "note.json"
+    note.write_text(json.dumps({"id": "boot-7", "ok": False, "routines": [update.name]}))
+    await recovery_card.Recovered(d, note, tmp_path / "seen").hold_back()
+    assert not kept.get(update.name).paused
