@@ -1,0 +1,754 @@
+"""The release scripts: the signing key, the signed repository, the keyring package and the channel.
+
+Nothing here needs pacman, makepkg, a container or a network. The scripts run for real, in bash, against keys that GnuPG
+makes in folders of the test: pieces of scripts/build-package.sh (stage_tree, keyring_files, signing_setup) are sourced
+the way tests/test_packaging.py sources them, verify_signing is cut out of scripts/build-iso.sh the way verify_package is,
+and the scriptlet and the PKGBUILD of bombadil-keyring run on fake roots. Real pacman checking real signatures is
+tests/repo/e2e.sh, in a container. Tests that need GnuPG skip, with the reason, where it is not installed.
+
+A GnuPG home has to sit at a short path (gpg-agent's socket path has a limit of about 100 characters, and dev-key.sh
+refuses a longer one), so the keys and the scratch folders of this file are made under /tmp and not under pytest's
+tmp_path, whose names are made from the test's name.
+"""
+
+import hashlib
+import os
+import re
+import shutil
+import stat
+import subprocess
+import tempfile
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+from payload import PAYLOAD, ROOT
+
+BUILD_PACKAGE = ROOT / "scripts/build-package.sh"
+BUILD_ISO = ROOT / "scripts/build-iso.sh"
+RELEASE_DIR = ROOT / "scripts/release"
+DEV_KEY = RELEASE_DIR / "dev-key.sh"
+MAKE_KEY = RELEASE_DIR / "make-signing-key.sh"
+VERIFY_REPO = RELEASE_DIR / "verify-repo.sh"
+KEYRING = ROOT / "packaging/bombadil-keyring"
+KEYRING_PKGBUILD = KEYRING / "PKGBUILD"
+KEYRING_INSTALL = KEYRING / "bombadil-keyring.install"
+BOMBADIL_PKGBUILD = ROOT / "packaging/bombadil/PKGBUILD"
+CHANNEL_CMD = PAYLOAD / "usr/bin/bombadil-channel"
+CHANNEL_FILE = PAYLOAD / "etc/pacman.d/bombadil-channel"
+CONF_FILE = PAYLOAD / "etc/pacman.d/bombadil.conf"
+
+URL = "https://example.com/acme/bombadil/releases/download"
+VERSION_LINE = "2026.12.01 (abc1234)"
+# 2026-12-01 00:20 UTC: still 30 November for a host ten hours west of UTC.
+EPOCH = "1796084400"
+FPR = re.compile(r"^[0-9A-F]{40}$")
+KEYRING_FILES = ("bombadil.gpg", "bombadil-trusted", "bombadil-revoked")
+REPO_FILES = ("bombadil-2026.12.01-1-any.pkg.tar.zst", "bombadil-keyring-20261201-1-any.pkg.tar.zst",
+              "bombadil.db.tar.zst", "bombadil.files.tar.zst")
+
+GPG = shutil.which("gpg")
+
+
+def _gpg_version() -> tuple[int, int]:
+    if GPG is None or shutil.which("gpgconf") is None:
+        return (0, 0)
+    first = subprocess.run([GPG, "--version"], capture_output=True, text=True, check=False).stdout.split("\n")[0]
+    m = re.search(r"(\d+)\.(\d+)", first)
+    return (int(m[1]), int(m[2])) if m else (0, 0)
+
+
+needs_gpg = pytest.mark.skipif(_gpg_version() < (2, 2),
+                               reason="needs GnuPG 2.2 or newer (gpg and gpgconf are not installed)")
+SHELLCHECK = shutil.which("shellcheck")
+needs_shellcheck = pytest.mark.skipif(SHELLCHECK is None, reason="shellcheck is not installed")
+
+# The tools the scripts call, and gpg wherever this machine keeps it, and nothing else of the machine's environment.
+TOOLS = ":".join(dict.fromkeys([*([str(Path(GPG).parent)] if GPG else []), "/usr/bin", "/bin"]))
+
+
+def run(cmd: list, *, env: dict | None = None, **kw) -> subprocess.CompletedProcess:
+    full = {"PATH": TOOLS, "HOME": "/nonexistent", "LC_ALL": "C", **(env or {})}
+    return subprocess.run([str(c) for c in cmd], env=full, capture_output=True, text=True, check=False, **kw)
+
+
+def bash(script: str, *args, env: dict | None = None) -> subprocess.CompletedProcess:
+    return run(["bash", "-c", script, "_", *args], env=env)
+
+
+def git_mode(path: Path) -> str:
+    """The mode git holds for a tracked file; the file's own when git does not know it (not committed yet)."""
+    r = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-s", "--", str(path)], capture_output=True, text=True,
+                       check=False)
+    if r.returncode == 0 and r.stdout.strip():
+        return r.stdout.split()[0]
+    return "100755" if os.access(path, os.X_OK) else "100644"
+
+
+def sha_of(*paths: Path) -> str:
+    digest = hashlib.sha256()
+    for p in paths:
+        digest.update(Path(p).read_bytes())
+    return digest.hexdigest()
+
+
+# -- folders at a short path, and GnuPG ------------------------------------------------------------------------------------
+
+def stop_agents(tree: Path) -> None:
+    """Stops the gpg-agent of every GnuPG home under tree, so no test leaves a process behind."""
+    if shutil.which("gpgconf") is None:
+        return
+    homes = {p.parent for p in tree.rglob("private-keys-v1.d")} | {p.parent for p in tree.rglob("gpg-agent.conf")}
+    for home in homes:
+        subprocess.run(["gpgconf", "--homedir", str(home), "--kill", "gpg-agent"], capture_output=True, check=False)
+
+
+@pytest.fixture(scope="session")
+def short_root():
+    base = Path("/tmp") if Path("/tmp").is_dir() and os.access("/tmp", os.W_OK) else Path(tempfile.gettempdir())
+    root = Path(tempfile.mkdtemp(prefix="br", dir=base))
+    yield root
+    stop_agents(root)
+    shutil.rmtree(root, ignore_errors=True)
+
+
+@pytest.fixture
+def work(short_root):
+    """A folder of this test's own, at a short path."""
+    path = Path(tempfile.mkdtemp(prefix="w", dir=short_root))
+    yield path
+    stop_agents(path)
+    shutil.rmtree(path, ignore_errors=True)
+
+
+def make_home(base: Path, name: str) -> Path:
+    home = base / name
+    home.mkdir(parents=True)
+    home.chmod(0o700)
+    (home / "gpg-agent.conf").write_text("allow-loopback-pinentry\n")
+    return home
+
+
+def gpg(home: Path, *args, faked: str | None = None, input: str | None = None, check: bool = True,
+        batch: bool = True) -> subprocess.CompletedProcess:
+    """gpg in a home of its own, with no passphrase anywhere (faked: a time, YYYYMMDDTHHMMSS, for gpg to take for now)."""
+    cmd = ["gpg", "--batch" if batch else "--no-tty", "--yes", "--quiet", "--pinentry-mode", "loopback",
+           "--passphrase", ""]
+    if faked:
+        cmd += ["--faked-system-time", faked]
+    r = run([*cmd, *args], env={"GNUPGHOME": str(home)}, input=input)
+    assert not check or r.returncode == 0, r.stderr
+    return r
+
+
+def colons(text: str) -> list[list[str]]:
+    return [line.split(":") for line in text.splitlines()]
+
+
+def primary_fpr(home: Path, uid: str) -> str:
+    rows = colons(gpg(home, "--with-colons", "--list-keys", uid).stdout)
+    return next(r[9] for r in rows if r[0] == "fpr")
+
+
+def show_keys(path: Path, scratch: Path) -> list[list[str]]:
+    """The colon listing of a key file, read in a home that holds nothing."""
+    home = scratch / "show"
+    if not home.exists():
+        make_home(scratch, "show")
+    return colons(gpg(home, "--with-colons", "--show-keys", path).stdout)
+
+
+def fingerprints(rows: list[list[str]]) -> list[str]:
+    """The fingerprint of each primary key of a colon listing."""
+    out, want = [], False
+    for r in rows:
+        if r[0] in ("pub", "sec"):
+            want = True
+        elif r[0] == "fpr" and want:
+            out.append(r[9])
+            want = False
+    return out
+
+
+@dataclass
+class Key:
+    fpr: str
+    home: Path          # a GnuPG home that signs with it
+    asc: Path           # the public key
+    sign_time: str | None = None   # a key made in the past: a time at which it was valid, to sign at
+
+
+def new_key(base: Path, name: str, *, usage: str = "cert,sign", expire: str = "never", subkey: str | None = None,
+            subkey_expire: str = "2y", faked: str | None = None, sign_time: str | None = None) -> Key:
+    """A key made by gpg in a home of its own: one primary key and, if asked, a signing subkey."""
+    home = make_home(base, name)
+    uid = f"Alex Example {name} <alex@example.com>"
+    gpg(home, "--quick-generate-key", uid, "ed25519", usage, expire, faked=faked)
+    fpr = primary_fpr(home, uid)
+    if subkey:
+        gpg(home, "--quick-add-key", fpr, "ed25519", subkey, subkey_expire, faked=faked)
+    asc = base / f"{name}.asc"
+    asc.write_text(gpg(home, "--armor", "--export", fpr).stdout)
+    return Key(fpr, home, asc, sign_time)
+
+
+def dev_key(base: Path, name: str) -> Key:
+    """A key made by scripts/release/dev-key.sh."""
+    r = run([DEV_KEY, base / name])
+    assert r.returncode == 0, r.stderr
+    return Key(r.stdout.strip(), base / name / "gnupg", base / name / "public.asc")
+
+
+def revoke(key: Key) -> None:
+    """Revokes the primary key in its home and writes the revoked public key over key.asc."""
+    cert = key.home.parent / f"{key.fpr}.rev"
+    # --gen-revoke asks its questions on the terminal, so they are answered through --command-fd: yes, no reason, no text, yes.
+    r = gpg(key.home, "--output", cert, "--command-fd", "0", "--gen-revoke", key.fpr, input="y\n0\n\ny\n",
+            batch=False)
+    assert r.returncode == 0 and cert.exists(), r.stderr
+    gpg(key.home, "--import", cert)
+    key.asc.write_text(gpg(key.home, "--armor", "--export", key.fpr).stdout)
+
+
+def sign_file(key: Key, path: Path, *, faked: str | None = None) -> None:
+    gpg(key.home, "--detach-sign", "--local-user", key.fpr, "--output", f"{path}.sig", path,
+        faked=faked or key.sign_time)
+
+
+@pytest.fixture(scope="session")
+def keys(short_root):
+    """The keys the tests use: two development keys, a master with a signing subkey (signing from a home that holds only the
+    subkey, as CI does), a key that has expired, and a key whose signing subkey has expired under a master that has not."""
+    base = short_root / "keys"
+    base.mkdir()
+    a, b = dev_key(base, "a"), dev_key(base, "b")
+    master = new_key(base, "master", usage="cert", subkey="sign")
+    secret = gpg(master.home, "--armor", "--export-secret-subkeys", master.fpr).stdout
+    signer = make_home(base, "signer")
+    gpg(signer, "--import", input=secret)
+    split = Key(master.fpr, signer, master.asc)
+    past = "20200101T000000"
+    expired = new_key(base, "expired", expire="1y", faked=past, sign_time="20200601T000000")
+    subexpired = new_key(base, "subexpired", usage="cert", subkey="sign", subkey_expire="1y", faked=past,
+                         sign_time="20200601T000000")
+    yield {"a": a, "b": b, "split": split, "expired": expired, "subexpired": subexpired}
+    stop_agents(base)
+
+
+# -- a repository made by hand ---------------------------------------------------------------------------------------------
+
+def make_repo(dest: Path) -> Path:
+    """What repo-add and makepkg leave, with other contents: two packages, the two databases and their links, unsigned."""
+    dest.mkdir(parents=True)
+    for i, name in enumerate(REPO_FILES):
+        (dest / name).write_bytes(bytes((i * 31 + j * 7) % 251 for j in range(3000)))
+    (dest / "bombadil.db").symlink_to("bombadil.db.tar.zst")
+    (dest / "bombadil.files").symlink_to("bombadil.files.tar.zst")
+    return dest
+
+
+def sign_repo(repo: Path, key: Key, names: tuple = REPO_FILES) -> Path:
+    for name in names:
+        sign_file(key, repo / name)
+    if "bombadil.db.tar.zst" in names:
+        (repo / "bombadil.db.sig").symlink_to("bombadil.db.tar.zst.sig")
+    if "bombadil.files.tar.zst" in names:
+        (repo / "bombadil.files.sig").symlink_to("bombadil.files.tar.zst.sig")
+    return repo
+
+
+def flip(path: Path, offset: int) -> None:
+    data = bytearray(path.read_bytes())
+    data[offset] ^= 1
+    path.write_bytes(bytes(data))
+
+
+@pytest.fixture(scope="session")
+def signed_repo(short_root, keys):
+    """A repository signed by key a: tests copy it."""
+    return sign_repo(make_repo(short_root / "repo"), keys["a"])
+
+
+def copy_repo(src: Path, dest: Path) -> Path:
+    shutil.copytree(src, dest, symlinks=True)
+    return dest
+
+
+def verify(repo: Path, asc: Path, *, env: dict | None = None) -> subprocess.CompletedProcess:
+    return run([VERIFY_REPO, repo, asc], env=env)
+
+
+# ==================================================================================================================
+# 1. build-package.sh: stage_tree writes where releases are published, keyring_files makes the three files
+# ==================================================================================================================
+
+def stage(dest: Path, env: dict | None = None) -> subprocess.CompletedProcess:
+    return bash('source "$1"; stage_tree "$2" "$3"', BUILD_PACKAGE, dest, VERSION_LINE, env=env)
+
+
+def non_comments(path: Path) -> list[str]:
+    return [ln for ln in path.read_text().splitlines() if ln.strip() and not ln.startswith("#")]
+
+
+def test_the_channel_file_in_the_source_holds_a_placeholder_and_nothing_else_names_a_server():
+    assert non_comments(CHANNEL_FILE) == ["Server = @RELEASES_URL@/stable"]
+    assert CHANNEL_FILE.read_text().startswith("#")
+
+
+def test_the_address_of_releases_is_written_into_the_channel_file_and_nowhere_else(tmp_path):
+    r = stage(tmp_path / "s", {"BOMBADIL_RELEASES_URL": URL})
+    assert r.returncode == 0, r.stderr
+    channel = tmp_path / "s/etc/pacman.d/bombadil-channel"
+    assert non_comments(channel) == [f"Server = {URL}/stable"]
+    # Only the placeholder changed: the comments, the order and the ending are the source's, and so is the mode.
+    assert channel.read_text() == CHANNEL_FILE.read_text().replace("@RELEASES_URL@", URL)
+    assert stat.S_IMODE(channel.stat().st_mode) == stat.S_IMODE(CHANNEL_FILE.stat().st_mode)
+    # The repository file does not name it: it includes the channel, which is the one place a person changes.
+    assert URL not in (tmp_path / "s/etc/pacman.d/bombadil.conf").read_text()
+    everything = "".join(p.read_text(errors="replace") for p in (tmp_path / "s/etc").rglob("*") if p.is_file())
+    assert "@RELEASES_URL@" not in everything
+
+
+@pytest.mark.parametrize("value", [
+    "http://example.com/acme/releases",       # not https
+    f"{URL}/",                                # a slash at the end
+    "https://",                               # nothing after it
+    "https:///",
+    " ",                                      # nothing that is an address
+    "/",
+    "example.com/acme/releases",
+    "HTTPS://example.com/acme/releases",      # pacman reads the scheme as it is written
+])
+def test_an_address_that_is_not_https_or_ends_in_a_slash_stops_the_build_and_says_so(tmp_path, value):
+    r = stage(tmp_path / "s", {"BOMBADIL_RELEASES_URL": value})
+    assert r.returncode == 1
+    assert f"Error: BOMBADIL_RELEASES_URL must be an https address with no slash at the end, not {value}" in r.stderr
+    # What the source holds is not shipped as if it were an address.
+    assert not [ln for ln in non_comments(tmp_path / "s/etc/pacman.d/bombadil-channel") if URL in ln]
+
+
+@pytest.mark.parametrize("value", [
+    "https://example.com/a b",            # a space
+    "https://example.com/a ",             # a space at the end, which a pasted variable can hold
+    "https://example.com/a\n",            # so can a newline
+    "https://example.com/a\\nb",          # a backslash and an n, which sed makes a line break of
+    "https://example.com/a&b",            # sed puts what it matched in place of &
+    "https://example.com/a|b",            # the character the substitution is delimited by
+    "https://example.com/a'b",
+])
+def test_an_address_with_a_character_that_would_break_the_server_line_never_reaches_the_channel_file(tmp_path, value):
+    r = stage(tmp_path / "s", {"BOMBADIL_RELEASES_URL": value})
+    channel = tmp_path / "s/etc/pacman.d/bombadil-channel"
+    assert r.returncode != 0, "a channel file with this address was shipped:\n" + channel.read_text()
+    # The staged copy still holds the source's line and no half of an address.
+    assert non_comments(channel) == ["Server = @RELEASES_URL@/stable"]
+
+
+@pytest.mark.parametrize("env", [{}, {"BOMBADIL_RELEASES_URL": ""}])
+def test_a_build_with_no_address_comments_the_server_line_out_and_names_no_server_on_the_internet(tmp_path, env):
+    r = stage(tmp_path / "s", env)
+    assert r.returncode == 0, r.stderr
+    channel = tmp_path / "s/etc/pacman.d/bombadil-channel"
+    text = channel.read_text()
+    assert "@RELEASES_URL@" not in text and non_comments(channel) == []
+    assert "# This build was made with no address to take releases from" in text
+    # The comment that explains the file is still there, and so is the rest of the source's text.
+    assert text.startswith(CHANNEL_FILE.read_text().split("Server")[0])
+    # What the command says about such a computer.
+    chan = run([CHANNEL_CMD], env={"BOMBADIL_ROOT": str(tmp_path / "s")})
+    assert chan.returncode == 0 and "takes no releases from the internet" in chan.stdout
+
+
+def test_the_channel_file_of_a_build_is_the_one_the_channel_command_reads_and_changes(tmp_path):
+    assert stage(tmp_path / "s", {"BOMBADIL_RELEASES_URL": URL}).returncode == 0
+    root = tmp_path / "s"
+    assert run([CHANNEL_CMD], env={"BOMBADIL_ROOT": str(root)}).stdout == "stable\n"
+    assert run([CHANNEL_CMD, "testing"], env={"BOMBADIL_ROOT": str(root)}).returncode == 0
+    assert non_comments(root / "etc/pacman.d/bombadil-channel") == [f"Server = {URL}/testing"]
+    assert run([CHANNEL_CMD, "stable"], env={"BOMBADIL_ROOT": str(root)}).returncode == 0
+    channel = root / "etc/pacman.d/bombadil-channel"
+    assert channel.read_text() == CHANNEL_FILE.read_text().replace("@RELEASES_URL@", URL)
+
+
+def keyring_files(asc: Path, dest: Path, *, env: dict | None = None) -> subprocess.CompletedProcess:
+    return bash('source "$1"; keyring_files "$2" "$3"', BUILD_PACKAGE, asc, dest, env=env)
+
+
+def lines_of(path: Path) -> list[str]:
+    return path.read_text().splitlines()
+
+
+@needs_gpg
+def test_keyring_files_makes_the_keyring_the_trusted_list_and_the_revoked_list_from_one_key(work, keys):
+    key = keys["a"]
+    r = keyring_files(key.asc, work / "k")
+    assert r.returncode == 0, r.stderr
+    assert sorted(p.name for p in (work / "k").iterdir()) == sorted(KEYRING_FILES)
+    assert r.stdout == f"{key.fpr}\n"
+    # pacman-key --populate reads "FPR:LEVEL:" lines, and level 4 is full trust.
+    assert lines_of(work / "k/bombadil-trusted") == [f"{key.fpr}:4:"]
+    # The keyring is the key itself, in the binary form pacman-key imports.
+    assert fingerprints(show_keys(work / "k/bombadil.gpg", work)) == [key.fpr]
+    assert not (work / "k/bombadil.gpg").read_bytes().startswith(b"-----BEGIN")
+    # Nothing is revoked in the source's own list: the file is there and empty, which pacman-key reads as none.
+    assert (work / "k/bombadil-revoked").read_bytes() == b""
+
+
+@needs_gpg
+def test_a_master_key_with_a_subkey_is_trusted_by_its_master_fingerprint_only(work, keys):
+    key = keys["split"]
+    r = keyring_files(key.asc, work / "k")
+    assert r.returncode == 0, r.stderr
+    assert lines_of(work / "k/bombadil-trusted") == [f"{key.fpr}:4:"]
+    listing = show_keys(work / "k/bombadil.gpg", work)
+    assert [row[0] for row in listing].count("sub") == 1
+    # The subkey rides in the keyring file (that is what signs), and its own fingerprint is not trusted on its own.
+    sub_fpr = next(listing[i + 1][9] for i, row in enumerate(listing) if row[0] == "sub")
+    assert sub_fpr != key.fpr and sub_fpr not in (work / "k/bombadil-trusted").read_text()
+
+
+@needs_gpg
+def test_two_keys_in_the_file_give_two_trusted_lines_and_the_keyring_holds_both(work, keys):
+    both = work / "both.asc"
+    both.write_text(keys["a"].asc.read_text() + keys["b"].asc.read_text())
+    r = keyring_files(both, work / "k")
+    assert r.returncode == 0, r.stderr
+    wanted = {keys["a"].fpr, keys["b"].fpr}
+    printed = r.stdout.split()
+    assert set(printed) == wanted and len(printed) == 2
+    trusted = lines_of(work / "k/bombadil-trusted")
+    assert trusted == [f"{f}:4:" for f in printed] and all(re.fullmatch(r"[0-9A-F]{40}:4:", ln) for ln in trusted)
+    assert set(fingerprints(show_keys(work / "k/bombadil.gpg", work))) == wanted
+
+
+@needs_gpg
+def test_a_key_that_has_expired_may_stay_in_the_file_beside_one_that_can_still_sign(work, keys):
+    # How a key is replaced: the old one is still in the file while the new one starts to sign.
+    both = work / "both.asc"
+    both.write_text(keys["expired"].asc.read_text() + keys["a"].asc.read_text())
+    r = keyring_files(both, work / "k")
+    assert r.returncode == 0, r.stderr
+    assert {ln.split(":")[0] for ln in lines_of(work / "k/bombadil-trusted")} == {keys["expired"].fpr, keys["a"].fpr}
+
+
+def revoked_list(work: Path, text: str | None, asc: Path, *, name: str = "k") -> tuple[subprocess.CompletedProcess, list]:
+    env = {}
+    if text is not None:
+        (work / "revoked").write_text(text)
+        env["BOMBADIL_KEYRING_REVOKED"] = str(work / "revoked")
+    r = keyring_files(asc, work / name, env=env)
+    return r, lines_of(work / name / "bombadil-revoked") if r.returncode == 0 else []
+
+
+@needs_gpg
+def test_the_revoked_list_keeps_only_whole_fingerprints_and_drops_comments_and_everything_else(work, keys):
+    good = "0123456789ABCDEF0123456789ABCDEF01234567"
+    also = "fedcba9876543210fedcba9876543210fedcba98"
+    text = "\n".join([
+        "# Fingerprints of keys that must no longer be trusted.", "", good,
+        f"# {good}",                 # a fingerprint in a comment
+        "0123456789ABCDEF",          # too short
+        good + "0",                  # too long
+        good[:-1] + "G",             # not hex
+        f"{good} # leaked",          # a comment after it
+        f" {good}",                  # a space before it
+        " ".join(good[i:i + 4] for i in range(0, 40, 4)),   # the groups of four that gpg prints
+        also,
+    ]) + "\n"
+    r, revoked = revoked_list(work, text, keys["a"].asc)
+    assert r.returncode == 0, r.stderr
+    assert revoked == [good, also]
+    # A list of nothing but comments is an empty file, and a file that is not there is an empty list too.
+    r, revoked = revoked_list(work, "# nothing is revoked\n", keys["a"].asc, name="k2")
+    assert r.returncode == 0 and revoked == [] and (work / "k2/bombadil-revoked").exists()
+    r = keyring_files(keys["a"].asc, work / "k3", env={"BOMBADIL_KEYRING_REVOKED": str(work / "no-such-file")})
+    assert r.returncode == 0 and (work / "k3/bombadil-revoked").read_bytes() == b""
+
+
+@needs_gpg
+def test_with_no_other_list_the_revoked_list_is_the_one_the_package_ships(work, keys):
+    r = keyring_files(keys["a"].asc, work / "k")
+    assert r.returncode == 0, r.stderr
+    shipped = [ln for ln in lines_of(KEYRING / "revoked") if re.fullmatch(r"[0-9A-Fa-f]{40}", ln)]
+    assert lines_of(work / "k/bombadil-revoked") == shipped
+
+
+@needs_gpg
+def test_keyring_files_refuses_a_file_that_is_not_there_or_empty_or_not_a_key_and_leaves_no_keyring(work, keys):
+    (work / "empty.asc").write_text("")
+    (work / "text.asc").write_text("This is not a key.\n")
+    bad = [(work / "no-such-file.asc", "no key file"), (work / "empty.asc", "no key file"),
+           (work / "text.asc", "is not a public key")]
+    for i, (asc, message) in enumerate(bad):
+        r = keyring_files(asc, work / f"k{i}")
+        assert r.returncode == 1 and "Error: " in r.stderr and message in r.stderr, (asc, r.stderr)
+        assert not (work / f"k{i}/bombadil.gpg").exists() and not (work / f"k{i}/bombadil-trusted").exists()
+    # A signature is a valid OpenPGP file and holds no key.
+    data = work / "data"
+    data.write_text("data\n")
+    sign_file(keys["a"], data)
+    r = keyring_files(work / "data.sig", work / "ks")
+    assert r.returncode == 1 and not (work / "ks/bombadil.gpg").exists()
+
+
+@needs_gpg
+@pytest.mark.parametrize("which", ["expired", "subexpired", "revoked"])
+def test_keyring_files_refuses_a_key_with_nothing_left_that_can_sign(work, keys, which):
+    # Expired (the whole key, or the signing subkey of a master that has not), or revoked: a keyring that could not verify
+    # anything would be published as if it did.
+    if which == "revoked":
+        key = new_key(work, "doomed", subkey="sign")
+        revoke(key)
+        asc = key.asc
+    else:
+        asc = keys[which].asc
+    r = keyring_files(asc, work / "k")
+    assert r.returncode == 1
+    assert f"Error: {asc} holds no key that can sign and is still valid" in r.stderr
+    assert not (work / "k/bombadil.gpg").exists() and not (work / "k/bombadil-trusted").exists()
+
+
+@needs_gpg
+def test_keyring_files_leaves_no_scratch_folder_behind_whether_it_works_or_not(work, keys):
+    tmp = work / "tmp"
+    tmp.mkdir()
+    (work / "text.asc").write_text("not a key\n")
+    for asc in (keys["a"].asc, keys["expired"].asc, work / "text.asc"):
+        keyring_files(asc, work / "k", env={"TMPDIR": str(tmp)})
+    assert list(tmp.iterdir()) == []
+
+
+# ==================================================================================================================
+# 2. build-package.sh: signing_setup, what signs and what the keyring holds
+# ==================================================================================================================
+
+def fake_tree(work: Path, asc: Path | None = None, *, version: str | None = "matching") -> Path:
+    """Enough of the repository for signing_setup, which finds it from where build-package.sh is: the scripts, and
+    the keyring's folder with the key (asc) and the VERSION file that goes with it (matching, none, or the text given)."""
+    tree = work / "t"
+    (tree / "scripts/release").mkdir(parents=True)
+    shutil.copy2(BUILD_PACKAGE, tree / "scripts/build-package.sh")
+    for script in RELEASE_DIR.glob("*.sh"):
+        shutil.copy2(script, tree / "scripts/release" / script.name)
+    keyring = tree / "packaging/bombadil-keyring"
+    keyring.mkdir(parents=True)
+    shutil.copy2(KEYRING / "revoked", keyring / "revoked")
+    if asc is not None:
+        shutil.copy2(asc, keyring / "signing-key.asc")
+        if version == "matching":
+            digest = sha_of(keyring / "signing-key.asc", keyring / "revoked")
+            (keyring / "VERSION").write_text(f"version=20261201\nsha256={digest}\n")
+        elif version is not None:
+            (keyring / "VERSION").write_text(version)
+    return tree
+
+
+def signing_setup(tree: Path, env: dict | None = None, *, epoch: str = EPOCH) -> tuple[subprocess.CompletedProcess, dict]:
+    """signing_setup of the tree's own build-package.sh, called as build_package calls it (under set -e), and what it set
+    (an empty dict when it stopped)."""
+    script = ('source "$1"; signing_setup "$2"; '
+              'printf "%s\\n" "$sign_key" "$sign_home" "$keyring_asc" "$keyring_ver"')
+    r = bash(script, tree / "scripts/build-package.sh", epoch, env=env)
+    got = r.stdout.splitlines()[-4:] if r.returncode == 0 else []
+    return r, dict(zip(("sign_key", "sign_home", "keyring_asc", "keyring_ver"), got, strict=False))
+
+
+def release_env(key: Key, **override) -> dict:
+    """What the release workflow sets (a value of None is left out)."""
+    env = {"BOMBADIL_RELEASE": "1", "BOMBADIL_SIGN_KEY": key.fpr, "BOMBADIL_GNUPGHOME": str(key.home),
+           "BOMBADIL_RELEASES_URL": URL, **override}
+    return {k: v for k, v in env.items() if v is not None}
+
+
+@needs_gpg
+def test_a_release_with_the_key_the_keyring_file_the_version_and_the_address_is_set_up(work, keys):
+    key = keys["split"]    # CI holds the signing subkey and a stub of the master key, and that has to be enough
+    tree = fake_tree(work, key.asc)
+    r, got = signing_setup(tree, release_env(key))
+    assert r.returncode == 0, r.stderr
+    assert got == {"sign_key": key.fpr, "sign_home": str(key.home), "keyring_ver": "20261201",
+                   "keyring_asc": str(tree / "packaging/bombadil-keyring/signing-key.asc")}
+    assert "development key" not in r.stdout
+
+
+@needs_gpg
+def test_a_release_trusts_only_the_keyring_file_of_the_repository_whatever_else_is_set(work, keys):
+    key = keys["a"]
+    tree = fake_tree(work, key.asc)
+    env = release_env(key, BOMBADIL_KEYRING_ASC=str(keys["b"].asc), BOMBADIL_KEYRING_PKGVER="99990101",
+                      BOMBADIL_DEV_KEY_DIR=str(work / "dev"))
+    r, got = signing_setup(tree, env)
+    assert r.returncode == 0, r.stderr
+    assert got["keyring_asc"] == str(tree / "packaging/bombadil-keyring/signing-key.asc")
+    assert got["keyring_ver"] == "20261201"
+    assert not (work / "dev").exists()
+
+
+@needs_gpg
+@pytest.mark.parametrize("missing, message", [
+    ("BOMBADIL_SIGN_KEY", "Error: a release is signed, and BOMBADIL_SIGN_KEY is not set"),
+    ("BOMBADIL_RELEASES_URL", "Error: a release must name where releases are published (BOMBADIL_RELEASES_URL)"),
+])
+def test_a_release_without_its_key_or_its_address_stops_and_says_which(work, keys, missing, message):
+    tree = fake_tree(work, keys["a"].asc)
+    r, _ = signing_setup(tree, release_env(keys["a"], **{missing: None}))
+    assert r.returncode == 1 and message in r.stderr
+    r, _ = signing_setup(tree, release_env(keys["a"], **{missing: ""}))
+    assert r.returncode == 1 and message in r.stderr
+
+
+@needs_gpg
+def test_a_release_never_lists_the_host_of_a_test_vm(work, keys):
+    tree = fake_tree(work, keys["a"].asc)
+    r, _ = signing_setup(tree, release_env(keys["a"], BOMBADIL_DEV_SERVER="1"))
+    assert r.returncode == 1
+    assert "Error: a release never lists the host of a test VM, and BOMBADIL_DEV_SERVER is set" in r.stderr
+    # The same build without it is fine, so it was that variable that stopped it.
+    assert signing_setup(tree, release_env(keys["a"]))[0].returncode == 0
+
+
+@needs_gpg
+def test_a_release_with_no_signing_key_file_in_the_repository_stops_and_names_the_script_that_makes_it(work, keys):
+    tree = fake_tree(work, None)
+    r, _ = signing_setup(tree, release_env(keys["a"]))
+    assert r.returncode == 1
+    assert "a release is trusted through packaging/bombadil-keyring/signing-key.asc, and there is none" in r.stderr
+    assert "scripts/release/make-signing-key.sh" in r.stderr
+    # An empty file is none.
+    tree = fake_tree(work / "e", None)
+    (tree / "packaging/bombadil-keyring/signing-key.asc").write_text("")
+    r, _ = signing_setup(tree, release_env(keys["a"]))
+    assert r.returncode == 1 and "and there is none" in r.stderr
+
+
+@needs_gpg
+def test_a_release_whose_key_or_revoked_list_changed_without_its_version_stops_and_gives_the_new_digest(work, keys):
+    key = keys["a"]
+    for what in ("key", "revoked list"):
+        tree = fake_tree(work / what.split()[0], key.asc)
+        keyring = tree / "packaging/bombadil-keyring"
+        if what == "key":
+            (keyring / "signing-key.asc").write_text(keys["b"].asc.read_text())
+        else:
+            with (keyring / "revoked").open("a") as f:
+                f.write("0123456789ABCDEF0123456789ABCDEF01234567\n")
+        r, _ = signing_setup(tree, release_env(key))
+        digest = sha_of(keyring / "signing-key.asc", keyring / "revoked")
+        assert r.returncode == 1, what
+        assert "Error: signing-key.asc or revoked changed and packaging/bombadil-keyring/VERSION did not" in r.stderr
+        assert f"set its version to today and its sha256 to {digest}" in r.stderr
+    # The digest it names is the one that makes the version file right.
+    (keyring / "VERSION").write_text(f"version=20261202\nsha256={digest}\n")
+    assert signing_setup(tree, release_env(key))[0].returncode == 0
+
+
+@needs_gpg
+@pytest.mark.parametrize("version", [None, "version=20261201\n", "version=20261201\nsha256=\n",
+                                     "sha256=" + "0" * 64 + "\n"])
+def test_a_release_with_no_usable_version_file_for_the_keyring_does_not_go_on(work, keys, version):
+    tree = fake_tree(work, keys["a"].asc, version=version)
+    r, got = signing_setup(tree, release_env(keys["a"]))
+    assert r.returncode != 0 and got == {}
+
+
+@needs_gpg
+@pytest.mark.parametrize("value", [
+    "lowercase", "short", "spaces", "keyid", "padded",
+])
+def test_a_signing_key_that_is_not_forty_capital_hex_digits_is_refused_in_a_release_and_in_a_test_build(work, keys,
+                                                                                                         value):
+    key = keys["a"]
+    given = {"lowercase": key.fpr.lower(), "short": key.fpr[:39], "keyid": key.fpr[-16:], "padded": key.fpr + " ",
+             "spaces": " ".join(key.fpr[i:i + 4] for i in range(0, 40, 4))}[value]
+    tree = fake_tree(work, key.asc)
+    test_build = {"BOMBADIL_SIGN_KEY": given, "BOMBADIL_GNUPGHOME": str(key.home), "BOMBADIL_KEYRING_ASC": str(key.asc)}
+    for env in (release_env(key, BOMBADIL_SIGN_KEY=given), test_build):
+        r, got = signing_setup(tree, env)
+        assert r.returncode == 1 and got == {}
+        assert ("Error: BOMBADIL_SIGN_KEY is the full fingerprint of the key, 40 capital hex digits, "
+                f"and not {given}") in r.stderr
+
+
+@needs_gpg
+def test_a_gnupg_home_that_is_not_there_or_lacks_the_secret_of_the_key_is_refused_with_its_own_message(work, keys):
+    key = keys["a"]
+    tree = fake_tree(work, key.asc)
+    nowhere = work / "nowhere"
+    r, _ = signing_setup(tree, release_env(key, BOMBADIL_GNUPGHOME=str(nowhere)))
+    assert r.returncode == 1
+    assert (f"Error: the GnuPG home that holds the signing key ({nowhere}) is not there; "
+            "set BOMBADIL_GNUPGHOME") in r.stderr
+    # No home named at all is the same.
+    r, _ = signing_setup(tree, release_env(key, BOMBADIL_GNUPGHOME=None))
+    assert r.returncode == 1 and "is not there; set BOMBADIL_GNUPGHOME" in r.stderr
+    # A home with another key's secret in it, an empty one, and one that holds only the public key of the right one.
+    public_only = make_home(work, "public-only")
+    gpg(public_only, "--import", key.asc)
+    homes = (("another key", keys["b"].home), ("an empty home", make_home(work, "empty")), ("public only", public_only))
+    for name, home in homes:
+        r, got = signing_setup(tree, release_env(key, BOMBADIL_GNUPGHOME=str(home)))
+        assert r.returncode == 1 and got == {}, name
+        assert f"Error: there is no secret key {key.fpr} in {home}" in r.stderr, name
+
+
+@needs_gpg
+def test_a_build_that_is_not_a_release_makes_the_development_key_once_and_signs_with_it_ever_after(work):
+    tree = fake_tree(work)
+    dev = work / "dev"
+    env = {"BOMBADIL_DEV_KEY_DIR": str(dev)}
+    r, first = signing_setup(tree, env)
+    assert r.returncode == 0, r.stderr
+    fpr = first["sign_key"]
+    assert FPR.match(fpr) and (dev / "fingerprint").read_text() == fpr + "\n"
+    assert first["sign_home"] == str(dev / "gnupg") and first["keyring_asc"] == str(dev / "public.asc")
+    assert f"Signing with the development key {fpr} in {dev}" in r.stdout and "this is not a release" in r.stdout
+    stamp = (dev / "public.asc").stat().st_mtime_ns
+    # The next build is another process and finds the key: the same one, the same files.
+    r, second = signing_setup(tree, env)
+    assert r.returncode == 0, r.stderr
+    assert second == first and (dev / "public.asc").stat().st_mtime_ns == stamp
+
+
+@needs_gpg
+def test_a_build_with_no_folder_named_keeps_the_development_key_in_out_dev_signing_of_the_repository(work):
+    tree = fake_tree(work)
+    r, got = signing_setup(tree)
+    assert r.returncode == 0, r.stderr
+    dev = tree / "out/dev-signing"
+    assert got["sign_home"] == str(dev / "gnupg") and got["keyring_asc"] == str(dev / "public.asc")
+    assert (dev / "public.asc").is_file() and (dev / "gnupg").is_dir()
+
+
+@needs_gpg
+@pytest.mark.parametrize("zone", ["UTC", "UTC+10", "UTC-12"])
+def test_the_keyring_of_a_test_build_is_versioned_by_the_utc_day_unless_a_version_is_given(work, zone):
+    tree = fake_tree(work)
+    env = {"BOMBADIL_DEV_KEY_DIR": str(work / "dev"), "TZ": zone}
+    r, got = signing_setup(tree, env)
+    assert r.returncode == 0, r.stderr
+    assert got["keyring_ver"] == datetime.fromtimestamp(int(EPOCH), UTC).strftime("%Y%m%d") == "20261201"
+    r, got = signing_setup(tree, {**env, "BOMBADIL_KEYRING_PKGVER": "99990101"})
+    assert got["keyring_ver"] == "99990101"
+
+
+@needs_gpg
+def test_a_test_build_given_a_key_uses_it_and_the_keyring_file_it_is_given(work, keys):
+    key = keys["b"]
+    tree = fake_tree(work)
+    env = {"BOMBADIL_SIGN_KEY": key.fpr, "BOMBADIL_GNUPGHOME": str(key.home), "BOMBADIL_KEYRING_ASC": str(key.asc)}
+    r, got = signing_setup(tree, env)
+    assert r.returncode == 0, r.stderr
+    assert got["sign_key"] == key.fpr and got["sign_home"] == str(key.home) and got["keyring_asc"] == str(key.asc)
+    assert "development key" not in r.stdout
+    # With no file named, the keyring is the repository's key, and with none there a build that cannot be trusted stops.
+    env.pop("BOMBADIL_KEYRING_ASC")
+    r, got = signing_setup(tree, env)
+    assert r.returncode == 1 and got == {}
+    assert f"Error: no key file {tree}/packaging/bombadil-keyring/signing-key.asc for the keyring" in r.stderr
+    # Its home may be the one gpg itself would use (GNUPGHOME).
+    env = {"BOMBADIL_SIGN_KEY": key.fpr, "GNUPGHOME": str(key.home), "BOMBADIL_KEYRING_ASC": str(key.asc)}
+    r, got = signing_setup(tree, env)
+    assert r.returncode == 0 and got["sign_home"] == str(key.home)
+
+
