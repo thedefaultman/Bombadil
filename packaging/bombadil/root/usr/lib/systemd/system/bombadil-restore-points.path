@@ -1,0 +1,10 @@
+[Unit]
+Description=Bombadil: keep the boot menu's restore points current
+ConditionPathExists=!/run/archiso
+ConditionPathIsMountPoint=/efi
+
+[Path]
+# A turn that ended, and restore points made or cleared away.
+PathChanged=/home/user/.local/state/bombadil/turns.jsonl
+PathChanged=/.snapshots
+Unit=bombadil-restore-points.service

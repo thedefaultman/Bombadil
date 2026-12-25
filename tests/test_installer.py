@@ -7,6 +7,7 @@ file is given, what a refresh keeps and what it never replaces.
 
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -567,7 +568,7 @@ def test_the_record_says_what_was_installed_where_the_zone_came_from_and_what_is
     assert rec["layout"] == 1 and rec["mode"] == "fresh" and rec["encrypted"] is False
     assert rec["timezone"] == "Europe/Lisbon" and rec["timezone_source"] == "detected"
     assert rec["target_kind"] == "usb" and rec["recovery_key_pending"] is False and rec["kept_aside"] == []
-    assert not (target / "var/lib/bombadil/recovery-key").exists()
+    assert not (target / "var/log/bombadil/recovery-key").exists()
     assert rec["drivers"] == []
 
 
@@ -619,11 +620,23 @@ def test_a_refresh_with_no_usable_old_record_starts_the_count_from_now(tmp_path,
 
 def test_a_recovery_key_waits_for_its_first_showing_and_only_the_owner_can_read_it(tmp_path):
     rec, target = record(tmp_path, recovery="abcdefgh-abcdefgh-abcdefgh-abcdefgh-abcdefgh-abcdefgh-abcdefgh-abcdefgh")
-    key = target / "var/lib/bombadil/recovery-key"
+    key = target / "var/log/bombadil/recovery-key"
     assert rec["recovery_key_pending"] is True and rec["encrypted"] is True
     assert stat.S_IMODE(key.stat().st_mode) == 0o600 and key.read_text().startswith("abcdefgh-")
+    assert stat.S_IMODE(key.parent.stat().st_mode) == 0o700
+    # /var/log is its own subvolume, so no restore point of the system keeps a copy.
+    assert not (target / "var/lib/bombadil/recovery-key").exists()
     # The record itself never holds the key.
     assert "abcdefgh" not in (target / "var/lib/bombadil/install.json").read_text()
+
+
+def test_a_key_that_was_not_shown_yet_moves_out_of_the_new_system_in_a_refresh(tmp_path):
+    early = tmp_path / "target/var/lib/bombadil/recovery-key"
+    early.parent.mkdir(parents=True)
+    early.write_text("abcdefgh-abcdefgh-abcdefgh-abcdefgh-abcdefgh-abcdefgh-abcdefgh-abcdefgh\n")
+    rec, target = record(tmp_path, mode="refresh")
+    assert rec["recovery_key_pending"] is True and not early.exists()
+    assert (target / "var/log/bombadil/recovery-key").read_text().startswith("abcdefgh-")
 
 
 def test_the_recovery_key_is_shown_on_the_screen_and_never_goes_through_the_log(tmp_path):
@@ -681,6 +694,76 @@ def rollback_fixture(tmp_path, *, with_kernel=True):
     shim(shims, "btrfs", '[[ "$1 $2" == "subvolume snapshot" ]] || exit 1\ncp -a "$3" "$4"')
     shim(shims, "findmnt", "echo /dev/mapper/root")
     return top, shims
+
+
+def test_a_second_way_back_keeps_the_root_the_first_one_put_in_out_of_undones_reach(tmp_path):
+    top, shims = rollback_fixture(tmp_path)
+    r, after = run_rollback(tmp_path, top, shims, "--way-back", "12")
+    assert r.returncode == 0, r.stderr
+    # What the person had is kept as usual, and the root put in says it has not reached the desktop yet.
+    assert [(p / "marker").read_text() for p in after.glob("@.undone-*")] == ["current"]
+    assert (after / "@/var/lib/bombadil/recovery/untried").is_file()
+
+    again = tmp_path / "again"
+    again.mkdir()
+    top, shims = rollback_fixture(again)
+    (top / "@/var/lib/bombadil/recovery").mkdir(parents=True)
+    (top / "@/var/lib/bombadil/recovery/untried").write_text("")   # it did not start either
+    r, after = run_rollback(again, top, shims, "--way-back", "12")
+    assert r.returncode == 0, r.stderr
+    assert not list(after.glob("@.undone-*")) and len(list(after.glob("@.tried-*"))) == 1
+
+
+def test_a_plain_undo_marks_nothing(tmp_path):
+    top, shims = rollback_fixture(tmp_path)
+    r, after = run_rollback(tmp_path, top, shims, "12")
+    assert r.returncode == 0, r.stderr
+    assert not (after / "@/var/lib/bombadil/recovery/untried").exists()
+
+
+def carries_a_way_back(root):
+    """The files a restore point, or a root kept aside, can bring with it from an earlier way back."""
+    there = root / "var/lib/bombadil/recovery"
+    there.mkdir(parents=True, exist_ok=True)
+    (there / "note.json").write_text('{"id": "an-older-boot"}')
+    (there / "untried").write_text("")
+
+
+@pytest.mark.parametrize("args", [("12",), ("--way-back", "12"), ("undone",), ("refresh",)])
+def test_each_root_put_in_writes_the_boot_menu_again_and_says_no_older_way_back(tmp_path, args):
+    top, shims = rollback_fixture(tmp_path)
+    if args == ("undone",):
+        carries_a_way_back(kept_root(top, "20261001-100000", "kept"))
+    elif args == ("refresh",):
+        carries_a_way_back(old_system(top, "20261001-100000", "old"))
+    else:
+        carries_a_way_back(top / "@snapshots/12/snapshot")
+    r, after = run_rollback(tmp_path, top, shims, *args)
+    assert r.returncode == 0, r.stderr
+    there = after / "@/var/lib/bombadil/recovery"
+    assert (there / "menu-due").is_file() and not (there / "note.json").read_text()
+    assert (there / "untried").exists() == (args[0] == "--way-back")
+
+
+def test_cancelling_an_undo_before_the_restart_keeps_the_line_of_the_latest_way_back(tmp_path):
+    top, shims = rollback_fixture(tmp_path)
+    kept = kept_root(top, "20261001-100000", "the root before the undo")
+    for root in (kept, top / "@"):
+        (root / "var/lib/bombadil/recovery").mkdir(parents=True)
+        (root / "var/lib/bombadil/recovery/note.json").write_text('{"id": "the-latest-boot"}')
+    r, after = run_rollback(tmp_path, top, shims, "undone")
+    assert r.returncode == 0, r.stderr
+    assert (after / "@/var/lib/bombadil/recovery/note.json").read_text() == '{"id": "the-latest-boot"}'
+
+
+def test_an_undo_by_number_keeps_the_line_of_the_latest_way_back(tmp_path):
+    top, shims = rollback_fixture(tmp_path)
+    carries_a_way_back(top / "@snapshots/12/snapshot")
+    (top / "@/var/lib/bombadil/recovery").mkdir(parents=True)
+    (top / "@/var/lib/bombadil/recovery/note.json").write_text('{"id": "the-latest-boot"}')
+    r, after = run_rollback(tmp_path, top, shims, "12")
+    assert r.returncode == 0, r.stderr
+    assert (after / "@/var/lib/bombadil/recovery/note.json").read_text() == '{"id": "the-latest-boot"}'
 
 
 def old_system(top, stamp, marker, *, complete=True, incomplete=False):
@@ -1823,7 +1906,8 @@ def test_the_safe_graphics_entry_is_the_normal_entry_without_a_graphics_driver(t
     differ = [(a, b) for a, b in zip(normal[1:], safe[1:], strict=True) if a != b]
     assert len(differ) == 1 and "\tcryptomount -u 3fd2b9ec88c24c23b9792aa13b001965" in safe
     # nvidia does not look at nomodeset: its modules are named.
-    assert differ[0][1] == differ[0][0] + " nomodeset module_blacklist=nvidia,nvidia_modeset,nvidia_drm,nvidia_uvm"
+    # ...and bombadil.safe=1, so that a start with it is not taken for the last one that worked (recovery.py).
+    assert differ[0][1] == differ[0][0] + " nomodeset module_blacklist=nvidia,nvidia_modeset,nvidia_drm,nvidia_uvm bombadil.safe=1"
     assert r.stdout.count("menuentry ") == 1 and r.stdout.endswith("}\n") and "submenu" not in r.stdout
 
 
@@ -1871,3 +1955,69 @@ def test_with_the_disk_behind_intels_raid_mode_it_says_where_to_look(tmp_path):
     r = sh("guided", env={"BOMBADIL_SYS": str(s.root), "BOMBADIL_CMDLINE_FILE": "/dev/null"}, path_first=shims,
            input="", check=False)
     assert r.returncode != 0 and "no disk here" in r.stderr and "AHCI" in r.stderr
+
+
+def kept_root(top, stamp, marker, *, kernel=True):
+    """A root an undo or a way back kept aside."""
+    d = top / f"@.undone-{stamp}"
+    (d / "boot").mkdir(parents=True)
+    if kernel:
+        (d / "boot/vmlinuz-linux").write_text("kernel")
+    (d / "marker").write_text(marker)
+    return d
+
+
+def test_undone_puts_back_what_the_last_way_back_took_away(tmp_path):
+    top, shims = rollback_fixture(tmp_path)
+    kept_root(top, "20260930-100000", "an older one")
+    kept_root(top, "20261001-100000", "the one before the way back")
+    r, after = run_rollback(tmp_path, top, shims, "undone")
+    assert r.returncode == 0, r.stderr
+    assert (after / "@/marker").read_text() == "the one before the way back"
+    # Nothing is lost: the current root is kept in turn, and the older one stays where it was.
+    kept = sorted((p / "marker").read_text() for p in after.iterdir() if p.name.startswith("@.undone-"))
+    assert kept == ["an older one", "current"]
+
+
+def test_undone_is_refused_when_nothing_was_undone_or_the_kept_root_cannot_start(tmp_path):
+    top, shims = rollback_fixture(tmp_path)
+    r, _ = run_rollback(tmp_path, top, shims, "undone")
+    assert r.returncode == 1 and "nothing was undone" in r.stderr
+    kept_root(top, "20261001-100000", "no kernel", kernel=False)
+    r, after = run_rollback(tmp_path, top, shims, "undone")
+    assert r.returncode == 1 and "no kernel" in r.stderr and (after / "@/marker").read_text() == "current"
+
+
+def test_the_way_back_in_the_initramfs_needs_no_date_and_names_what_it_keeps_in_utc(tmp_path):
+    top, shims = rollback_fixture(tmp_path)
+    shim(shims, "date", f'touch "{tmp_path}/date-was-run"; exit 127')   # the initramfs has no date command
+    r, after = run_rollback(tmp_path, top, shims, "12")
+    assert r.returncode == 0, r.stderr
+    assert not (tmp_path / "date-was-run").exists() and (after / "@/marker").read_text() == "snapshot 12"
+    [kept] = [p.name for p in after.iterdir() if p.name.startswith("@.undone-")]
+    assert re.fullmatch(r"@\.undone-\d{8}-\d{6}", kept), kept
+
+
+def test_putting_back_the_system_from_before_a_refresh_stops_the_boot_menus_count(tmp_path):
+    top, shims = rollback_fixture(tmp_path)
+    old = old_system(top, "20261001-100000", "old")
+    (old / "var/lib/bombadil/recovery").mkdir(parents=True)
+    (old / "var/lib/bombadil/recovery/armed").write_text("x")
+    r, after = run_rollback(tmp_path, top, shims, "refresh")
+    assert r.returncode == 0, r.stderr
+    assert (after / "@/marker").read_text() == "old" and not (after / "@/var/lib/bombadil/recovery/armed").exists()
+
+
+@pytest.mark.parametrize("root, written", [("/@", True), ("/@.undone-20261001-100000", False)])
+def test_the_pacman_hook_does_not_write_a_menu_from_a_root_that_was_put_away(tmp_path, root, written):
+    shims = tmp_path / "shims"
+    cfg = tmp_path / "grub.cfg"
+    cfg.write_text("# the menu that is there\n")
+    shim(shims, "mountpoint", "exit 0")
+    shim(shims, "findmnt", f"echo {root}")
+    shim(shims, "grub-editenv", ':')
+    shim(shims, "grub-mkconfig", f'touch "{tmp_path}/ran"; echo "# new" >"$2"')
+    r = subprocess.run(["bash", str(GRUB_CONFIG), "--if-installed"], capture_output=True, text=True,
+                       env={"PATH": f"{shims}:/usr/bin:/bin", "BOMBADIL_GRUB_CFG": str(cfg)})
+    assert r.returncode == 0, r.stderr
+    assert (tmp_path / "ran").exists() == written

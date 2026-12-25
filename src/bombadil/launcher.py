@@ -68,6 +68,9 @@ CORE_COMMANDS = {
     "sleep": ["sleep", "go to sleep", "suspend"],
     "restart": ["restart", "reboot", "restart the computer"],
     "shutdown": ["shut down", "shutdown", "power off", "poweroff"],
+    # The disk's recovery key (docs/architecture/recovery.md): the card on the desktop. agentd does these itself.
+    "newkey": ["new recovery key", "make a new recovery key"],
+    "showkey": ["recovery key", "show recovery key", "show my recovery key", "my recovery key"],
 }
 # Switch the session's model (agentd does it; it is a setting, not a turn). Checked with the core commands.
 MODEL_WORDS = {
@@ -249,12 +252,12 @@ APP_WIDGETS = {w for w in WIDGETS if w in TIPS_COMMANDS}
 # Not offered as completions: Tab should never land on these by accident, and a question
 # is typed rather than completed.
 NO_COMPLETE = {"restart", "shutdown", "lock", "sleep", "stop", "wifi_on", "bluetooth_on", "volume_up", "volume_down",
-               "mute", "unmute",
+               "mute", "unmute", "newkey",
                "brightness_up", "brightness_down", "power_saver", "power_balanced", "power_full", "password",
                "why", "whyhere", "version"}
 # Words that change something about the computer, or put it away: with a question mark they ask, and the agent answers.
 NOT_ASKED = {"restart", "shutdown", "sleep", "lock", "desk", "widgets", "wifi_on", "bluetooth_on", "brightness_up",
-             "brightness_down", "power_saver", "power_balanced", "power_full", "password"}
+             "brightness_down", "power_saver", "power_balanced", "power_full", "password", "newkey"}
 # What switches a radio on: the part (hardware.KEYS), its name in rfkill, and the command, which whoever sits at the
 # computer may run without a password. (NetworkManager remembers that the Wi-Fi was off, so it is the one to ask.)
 RADIO_ON = {"wifi_on": ("wifi", "wlan", ["nmcli", "radio", "wifi", "on"]),
@@ -820,6 +823,7 @@ class Launcher:
                 "brain": "Opening the Brain", "whyhere": "Looking it up", "version": "Looking it up",
                 "tips": "Opening Tips",
                 "holding": "Looking at what I am holding", "memory": "Looking at what I know about you",
+                "newkey": "Making a new recovery key", "showkey": "Looking for your recovery key",
                 "desk": "Changing the desk", "widgets": "Opening the widgets",
                 "update": "Updating", "updates": "Looking at what is waiting",
                 "send": "Sending is yours"}.get(action.kind, "On it")
@@ -863,6 +867,7 @@ class Launcher:
                 "version": "Could not look it up",
                 "tips": "Could not open Tips",
                 "holding": "Could not look at what I am holding", "memory": "Could not look at what I know",
+                "newkey": "Could not make a new recovery key", "showkey": "Could not show your recovery key",
                 "desk": "Could not change the desk", "widgets": "Could not open the widgets",
                 "update": "Could not update", "updates": "Could not look at what is waiting"}.get(
                     action.kind, "That did not work")

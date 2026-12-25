@@ -8,10 +8,13 @@
 #
 # NVIDIA's driver does not look at nomodeset, so its modules are kept out by name. A computer without it does not mind.
 #
+# bombadil.safe=1 says which start this is: one that reaches the desktop is not a failed one, but it is not the "last
+# start that worked" either, because the usual start may be what a change broke (src/bombadil/recovery.py).
+#
 # Nothing here may stop grub-mkconfig: a menu without this entry still starts the computer.
 linux="${0%/*}/10_linux"
 [ -x "$linux" ] || exit 0
-GRUB_CMDLINE_LINUX_DEFAULT="${GRUB_CMDLINE_LINUX_DEFAULT:-} nomodeset module_blacklist=nvidia,nvidia_modeset,nvidia_drm,nvidia_uvm"
+GRUB_CMDLINE_LINUX_DEFAULT="${GRUB_CMDLINE_LINUX_DEFAULT:-} nomodeset module_blacklist=nvidia,nvidia_modeset,nvidia_drm,nvidia_uvm bombadil.safe=1"
 GRUB_DISABLE_SUBMENU=
 GRUB_SAVEDEFAULT=false
 export GRUB_CMDLINE_LINUX_DEFAULT GRUB_DISABLE_SUBMENU GRUB_SAVEDEFAULT

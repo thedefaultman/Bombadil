@@ -7,22 +7,36 @@
 #   bombadil-rollback --device DEV N          from another system (the USB stick): DEV is the btrfs
 #                                             device, already unlocked if the disk is encrypted
 #   bombadil-rollback --device DEV refresh    put back the system that a refresh moved aside
+#   bombadil-rollback [--device DEV] undone   put back what the last way back took away (@.undone-*), say
+#                                             after the computer went back by itself from a start that failed
+#
+# --way-back is the early boot's (/usr/lib/initcpio/bombadil/recover): it marks the root it puts in as not yet
+# tried, and one that is put away still untried is kept as @.tried-<time>, which `undone` passes by.
+#
+# The boot menu lives outside every root, so each root put in here is marked to write it again at its first
+# start (bombadil-boot watch): its kernel line is the one that root's own config asks for.
 set -euo pipefail
-dev=""
+dev="" way_back=""
 while [[ "${1:-}" == --* ]]; do
   case "$1" in
     --device) dev="${2:?--device needs a device}"; shift 2 ;;
+    --way-back) way_back=1; shift ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
-n="${1:?usage: bombadil-rollback [--device DEV] SNAPSHOT_NUMBER|refresh}"
+n="${1:?usage: bombadil-rollback [--device DEV] SNAPSHOT_NUMBER|refresh|undone}"
 [[ -n "$dev" ]] || dev="$(findmnt -no SOURCE / | sed 's/\[.*\]$//')"
 [[ -e "$dev" ]] || { echo "$dev is not a device" >&2; exit 1; }
 top="$(mktemp -d)"
 mount -o subvolid=5 "$dev" "$top"
 trap 'umount "$top"; rmdir "$top"' EXIT
-stamp="$(date +%Y%m%d-%H%M%S)"
+# In UTC everywhere (the initramfs has no time zone), so the names of what was kept sort by when it was kept; with
+# bash's own clock, because the initramfs has no date command.
+stamp="$(export TZ=UTC0; printf '%(%Y%m%d-%H%M%S)T' -1)"
 INCOMPLETE=var/lib/bombadil/install-incomplete
+UNTRIED=var/lib/bombadil/recovery/untried
+NOTE=var/lib/bombadil/recovery/note.json
+MENU_DUE=var/lib/bombadil/recovery/menu-due
 
 # Put $top/NEW in as $top/NAME and keep what was there as $top/ASIDE. One exchange where the system has it,
 # so there is never a moment with no NAME; with two renames, a stop between them leaves NAME missing, and
@@ -36,6 +50,23 @@ swap_in() {  # swap_in NAME NEW ASIDE
   mv "$top/$new" "$top/$name"
 }
 
+# Before $top/ROOT is swapped in. The menu is for it to write; a note it carries is of an older way back, which
+# must not be said, or acted on, a second time. An undo by number stays with what has happened since, so it gets
+# the running root's note instead (carry); a root that already says what the running one says keeps it, so that
+# cancelling an undo before the restart loses no line. Nothing here can stop the swap.
+prepare_root() {  # prepare_root ROOT [carry]
+  local root="$top/$1"
+  if [[ "${2:-}" == carry && -s "$top/@/$NOTE" ]]; then
+    { mkdir -p "$root/${NOTE%/*}" && cp -p "$top/@/$NOTE" "$root/$NOTE"; } || echo "could not carry the way back's note over" >&2
+  elif [[ -e "$root/$NOTE" ]]; then
+    [[ -z "$way_back" && -s "$top/@/$NOTE" && "$(<"$root/$NOTE")" == "$(<"$top/@/$NOTE")" ]] ||
+      : >"$root/$NOTE" || echo "could not clear the note of an older way back" >&2
+  fi
+  { mkdir -p "$root/${MENU_DUE%/*}" && : >"$root/$MENU_DUE"; } || echo "could not mark the boot menu to be written" >&2
+  # Put in by hand, it is not a root a way back is still trying.
+  [[ -n "$way_back" ]] || rm -f "$root/$UNTRIED" || true
+}
+
 if [[ "$n" == refresh ]]; then
   # The newest system a refresh put aside that is whole (a refresh that stopped part way leaves a half one).
   old=""
@@ -45,11 +76,29 @@ if [[ "$n" == refresh ]]; then
   [[ -n "$old" ]] || { echo "no system from before a refresh on $dev" >&2; exit 1; }
   name="${old##*/}"
   [[ -f "$old/boot/vmlinuz-linux" ]] || { echo "the system from before the refresh has no kernel to start" >&2; exit 1; }
+  prepare_root "$name"
   swap_in @ "$name" "@.after-refresh-$stamp"
   if [[ -d "$top/@snapshots.$name" ]]; then
     swap_in @snapshots "@snapshots.$name" "@snapshots.after-refresh-$stamp"
   fi
+  # The boot menu's ways back name restore points by number, and these are another set of them now: it stops
+  # counting starts until this system has marked one of its own again.
+  rm -f "$top/@/var/lib/bombadil/recovery/armed"
   echo "the system from before the refresh starts next time; the refreshed one is kept as @.after-refresh-$stamp"
+  exit 0
+fi
+
+if [[ "$n" == undone ]]; then
+  # The newest root an undo or a way back kept (the names carry the time, so the last in order is it).
+  old=""
+  for d in "$top"/@.undone-*; do
+    [[ -d "$d" ]] && old="${d##*/}"
+  done
+  [[ -n "$old" ]] || { echo "nothing was undone on $dev" >&2; exit 1; }
+  [[ -f "$top/$old/boot/vmlinuz-linux" ]] || { echo "the root kept as $old has no kernel to start" >&2; exit 1; }
+  prepare_root "$old"
+  swap_in @ "$old" "@.undone-$stamp"
+  echo "the root from before the last undo starts next time; this one is kept as @.undone-$stamp"
   exit 0
 fi
 
@@ -63,5 +112,14 @@ fi
 # The snapshot is made beside @ first, so a failure leaves @ as it was.
 new="@.new-$stamp"
 btrfs subvolume snapshot "$src" "$top/$new" >/dev/null
-swap_in @ "$new" "@.undone-$stamp"
-echo "root is snapshot $n from the next boot; the previous root is kept as @.undone-$stamp"
+aside="@.undone-$stamp"
+carry=carry
+if [[ -n "$way_back" ]]; then
+  carry=""   # the way back writes its own
+  # The root an earlier way back put in, which never reached the desktop, is not what the person had.
+  [[ ! -e "$top/@/$UNTRIED" ]] || aside="@.tried-$stamp"
+  { mkdir -p "$top/$new/${UNTRIED%/*}" && : >"$top/$new/$UNTRIED"; } || echo "could not mark the root as not yet tried" >&2
+fi
+prepare_root "$new" "$carry"
+swap_in @ "$new" "$aside"
+echo "root is snapshot $n from the next boot; the previous root is kept as $aside"

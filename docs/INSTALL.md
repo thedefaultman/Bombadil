@@ -296,14 +296,14 @@ Your recovery key. If you ever forget the password, this opens the disk. Write i
     abcdefgh-abcdefgh-abcdefgh-abcdefgh-abcdefgh-abcdefgh-abcdefgh-abcdefgh
 ```
 
-**Do not press Enter yet. Write the key on paper, or take a photo of the screen, and read it back to check it.** It is shown here once, and it is not in the install log. A copy is also kept in `/var/lib/bombadil/recovery-key` on the new disk (root only, so `sudo cat /var/lib/bombadil/recovery-key` shows it again after the first start). That copy sits inside the encrypted disk, so it cannot help if you have lost the password, and nothing removes or shows it for you yet. Keep the paper away from the computer. Without the password and without this key, the disk cannot be opened by anyone, you included.
+**Do not press Enter yet. Write the key on paper, or take a photo of the screen, and read it back to check it.** It is shown here once, and it is not in the install log. A copy is also kept in `/var/log/bombadil/recovery-key` on the new disk (root only) until you say you saved it: the installed system shows it again on a card ([first start](#9-first-start-of-the-installed-system)). That copy sits inside the encrypted disk, so it cannot help if you have lost the password. Keep the paper away from the computer. Without the password and without this key, the disk cannot be opened by anyone, you included.
 
 Last it says "Installed. Take out the USB stick, then Restart." and, in the terminal, "Take out the USB stick, then press Enter to restart." Pressing Enter restarts the computer at once. Take the stick out and press Enter.
 
 ### 9. First start of the installed system
 
 1. At power-on the boot screen shows the mark and **one password line**. Type the password and press Enter. You type it **once**: the system opens the disk a second time by itself. (A disk installed with no password shows no prompt.)
-2. The screen goes quiet, then the desk comes up **already signed in**, with a short welcome line from the voice you chose.
+2. The screen goes quiet, then the desk comes up **already signed in**, with a short welcome line from the voice you chose. On an encrypted disk, a card then shows the recovery key with a QR code of it. Press **I saved it** once you have it on paper or in a photo, which deletes the copy on the computer, or **Later** to see it again at the next start. Say `new recovery key` in the pill to make a fresh one at any time.
 3. **If the screen stays black,** or you need GRUB's menu for another reason: restart, and tap **F4** again and again from the maker's logo on (Fn+F4 on a laptop whose F keys set the brightness and the sound). The third line of the menu is **Bombadil (safe graphics)**: the same system, files and undo, with no graphics driver. With a disk password, tap F4 before the password is asked for, take the line, and type the password then. If the question is already there, press **Esc** and then Enter twice, and the menu shows. Without a key the menu stays hidden, and Bombadil starts after one second.
 4. **Leave Secure Boot off.** The installed disk's boot loader is not signed, so turning Secure Boot on again (a firmware update may do it) stops the system from starting. If that happens, open the firmware settings (step 4), turn it off again and restart.
 
@@ -515,6 +515,7 @@ A second `hl.config` call sets only the values it names, so the rest stays Bomba
 | "No internet. Connect to a network to sign in..." | No network | Say `wifi`, or plug in a cable, and press **Try again**. |
 | The installer stopped before "Installed." | A power cut, a pulled stick, a damaged image | Start the stick and run it again: a fresh install begins over, and a refresh starts over from the old system that is still aside. Its log is `/tmp/bombadil-install.log` on the stick and `/var/log/bombadil-install.log` on the installed disk (readable by its owner only). |
 | The boot screen does not accept the password | The keyboard layout (US at that screen), or a typing slip | Type it on a US layout. If it is lost, the recovery key opens the disk. |
+| The desktop does not come up after a change | The change broke the start | Start the computer again. The boot menu then shows, and after two starts that failed Bombadil goes back to before the newest change by itself. Your files stay as they are ([a start that fails](architecture/recovery.md)). |
 | After the install, a boot error screen and no desk | Secure Boot got turned on again | Open the firmware settings, turn Secure Boot off and restart. |
 | `pacman -Syu` stops with an error about a signature or a key, or with the errors of both servers | The update was refused, or the channel is not answering | [When an update is refused](#when-an-update-is-refused). |
 | The first letters after tapping Super are lost | An old Hyprland file, made before 2026-11-09, which still runs the slow path for the tap | [A refresh](#a-refresh-from-a-newer-image) brings the disk onto the package, and the first start after it loads Bombadil's part ([Your Hyprland file](#your-hyprland-file)). |
@@ -593,7 +594,7 @@ flowchart LR
 
 The steps above follow the rules that [Installed OS](architecture/installed-os.md) lists, and a change to them has to keep them:
 
-- **One password, typed once.** The disk is encrypted by default and the password is asked a single time, at the boot loader. A recovery key is shown once, by the installer.
+- **One password, typed once.** The disk is encrypted by default and the password is asked a single time, at the boot loader. A recovery key is shown by the installer, and again on a card at the first start until the person says it is saved ([the recovery key](architecture/recovery.md#the-recovery-key)).
 - **A stop loses nothing.** Everything that reads comes before anything that writes, and each step that changes a disk is ordered so that stopping partway leaves the old system on the disk or a marker that says the new one is not whole. (After a late stop the computer may not start until the refresh is run again.)
 - **The person's files outlive the system.** Home is its own subvolume. A refresh replaces the system and keeps home, the sign-in and the Wi-Fi.
 - **Undo covers the whole system, kernel included.** The kernel lives inside the restore point, so an undo starts the kernel that goes with the modules on disk.
@@ -619,7 +620,6 @@ Where to change it:
 - **The installer checking the image's signature itself.** The checksums and the signature are checked by the person, as in step 2, before the stick is written. The installer reads every kernel module back, and does not know who made the image.
 - **Choosing a channel from the pill.** `update` takes whatever channel the computer is on and does not name it; `bombadil-channel` in a terminal shows and changes it.
 - **Protection against an older signed build.** A signature binds neither a channel nor a date, so someone who can write to the repository's releases, with no key, can put an older signed build back or copy `testing` into `stable`. Nothing unsigned installs. [Releases](architecture/releases.md#known-gaps) says what it costs and what would close it.
-- **A recovery key card at first start.** The key is shown by the installer, once; a root-only copy stays in `/var/lib/bombadil/recovery-key` and nothing shows or removes it.
 - **The cleanup of the old system after a refresh.** The installer says 14 days, but nothing removes it yet. Nothing reads the list of programs the refresh could not bring either.
 - **Installing next to another system.** The installer takes a whole disk.
 - **Starting with Secure Boot on.** The boot loaders, the kernel and the drivers are not signed for it.
