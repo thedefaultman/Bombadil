@@ -2362,9 +2362,9 @@ class AgentD:
         except Exception as e:  # noqa: BLE001 - a tool call is always answered
             print(f"agentd: browser-tool: {type(e).__name__}", file=sys.stderr)
             return result(False, "The browser did not do that.")
-        finally:
-            if op == "open" and alive():          # (whatever it answered: a page that did load says its own words)
-                self._glimpse = self._glimpse or narrate.A_PAGE
+        if op == "open" and self.current == turn and self.mail.seen_mail(turn):
+            # The page's words came with this answer. (The ledger knows: a call refused on the way there read nothing.)
+            self._glimpse = self._glimpse or narrate.A_PAGE
         return result(ok, text[:browser_tools.ANSWER_CHARS])
 
     async def _hands_say(self, text: str, plain: str, tool: str):
@@ -5131,9 +5131,13 @@ class AgentD:
         if name not in CANNOT_WRITE:
             self._could_write = True
         try:
-            # Not an open: its page's words come with its answer, and both CLIs print a call before they make it. Read
-            # here, an open would be held to known addresses by itself. `_browser_tool` counts it once answered.
-            if name != BROWSER_OPEN:
+            if name == BROWSER_OPEN:
+                # Both CLIs print a call before they make it, and all calls of one message before the first is made. So
+                # an open reads nothing here (`_browser_tool` counts it once answered), and an address asked for before
+                # anything was read carries nothing away: it stays open to the hands whatever is announced beside it.
+                if not self._tainted(self.current):
+                    self.hands.asked_for((ev.get("input") or {}).get("url"))
+            else:
                 self._glimpse = narrate.glimpsed(name, ev.get("input"), self._shell_at) or self._glimpse
             if name == "Bash":
                 self._shell_at = narrate.shell_cwd(ev.get("input"), self._shell_at)
