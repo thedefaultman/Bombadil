@@ -3,11 +3,12 @@
 # config is read, and greetd's standard output is the console (tty1), so the stretch between the
 # kernel and the desk would show that text. systemd-cat sends it to the journal instead
 # (`journalctl -t hyprland`), and the console stays empty in the design system's ground colour.
+# start-hyprland starts Hyprland through run-hyprland, which keeps a crash from ending in Hyprland's safe mode.
 [terminal]
 vt = 1
 [default_session]
-command = "sh -c 'exec systemd-cat -t hyprland start-hyprland'"
+command = "sh -c 'exec systemd-cat -t hyprland start-hyprland --path /usr/share/bombadil/greetd/run-hyprland'"
 user = "user"
 [initial_session]
-command = "sh -c 'exec systemd-cat -t hyprland start-hyprland'"
+command = "sh -c 'exec systemd-cat -t hyprland start-hyprland --path /usr/share/bombadil/greetd/run-hyprland'"
 user = "user"

@@ -510,8 +510,7 @@ def test_nothing_on_the_image_starts_or_configures_a_notification_daemon():
     started = re.findall(r'^\s*hl\.exec_cmd\("([^"]+)"', lua, re.MULTILINE)
     # The session restarts the daemon and the bar as user services (docs/architecture/session-services.md): the bar is the only
     # thing that owns the notification name, and it starts there.
-    assert any(c.startswith("systemctl --user") and "restart" in c.split() and "bombadil-shell" in c.split()
-               for c in started)
+    assert any("systemctl --user restart bombadil-agentd bombadil-shell" in c for c in started)
     assert [c for c in started if c.split()[0] in NOTIFICATION_DAEMONS] == []
     assert not (PAYLOAD / "etc/skel/.config/mako").exists()
     # The package's config, its units and greetd's, the live image's own units, and Bombadil's part of the Hyprland

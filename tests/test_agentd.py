@@ -3,11 +3,12 @@ import json
 import re
 import socket
 import time
+import types
 
 import pytest
 from test_jobs import Systemd
 
-from bombadil import agentd, desk, launcher, paths, providers
+from bombadil import agentd, desk, hypr, launcher, paths, providers
 from bombadil.jobs import Jobs
 
 
@@ -3225,3 +3226,35 @@ async def test_with_vitals_switched_off_there_is_no_card_and_no_looking(home):
     assert d._vitals_task is None
     w.close()
     server.cancel()
+
+
+@pytest.mark.asyncio
+async def test_a_new_desktop_has_no_session_in_front(tmp_path, monkeypatch):
+    """Hyprland crashed and came back with agentd still running: the window that was in front is gone."""
+    async def hangs_up(_reader, writer):
+        writer.close()
+
+    servers = [await asyncio.start_unix_server(hangs_up, str(tmp_path / name)) for name in ("old", "new")]
+    paths = [tmp_path / "old", tmp_path / "old", tmp_path / "new"]
+    monkeypatch.setattr(hypr, "events_path", lambda: paths.pop(0) if len(paths) > 1 else paths[0])
+    seen = []
+
+    class Sessions:
+        def focused(self, window_class):
+            seen.append(("focused", window_class))
+
+        def look_at_front(self):
+            seen.append(("looked",))
+
+    task = asyncio.create_task(agentd.AgentD._follow_focus(types.SimpleNamespace(dev=Sessions())))
+    try:
+        for _ in range(100):
+            if seen.count(("looked",)) >= 3:
+                break
+            await asyncio.sleep(0.1)
+    finally:
+        task.cancel()
+        for server in servers:
+            server.close()
+    # Listening again to the same desktop changes nothing; a new one forgets what was in front, then asks.
+    assert seen[:4] == [("looked",), ("looked",), ("focused", ""), ("looked",)]
