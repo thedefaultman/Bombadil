@@ -25,6 +25,7 @@ import os
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import threading
@@ -47,6 +48,9 @@ ENDED_KEPT = 30 * 86400            # an ended session is forgotten after this lo
 # How the hooks' events move a session between states.
 WORKING = {"UserPromptSubmit", "PostToolUse"}
 ASKING = {"PermissionRequest", "Elicitation"}
+QUESTIONS = {"AskUserQuestion", "request_user_input", "request_user_input_async"}   # tools that ask you
+ASYNC_QUESTION = "request_user_input_async"   # it returns at once: the question stays open until you answer
+ROLLOUT_TAIL = 256 * 1024   # how much of the end of a Codex rollout is read for a failed turn
 
 
 def key(s: str) -> str:
@@ -127,6 +131,9 @@ class Session:
     pid_start: int = 0
     code: int | None = None       # how its tool exited
     why: str = ""                 # its last screen, when it failed
+    turn: str = ""                # Codex: the turn of the last prompt, so no thread of its own can end it
+    transcript: str = ""          # Codex: its rollout, the only place a failed turn is written
+    question: str = ""            # Codex: asked without waiting for an answer, and still open
 
     @property
     def key(self) -> str:
@@ -408,6 +415,7 @@ class Dev:
         with self.lock:
             s.alive, s.state, s.since, s.boot, s.code, s.why, s.unseen = True, "idle", now, self.boot, None, "", False
             s.pid = s.pid_start = 0
+            s.turn = s.transcript = s.question = ""
             s.last = "Resuming" if resume else "Starting"
             s.run = uuid.uuid4().hex[:12]
             s.unit = f"bombadil-dev-{slug(s.project)[:24]}-{s.role}-{s.run}"
@@ -569,10 +577,13 @@ class Dev:
         """One event from a tool's hook (bombadil-signal) or from a session's wrapper. Returns
         the session it was about, if any."""
         event = str(m.get("event", ""))
+        turn, tool = str(m.get("turn_id") or ""), str(m.get("tool_name") or "")
         with self.lock:
             s = self._session_for(m)
             if s is None:
                 return None
+            if event == "agent-turn-complete" and (not turn or turn != s.turn):
+                return None   # a thread of Codex's own (a title, a subagent), or a turn Stop already told
             now = self.clock()
             before = (s.state, s.alive, s.last, s.unseen)
             text = str(m.get("text") or "")
@@ -584,17 +595,28 @@ class Dev:
                 if s.state not in ("working", "asked"):
                     s.state = "idle"
                 s.last = ""
-            elif event in WORKING:
-                if event == "UserPromptSubmit":
-                    self._line(s, "› " + _first_line(text, 100))
-                    s.last = ""
-                s.state, s.unseen = "working", False
-            elif event in ASKING or (event == "PreToolUse" and m.get("tool_name") == "AskUserQuestion"):
+                if s.yours and s.tool == "codex":
+                    self._replaced(s)
+            elif event == "PostToolUse" and s.tool == "codex" and m.get("agent_id"):
+                # A subagent's tool. It can outlive the turn and nothing says when it ends, so it wakes
+                # nothing; it only answers an approval that subagent asked for.
+                if s.state == "asked" and not s.question:
+                    s.state = "working" if s.turn else "idle"
+            elif event in ASKING or (event == "PreToolUse" and tool in QUESTIONS) \
+                    or (event == "PostToolUse" and tool == ASYNC_QUESTION):
                 question = asked_text(m) or s.last
                 if s.state != "asked" or question != s.last:
                     s.unseen = self.front != s.key
                     self._line(s, "? " + question)
                 s.state, s.last = "asked", question
+                if tool == ASYNC_QUESTION:
+                    s.question = question
+            elif event in WORKING:
+                if event == "UserPromptSubmit":
+                    s.turn, s.transcript, s.question = turn, str(m.get("transcript_path") or ""), ""
+                    self._line(s, "› " + _first_line(text, 100))
+                    s.last = ""
+                s.state, s.unseen = "working", False
             elif event == "Notification":
                 kind = m.get("notification_type")
                 if kind == "permission_prompt" and s.state != "asked":
@@ -603,15 +625,24 @@ class Dev:
                 elif kind == "idle_prompt" and s.state == "working":
                     s.state = "idle"   # Claude has no hook for Esc: its idle notice ends the turn
             elif event in ("Stop", "Interrupt", "agent-turn-complete"):
-                s.last = _first_line(text) if event != "Interrupt" else "Interrupted"
-                if s.last:
-                    self._line(s, "✓ " + s.last if event != "Interrupt" else s.last)
-                s.state = "idle" if (self.front == s.key or event == "Interrupt") else "done"
-                s.unseen = s.state == "done"
+                if turn == s.turn:
+                    s.turn = ""   # told: the notify of the same turn adds nothing
+                said = _first_line(text) if event != "Interrupt" else "Interrupted"
+                if said:
+                    self._line(s, "✓ " + said if event != "Interrupt" else said)
+                if event == "Interrupt":
+                    s.question = ""
+                if s.question:   # the turn ended without waiting for the answer: still your turn
+                    if s.state != "asked":
+                        s.unseen = self.front != s.key
+                    s.state, s.last = "asked", s.question
+                else:
+                    s.last = said
+                    s.state = "idle" if (self.front == s.key or event == "Interrupt") else "done"
+                    s.unseen = s.state == "done"
             elif event == "StopFailure":
-                s.state, s.unseen = "failed", self.front != s.key
-                s.last = _first_line(text) or "The turn failed"
-                self._line(s, "✗ " + s.last)
+                s.turn = s.question = ""
+                self._fail(s, _first_line(text) or "The turn failed")
             elif event == "CwdChanged":
                 if m.get("cwd") and s.yours:
                     s.folder = str(m["cwd"])
@@ -628,7 +659,7 @@ class Dev:
             return s
 
     def _exited(self, s: Session, code, why: str) -> None:
-        s.alive, s.code, s.pid = False, code, 0
+        s.alive, s.code, s.pid, s.turn, s.question = False, code, 0, "", ""
         if code in (0, None) or s.tool == "shell":
             s.state, s.unseen = "ended", False
         else:
@@ -645,6 +676,11 @@ class Dev:
             return s
         if dev_id or m.get("event") == "exit":
             return None   # a session Bombadil ended and forgot
+        if m.get("event") == "agent-turn-complete":
+            # It comes from whichever thread finished (for `/review`, one of its own): the row that began
+            # that turn, and never a new one.
+            turn = str(m.get("turn_id") or "")
+            return next((s for s in self.sessions.values() if s.yours and turn and s.turn == turn), None)
         sid = str(m.get("session_id") or "")
         if not sid:
             return None
@@ -675,12 +711,47 @@ class Dev:
         self.sessions[s.key] = s
         return s
 
+    def _replaced(self, s: Session) -> None:
+        """One codex process holds one conversation at a time. `/clear`, `/new`, `/resume` and `/fork`
+        start another and say nothing about the old one until much later: its row would stay beside `s`."""
+        if not s.pid:
+            return
+        # (A working one is left: only a shared daemon, which the person turned back on, runs two at once.)
+        for old in [x for x in self.sessions.values() if x is not s and x.yours and x.tool == s.tool
+                    and (x.pid, x.pid_start) == (s.pid, s.pid_start) and x.state != "working"]:
+            del self.sessions[old.key]
+
+    def _fail(self, s: Session, why: str) -> None:
+        s.state, s.unseen, s.last = "failed", self.front != s.key, why
+        self._line(s, "✗ " + why)
+
     def _line(self, s: Session, line: str) -> None:
-        if line.strip("›?✓✗ "):
+        if line.strip("›?✓✗ ") and s.lines[-1:] != [line]:   # one turn told twice is one line
             s.lines = (s.lines + [line])[-LINES_KEPT:]
 
+    def _failed_turns(self) -> None:
+        """A Codex turn that fails (the plan's limit, a refused request) fires no hook and no notify: it is
+        written only in the rollout, so a session still at work is looked up there."""
+        with self.lock:
+            looking = [(s, s.turn, s.transcript) for s in self.sessions.values()
+                       if s.tool == "codex" and s.turn and s.transcript and s.state in ("working", "asked")]
+        changed = False
+        for s, turn, transcript in looking:
+            why = turn_error(transcript, turn)
+            if why is None:
+                continue
+            with self.lock:
+                if self.sessions.get(s.key) is s and s.turn == turn and s.state in ("working", "asked"):
+                    s.turn = s.question = ""
+                    self._fail(s, why)
+                    s.since = self.clock()
+                    changed = True
+        if changed:
+            self._changed()
+
     def check(self) -> None:
-        """Every few seconds: notice sessions that went away without saying so."""
+        """Every few seconds: notice sessions that went away, or turns that failed, without saying so."""
+        self._failed_turns()
         with self.lock:
             ours = [s for s in self.sessions.values()
                     if s.alive and not s.yours and s.key not in self._launching]
@@ -788,11 +859,46 @@ def asked_text(m: dict) -> str:
     if name == "Bash":
         what = _first_line(str(inp.get("description") or "")) or _first_line(str(inp.get("command") or ""), 60)
         return (what.rstrip(".?") + "?") if what else "run a command?"
+    if name == "Delete" and inp.get("file_path"):   # a patch that removes a file (bombadil-signal)
+        return f"allow deleting {os.path.basename(str(inp['file_path']))}?"
     if name:
         step = narrate.tool_step(name, inp)
         if step is not None:
             return "allow " + step.text[:1].lower() + step.text[1:] + "?"
     return _first_line(str(m.get("text") or ""))
+
+
+def turn_error(path: str, turn: str) -> str | None:
+    """Why the Codex turn `turn` failed, from the end of its rollout (a "task_complete" with an "error").
+    None while it runs, when it ended well, or when the file cannot be read."""
+    try:
+        with open(os.open(path, os.O_RDONLY | os.O_NONBLOCK), "rb") as f:
+            info = os.fstat(f.fileno())
+            if not stat.S_ISREG(info.st_mode):
+                return None
+            f.seek(max(0, info.st_size - ROLLOUT_TAIL))
+            tail = f.read(ROLLOUT_TAIL)
+    except OSError:
+        return None
+    for line in reversed(tail.split(b"\n")):
+        if b'"task_complete"' not in line:
+            continue
+        try:
+            done = json.loads(line)["payload"]
+            if done["type"] != "task_complete" or done["turn_id"] != turn:
+                continue
+        except (ValueError, KeyError, TypeError, RecursionError):
+            continue   # the first line of the tail can be cut in half
+        error = done.get("error")
+        if not error:
+            return None
+        said = str(error.get("message") if isinstance(error, dict) else error)
+        try:
+            said = str(json.loads(said)["error"]["message"])   # an API's whole answer, as Codex keeps it
+        except (ValueError, KeyError, TypeError, RecursionError):
+            pass
+        return _first_line(said) or "The turn failed"
+    return None
 
 
 def zellij() -> str:

@@ -120,7 +120,8 @@ KEPT_VERBS = ((("stop watching", "forget"), "stop", True), (("pause",), "pause",
 # Signing in to the AI, and switching which AI runs the machine; agentd does these itself.
 SIGNIN_WORDS = ["sign in", "log in", "login", "signin", "sign in again", "log in again", "sign me in",
                 "log me in"]
-PROVIDER_WORDS = {"claude": ["claude", "claude code", "anthropic"], "codex": ["codex", "openai codex", "chatgpt"]}
+PROVIDER_WORDS = {"claude": ["claude", "claude code", "anthropic"],
+                  "codex": ["codex", "openai codex", "openai", "chatgpt"]}
 PROVIDER_VERBS = ("use", "switch to", "change to", "sign in to", "log in to", "sign into", "log into",
                   "sign in with", "log in with")
 # Resting the AI by hand and ending it ("pause claude", "resume the ai"; agentd does these itself).
@@ -966,8 +967,10 @@ class Launcher:
     def _send(self, a: Action) -> tuple[bool, str]:
         # agentd says this only when a draft waits (is_send_word); the press itself is not here. The window
         # comes in on the draft, so that what the line points at is there to be pointed at. A draft that is not
-        # mail (a reply, a ticket) is on a card in the bar, which is already in front of the person.
-        if a.verb == "proposal":
+        # mail (a reply, a ticket) is on a card in the bar, and a button on a page has the agent's pointer on
+        # it in the browser: both are already in front of the person, and the Mail window would only cover
+        # them.
+        if a.verb in ("proposal", "page"):
             return True, SEND_LINE
         try:
             self.open_mail(**({"view": "drafts", "id": a.target} if a.target else {"view": "drafts"}))

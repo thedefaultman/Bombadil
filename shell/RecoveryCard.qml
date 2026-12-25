@@ -5,8 +5,8 @@ import Bombadil as Kit
 // The disk's recovery key, at the first installed start: the key to write down and a QR code of it for a phone's
 // camera, with "I saved it" (agentd then deletes the saved copy) and "Later". It takes no keyboard: the pill
 // keeps it, and typing words for the card would be a way to close it by accident. shell.qml shows it on one screen
-// and puts it away while a turn runs (the agent looks at the screen), a sign-in is under way, the name card is up
-// or a window is full screen.
+// and puts it away while a turn runs (the agent looks at the screen), a sign-in is under way, the browser is the
+// person's or waits for their press (the card would lie over that page), the name card is up or a window is full screen.
 Rectangle {
     id: card
     required property var pill       // a PillState
@@ -16,6 +16,7 @@ Rectangle {
     readonly property var key: pill.recoveryKey
     readonly property bool shown: key !== null && key !== undefined && here && !suppressed
                                   && !pill.busy && pill.personaAsk === null && pill.setupState !== "signing_in"
+                                  && !pill.wheel.on
     // The key as agentd sends it, "abcdefgh-ijklmnop-...": four lines of two groups read and copy best. Every
     // hyphen is drawn, with no spaces, so what is copied from the card is the key as the password prompt takes it.
     readonly property var groups: key ? key.key.split("-") : []

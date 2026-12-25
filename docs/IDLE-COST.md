@@ -149,12 +149,13 @@ them. [What runs beside the bar](architecture/idle-cost.md#what-runs-beside-the-
 | `tests/test_pill_qml.py` | the seconds counter is zero unless a turn works | cause 3 |
 | `tests/test_level_qml.py` | the timer behind the level a key changed runs only while the level is up | a new loop of the same kind |
 | `tests/test_theme.py`, `tests/test_appkit_runtime.py` | the launcher and the kit export the timeout, and keep a person's own value | cause 1 |
-| `tests/desktop/idle.py` (run by `tests/desktop/run.sh`) | the bar's frames per second and the stack's CPU, in three quiet scenes | all three, apart from cause 1's size on a fast compositor |
+| `tests/desktop/idle.py` (run by `tests/desktop/run.sh`) | the bar's frames per second and the stack's CPU, in four quiet scenes | all three, apart from cause 1's size on a fast compositor |
 | `iso/.../bombadil-smoke`, check `idle-cpu` | Hyprland, the bar, the daemon and the brain together, in the real VM, after the whole smoke has run: three 10 s slices, the median under 30% of a core | cause 1 and the rest, on the real compositor |
 
 `tests/desktop/idle.py` starts sway, agentd, the brain and the bar (`WAYLAND_DEBUG=client` on the bar),
-waits 30 s, and samples 20 s in each of three scenes: the sign-in line alone (what a new machine shows),
-something waiting for the person (after the knock's ten seconds), and a job and a window on the stage.
+waits 30 s, and samples 20 s in each of four scenes: the sign-in line alone (what a new machine shows),
+something waiting for the person (after the knock's ten seconds), a job and a window on the stage, and the
+browser being the person's, with the row "You have the browser" over the pill.
 Each sample must show the stack under 10% of a core **and** the bar committing under a quarter of a frame
 a second. Measured on the fixed tree: 0.00 to 0.10 frames a second and under 1% of a core. Measured with each
 cause put back in: the old stone commits 62 frames a second, the old seconds counter 1.1 a second; both pass the

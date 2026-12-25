@@ -1,8 +1,14 @@
 # Bombadil: Codex tells the dots beside the pill how each session is doing (bombadil-signal).
-# Hooks set here are managed, so they run without a trust prompt. They are skipped inside the
-# machine's own agent (BOMBADIL_OS=1). Agent-turn-complete also arrives through `notify` in
-# /etc/codex/config.toml, for Codex versions whose hooks do not reach it.
+# Hooks set here are managed, so they run without a trust prompt, and `hooks` is pinned on below, so
+# a person's own config or a `--disable hooks` cannot switch off the dots or the promise check. The pin
+# also turns hooks on in the threads Codex runs for itself (the title writer, the reviewer of an
+# approval); bombadil-signal leaves those out. The hooks are skipped inside the machine's own agent
+# (BOMBADIL_OS=1). Agent-turn-complete also arrives through `notify` in /etc/codex/config.toml: it is
+# the only end of a `/review`, which fires no Stop hook.
 check_for_update_on_startup = false
+
+[features]
+hooks = true
 
 [[hooks.SessionStart]]
 [[hooks.SessionStart.hooks]]
@@ -24,6 +30,15 @@ async = true
 
 [[hooks.PostToolUse]]
 [[hooks.PostToolUse.hooks]]
+type = "command"
+command = "bombadil-signal codex"
+async = true
+
+# Codex asks a question through one of these two tools, and no other hook says so: the dot turns to
+# "asked" when the question is put, not when it is answered.
+[[hooks.PreToolUse]]
+matcher = "request_user_input|request_user_input_async"
+[[hooks.PreToolUse.hooks]]
 type = "command"
 command = "bombadil-signal codex"
 async = true

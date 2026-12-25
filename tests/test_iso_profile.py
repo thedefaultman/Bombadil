@@ -2,6 +2,7 @@
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -509,8 +510,7 @@ def test_nothing_on_the_image_starts_or_configures_a_notification_daemon():
     started = re.findall(r'^\s*hl\.exec_cmd\("([^"]+)"', lua, re.MULTILINE)
     # The session restarts the daemon and the bar as user services (docs/architecture/session-services.md): the bar is the only
     # thing that owns the notification name, and it starts there.
-    assert any(c.startswith("systemctl --user") and "restart" in c.split() and "bombadil-shell" in c.split()
-               for c in started)
+    assert any("systemctl --user restart bombadil-agentd bombadil-shell" in c for c in started)
     assert [c for c in started if c.split()[0] in NOTIFICATION_DAEMONS] == []
     assert not (PAYLOAD / "etc/skel/.config/mako").exists()
     # The package's config, its units and greetd's, the live image's own units, and Bombadil's part of the Hyprland
@@ -692,6 +692,18 @@ def test_the_smoke_test_covers_connections_and_notifications():
         key, value = want.split("=")
         assert unit[key] == [{"MemoryMax": "300M"}.get(key, value)], want
     assert f"MemoryMax={300 << 20}" in asked
+
+
+def test_the_smoke_test_covers_the_hands_in_the_browser():
+    # The one place where the hands meet the real panel and the real compositor's mouse. That the lines do what their
+    # names say is tests/test_smoke_hands.py, against a real page.
+    smoke = (PAYLOAD / "usr/bin/bombadil-smoke").read_text()
+    for name in ("hands-open-a-page", "hands-panel-shown", "hands-click-a-button", "hands-leave-the-mouse-alone",
+                 "hands-stop-at-send", "hands-mouse-takes-over", "hands-stay-off", "hands-end", "hands-browser-hide",
+                 "hands-browser-away"):
+        assert f"check {name} " in smoke, name
+    # Hyprland's own words for moving the mouse, which only a machine with Hyprland can prove.
+    assert "hl.dsp.cursor.move({ x = $1, y = $2 })" in smoke
 
 
 def test_a_dev_session_runs_connections_on_the_fake_engine_in_its_scratch_folder_the_socket_too():
@@ -881,3 +893,34 @@ def test_the_smoke_test_is_valid_bash_and_checks_the_loop_in_every_mode():
     assert "as_user timeout 60 bombadil loop status" in block
     assert re.search(r"as_user timeout \d+ bombadil doctor --live", block)    # up to a minute of looking
     assert "mcp_call asks '{}'" in block
+
+
+@pytest.mark.parametrize("refuses, expected", [
+    ("", "codex takes Bombadil's command lines"),
+    # A setting a later codex dropped: the adapter leaves it out and the turn runs, so the smoke names it.
+    ("tools.update_plan.enabled=true", "a setting it does not know: tools.update_plan.enabled"),
+    # Something Bombadil cannot leave out stops the command itself.
+    ("read-only", "a one-line description: Error: unknown configuration field `read-only` for -c/--config."),
+])
+def test_the_smoke_checks_that_the_shipped_codex_takes_bombadils_command_lines(tmp_path, refuses, expected):
+    """The smoke's own function, run against a codex that answers as the real one does when signed out: an unknown
+    setting or flag stops it before it gets as far as the sign-in."""
+    from bombadil import providers
+
+    text = SMOKE.read_text()
+    assert "\ncheck codex-takes-our-commands codex_takes_our_commands\n" in text
+    function = text[text.index("codex_takes_our_commands() {"):text.index("check codex-takes-our-commands ")]
+    function = function.replace("/usr/share/bombadil/src", str(ROOT / "src")).replace("python3 -", f"{sys.executable} -")
+    fake = tmp_path / "codex"
+    fake.write_text('#!/bin/sh\ncat >/dev/null\n'
+                    f'case "$*" in "exec --help") echo "{" ".join(providers.CODEX_FLAGS)}"; exit 0 ;; esac\n'
+                    f'case "$*" in *"{refuses or "a string no command has"}"*)\n'
+                    f"  echo 'Error: unknown configuration field `{refuses.partition('=')[0]}` for -c/--config.' >&2;"
+                    " exit 1 ;;\nesac\n"
+                    "echo 'Error: Not logged in. Run `codex login` or set CODEX_API_KEY.' >&2\nexit 1\n")
+    fake.chmod(0o755)
+    done = subprocess.run(["bash", "-c", 'as_user() { "$@"; }\n' + function + "codex_takes_our_commands"],
+                          capture_output=True, text=True, check=False,
+                          env={"PATH": f"{tmp_path}:/usr/bin:/bin", "HOME": str(tmp_path)})
+    assert done.returncode == (1 if refuses else 0), done.stdout + done.stderr
+    assert done.stdout.splitlines() == [expected]

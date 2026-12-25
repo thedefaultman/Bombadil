@@ -89,7 +89,7 @@ stateDiagram-v2
     Paused --> Running: "run it", once, and it stays paused
 ```
 
-- **It is a turn.** `_routine_start` puts it in the queue. That it is a routine is known by its place in `_routines`, and `turn()` marks it `asked_by: "routine"` from that, so nothing in it counts as the person's own word: not for the desk, not for an address, and not for another routine. A command goes the way of `!command`. Everywhere the turn is shown it is called by the routine's title; what it was told is what a click on its row in Autopilot opens.
+- **It is a turn.** `_routine_start` puts it in the queue. That it is a routine is known by its place in `_routines`, and `turn()` marks it `asked_by: "routine"` from that, so nothing in it counts as the person's own word: not for the desk, not for an address, and not for another routine. A command goes the way of `!command`. Everywhere the turn is shown it is called by the routine's title; what it was told is what a click on its row in Autopilot opens. It is refused the eight browser tools, because nobody watches it ([browser hands](browser-hands.md#who-has-the-browser)): what needs a page in the browser is named in its closing line and waits for the person's own ask.
 - **In a conversation of its own.** The AI starts fresh each time and is told what it is, when it runs, what the person said when they set it up, and that nobody is there to answer (`routines.told`). Its conversation is dropped after the run: the person's own goes on where it was, and does not count as a reader of the mail a routine read ([mail](mail.md)). The person's next turn hears one sentence: that it ran, whether it worked, and where its steps are.
 - **How it went** is the outcome of the turn: the CLI's result, or a command's exit status. A run longer than an hour is ended, and that is a failure. One the person stops is not. One the plan's limit cuts off is no failure: it is due again, and told then what the tries before had done. What the person did meanwhile counts: paused while it ran, it does not come back, and held, it waits with the rest. One that finds the sign-in gone runs once more after it; when that says the same, it has failed.
 - **Two failures** pause it. The line that says so is on the disk before the pause is (`Line.failed` in `lines.json`). Fix begins a turn that may do two things nobody typed: resume that one item, and call `set_routine` under its title, which puts the new one in its place (`Standing._replace_routine`: the person's words, the turn that made it, and `exact` and `tell` where the call leaves them out, stay, and until the new one stands the old one does). The line goes when the routine is resumed or stopped, by a press, a word or the `bombadil` command (`Standing.gave_up`, looked at whenever `agentd` reads what is due). What the run printed is not in the prompt, only where its steps are.
@@ -269,7 +269,7 @@ It makes its own units, state folder and socket, and removes them.
 
 ## Known gaps
 
-- **The promise check knows English** and a table of phrases. What it does not know is only forbidden by the prompt. It has not been tried with a real Codex.
+- **The promise check knows English** and a table of phrases. What it does not know is only forbidden by the prompt. Under Codex it was tried with the CLI against a scripted API, not with a signed-in account.
 - **"Away" is the bar's word.** With no bar connected nobody can say that the person is gone, and routines wait. A film that keeps the screen awake counts as somebody being there.
 - **Redo does not bring back** what undoing a turn took out of the list.
 - **The Away card does not mention what a promise or a watcher said** while the person was away. The line itself waits above the pill.
@@ -282,3 +282,4 @@ It makes its own units, state folder and socket, and removes them.
 - **While everything is held, no timer of the system starts,** one that `systemd-run` is asked for included. `systemctl start` says nothing about it: the unit's condition does.
 - **The agent's own `undo` tool** goes back to a restore point and leaves what that turn had kept in the list. The word and the button take it out.
 - **The machine has to be on.** Nothing wakes a sleeping laptop; what was missed is said when it wakes.
+- **A routine cannot use the browser.** The machine clicks and types in a page only while the person watches, so a routine that needs a site they are signed in to can only say so.

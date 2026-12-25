@@ -1,15 +1,17 @@
 """The real sentences a tip's scene may show, made by the code that says them (tests/test_tip_truth.py).
 
 A scene is a storyboard, so it could show a line the machine never says. This module calls the real functions
-(narrate, launcher, desk, jobs, vitals, rest, sysmap, today, agentd and the shell's own QML) with fixture inputs and
-writes down what they said, by the place a scene shows it: a line above the pill, a command, a card's title,
-a row, a strip. The truth test then holds every `template` string of every scene to those pools, whole, so a
-changed real line fails the test, and a scene that shows words no code says fails it too.
+(narrate, launcher, desk, jobs, vitals, rest, sysmap, today, agentd, the hands in the browser, the shell's own
+QML) with fixture inputs and writes down what they said, by the place a scene shows it: a line above the pill, a
+command, a card's title, a row, a strip. The truth test then holds every `template` string of every scene to
+those pools, whole, so a changed real line fails the test, and a scene that shows words no code says fails it
+too.
 
 Nothing here knows a scene: it only says what the code says. The scene's example names are in EXAMPLE.
 """
 
 import asyncio
+import contextlib
 import json
 import re
 import tempfile
@@ -39,6 +41,8 @@ from bombadil import (
     today,
     vitals,
 )
+from bombadil.browserd import client as browserd_client
+from bombadil.browserd import tools as browser_tools
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -108,6 +112,7 @@ def narrated(said, home):
     step(said, os_tool + "promise", {"title": "New file in Downloads", "say": "{out} is in Downloads."})
     step(said, os_tool + "show_card", {"title": "How a VPN works"})
     step(said, os_tool + "show_card", {"title": "How the shop modules fit"})
+    step(said, os_tool + "browser_open", {"url": "https://example.com/loans"})
     for command in ("sudo pacman -S --noconfirm docker", "sudo pacman -S --noconfirm htop",
                     "sudo pacman -S --noconfirm rustup", "uname -r"):
         shell(said, command)
@@ -138,7 +143,7 @@ def launched(said, home, monkeypatch):
     """The launcher's words for what it does: its lines while it works, what it answers, and where words go."""
     routes = {}
     for words in ("How am I connected?", "Where did my disk go?", "How's the machine?", "pause Claude",
-                  "resume claude", "undo", "desk", "widgets", "brain", "where did this come from?", "today",
+                  "resume Claude", "undo", "desk", "widgets", "brain", "where did this come from?", "today",
                   "this computer", "lock", "set a password", "bluetooth"):
         routes[words] = launcher.match(words, [SimpleNamespace(name="tickets", title="Tickets")], busy=True)
     said.routes = routes
@@ -511,6 +516,79 @@ def widgets_says(said, card):
                 said.widgets.part[state] = label
                 if item.property("color").name(QtGui.QColor.HexArgb) == raised:
                     said.widgets.raised[name][title] = label
+
+
+class _Page:
+    """The browser service as the broker hears it (the hands_* ops of browserd/service.py), for one page whose button
+    is "Renew all". The person moves the mouse while the pointer is on its way there: the hand is theirs, and the
+    click is not made."""
+
+    def __init__(self):
+        self.page = {"url": "https://example.com/loans", "title": "My loans", "host": "example.com"}
+        self.state = {"seq": 1, "holder": "machine", "why": None, "doing": None, "wants": None, "page": self.page,
+                      "did": [], "untrusted": True}
+        self.seen = -1             # what the broker's watch has heard, and so has said
+        self.news = asyncio.Condition()
+
+    async def tell(self, **now):
+        """A change of the hand's state, and the wait until the broker has said what it had to say about it."""
+        async with self.news:
+            self.state = {**self.state, "seq": self.state["seq"] + 1, **now}
+            self.news.notify_all()
+            await asyncio.wait_for(self.news.wait_for(lambda: self.seen == self.state["seq"]), 5)
+
+    async def ask(self, op, timeout, **args):
+        if op == "hands_watch":
+            async with self.news:
+                self.seen = args["seen"]
+                self.news.notify_all()
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(self.news.wait_for(lambda: self.state["seq"] != args["seen"]),
+                                           args["seconds"])
+                return dict(self.state)
+        if op in ("hands_look", "hands_click"):
+            await self.tell(doing={"verb": op.removeprefix("hands_"), "host": "example.com",
+                                   "name": "Renew all" if op == "hands_click" else ""})
+        if op == "hands_click":
+            await self.tell(holder="person", why="took", doing=None)
+            raise browserd_client.BrowserdError("The person has the browser.", "taken")
+        return {"done": True, "page": self.page, "own": True, "text": "", "links": [], "happened": []}
+
+
+def hands_say(said):
+    """The hands in the browser through agentd's broker (browserd/tools.py): the line of the click, as the narrator
+    puts it above the pill, and whose the browser is once the person has taken it."""
+    async def run():
+        page, lines, wheel = _Page(), [], []
+
+        async def say(text, plain, tool):
+            lines.append(narrate.Narrator().hands(text, plain, tool)["text"])
+        broker = browser_tools.Broker(ask=page.ask, say=say, wheel=wheel.append)
+        broker.begin(1, None, "Renew my library books")
+        looked, _ = await broker.call(1, "look", {})
+        clicked, _ = await broker.call(1, "click", {"ref": "e1"})
+        assert looked and not clicked                # they took it before the press
+        await broker.close()
+        return lines, wheel
+    lines, wheel = asyncio.run(run())
+    for text in lines:
+        said.add("line", text, "browserd.tools.Broker through narrate.Narrator.hands")
+    said.wheel_on = {"type": "wheel", **wheel[-1]}
+
+
+def wheel_says(said, bar):
+    """The row above the pill while the browser is the person's (shell/WheelRow.qml), as the real shell draws it from
+    agentd's `wheel` message: its words, its chips, and what a press on Continue sends. A scene draws the row as a line
+    with two buttons, which is what it looks like."""
+    assert said.wheel_on["on"] is True
+    bar.send(**said.wheel_on)
+    assert bar.shown("wheelRow")
+    chips = [bar.item(name).property("label") for name in ("wheelContinue", "wheelDone")]
+    said.add("line", bar.text("wheelLine"), "shell/WheelRow.qml, from agentd's wheel message")
+    for label in chips:
+        said.add("button", label, "shell/WheelRow.qml")
+    bar.click("wheelContinue")
+    said.wheel = SimpleNamespace(line=bar.text("wheelLine"), buttons=chips, sends=dict(bar.sent[-1]))
 
 
 # A made-up day (nobody's calendar): two calls and a lunch, with less than an hour between one and the next, so the card

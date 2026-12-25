@@ -19,6 +19,7 @@ from bombadil.tips import (
     Tips,
     backed,
     fill,
+    fill_beats,
     job_keys,
     listed,
     load_rows,
@@ -34,14 +35,15 @@ TABLE = paths.tips_table()
 ROWS, PROBLEMS = load_rows(TABLE.read_text(encoding="utf-8"))
 BY_ID = {r.id: r for r in ROWS}
 # The table by section, in its order: the brief's seed (docs/design/tips-and-desk-defaults-brief.md, "The seed") and
-# the tips that came after it, each with the piece that made it true (`today` with the calendar, `note` with the notes,
-# the last three with the machine's own words). The rows that wait for their pieces (a coding session by name, mail, noticed) are not here:
+# the tips that came after it, each with the piece that made it true (`browser` with the hands in the browser, `today`
+# with the calendar, `note` with the notes, the last three with the machine's own words). The rows that wait for their
+# pieces (a coding session by name, mail, noticed) are not here:
 # they ship with those PRs.
 SECTION = {"start": ["make-an-app", "picture", "esc", "timer", "machine", "bang"],
            # (each on its line: a scanner for secrets takes a word that comes right after "passwords" for one)
            "work": ["change-app", "open-app",
                     "passwords",
-                    "whyhere", "draw", "tell-me-when", "today", "note"],
+                     "whyhere", "draw", "tell-me-when", "browser", "today", "note"],
            "code": ["toolchain", "tests", "code-picture"],
            "machine": ["disk", "pause", "desk", "keep", "why", "undo", "computer", "lock", "bluetooth"]}
 SEED = [i for ids in SECTION.values() for i in ids]
@@ -55,6 +57,8 @@ NOT_ON_MAIN = {"sessions", "mail", "noticed"}
 SAMPLE = Facts(ai="Claude", installed=True, app="Customer Dashboard", project="myapp", desk_seen=True, keep=True,
                bluetooth=True)
 THEIRS = SimpleNamespace(name="customer-dashboard", title="Customer Dashboard")
+# The rows as a person sees them: a scene's beats name the AI in use ({ai}), filled as tips.resolve fills them.
+SHOWN = [replace(r, beats=fill_beats(r.beats, SAMPLE)) for r in ROWS]
 
 
 # -- the rules, over the real table --
@@ -100,7 +104,7 @@ def test_every_row_has_beats_that_are_a_sound_scene_of_six_to_eight_seconds():
     scene in the table fails here and not on a person's screen. The brief says 6 to 8 s and never over 10."""
     from bombadil import tip_scene
 
-    for r in ROWS:
+    for r in SHOWN:
         assert r.beats, f"{r.id} has no beats"
         assert tip_scene.validate(_scene(r), strict=True) == [], r.id
         seconds = tip_scene.duration(_scene(r)["beats"]) / 1000
@@ -140,11 +144,16 @@ def test_a_tip_follows_the_voice_rules(row):
     assert all(1 <= len(c.split()) <= 3 for c in row.captions), row.captions
 
 
-def test_captions_are_the_default_three_unless_the_brief_words_a_tips_own():
-    """The brief words the captions of one tip, the first; every other row has the default three, as a proposal
-    for the voice thread."""
-    assert BY_ID["make-an-app"].captions == ("You ask", "It builds", "You have it")
-    assert {r.captions for r in ROWS if r.id != "make-an-app"} == {("You ask", "It works", "You have it")}
+# The tips whose captions are their own. The brief words the first tip's. The browser's are what it teaches: the person
+# watches, takes the browser with a move of the mouse, and says one word to give it back.
+OWN_CAPTIONS = {"make-an-app": ("You ask", "It builds", "You have it"),
+                "browser": ("You ask", "Watch, take over", "Say continue")}
+
+
+def test_captions_are_the_default_three_unless_a_tip_is_named_here_with_its_own():
+    """Every row but the two above has the default three, as a proposal for the voice thread."""
+    assert {tid: BY_ID[tid].captions for tid in OWN_CAPTIONS} == OWN_CAPTIONS
+    assert {r.captions for r in ROWS if r.id not in OWN_CAPTIONS} == {("You ask", "It works", "You have it")}
 
 
 # -- the scenes drawn: the posters on the desk's card and the stage in the Tips app --
@@ -229,7 +238,7 @@ def _clipped(s):
     return out
 
 
-@pytest.mark.parametrize("row", [r for r in ROWS if r.card], ids=lambda r: r.id)
+@pytest.mark.parametrize("row", [r for r in SHOWN if r.card], ids=lambda r: r.id)
 def test_every_card_tip_renders_its_poster_and_nothing_on_it_is_under_12_px_or_off_it(row, drawn):
     s = drawn(row, "card")
     assert (round(s.scene.width()), round(s.scene.height())) == POSTER
@@ -247,7 +256,7 @@ def test_every_card_tip_renders_its_poster_and_nothing_on_it_is_under_12_px_or_o
         s.snap("poster")
 
 
-@pytest.mark.parametrize("row", ROWS, ids=lambda r: r.id)
+@pytest.mark.parametrize("row", SHOWN, ids=lambda r: r.id)
 def test_every_tip_renders_at_the_apps_density_at_its_end_and_nothing_on_the_stage_is_elided(row, drawn):
     s = drawn(row, "app")
     stage, captions = s.item("stage"), s.item("captions")
@@ -272,7 +281,7 @@ def test_every_tip_renders_at_the_apps_density_at_its_end_and_nothing_on_the_sta
         s.snap("stage")
 
 
-@pytest.mark.parametrize("row", ROWS, ids=lambda r: r.id)
+@pytest.mark.parametrize("row", SHOWN, ids=lambda r: r.id)
 def test_replaying_a_tip_raises_no_qml_error_at_either_density(row, drawn):
     """Replay seeks a scene that has reached its end back to the start: no binding may read what the frame no longer
     holds (QML errors are collected by the harness and the fixture fails on any)."""
@@ -288,7 +297,7 @@ def test_replaying_a_tip_raises_no_qml_error_at_either_density(row, drawn):
 def test_a_poster_shows_no_name_number_or_value_of_the_machine_and_no_label_on_a_button(drawn):
     """The card's rule (docs/TIP-SCENES.md, the two densities): a picture of the machine is generic shapes, and the
     line's buttons are unlabelled outlines."""
-    for row in (r for r in ROWS if r.card):
+    for row in (r for r in SHOWN if r.card):
         s = drawn(row, "card")
         shown = {t for t, _, _ in s.texts()}
         beats = [b for b in row.beats]
@@ -308,7 +317,7 @@ def test_a_poster_shows_no_name_number_or_value_of_the_machine_and_no_label_on_a
 def test_the_posters_of_the_desks_card_use_no_orange_but_the_state_colours_the_card_allows(drawn):
     """On the card the stone and the line are in ink: no accent colour (the app's orange is only where it acts)."""
     q = drawn.qt
-    for row in (r for r in ROWS if r.card):
+    for row in (r for r in SHOWN if r.card):
         s = drawn(row, "card")
         img = s.image().copy(12, 12, POSTER[0], POSTER[1])
         accent = q.THEME["accent"]
@@ -316,7 +325,7 @@ def test_the_posters_of_the_desks_card_use_no_orange_but_the_state_colours_the_c
         assert count < 30, f"{row.id}: {count} px of {accent} on the poster"
 
 
-@pytest.mark.parametrize("row", ROWS, ids=lambda r: r.id)
+@pytest.mark.parametrize("row", SHOWN, ids=lambda r: r.id)
 def test_the_stage_shows_the_words_the_button_puts_in_the_pill_whole_before_enter(row, drawn):
     """Every tip that types has its words whole in the stage's pill the moment before Enter (the long asks of the
     tests and the code picture are set smaller to fit, never cut), and never under 12 px."""
@@ -338,7 +347,7 @@ def tip_scene_times(beats):
     return tip_scene.beat_times(beats)
 
 
-@pytest.mark.parametrize("row", [r for r in ROWS if any("card" in b for b in r.beats)], ids=lambda r: r.id)
+@pytest.mark.parametrize("row", [r for r in SHOWN if any("card" in b for b in r.beats)], ids=lambda r: r.id)
 def test_a_card_never_reads_done_while_the_stone_works_nor_running_beside_a_line_that_says_done(row, drawn):
     """The scene is one machine: the desk's card goes done in the moment the turn ends and the line and the stone with
     it (the real shell does them together), and a finished job's line is never beside a row still counting."""
@@ -380,7 +389,7 @@ def QColorBytes(hex_colour):
 def test_three_stage_frames_of_each_start_here_tip_show_the_ask_the_work_and_the_result(drawn):
     """The six Start-here tips are the ones everyone sees: the stage at the end of each phase has its caption and
     a different picture, and the reduced-motion stills are three, one per phase."""
-    for row in (r for r in ROWS if r.section == "start"):
+    for row in (r for r in SHOWN if r.section == "start"):
         s = drawn(row, "app")
         from bombadil import tip_scene
         starts = tip_scene.phase_starts(row.beats)
@@ -405,11 +414,11 @@ def test_the_contact_sheets_of_the_posters_and_the_stage_payoffs_are_saved(drawn
     out = Path(SHEET) if SHEET else tmp_path
     out.mkdir(parents=True, exist_ok=True)
     for name, density, (w, h), cols in (("tip-posters", "card", POSTER, 5), ("tip-stage-payoffs", "app", STAGE, 4)):
-        rows = -(-len(ROWS) // cols)
+        rows = -(-len(SHOWN) // cols)
         sheet = q.QtGui.QImage(cols * (w + 8) + 8, rows * (h + 8) + 8, q.QtGui.QImage.Format_RGB32)
         sheet.fill(q.QtGui.QColor("#0b0c0e"))
         paint = q.QtGui.QPainter(sheet)
-        for i, row in enumerate(ROWS):
+        for i, row in enumerate(SHOWN):
             s = drawn(row, density)
             img = s.image().copy(12, 12, w, h)
             paint.drawImage(8 + (i % cols) * (w + 8), 8 + (i // cols) * (h + 8), img)
@@ -447,7 +456,7 @@ def ink():
 
 
 CARD_ROW = 272            # the card is 300 wide with 14 px each side
-LINE_CHARS = 45           # what fits 272 px at 13 px when Inter is not here to measure (the longest line is 43)
+LINE_CHARS = 45           # what fits 272 px at 13 px when Inter is not here to measure (the longest line is 44)
 BUTTON_CHARS = 27         # the same for a card's button or marks beside "All tips ›" (the longest is 27)
 BUTTON_INSET = 2 * 12 + 2  # the button's padding and its 1 px borders
 ROW_GAP = 10
@@ -537,6 +546,16 @@ def test_every_local_evidence_names_an_action_the_launcher_has():
     assert tips.JOB_KINDS == jobs.KINDS
 
 
+def test_every_tool_evidence_names_a_tool_the_agent_has():
+    """A tool that is renamed would leave its tip with evidence nothing ever sees, and no error to say so."""
+    from bombadil import mcp_server
+
+    have = set(mcp_server.OsTools().tools)
+    named = {(row.id, e.removeprefix("tool:")) for row in ROWS for e in row.tried_when if e.startswith("tool:")}
+    assert ("browser", "browser_click") in named
+    assert [(tid, name) for tid, name in sorted(named) if name not in have] == []
+
+
 # -- reading a table --
 
 def _row(**over):
@@ -617,7 +636,7 @@ def test_each_gate_brings_its_tips_and_only_those():
     base = set(_ids(Facts()))
     model = set(_ids(Facts(ai="Claude"))) - base
     assert model == {"make-an-app", "esc", "timer", "draw", "tell-me-when", "toolchain", "pause", "why",
-                     "passwords"}
+                     "passwords", "browser"}
     assert set(_ids(Facts(installed=True))) - base == {"undo", "lock"}         # the stick has no password to lock with
     assert set(_ids(Facts(app="Tickets"))) - base == {"open-app"}                       # change-app also needs the AI
     assert set(_ids(Facts(ai="Claude", app="Tickets"))) - base - model == {"open-app", "change-app"}
@@ -630,7 +649,7 @@ def test_each_gate_brings_its_tips_and_only_those():
     assert set(_ids(Facts(sessions=True, mail=True, noticed=True))) == base
 
 
-def test_the_full_machine_backs_them_all_in_order():
+def test_the_full_machine_backs_every_tip_in_order():
     assert _ids(Facts(ai="Claude", installed=True, app="Tickets", project="myapp", desk_seen=True, keep=True,
                       bluetooth=True)) == SEED
 
@@ -647,6 +666,31 @@ def test_placeholders_are_filled_from_the_machine():
     assert codex.line == "Out of Codex? Your apps still work." and codex.words == "pause Codex"
     assert fill("{ai} {ai}", facts) == "Claude Claude" and fill("no marks", Facts()) == "no marks"
     assert fill("In {app}", Facts()) is None and fill("{project}", Facts(app="x")) is None
+
+
+def test_no_scene_names_an_ai_it_fills_the_one_in_use():
+    """A scene that says "Claude" plays a Claude machine to a person who uses another AI."""
+    for row in ROWS:
+        said = json.dumps(list(row.beats))
+        assert not re.search(r"\b(claude|codex|anthropic|openai)\b", said, re.IGNORECASE), row.id
+    codex = tips.resolve(BY_ID["pause"], replace(SAMPLE, ai="Codex"))
+    assert [b["type"] for b in codex.beats if "type" in b] == ["pause Codex", "tidy my downloads", "resume Codex"]
+    assert [b["line"] for b in codex.beats if b.get("line")] == [
+        "Codex is paused. Your apps and files still work.",
+        "Kept until you resume Codex. Nothing on this computer matches.", "Codex is back. Running your waiting ask."]
+    assert "Claude" not in json.dumps(codex.as_dict())
+
+
+def test_the_placeholders_in_a_scene_are_filled_and_checked_like_the_lines():
+    beats = [{"type": "pause {ai}"}, {"rows": [["Open {app}", "done"]], "queue": ["{ai} {ai}"], "hold": 300}]
+    assert fill_beats(beats, Facts(ai="Codex", app="Tickets")) == (
+        {"type": "pause Codex"}, {"rows": [["Open Tickets", "done"]], "queue": ["Codex Codex"], "hold": 300})
+    assert fill_beats(beats, Facts(ai="Codex")) is None                  # an app that is not there
+    rows, problems = load_rows(_toml(_row()).replace("beats = []", 'beats = [ { line = "Hello {name}." } ]'))
+    assert rows == [] and "placeholder" in problems[0]
+    row = load_rows(_toml(_row()).replace("beats = []", 'beats = [ { type = "pause {ai}" } ]'))[0][0]
+    assert not backed(row, Facts()) and tips.resolve(row, Facts()) is None
+    assert tips.resolve(row, Facts(ai="Codex")).beats == ({"type": "pause Codex"},)
 
 
 def test_a_tip_whose_placeholder_cannot_be_filled_is_not_backed_whatever_its_gates():
@@ -1017,6 +1061,7 @@ def test_showing_a_tip_never_counts(tmp_path):
     (tool_keys("mcp__bombadil-os__create_app"), ["make-an-app"]), (tool_keys("create_app"), ["make-an-app"]),
     (tool_keys("mcp__bombadil-os__show_card"), ["picture", "draw"]),
     (tool_keys("mcp__bombadil-os__system_map"), ["picture"]),
+    (tool_keys("mcp__bombadil-os__browser_click"), ["browser"]), (tool_keys("mcp__bombadil-os__browser_look"), []),
     (tool_keys("mcp__bombadil-os__open_app"), []), (tool_keys("Bash"), []), (tool_keys(None), []),
     (job_keys("timer"), ["timer"]), (job_keys("job"), ["tests"]), (job_keys("watch"), []),
     (BANG, ["bang"])])

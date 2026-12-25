@@ -59,6 +59,72 @@ def test_shell_commands_in_plain_words(command, text, risk):
         assert step.command == " ".join(narrate._unwrap(command).split())
 
 
+@pytest.mark.parametrize("command, text, files", [
+    # Codex has no Read tool: it reads with sed, nl and their like.
+    ("""/bin/bash -lc "sed -n '1,200p' /home/user/notes.txt\"""", "Reading notes.txt", ["notes.txt"]),
+    ("""/bin/bash -lc "nl -ba main.py | sed -n '1,200p'\"""", "Reading main.py", ["main.py"]),
+    ("/bin/bash -lc 'sed -n 1,50p -- README.md'", "Reading README.md", ["README.md"]),
+    ("/bin/bash -lc 'sed -E -n -e 1p -e 3p a.txt b.txt'", "Reading b.txt", ["a.txt", "b.txt"]),
+    ("/bin/bash -lc 'nl -b a -w 3 -s : main.py'", "Reading main.py", ["main.py"]),
+    ("/bin/bash -lc 'tac log.txt | head -n 20'", "Reading log.txt", ["log.txt"]),
+    # Its own input is not a file it read, and neither is the number after -n.
+    ("/bin/bash -lc 'frobnicate | head -n 20'", "Running frobnicate", []),
+    ("/bin/bash -lc 'rg --files'", "Looking through files", []),
+    ("/bin/bash -lc 'rg --files src'", "Looking through files", []),
+    ("/bin/bash -lc 'rg --files . | head -n 50'", "Looking through files", []),
+    ("/bin/bash -lc 'git ls-files'", "Looking through files", []),
+    ("""/bin/bash -lc "git grep -n 'def main'\"""", "Searching for “def main”", []),
+    ("/bin/bash -lc 'rg TODO src'", "Searching for “TODO”", []),
+])
+def test_the_ways_codex_reads_and_lists_are_said_as_reads(home, command, text, files):
+    step = narrate.shell_step(command)
+    assert (step.text, step.done, step.risk) == (text, None, None)
+    assert [r.label for r in narrate.tool_reads("Bash", {"command": command})] == files
+
+
+def test_what_a_reader_writes_out_or_edits_is_still_a_change():
+    out = narrate.shell_step("/bin/bash -lc 'sed -n 1,5p a.txt > b.txt'")
+    assert (out.text, out.done) == ("Writing b.txt", "Wrote b.txt")
+    assert narrate.shell_step("nl a.txt > ~/numbered.txt").done == "Wrote numbered.txt"
+    edit = narrate.shell_step("sed -i 's/a/b/' a.txt")
+    assert (edit.text, edit.done) == ("Editing a.txt", "Edited a.txt")
+    assert narrate.command_reads("sed -i 's/a/b/' a.txt") == []
+
+
+def test_the_paths_a_command_reads_are_the_ones_a_turn_can_record(home):
+    paths_of = narrate.read_paths
+    assert paths_of("/bin/bash -lc \"sed -n '1,200p' /home/user/notes.txt\"") == ["/home/user/notes.txt"]
+    assert paths_of("nl -ba main.py | sed -n '1,200p'; cat ./main.py") == ["main.py"]
+    # ~ and $HOME are the home folder, and a relative file after a cd is in the folder cd went to.
+    assert paths_of("cat ~/a.txt $HOME/b.txt") == [str(home / "a.txt"), str(home / "b.txt")]
+    assert paths_of("cd /tmp/x && sed -n 1p a.txt && cd sub && cat b.txt") == ["/tmp/x/a.txt", "/tmp/x/sub/b.txt"]
+    assert paths_of("sudo sh -c 'cd /etc && cat hosts'") == ["/etc/hosts"]
+    # What cannot be named is left out, never guessed.
+    assert paths_of('cd "$SOMEWHERE" && cat a.txt /etc/hostname') == ["/etc/hostname"]
+    assert paths_of("cat *.log $FILE ~no-such-user/x /dev/null") == []
+    assert paths_of("ls -la && rg --files && git ls-files") == []
+    assert paths_of("sed -i s/a/b/ a.txt && echo done > b.txt") == []
+
+
+@pytest.mark.parametrize("name, text", [("ImageGen", "Making a picture"), ("ViewImage", "Looking at a picture")])
+def test_codex_picture_tools_have_plain_words(name, text):
+    step = narrate.tool_step(name, {})
+    assert (step.text, step.done, step.risk) == (text, None, None)
+
+
+# The forms `codex exec --json` wrote for these commands (Codex 0.180.0): single or double quotes, or both
+# glued together, with the backslashes and dollar signs inside kept as typed.
+@pytest.mark.parametrize("wrapped, inner", [
+    ("""/bin/bash -lc "sed -n '1,2p' notes.txt\"""", "sed -n '1,2p' notes.txt"),
+    ("""/bin/bash -lc "cat <<'EOF' > notes2.txt\nit's "'$HOME\nEOF'""", "cat <<'EOF' > notes2.txt\nit's $HOME\nEOF"),
+    (r"""/bin/bash -lc "printf '%s\\n' \"a b\" 'c'""" + "\nsed -n 1p notes.txt\"",
+     "printf '%s\\n' \"a b\" 'c'\nsed -n 1p notes.txt"),
+    (r"""/bin/bash -lc "echo 'a'\\''b' \"c\\\"d\" "'$(pwd)'""", "echo 'a'\\''b' \"c\\\"d\" $(pwd)"),
+])
+def test_codex_quoted_commands_are_unwrapped_as_typed(wrapped, inner):
+    assert narrate._unwrap(wrapped) == inner
+
+
 def test_unknown_commands_use_the_description_or_the_program():
     assert narrate.shell_step("frobnicate --all", "Install frobnicator plugins").text == "Installing frobnicator plugins"
     assert narrate.shell_step("frobnicate --all", "Frobnicator plugin run").text == "Running frobnicate"
@@ -89,6 +155,15 @@ def test_gerunds():
      "Building Passwords, 5 lines", "Made Passwords"),
     ("mcp__bombadil-os__screenshot", {}, "Looking at the screen", None),
     ("mcp__bombadil-os__rollback", {}, "Undoing the last change", "Undid the last change"),
+    ("mcp__bombadil-os__browser_open", {"url": "https://example.com/settings?t=1"}, "Opening example.com", None),
+    ("mcp__bombadil-os__browser_open", {}, "Opening the browser", None),
+    ("mcp__bombadil-os__browser_look", {"find": "token"}, "Looking at the page", None),
+    ("mcp__bombadil-os__browser_click", {"ref": "e1"}, "Clicking on the page", None),
+    ("mcp__bombadil-os__browser_type", {"ref": "e2", "text": "[typed text not kept]"}, "Typing on the page", None),
+    ("mcp__bombadil-os__browser_key", {"key": "Enter"}, "Pressing a key", None),
+    ("mcp__bombadil-os__browser_scroll", {"to": "down"}, "Scrolling the page", None),
+    ("mcp__bombadil-os__browser_read", {}, "Reading the page", None),
+    ("mcp__bombadil-os__browser_hand_over", {"why": "signin"}, "Handing you the browser", None),
     ("mcp__github__create_issue", {}, "Using github", None),
     ("Read", {"file_path": "/etc/fstab"}, "Reading fstab", None),
     ("Write", {"file_path": "/home/u/notes.md", "content": "a\nb\n"}, "Writing notes.md, 2 lines", "Wrote notes.md"),
@@ -309,6 +384,8 @@ def test_a_tool_that_has_not_said_its_argument_yet_gets_plain_words():
     {"kind": "tool", "name": "mcp__bombadil-os__show_panel", "input": {"name": ["browser"]}},
     {"kind": "tool", "name": "mcp__bombadil-os__create_app", "input": {"title": 5}},
     {"kind": "tool", "name": "mcp__bombadil-os__create_app", "input": {"title": {"a": 1}}},
+    {"kind": "tool", "name": "mcp__bombadil-os__browser_open", "input": {"url": ["https://example.com"]}},
+    {"kind": "tool", "name": "mcp__bombadil-os__browser_click", "input": "e1"},
     {"kind": "text", "text": None},
     {"kind": "text_delta", "text": None},
     {"kind": "output", "text": None},
@@ -1080,6 +1157,68 @@ def test_the_mail_tools_have_words_and_reading_mail_is_an_outside_read():
     quiet.on_event({"kind": "tool", "name": "mcp__bombadil-os__mail_mark", "input": {"id": "a1/x"}, "id": "m"})
     assert "after" not in quiet.on_event({"kind": "tool", "name": "Write",
                                           "input": {"file_path": "/etc/hosts", "content": "x"}})
+
+
+def test_looking_at_a_page_in_the_browser_is_an_outside_read_and_claims_no_change():
+    for tool in ("look", "read", "click"):
+        n = narrate.Narrator()
+        line = n.on_event({"kind": "tool", "name": f"mcp__bombadil-os__browser_{tool}", "input": {"ref": "e1"}, "id": "b"})
+        assert line["risk"] is None and n.done == [] and n.summary() == ""
+        marked = n.on_event({"kind": "tool", "name": "Write", "input": {"file_path": "/etc/hosts", "content": "x"}})
+        assert marked["after"] == {"label": "a page in the browser", "kind": "web",
+                                   "text": "after reading a page in the browser"}, tool
+    for tool in ("open", "type", "key", "scroll", "hand_over"):
+        assert narrate.tool_reads(f"mcp__bombadil-os__browser_{tool}", {}) == [], tool
+    assert narrate.tool_reads("mcp__other__browser_look", {}) == []
+
+
+NAMED, PLAIN = "Clicking “Generate token” on example.com", "Clicking on example.com"
+CLICK = {"kind": "tool", "name": "mcp__bombadil-os__browser_click", "input": {"ref": "e1"}, "id": "b1"}
+
+
+def test_the_hands_name_the_step_and_stop_and_why_know_it():
+    n = narrate.Narrator()
+    n.on_event({"kind": "text", "text": "I'll make the token now."})
+    assert n.on_event(CLICK)["text"] == "Clicking on the page"
+    line = n.hands(NAMED, PLAIN, "browser_click")
+    assert line == {"text": NAMED, "plain": PLAIN, "risk": None, "command": None, "source": "step",
+                    "because": "Making the token now."}
+    assert n.hands(NAMED, PLAIN, "browser_click") is None          # it shows already
+    assert n.stopped_line() == f"Stopped while c{NAMED[1:]}."
+    assert n.stopped_line(plain=True) == "Stopped while clicking on example.com."
+    assert n.why_text() == "Making the token now."
+    n.because = ""
+    assert "clicking “Generate token” on example.com" in n.why_text()
+    assert "plain" not in n.hands("Opening example.com", "Opening example.com", "browser_open")
+    assert n.stopped_line(plain=True) == "Stopped while opening example.com."
+
+
+def test_a_general_line_never_goes_over_the_named_one_of_the_same_call():
+    n = narrate.Narrator()
+    n.hands(NAMED, PLAIN, "browser_click")
+    assert n.on_event({"kind": "tool_start", "index": 1, "name": CLICK["name"], "id": "b1"}) is None
+    assert n.on_event(CLICK) is None and n.step.text == NAMED
+    other = {"kind": "tool", "name": "mcp__bombadil-os__browser_look", "input": {}, "id": "b2"}
+    assert n.on_event(other)["text"] == "Looking at the page"       # another tool's line is news
+    assert n.on_event(CLICK)["text"] == "Clicking on the page"      # ... and the named one is not the step any more
+
+
+@pytest.mark.parametrize("ends", [{"kind": "message_start"},
+                                  {"kind": "tool_result", "id": "b1", "output": "", "error": False}])
+def test_once_a_call_is_answered_the_next_ones_general_line_shows(ends):
+    n = narrate.Narrator()
+    n.on_event(CLICK)
+    n.hands(NAMED, PLAIN, "browser_click")
+    n.on_event(ends)
+    assert n.on_event({**CLICK, "id": "b2"})["text"] == "Clicking on the page"
+
+
+@pytest.mark.parametrize("said, line", [
+    ("Click the save button", "Clicking the save button"), ("Scroll to the end", "Scrolling to the end"),
+    ("Press Enter", "Pressing Enter"), ("Fill in the form", "Filling in the form"),
+    ("Type the address", "Typing the address"), ("Type check the build", None), ("Type-check the build", None)])
+def test_what_hands_do_are_verbs_and_a_type_check_is_not_typing(said, line):
+    assert narrate.from_description(said) == line
 
 
 def test_the_connection_tools_have_words_and_reading_messages_or_tasks_is_an_outside_read():

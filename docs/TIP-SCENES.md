@@ -279,6 +279,7 @@ shows must be there, **whole**, for its role: a line is not found among the butt
 | The lock's sentence for an account with no password | the script `bombadil-lock` itself: the test reads the sentence out of it and lets the launcher say it |
 | The Watching and Now cards' labels, values and why, the strips, "On it", the buttons | the shell's own QML, driven by the harnesses of `tests/test_desk_qml.py` and `tests/test_pill_qml.py` |
 | The Widgets card: its title, the widgets it lists in its order, the words of the three parts of each control and which part is raised | the shell's own `WidgetsCard.qml`, driven by the harness of `tests/test_widgets_card_qml.py` with the rows `desk.Desk.snapshot` sends, once for the desk as it ships and once for one that keeps Machine |
+| The hands in the browser ("Opening example.com", "Clicking “Renew all” on example.com") and the row "You have the browser" with its Continue and Done | `narrate.tool_step`; the real `browserd.tools.Broker` on a stand-in for the browser service, whose click the person stops, through `Narrator.hands`; and the shell's own `WheelRow.qml`, given the `wheel` message that broker sends |
 | The day the word `today` draws: "Looking at your day", the line that names the first meeting and counts the rest, the card's title, each row's time and title, and Join where a meeting has a call | `launcher.Launcher.doing`, `agenda.Agenda.word` (so `today.day_line` and `today.day_card`) on a made-up day of three at 09:41, `cards.accept`, and the shell's own `ListFace.qml`, driven by the harness of `tests/test_today_qml.py` |
 | A command's output | `providers.Shell`, and the command itself |
 | The Brain's sentence about a file | the fixture of `tests/test_brain_focus.py` |
@@ -288,6 +289,10 @@ What else the test holds, beyond "this sentence is said":
 - **One step is one step.** A line with a `command` has the amber edge that command has; a window is the app the
   line before it names ("Building Tickets" then a `Tickets` window); a picture is the one "Drawing ..." and
   "Showing ..." say it is; a stop is of the step that was running and an undo of what was asked.
+- **The browser row's chips stay on the browser row.** "You have the browser" always has Continue and Done beside it,
+  no other line has them, and the stone is not working then. The word the scene types to go on is the word a press on
+  the real Continue sends, and the click that is made after it is the one the person stopped. The button the scene
+  shows the machine click is asked of the real guard (`browserd/leaving.py`), which has to let it be clicked.
 - **Undo and Details are for a turn that changed something.** The test holds it both ways: a real `!command` is run
   through agentd and its `turn_end` (nothing changed) is given to the real pill, which draws no button under it, so a
   bang scene shows none; and every line with Undo and Details comes after a step the narrator counts as a change. Open
@@ -367,12 +372,13 @@ tip's words, and what it draws is what the desk draws.
 | `whyhere` | a file open; "where did this come from?"; the Brain's own sentence about it; the word "brain"; the Brain window | the Brain's `focus` and `launcher._whyhere`, `_brain` |
 | `draw` | the ask; "Drawing “How a VPN works”"; four boxes; the agent's explanation | `agentd.picture`; the explanation is the agent's |
 | `tell-me-when` | the ask; "Making a note to tell you: New file in Downloads"; the reply; another window, some other work; "lease.pdf is in Downloads." with Open | `narrate.tool_step`, `standing.Firing.words` through `autopilot.Autopilot`; the reply is the agent's |
+| `browser` | the ask; "Opening example.com" and the page sliding in from the right; "Clicking “Renew all” on example.com"; the person takes the browser and the row says "You have the browser", with Continue and Done; "continue"; the same click, and the page with its new dates; the reply | the lines of the hands in the browser, `shell/WheelRow.qml`; the page's words and the reply are the example's |
 | `today` | Super, the word, Enter; "Looking at your day"; the day in a panel, two calls with Join and a lunch; "Design review at 10:00, then 2 more." | `launcher.Launcher.doing`, `today.day_line`, `today.day_card`, the card's own QML |
 | `toolchain` | the Now card with the route and its why; an amber step with its command, the counter near 40 s; the next step; the card goes done in the same moment as "Installed rust. cargo is ready." and its Undo and Details | the Now card's own words, `narrate.shell_step`; the plan's steps and the reply are the agent's |
 | `tests` | the ask; "Watching Shop tests"; the Watching card counting; the reply; the card reads "done in 3 min" and "finished" as the line says "Shop tests is done in 3 min." | `jobs.ending`, the Watching card |
 | `code-picture` | the ask; "Drawing “How the shop modules fit”"; cli, server and store with one lit; the explanation | `agentd.picture`; the boxes and the explanation are the agent's |
 | `disk` | "Drawing your disks"; three bars, the fullest amber; "Showing your disks." | `sysmap.capture_disks` |
-| `pause` | "pause Claude"; the pause line; an ask that waits as a grey chip; "resume claude"; "Claude is back. Running your waiting ask." | `rest.words`, `kept`, `back` |
+| `pause` | "pause {ai}" (the scene names the AI in use, `{ai}`); the pause line; an ask that waits as a grey chip; "resume {ai}"; "{ai} is back. Running your waiting ask." | `rest.words`, `kept`, `back` |
 | `desk` | a Now card; "desk"; it folds to the strip "step 2 of 2"; "Folded the desk."; "desk" again; the card is back and "Unfolded the desk." | `desk.Desk.apply`, the strips' own words |
 | `keep` | "widgets"; "Here are the widgets." and the Widgets card, a row for each widget with the part that is raised; Machine changes to Keep, "Machine stays on the desk."; the Machine card kept | `launcher.Launcher._widgets`, `desk.Desk.apply`, the Widgets card's own QML, `vitals.Vitals` |
 | `why` | the ask "install docker and set it up"; an amber install, counting; Super, "why"; the agent's reason, the install still going | `narrate.shell_step`, `Narrator.why_text` |
@@ -388,7 +394,7 @@ Where a scene is less than the whole tip, it says so here, so the next person do
   folding.
 - `why` ends on the reason it gives, not on the return to the step: the reason is the payoff, and the step it
   came from is the scene's middle.
-- `pause` ends with the stone at rest after "Claude is back. Running your waiting ask." The real stone is working a
+- `pause` ends with the stone at rest after "Claude is back. Running your waiting ask." (with "Codex" when Codex is chosen) The real stone is working a
   moment later, but a line over a working stone is one line, elided, and this one is 41 characters: it would be cut on
   the poster. The poster's stone is in ink and stands the same in either face.
 - `code-picture` draws the picture but not a click on a box that opens the file.
@@ -398,6 +404,11 @@ Where a scene is less than the whole tip, it says so here, so the next person do
   that is raised, and not the card's three-part control, its questions or "Reset the desk". It shows three of the
   six widgets the card lists (Now, Watching and Machine, in the card's own order; a window holds three rows on the
   poster) and not the restart a kept widget survives: the scene ends on the Machine card the desk then shows.
+- `browser` draws the browser panel with the `window` beat, from the right as the panel comes, and a page as a title
+  and two rows. No beat draws the orange frame round the page, the pointer that glides to the button or the person's
+  own mouse, so the move that takes the browser is said by the tip's line and seen by what follows it. The row above
+  the pill is drawn as a line with two buttons, which is what it looks like, in the place of the line it stands
+  under. The turn's closing line between the two ("Say continue when you are done.") is left out.
 - `today` draws the day's card with the `window` beat as well: the time and the title of a meeting side by side, and
   Join as the value. It leaves out the second line of a row (who is there and where), the free time between meetings,
   when the calendar was last read and the line about tomorrow, and it draws every Join grey, where the card has the
@@ -406,8 +417,8 @@ Where a scene is less than the whole tip, it says so here, so the next person do
 - `lock` shows the words and not the lock screen, nor the drawer the password is typed in. On a computer whose account
   has a password already, the first `lock` locks.
 - `bluetooth` draws the list with the `window` beat, as rows with a value, and not the program `bluetui` as it looks.
-- The example content of a window (the Tickets rows, Notes, the Brain's rows) is tagged `model`: it is the
-  agent's work, not a sentence of the code.
+- The example content of a window (the Tickets rows, Notes, the Brain's rows, the page of loans) is tagged `model`:
+  it is the agent's work or somebody's page, not a sentence of the code.
 
 ## Tests
 
@@ -445,7 +456,7 @@ Where a scene is less than the whole tip, it says so here, so the next person do
 1. Say the tip in three phases (you ask, it works, you have it) and give each a caption of at most three words.
 2. Write the beats, putting `phase = 1` and `phase = 2` on the beats that open the second and third phase. Type
    the tip's own words, and let what the machine says be what the code says: find the sentence in the code first
-   (`narrate`, `launcher`, `desk`, `jobs`, `vitals`, `rest`, `sysmap`, `autopilot`, `today`) and copy it, with its
+   (`narrate`, `launcher`, `desk`, `jobs`, `vitals`, `rest`, `sysmap`, `browserd/tools`, `autopilot`, `today`) and copy it, with its
    placeholders filled.
 3. Tag every string. Anything the code says is `template`, and it has to be the real sentence. The agent's reply,
    the example content of a window and the steps of a plan are `model`; a command's output is `output`.

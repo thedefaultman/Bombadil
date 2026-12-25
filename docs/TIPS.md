@@ -30,7 +30,7 @@ scene is not true are in [`TIP-SCENES.md`](TIP-SCENES.md).
 
 | File | What it is |
 |---|---|
-| `share/tips/tips.toml` | The twenty-six tips, one `[[tip]]` row each, each with its scene in `beats`: the twenty of the brief's seed, `tell-me-when`, which came with promises and watchers, `today`, which came with the calendar, `computer`, `lock` and `bluetooth`, which came with the machine's own words, and `note`, which came with the notes. The only place a tip's words live. |
+| `share/tips/tips.toml` | The twenty-seven tips, one `[[tip]]` row each, each with its scene in `beats`: the twenty of the brief's seed, `tell-me-when`, which came with promises and watchers, `browser`, which came with the hands in the browser, `today`, which came with the calendar, `computer`, `lock` and `bluetooth`, which came with the machine's own words, and `note`, which came with the notes. The only place a tip's words live. |
 | `src/bombadil/tips.py` | Loads and checks the table, decides which tips this machine can back (`Facts`, `backed`), fills the placeholders, keeps `tips.json`, picks the card, counts tips as tried. Standard library only; every file it reads and the clock are parameters, so the tests hand it text and a date. |
 | `src/bombadil/agentd.py` | Owns one `Tips`. Tells every client the `tips` message when it changed, answers the shell's `tips` ops, remembers a button's words, and feeds `Tips` the evidence it sees (the words typed, a launcher action, a tool, a job, a `!` command, a stop). |
 | `src/bombadil/paths.py` | `tips_file()` (`~/.local/state/bombadil/tips.json`) and `tips_table()` (`share/tips/tips.toml` beside the package). |
@@ -75,7 +75,7 @@ exclamation mark, no em-dash, no "will", "tomorrow" or "later".
 | `needs` | Gates, all of which must be met (below). |
 | `card` | `true` by default. `false` when the tip's button does not fit the card's row (the button, its inset and "All tips ›" must fit 272 px): only the app shows it. |
 | `tried_when` | Evidence agentd matches against its own live events (below). |
-| `captions` | Three phase captions of at most three words, under the stage in the app and beneath the three stills under reduced motion. "You ask", "It works", "You have it" unless the brief words a tip's own (it does for the first tip only: "You ask", "It builds", "You have it"). Like the lines, they are proposals for the voice thread. |
+| `captions` | Three phase captions of at most three words, under the stage in the app and beneath the three stills under reduced motion. "You ask", "It works", "You have it" unless a tip has a reason for its own. Two have: the brief words the first tip's ("You ask", "It builds", "You have it"), and `browser`'s are the three things it teaches ("You ask", "Watch, take over", "Say continue"). `tests/test_tips.py` names both. Like the lines, they are proposals for the voice thread. |
 | `beats` | The scene: a list of beats, 6 to 8 s, every string tagged (`TIP-SCENES.md`). Every shipped row has one, and `tests/test_tips.py` fails on a row without. The loader still accepts `beats = []` (a row being added), and the card then has no poster to draw. |
 
 `load_rows` checks every row and **leaves out** a bad one instead of half-using it (a wrong gate, captions that are
@@ -111,7 +111,9 @@ most, who has not connected one yet.
 
 `{app}` is the title of the newest app in `~/Apps` (the one whose `main.qml` was written last), falling back to
 its folder name. `{project}` is the newest folder in `~/Projects` (a dot folder is not one). `{ai}` is the name of
-the AI in use. A tip whose placeholder cannot be filled is not backed.
+the AI in use. They are filled in the line, in the words and in every text of the beats, so a scene names the AI
+the person uses ("pause {ai}", "{ai} is paused."): a beat never names an AI itself. A tip whose placeholder cannot
+be filled is not backed.
 
 The names come from the machine, and a name goes into the pill as words: an app the AI wrote could be called
 anything. So a name is used only when it starts with a letter or a digit (never `!` or `~`, which would turn it

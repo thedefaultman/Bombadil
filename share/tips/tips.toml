@@ -4,14 +4,15 @@
 #   id          unique, kebab-case, never reused once shipped
 #   section     start | work | code | machine
 #   order       a whole number, fixed inside its section
-#   line        one line, at most 272 px at 13 px Inter; {app}, {project} and {ai} are filled from the machine
+#   line        one line, at most 272 px at 13 px Inter; {app}, {project} and {ai} are filled from the machine,
+#               here, in words and in every text of a beat (a scene names the AI that is in use)
 #   words       exactly what the button puts in the pill ("" when the tip has no button)
 #   marks       words or keys drawn as marks in place of a button
 #   needs       what the machine must be able to do before the tip shows anywhere
 #   card        false for a tip only the Tips app shows (its button does not fit the card's row)
 #   tried_when  what agentd sees that makes the tip tried, with no model
-#   captions    three phase captions, at most three words each; "You ask", "It works", "You have it" unless the
-#               brief words a tip's own (only the first tip does). They are proposals for the voice thread.
+#   captions    three phase captions, at most three words each; "You ask", "It works", "You have it" unless a
+#               tip has a reason for its own (the first tip and `browser` do). They are proposals for the voice thread.
 #   beats       the scene, a list of beats: docs/TIP-SCENES.md has the vocabulary and the truth rule
 #
 # A tip whose gate is not met, or whose placeholder cannot be filled, is shown nowhere.
@@ -276,9 +277,33 @@ beats = [
 ]
 
 [[tip]]
-id = "today"
+id = "browser"
 section = "work"
 order = 7
+line = "Watch it click. Move the mouse to take over."
+words = "Renew my library books"
+marks = []
+needs = ["model"]
+card = true
+tried_when = ["words", "tool:browser_click"]
+captions = ["You ask", "Watch, take over", "Say continue"]
+beats = [
+  { type = "Renew my library books" },
+  { key = "enter", phase = 1 },
+  { stone = "working", line = "Opening example.com", tag = "template", counter = true },
+  { window = "My loans", tag = "model", from = "right", rows = [["Bread at home", "Due Oct 3"], ["Learn to sail", "Due Oct 3"]] },
+  { line = "Clicking “Renew all” on example.com", tag = "template" },
+  { stone = "rest", line = "You have the browser", tag = "template", buttons = ["Continue", "Done"] },
+  { type = "continue", phase = 2 },
+  { key = "enter" },
+  { stone = "working", line = "Clicking “Renew all” on example.com", tag = "template", counter = true },
+  { window = "My loans", tag = "model", reload = true, from = "right", rows = [["Bread at home", "Due Oct 24"], ["Learn to sail", "Due Oct 24"]], stone = "done", line = "Renewed both. They are due Oct 24." },
+]
+
+[[tip]]
+id = "today"
+section = "work"
+order = 8
 line = "Say today to see your day and join a call."
 words = "today"
 marks = []
@@ -298,7 +323,7 @@ beats = [
 [[tip]]
 id = "note"
 section = "work"
-order = 8
+order = 9
 line = "Start with note: to keep a thought at once."
 words = "note: …"
 marks = []
@@ -410,15 +435,15 @@ card = true
 tried_when = ["local:rest"]
 captions = ["You ask", "It works", "You have it"]
 beats = [
-  { type = "pause Claude" },
+  { type = "pause {ai}" },
   { key = "enter", phase = 1 },
-  { stone = "resting", line = "Claude is paused. Your apps and files still work.", tag = "template" },
+  { stone = "resting", line = "{ai} is paused. Your apps and files still work.", tag = "template" },
   { type = "tidy my downloads" },
   { key = "enter" },
-  { queue = ["tidy my downloads"], wait = "paused", line = "Kept until you resume Claude. Nothing on this computer matches.", tag = "template" },
-  { type = "resume claude", phase = 2 },
+  { queue = ["tidy my downloads"], wait = "paused", line = "Kept until you resume {ai}. Nothing on this computer matches.", tag = "template" },
+  { type = "resume {ai}", phase = 2 },
   { key = "enter" },
-  { queue = [], stone = "rest", line = "Claude is back. Running your waiting ask.", tag = "template" },
+  { queue = [], stone = "rest", line = "{ai} is back. Running your waiting ask.", tag = "template" },
   { hold = 600 },
 ]
 
