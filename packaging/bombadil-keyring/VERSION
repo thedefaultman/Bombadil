@@ -1,6 +1,2 @@
-# The keyring package's version moves with what it holds: the key in signing-key.asc and the list in revoked.
-# A computer takes a keyring only when its version is higher, so change signing-key.asc or revoked and this file together:
-# version is the day, and sha256 is the digest of signing-key.asc followed by revoked (scripts/build-package.sh checks it).
-#   cat packaging/bombadil-keyring/signing-key.asc packaging/bombadil-keyring/revoked | sha256sum
 version=20261225
 sha256=1c94db29fdd34acb10168714db2650c0c3531d71217aba97ebb135ecfca48081

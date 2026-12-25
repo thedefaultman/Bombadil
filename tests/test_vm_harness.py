@@ -1868,8 +1868,10 @@ def test_no_file_in_the_repo_names_the_retired_updater():
 
 
 UNSIGNED_WORDS = ("trusted without a signature", "Optional TrustAll")
-# The one place that writes "Optional TrustAll": the pacman.conf mkarchiso reads while the image is built, whose repository is
-# a directory the same build has just made. The image's own file (packaging/bombadil/root/etc/pacman.d/bombadil.conf) is signed.
+# The one place that writes "SigLevel = Never": the pacman.conf mkarchiso reads while the image is built, whose repository is a
+# directory the same build has just made and verified (scripts/build-package.sh runs scripts/release/verify-repo.sh on it), and
+# whose key is a development key that the build container's pacman keyring has never heard of. The image's own file
+# (packaging/bombadil/root/etc/pacman.d/bombadil.conf) requires the signature.
 BUILD_TIME_ONLY = ROOT / "scripts/pacman-conf-with-repo.sh"
 
 
@@ -1882,7 +1884,7 @@ def text_files_under(*folders: str) -> list[Path]:
     return found
 
 
-def test_no_script_or_packaged_file_says_the_repository_is_trusted_unsigned_but_the_build_time_one():
+def test_no_script_or_packaged_file_says_the_repository_is_trusted_unsigned():
     said = {}
     for path in text_files_under("scripts", "packaging", "iso"):
         try:
@@ -1892,15 +1894,22 @@ def test_no_script_or_packaged_file_says_the_repository_is_trusted_unsigned_but_
         for words in UNSIGNED_WORDS:
             if words in text:
                 said.setdefault(path.relative_to(ROOT).as_posix(), []).append(words)
-    allowed = {BUILD_TIME_ONLY.relative_to(ROOT).as_posix(): ["Optional TrustAll"]}
-    assert {k: sorted(v) for k, v in said.items()} == {k: sorted(v) for k, v in allowed.items()}
+    assert said == {}
 
 
-def test_the_build_time_pacman_conf_is_the_only_place_that_writes_optional_trustall():
+def test_the_build_time_pacman_conf_is_the_only_place_that_skips_the_signature():
     # It is read by mkarchiso on the build machine and never reaches the image: the build removes nothing, it just never copies it.
     text = BUILD_TIME_ONLY.read_text()
-    assert 'print "SigLevel = Optional TrustAll"' in text
+    assert 'print "SigLevel = Never"' in text
     assert "/etc/pacman.d" not in text.split("awk", 1)[0]
+    found = []
+    for path in text_files_under("scripts", "packaging", "iso"):
+        try:
+            if "SigLevel = Never" in path.read_text():
+                found.append(path.relative_to(ROOT).as_posix())
+        except UnicodeDecodeError:
+            continue
+    assert found == [BUILD_TIME_ONLY.relative_to(ROOT).as_posix()]
     conf = (PAYLOAD / "etc/pacman.d/bombadil.conf").read_text()
     assert (
         "SigLevel = Required DatabaseRequired" in conf and "Optional" not in conf and "TrustAll" not in conf

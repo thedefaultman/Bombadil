@@ -14,7 +14,7 @@ repo="$(cd "$repo" && pwd)"
 # scripts/build-package.sh has already checked every signature in it against the keyring it holds (scripts/release/verify-repo.sh).
 # The container this runs in has pacman's keyring for Arch's repositories and not the key of this build, a development key that
 # was made a minute ago for a build that is not a release, so pacman would stop at "key is unknown". The image's own
-# /etc/pacman.d/bombadil.conf is another file and requires the signature: scripts/build-iso.sh reads it back.
+# repository file is another file and requires the signature: scripts/build-iso.sh reads it back.
 awk -v repo="$repo" '
   !done && /^\[core\]/ {
     print "[bombadil]"; print "SigLevel = Never"; print "Server = file://" repo; print ""; done = 1
