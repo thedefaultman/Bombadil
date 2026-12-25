@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+# Hold greetd back until the graphics driver has the screen, and never longer than 8 seconds.
+#
+# Until a driver loads, the kernel draws on the picture the firmware left (simpledrm). nvidia, amdgpu, xe and i915 take
+# that away when they start, and a Hyprland that opened it a moment earlier loses its screen. So this waits while the
+# firmware's screen (or none) is all there is and a driver that will claim a display controller is still on its way. It
+# does not wait when the real screen is up already (a VM, a driver in the initramfs), with nomodeset, or for a
+# controller no driver wants.
+#
+# Run by greetd's drop-in before greetd, which starts whatever this says. It only reads /sys; the tests give it another.
+set -uo pipefail
+shopt -s nullglob
+sys="${BOMBADIL_SYS:-/sys}"
+cmdline="${BOMBADIL_CMDLINE_FILE:-/proc/cmdline}"
+limit="${BOMBADIL_GRAPHICS_WAIT:-8}"   # seconds
+
+declare -A drivers=()   # controller -> the modules that would be loaded for it
+declare -A settled=()   # controller -> how many looks in a row those were all loaded and there was still no card
+
+# Is the screen a real driver's? There is a card, and none of the cards is the firmware's picture.
+real_screen() {
+  local card device found=1
+  for card in "$sys"/class/drm/card*; do
+    [[ "${card##*/}" =~ ^card[0-9]+$ ]] || continue   # not a connector (card1-eDP-1)
+    device=$(readlink -f "$card/device") || continue
+    [[ "$device" != *framebuffer* ]] || return 1      # simple-framebuffer.0, efi-framebuffer.0
+    found=0
+  done
+  return $found
+}
+
+# Has this controller a card of its own? The firmware's picture hangs under the controller that shows it
+# (0000:00:02.0/simple-framebuffer.0/drm/card0), and is not one.
+has_card() {  # has_card PCI_DEVICE
+  local card
+  for card in "$1"/drm/card* "$1"/*/drm/card*; do
+    [[ "$card" == *framebuffer* ]] || return 0
+  done
+  return 1
+}
+
+# The modules that would be loaded for a controller, without the ones modprobe.d switches off. (modprobe -R lists those
+# too, whatever -b says; -D leaves them out, and prints the file of each module with everything it needs.) For an NVIDIA
+# card that is nvidia and nvidia_drm: its card comes from the second one, a second or two after the first is up.
+drivers_for() {  # drivers_for MODALIAS
+  local name files
+  files=$(modprobe -bqD "$1" 2>/dev/null) || return 0
+  files="${files//-/_}"
+  while read -r name; do
+    name="${name//-/_}"
+    [[ "$files" =~ (^|[/[:space:]])"$name"(\.ko|[[:space:]]|$) ]] && echo "$name"
+  done < <(modprobe -qR "$1" 2>/dev/null)
+  return 0
+}
+
+# Is a card still coming for this controller?
+coming() {  # coming PCI_DEVICE
+  local dev=$1 alias driver module state all=1
+  if has_card "$dev"; then return 1; fi
+  driver=$(readlink "$dev/driver" 2>/dev/null)
+  # Handed to a virtual machine: it never gets a card here.
+  [[ "${driver##*/}" != vfio-pci && "${driver##*/}" != pci-stub ]] || return 1
+  if [[ ! -v drivers["$dev"] ]]; then
+    read -r alias 2>/dev/null <"$dev/modalias" || alias=""
+    drivers[$dev]=$(drivers_for "$alias")
+  fi
+  [[ -n "${drivers[$dev]}" ]] || return 1
+  while read -r module; do
+    # "live" once the module's own start is over. A driver built into the kernel has no such file.
+    state=live
+    if [[ ! -d "$sys/module/$module" ]]; then state=absent
+    elif [[ -r "$sys/module/$module/initstate" ]]; then read -r state <"$sys/module/$module/initstate"; fi
+    [[ "$state" == live ]] || all=0
+  done <<<"${drivers[$dev]}"
+  # Every driver it could have has started, and there is no card: after a second of that, none is coming.
+  if (( all )); then settled[$dev]=$(( ${settled[$dev]:-0} + 1 )); else settled[$dev]=0; fi
+  (( ${settled[$dev]} < 10 ))
+}
+
+anything_coming() {
+  local dev class found=1
+  for dev in "$sys"/bus/pci/devices/*; do
+    read -r class 2>/dev/null <"$dev/class" || continue
+    [[ "$class" == 0x03* ]] || continue   # a display controller
+    if coming "$dev"; then found=0; fi
+  done
+  return $found
+}
+
+read -r line 2>/dev/null <"$cmdline" || line=""
+[[ " $line " != *" nomodeset "* ]] || exit 0
+SECONDS=0
+waited=0
+while (( SECONDS < limit )) && ! real_screen && anything_coming; do
+  waited=1
+  sleep 0.1
+done
+if (( waited )); then
+  if real_screen; then echo "The graphics driver was ready after $SECONDS s"
+  else echo "No graphics driver took the screen in $SECONDS s; starting without one"; fi
+fi
+exit 0

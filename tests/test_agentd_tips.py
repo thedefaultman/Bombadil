@@ -29,7 +29,7 @@ from test_agentd import (
 )
 from test_jobs import Systemd
 
-from bombadil import agentd, apps, paths, procs, providers
+from bombadil import agentd, apps, paths, procs, providers, tips
 from bombadil.jobs import Jobs
 from bombadil.tips import Tip, Tips, read_table
 
@@ -41,6 +41,7 @@ PICTURE = {"card": {"type": "diagram", "text": "a picture"}}
 def quiet_machine(monkeypatch):
     monkeypatch.setattr(agentd.sysmap, "snapshot", lambda *a, **k: {})
     monkeypatch.setattr(agentd, "TIPS_TURN_AFTER", TIP_DELAY)
+    monkeypatch.setattr(tips, "has_bluetooth", lambda radios=None: False)   # (whatever runs the tests may have one)
 
 
 class Day:
@@ -405,7 +406,8 @@ async def test_list_is_answered_on_that_connection_and_holds_what_this_machine_b
     # widget, so that tip is here (the word "widgets" is a launcher word).
     assert ids == ["make-an-app", "picture", "esc", "timer", "machine", "bang",
                    "passwords",
-                   "whyhere", "draw", "tell-me-when", "browser", "toolchain", "disk", "pause", "keep", "why"]
+                   "whyhere", "draw", "tell-me-when", "browser", "toolchain", "disk", "pause", "keep", "why",
+                   "computer"]
     assert [t["tried"] for t in answer["list"]][:3] == [False, True, False]
     assert not any(t["new"] for t in answer["list"])
     pause = next(t for t in answer["list"] if t["id"] == "pause")
@@ -723,6 +725,8 @@ async def _typed(d, w, r, text):
     ("tickets", ["open-app"]), ("open tickets", ["open-app"]), ("close tickets", []),
     ("how am I connected", ["picture"]), ("where did my disk go", ["picture", "disk"]),
     ("widgets", ["keep"]), ("show my widgets", ["keep"]),
+    ("this computer", ["computer", "picture"]), ("does my wifi work", ["picture"]),
+    ("lock", ["lock"]), ("set a password", []), ("bluetooth", ["bluetooth"]),
     ("brain", []), ("history", []), ("tell me about desks", None)])
 async def test_a_launcher_word_that_worked_tries_the_tip_it_is(home, monkeypatch, typed, tried):
     apps.create("Tickets", "import QtQuick\nItem {}\n")
@@ -903,7 +907,8 @@ async def test_a_plan_of_two_steps_is_a_card_seen(home):
     server, r, w, _ = await _serve(d)
     assert d.tips.state.desk_seen is False and "desk" not in [t["id"] for t in d.tips.listing()]
     await _ask(w, "install ffmpeg and open the browser")
-    await _events_until(r, lambda m: m.get("kind") == "plan")
+    # (the plan comes a step at a time, and one step is no card)
+    await _events_until(r, lambda m: m.get("kind") == "plan" and len(m["steps"]) >= 2)
     assert d.tips.state.desk_seen is True
     assert "desk" in [t["id"] for t in d.tips.listing()]
     await _say(w, {"type": "stop"})

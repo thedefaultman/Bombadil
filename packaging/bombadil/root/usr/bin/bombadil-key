@@ -1,0 +1,316 @@
+#!/bin/bash
+# What a key on the keyboard, or the lid, does. Hyprland runs it (share/hypr/bombadil.lua has the keys).
+#
+#   bombadil-key volume-up | volume-down | mute | mic-mute
+#   bombadil-key brightness-up | brightness-down
+#   bombadil-key play | next | previous
+#   bombadil-key screenshot | lock
+#   bombadil-key lid-close | lid-open
+#   bombadil-key screens-changed    (a screen came or went)
+#
+# The change comes first and is made right here, with wpctl or brightnessctl, so a key works while the bar is down.
+# Then the bar is told how things stand (its IPC target "level", shell/LevelState.qml has the words); a bar that is
+# not there, or hangs, costs nothing. A held key runs this many times a second, so two rules keep that in order:
+# one run at a time changes anything and one that has to wait too long gives up, and one run at a time talks to the
+# bar, reading the level just before it does, so the bar never shows an old one after a new one.
+#
+# Exit: 0 done, 1 it could not be done (the bar says so), 2 no such action.
+export LC_ALL=C
+shopt -s nullglob
+
+bar=/usr/share/bombadil/shell/shell.qml
+share=${BOMBADIL_SHARE:-/usr/share/bombadil}
+[[ -d $share/share ]] && share+=/share    # (dev-session.sh names the folder itself)
+dimmer=$share/lock/screen
+sys=${BOMBADIL_SYS:-/sys}
+sink=@DEFAULT_AUDIO_SINK@
+mic=@DEFAULT_AUDIO_SOURCE@
+
+# Where the locks live. Without a place for them the keys still work, one run beside another.
+run=""
+[[ -n ${XDG_RUNTIME_DIR:-} ]] && run=$XDG_RUNTIME_DIR/bombadil
+[[ -z $run || -d $run ]] || mkdir -p "$run" 2>/dev/null || run=""
+
+# -- one at a time -----------------------------------------------------------------------------------------------------
+
+# Take the lock NAME, waiting at most SECONDS. False: somebody still has it.
+take() {
+    [[ -n $run ]] || return 0
+    { exec 9>"$run/key-$1.lock"; } 2>/dev/null || return 0
+    flock -w "$2" 9
+}
+give() { exec 9>&-; }
+
+# -- how things stand --------------------------------------------------------------------------------------------------
+
+# level KIND: sets value (a percentage) and muted, as they are now. False when they cannot be read.
+level() {
+    value=0 muted=false
+    case $1 in
+        volume) heard "$sink" ;;
+        mic) heard "$mic" ;;
+        brightness) backlight && lit ;;
+    esac
+}
+
+# "Volume: 0.45 [MUTED]", as wpctl says it.
+heard() {
+    local said whole part
+    said=$(timeout 2 wpctl get-volume "$1" 2>/dev/null)
+    [[ $said =~ ^Volume:\ ([0-9]+)\.([0-9][0-9]) ]] || return 1
+    whole=${BASH_REMATCH[1]} part=${BASH_REMATCH[2]}
+    value=$((10#$whole * 100 + 10#$part))
+    [[ $said == *"[MUTED]"* ]] && muted=true
+    return 0
+}
+
+# The screen's own light, in `light` (its folder) and `max`; false when this machine has none (a desktop computer, a
+# virtual one). Only the backlight class is looked at, so a keyboard's lights are never taken for the screen. A laptop
+# can list more than one: the kernel says to prefer the firmware's, then the platform's, then a raw one of the graphics
+# chip (Documentation/ABI/stable/sysfs-class-backlight), and of two raw ones it is the one whose screen is on.
+backlight() {
+    local dir type enabled most rank best=0
+    light="" max=0
+    for dir in "$sys"/class/backlight/*; do
+        most=0 type=raw enabled=""
+        { read -r most <"$dir/max_brightness"; } 2>/dev/null
+        [[ $most =~ ^[1-9][0-9]*$ ]] || continue
+        { read -r type <"$dir/type"; } 2>/dev/null
+        case $type in
+            firmware) rank=4 ;;
+            platform) rank=3 ;;
+            *)
+                { read -r enabled <"$dir/device/enabled"; } 2>/dev/null
+                rank=1
+                [[ $enabled == enabled ]] && rank=2
+                ;;
+        esac
+        if ((rank > best)); then best=$rank light=$dir max=$most; fi
+    done
+    [[ -n $light ]]
+}
+
+# The eye does not see light in even steps, so brightnessctl's percent is the fourth root of the light (-e4), and a
+# key's step is a step of that. seen VALUE: the same, in thousandths, in `seen`.
+seen() {
+    local low=0 high=1000 mid v=$1 m=$max
+    while ((m > 1000000)); do v=$((v / 10)) m=$((m / 10)); done    # (or the numbers do not fit)
+    while ((low < high)); do
+        mid=$(((low + high) / 2))
+        if ((mid * mid * mid * mid * m < v * 1000000000000)); then low=$((mid + 1)); else high=$mid; fi
+    done
+    seen=$low
+}
+
+# The darkest a key goes: a hundredth of the light, and never 0, which on many panels is no light at all.
+least() { floor=$((max / 100 > 0 ? max / 100 : 1)); }
+
+# How bright it is between that and full: 1 to 100.
+lit() {
+    local now=0 bottom
+    { read -r now <"$light/brightness"; } 2>/dev/null
+    [[ $now =~ ^[0-9]+$ ]] || now=0
+    least
+    seen "$floor"; bottom=$seen
+    seen "$now"
+    value=100
+    ((bottom < 1000)) && value=$(((seen - bottom) * 100 / (1000 - bottom)))
+    ((value < 1)) && value=1
+    return 0
+}
+
+# -- the bar -----------------------------------------------------------------------------------------------------------
+
+# (The -- is needed: quickshell has a command of its own called show, and takes ours for it without. It answers in a
+# twentieth of a second; a machine that is flat out or has no graphics driver needs more than one.)
+tell() {
+    level "$1" || return    # (rather nothing than a level that is not true)
+    timeout 3 quickshell ipc -p "$bar" call -- level show "$1" "$value" "$muted" >/dev/null 2>&1
+}
+
+# Have the bar show KIND: a level (volume, mic, brightness) or a few words it has for the name (screenshot, ...). A run
+# leaves a note and one run reads the notes, so many runs at once make one line of levels, each read when it is shown.
+# A run that finds another one at it can leave: the note is seen, because that one looks again after letting go.
+show() {
+    local note
+    if [[ -z $run ]] || ! { : >"$run/key-show.$1"; } 2>/dev/null; then tell "$1"; return; fi
+    while notes=("$run"/key-show.*) && ((${#notes[@]})); do
+        exec 8>"$run/key-bar.lock"
+        flock -n 8 || return
+        for note in "$run"/key-show.*; do
+            rm -f "$note"
+            tell "${note##*/key-show.}"
+        done
+        exec 8>&-
+    done
+}
+
+# Say why not, and stop.
+sorry() { show "$1"; exit 1; }
+
+# -- the screens -------------------------------------------------------------------------------------------------------
+
+# From Hyprland: `inner`, the built-in screens that are on (a laptop has one), `off`, the built-in ones that are turned
+# off, `other`, how many more are on, and `front`, the screen the person is on. Nothing when Hyprland does not answer.
+screens() {
+    local line name="" on=true
+    inner=() off=() other=0 front=""
+    while IFS= read -r line; do
+        case $line in
+            "Monitor "*" (ID "*) name=${line#Monitor } name=${name%% (ID *} ;;
+            $'\tfocused: yes') front=$name ;;
+            $'\tdisabled: true' | $'\tdisabled: false')
+                on=true
+                [[ $line == *true ]] && on=false
+                case $name in
+                    eDP-* | LVDS-* | DSI-*) if $on; then inner+=("$name"); else off+=("$name"); fi ;;
+                    # (Unknown-1 is what safe graphics has, whatever screen that is: it is not another one)
+                    HEADLESS-* | FALLBACK | Unknown-*) ;;
+                    *) $on && ((other += 1)) ;;
+                esac
+                ;;
+        esac
+    done < <(timeout 3 hyprctl monitors all 2>/dev/null)
+}
+
+dark() { timeout 3 hyprctl dispatch "hl.dsp.dpms({ action = \"$1\" })" >/dev/null 2>&1; }
+
+# Turn the built-in screens off, and not only dark, so their windows come over to the other one. (-r: Hyprland looks at a
+# changed rule when it next draws, and a desk at rest draws nothing until the clock's next minute.)
+inner_off() {
+    local name
+    for name in "${inner[@]}"; do
+        timeout 3 hyprctl -r eval "hl.monitor({ output = \"$name\", disabled = true })" >/dev/null 2>&1
+    done
+}
+
+# Is the lid closed? logind knows, also on a laptop that was started with it closed. False when it does not say.
+closed() {
+    [[ $(timeout 2 busctl get-property org.freedesktop.login1 /org/freedesktop/login1 \
+        org.freedesktop.login1.Manager LidClosed 2>/dev/null) == "b true" ]]
+}
+
+# -- the keys ----------------------------------------------------------------------------------------------------------
+
+case ${1:-} in
+    volume-up)
+        take change 0.3 || exit 0
+        timeout 2 wpctl set-volume -l 1 "$sink" 5%+ >/dev/null 2>&1 || { give; sorry no-sound; }
+        level volume
+        [[ $muted == true ]] && timeout 2 wpctl set-mute "$sink" 0 >/dev/null 2>&1    # louder means: I want to hear it
+        give
+        show volume
+        ;;
+    volume-down)
+        take change 0.3 || exit 0
+        timeout 2 wpctl set-volume "$sink" 5%- >/dev/null 2>&1 || { give; sorry no-sound; }
+        give
+        show volume
+        ;;
+    mute)
+        take change 2 || exit 0
+        timeout 2 wpctl set-mute "$sink" toggle >/dev/null 2>&1 || { give; sorry no-sound; }
+        give
+        show volume
+        ;;
+    mic-mute)
+        take change 2 || exit 0
+        timeout 2 wpctl set-mute "$mic" toggle >/dev/null 2>&1 || { give; sorry no-mic; }
+        give
+        show mic
+        ;;
+    brightness-up | brightness-down)
+        backlight || sorry no-brightness
+        least
+        step=5%+
+        [[ $1 == brightness-down ]] && step=5%-
+        take change 0.3 || exit 0
+        # A screen that was dimmed because nobody was there gets its light back first, or the step would count from the
+        # dim one and stay there. (The same key press has hypridle do that, beside this.)
+        [[ -n $run && -e $run/dimmed ]] && timeout 2 bash "$dimmer" undim >/dev/null 2>&1
+        timeout 2 brightnessctl -q -c backlight -d "${light##*/}" -e4 -n"$floor" set "$step" >/dev/null 2>&1 \
+            || { give; sorry no-brightness; }
+        give
+        show brightness
+        ;;
+    play) timeout 2 playerctl play-pause >/dev/null 2>&1 || sorry no-player ;;
+    next) timeout 2 playerctl next >/dev/null 2>&1 || sorry no-player ;;
+    previous) timeout 2 playerctl previous >/dev/null 2>&1 || sorry no-player ;;
+
+    screenshot)
+        pictures=$(xdg-user-dir PICTURES 2>/dev/null)
+        # (it answers the home folder itself when there is no such folder)
+        [[ $pictures == /* && ${pictures%/} != "${HOME%/}" ]] || pictures=$HOME/Pictures
+        folder=$pictures/Screenshots
+        mkdir -p "$folder" 2>/dev/null || sorry no-picture
+        printf -v name '%(%Y-%m-%d %H.%M.%S)T' -1
+        file=$folder/$name.png
+        # A second one in the same second gets a number; the name is taken before the picture is.
+        for ((n = 2; n < 100; n++)); do
+            { (set -C; : >"$file"); } 2>/dev/null && break
+            file="$folder/$name $n.png"
+        done
+        screens
+        timeout 10 grim ${front:+-o "$front"} "$file" >/dev/null 2>&1 || { rm -f "$file"; sorry no-picture; }
+        # (wl-copy stays behind to hand the picture to whoever pastes it)
+        timeout 3 wl-copy --type image/png <"$file" >/dev/null 2>&1
+        show screenshot
+        ;;
+
+    lock)
+        timeout 20 bombadil-lock >/dev/null 2>&1
+        case $? in
+            0) ;;
+            3) sorry no-password ;;
+            *) sorry no-lock ;;
+        esac
+        ;;
+
+    # logind decides whether a closed lid sleeps; this is what the screens do meanwhile, and when it stays awake (it is
+    # docked, or something is working on external power).
+    lid-close)
+        take lid 15 || exit 1
+        screens
+        if ((other > 0)); then
+            inner_off
+        else
+            timeout 10 bombadil-lock >/dev/null 2>&1
+            dark off
+        fi
+        ;;
+    lid-open)
+        take lid 15    # (whoever has it, a lid that opens gets its screen back)
+        screens
+        # No built-in screen that is known to be on: it was turned off, or Hyprland is too busy to say (a computer that just
+        # woke). The config again: the screen comes back as Bombadil's rules, or the person's own, have it.
+        if ((${#inner[@]} == 0)); then
+            timeout 5 hyprctl reload >/dev/null 2>&1
+            # With a mistake in the person's file Hyprland keeps the rules it had, also the one that turned the screen off.
+            screens
+            for name in "${off[@]}"; do
+                timeout 3 hyprctl -r eval "hl.monitor({ output = \"$name\", disabled = false })" >/dev/null 2>&1
+                sleep 0.5
+            done
+        fi
+        dark on
+        ;;
+    # Under a closed lid a screen can come (a dock, after the lid was closed or before the laptop started) and go: the
+    # same two rules, late. With the lid open there is nothing to do.
+    screens-changed)
+        take lid 15 || exit 1
+        closed || exit 0
+        screens
+        if ((other > 0)); then
+            inner_off
+        elif ((${#off[@]})); then
+            # The other one is gone, and nobody can see that the desk is open.
+            timeout 10 bombadil-lock >/dev/null 2>&1
+        fi
+        ;;
+
+    *)
+        echo "bombadil-key: no such action: ${1:-(none)}" >&2
+        exit 2
+        ;;
+esac
+exit 0

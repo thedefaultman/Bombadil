@@ -35,7 +35,7 @@ SHAPES = ("chain", "layers", "compare", "timeline")
 STATES = ("ok", "warn", "bad", "new", "gone", "active")
 SIDES = ("before", "after")
 OPENS = ("path", "unit", "package", "url", "turn")
-SOURCES = ("network", "boot", "service", "disks", "sound", "screens")   # what the machine itself drew
+SOURCES = ("network", "boot", "service", "disks", "sound", "screens", "computer")   # what the machine itself drew
 
 MAX_NODES = 12
 MAX_LINKS = 16
@@ -238,7 +238,7 @@ def validate_diagram(spec: dict) -> tuple[dict | None, list[str]]:
 # -- the kinds that come from connections: message, task, list --
 
 KINDS = ("message", "task", "list")
-CARD_SOURCES = ("connect", "notification", "mail", "autopilot")
+CARD_SOURCES = ("connect", "notification", "mail", "autopilot", "updates")
 REPLY_KINDS = ("slack_reply", "task_create", "task_comment", "copy")     # `copy` is no send: see the shell
 PROPOSAL_STATES = ("open", "sending", "sent", "unknown", "discarded")
 WARNING_KINDS = {
@@ -249,7 +249,8 @@ WARNING_KINDS = {
 }
 EDITS = ("line", "text", "date")
 ACTIONS = ("open", "disconnect", "connect", "copy_open", "dismiss",       # what a button may ask agentd for
-           "pause", "resume", "stop")                                      # ... of a row of Autopilot (autopilot.py)
+           "pause", "resume", "stop",                                      # ... of a row of Autopilot (autopilot.py)
+           "update")                                                       # ... of the updates card (updates/card.py)
 ROW_STYLES = ("primary", "quiet")
 BUTTONS = {"slack_reply": "Send", "copy": "Copy and open", "task_create": "Create", "task_comment": "Comment"}
 VIA = {"slack": "Slack", "linear": "Linear", "notion": "Notion", "jira": "Jira", "todoist": "Todoist",
@@ -339,7 +340,7 @@ def _via(card: dict) -> str:
     if card.get("type") == "task":
         return VIA.get(card.get("service", ""), str(card.get("service", "")).capitalize())
     if card.get("type") == "list":
-        return "This computer" if source == "autopilot" else "Connections"
+        return "This computer" if source in ("autopilot", "updates") else "Connections"
     return "Slack"
 
 

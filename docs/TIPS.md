@@ -30,7 +30,7 @@ scene is not true are in [`TIP-SCENES.md`](TIP-SCENES.md).
 
 | File | What it is |
 |---|---|
-| `share/tips/tips.toml` | The twenty-two tips, one `[[tip]]` row each, each with its scene in `beats`: the brief's twenty, `tell-me-when`, which came with promises and watchers, and `browser`, which came with the hands in the browser. The only place a tip's words live. |
+| `share/tips/tips.toml` | The twenty-five tips, one `[[tip]]` row each, each with its scene in `beats`: the brief's twenty, `tell-me-when`, which came with promises and watchers, and `browser`, which came with the hands in the browser. The only place a tip's words live. |
 | `src/bombadil/tips.py` | Loads and checks the table, decides which tips this machine can back (`Facts`, `backed`), fills the placeholders, keeps `tips.json`, picks the card, counts tips as tried. Standard library only; every file it reads and the clock are parameters, so the tests hand it text and a date. |
 | `src/bombadil/agentd.py` | Owns one `Tips`. Tells every client the `tips` message when it changed, answers the shell's `tips` ops, remembers a button's words, and feeds `Tips` the evidence it sees (the words typed, a launcher action, a tool, a job, a `!` command, a stop). |
 | `src/bombadil/paths.py` | `tips_file()` (`~/.local/state/bombadil/tips.json`) and `tips_table()` (`share/tips/tips.toml` beside the package). |
@@ -91,7 +91,7 @@ A tip is shown only where every gate in `needs` is met (the brief's rule 2). `Fa
 | Gate | Met when |
 |---|---|
 | `model` | an AI is chosen and not signed out (agentd's `access` is `ready` or `resting`). While the AI rests the list does not change: the tips still fill the pill. |
-| `installed` | the machine has an installed disk with restore points (`snaps.available`): undo works. Not the live USB. |
+| `installed` | the machine has an installed disk with restore points (`snaps.available`): undo works, and a password the person sets stays, which the lock needs. Not the live USB. |
 | `app` | there is an app in `~/Apps` whose name fits a button. |
 | `project` | there is a folder in `~/Projects` whose name fits a button. |
 | `sessions` | the coding-sessions code is on this machine. |
@@ -99,6 +99,7 @@ A tip is shown only where every gate in `needs` is met (the brief's rule 2). `Fa
 | `noticed` | the self-improvement code is on this machine (as `mail`). |
 | `keep` | the desk can keep a widget: true, since the desk's piece 2 (`kept` in `desk.py`, the word "widgets" and the Widgets card, [the desk page](architecture/desk.md#your-desk-keep-when-needed-off)). The "Keep a widget on your desk" tip is tried by the launcher word `widgets` (`local:widgets`). |
 | `desk-seen` | a desk card other than Tips has been on the screen. agentd sees the Machine card present, a plan of two steps, a step that touches the system or a job on the desk, and remembers it in `tips.json`. |
+| `bluetooth` | there is a Bluetooth chip or adapter (an `hci*` in `/sys/class/bluetooth`), looked for whenever the facts are read. |
 
 ### Placeholders
 
@@ -163,7 +164,7 @@ neither does pressing its button.
 | Evidence in `tried_when` | agentd sees |
 |---|---|
 | `words` | The words sent are the tip's own words (case, spaces and the end's marks aside), however they got into the pill. Also, **unedited**, the words a button put in the pill for that tip (`summon` with `tip: true` and its `id`). A `…` at the end means more after it still counts. |
-| `local:<kind>[:<target>]` | A launcher action of that kind ran well: `local:desk`, `local:picture:disks`, `local:app`, `local:undo`, `local:stop`. Closing or hiding an app, hiding a widget and resuming the AI do not count, and a rest counts only when it pauses. A failed action does not count. |
+| `local:<kind>[:<target>]` | A launcher action of that kind ran well: `local:desk`, `local:lock`, `local:picture:disks`, `local:picture:computer`, `local:app`, `local:undo`, `local:stop`. Closing or hiding an app, hiding a widget and resuming the AI do not count, and a rest counts only when it pauses. A failed action does not count, and a lock that asks for a password first is one. |
 | `tool:<name>` | The turn's tool call of that name worked (its result came back without an error). An MCP tool counts by its short name, so `tool:create_app` is the OS tool whatever its prefix. |
 | `job:start[:<kind>]` | A background job of that kind (`job`, `watch`, `timer`) was started. |
 | `bang` | A `!` command was typed. |

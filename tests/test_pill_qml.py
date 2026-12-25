@@ -1524,3 +1524,51 @@ def test_what_the_person_copies_goes_with_the_card_action_and_nothing_else_does(
     assert [m for m in bar.sent if m["type"] == "card_action"] == [
         {"type": "card_action", "card": "msg:n1", "action": "copy_open", "text": "Yes, the 14th."},
         {"type": "card_action", "card": "msg:n1", "action": "dismiss"}]
+
+
+OFFERS = [{"id": "back", "label": "Restart and go back", "primary": False},
+          {"id": "restart", "label": "Restart", "primary": True}]
+
+
+def test_an_updates_buttons_sit_under_its_closing_line_and_stay(bar):
+    bar.call("submit", "update")
+    bar.send(kind="turn_start", turn=1, prompt="Update")
+    bar.send(kind="turn_end", turn=1, seconds=90, changed=True, stopped=False, offers=OFFERS,
+             closing="Updated the kernel. Restart to finish: new kernel.")
+    assert bar.text() == "Updated the kernel. Restart to finish: new kernel."
+    assert bar.shown("offer_back") and bar.shown("offer_restart")
+    bar.pump(0.3)
+    bar.snap("9-update-done")
+    bar.click("offer_restart")
+    assert bar.sent[-1] == {"type": "offer", "turn": 1, "id": "restart"}
+
+
+def test_a_stopped_update_offers_to_finish_and_no_undo(bar):
+    bar.call("submit", "update")
+    bar.send(kind="turn_start", turn=2, prompt="Update")
+    bar.send(kind="turn_end", turn=2, seconds=9, changed=True, stopped=True,
+             line="Stopped after updating Arch's keys. Nothing else was updated.",
+             offers=[{"id": "finish", "label": "Finish it", "primary": True}])
+    assert bar.text().startswith("Stopped after updating")
+    assert bar.shown("offer_finish") and not bar.shown("undoButton")
+    bar.click("offer_finish")
+    assert bar.sent[-1] == {"type": "offer", "turn": 2, "id": "finish"}
+
+
+def test_the_buttons_go_with_the_next_turn(bar):
+    bar.send(kind="turn_start", turn=1, prompt="Update")
+    bar.send(kind="turn_end", turn=1, seconds=3, changed=True, offers=OFFERS, closing="Updated 3 things.")
+    bar.send(kind="turn_start", turn=2, prompt="hello")
+    assert not bar.shown("offer_back") and not bar.shown("offer_restart")
+
+
+def test_a_press_on_the_clock_asks_for_the_updates_card_and_a_second_puts_it_away(bar):
+    bar.call("toggleUpdates")
+    assert bar.sent[-1] == {"type": "updates"}
+    bar.send(type="card", card={"type": "list", "id": "updates", "source": "updates", "title": "Updates",
+                                "rows": [{"id": "all", "title": "3 updates", "actions": []}]})
+    sent = len(bar.sent)
+    bar.call("toggleUpdates")
+    assert len(bar.sent) == sent or bar.sent[-1].get("type") != "updates"
+    assert bar.pill.property("card") is None
+

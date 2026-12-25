@@ -1,0 +1,9 @@
+// Sleep although something holds sleep off: Bombadil holds it off while a turn, a job or a coding session works, and
+// `bombadil-sleep` is a person who says "sleep now". Without this rule nobody may, not even root ("The current polkit
+// policy does not allow root to ignore inhibitors without authentication"), and there is no agent to ask.
+polkit.addRule(function(action, subject) {
+    if (action.id == "org.freedesktop.login1.suspend-ignore-inhibit" &&
+        (subject.user == "root" || (subject.local && subject.active))) {
+        return polkit.Result.YES;
+    }
+});

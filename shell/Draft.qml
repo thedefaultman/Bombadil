@@ -259,7 +259,7 @@ Item {
         if (wanted) armTimer.restart()
         else { armTimer.stop(); armed = false }
     }
-    Timer { id: armTimer; interval: draft.armDelay; onTriggered: draft.armed = draft.wanted }
+    Wait { id: armTimer; wait: draft.armDelay; onOver: draft.armed = draft.wanted }
 
     // The press: once, with the fingerprint agentd gave for the content on the screen.
     function press() {

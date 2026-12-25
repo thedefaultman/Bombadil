@@ -13,7 +13,7 @@ that works and the exact vocabulary a beat is written in. Why a tip moves at all
 | `share/qml/Bombadil/TipScene.qml` | `Kit.TipScene`: draws the frame at the card's measures (a poster) or the app's (plays). Pure QtQuick: `Theme`, `QtQuick.Shapes` and `Kit.Stone`, with `font.family` set on every Text. Internal: not in the apps skill, and `bombadil-app check` refuses it in an app the agent writes. |
 | `share/qml/Bombadil/TipScene.js` | A `.pragma library` that says what is on the mini screen at any time `t`: `compile(beats)` lays the beats end to end, `frameAt(compiled, t)` returns the frame. It draws nothing and runs nothing. |
 | `share/qml/Bombadil/Stone.qml` | `Kit.Stone`, the mark: the pill's stone and the scenes' stone. See [The stone in the kit](#the-stone-in-the-kit). |
-| `share/tips/tips.toml` | The twenty-two tips, each with its scene in `beats`: see [The scenes](#the-scenes). |
+| `share/tips/tips.toml` | The twenty-five tips, each with its scene in `beats`: see [The scenes](#the-scenes). |
 | `src/bombadil/tip_scene.py` | The same vocabulary and timing for Python, standard library only, and the validator. `tests/test_tips.py` calls `validate(row, strict=True)` on every row of `share/tips/tips.toml`, so a bad scene in the table fails there. |
 | `tests/tip_fixtures.py` | Seventeen tips written for the renderer's tests, which between them use every beat, key and modifier. The renderer is tested against these, not against the shipped tips, so a tip's wording can change without a renderer test failing. |
 | `tests/test_tip_scene_qml.py`, `tests/test_tip_scene.py` | The renderer's frames, sizes and "nothing runs" tests, and the validator's. |
@@ -270,10 +270,12 @@ shows must be there, **whole**, for its role: a line is not found among the butt
 | Where the sentences are made | By |
 |---|---|
 | A step ("Building Tickets, 140 lines", "Installing docker" and its command, the amber edge), the reply ("Installed htop."), "Stopped while installing docker.", the reason | `narrate.tool_step`, `shell_step`, `Narrator.summary`, `stopped_line`, `why_text` |
-| What the launcher answers ("Opened Tickets.", "Folded the desk.", "Here are the widgets.", "Undone. System files go back to before ...", the Brain's lines), the lines of the pictures and the widget, and what a press on the Widgets card says ("Machine stays on the desk.") | `launcher.Launcher` (its `_app`, `_widget`, `_widgets`, `_undo`, `_brain`, `_whyhere`, `doing`), `desk.Desk.apply` (`toggle`, `set`), `agentd.AgentD.picture` and `stop` |
+| What the launcher answers ("Opened Tickets.", "Folded the desk.", "Here are the widgets.", "Undone. System files go back to before ...", the Brain's lines), the lines of the pictures and the widget, and what a press on the Widgets card says ("Machine stays on the desk.") | `launcher.Launcher` (its `_app`, `_widget`, `_widgets`, `_undo`, `_brain`, `_whyhere`, `_lock`, `_password`, `_bluetooth`, `doing`), `desk.Desk.apply` (`toggle`, `set`), `agentd.AgentD.picture` and `stop` |
 | A timer's title and its ending, the Machine card's rows and its why | `jobs.timer_title` and `ending`, `vitals.Vitals` |
 | The pause and its chip words | `rest.words`, `kept`, `back` |
 | The network picture and the disk picture, with their boxes and bars | `sysmap.capture_network` and `capture_disks` on the fixtures of `tests/test_sysmap.py` |
+| The picture of this computer: its title, its one box and its sentence | `sysmap.capture("computer")` on a made-up computer where everything works (`fake_sys.intel` in `tests/fake_sys.py`), with no model to its name |
+| The lock's sentence for an account with no password | the script `bombadil-lock` itself: the test reads the sentence out of it and lets the launcher say it |
 | The Watching and Now cards' labels, values and why, the strips, "On it", the buttons | the shell's own QML, driven by the harnesses of `tests/test_desk_qml.py` and `tests/test_pill_qml.py` |
 | The Widgets card: its title, the widgets it lists in its order, the words of the three parts of each control and which part is raised | the shell's own `WidgetsCard.qml`, driven by the harness of `tests/test_widgets_card_qml.py` with the rows `desk.Desk.snapshot` sends, once for the desk as it ships and once for one that keeps Machine |
 | The hands in the browser ("Opening example.com", "Clicking “Renew all” on example.com") and the row "You have the browser" with its Continue and Done | `narrate.tool_step`; the real `browserd.tools.Broker` on a stand-in for the browser service, whose click the person stops, through `Narrator.hands`; and the shell's own `WheelRow.qml`, given the `wheel` message that broker sends |
@@ -303,10 +305,13 @@ What else the test holds, beyond "this sentence is said":
 - **Pictures are the real ones.** The boxes of the network picture are a prefix of the nodes `capture_network`
   draws; the bars are filesystems `capture_disks` draws, amber exactly where it warns; the Machine card shows the
   rows the vitals make and how full each meter is; a fold shows the strips of the cards it folds; the reason is
-  what `why` answers with.
+  what `why` answers with. The picture of this computer is the one box a computer gets on which everything works, and
+  the line is its sentence.
+- **The lock asks and is answered.** The `lock` scene types `lock`, then the words that the lock's own sentence
+  quotes, then `lock` again, and only the last one locks.
 - **Typed is the tip's words.** What a scene types is the tip's `words` (a trailing `…` means more follows, and
-  `{app}` is filled), apart from the asks a stop, an undo or a pause is of, named in the test. Each goes where the
-  scene says (the launcher's `match` says a picture, a widget, a rest, an undo, a command), and the word a scene
+  `{app}` is filled), apart from the asks a stop, an undo or a pause is of and the password step of `lock`, named in
+  the test (`EXTRA`). Each goes where the scene says (the launcher's `match` says a picture, a widget, a rest, an undo, a command), and the word a scene
   completes is the word the pill completes.
 - **A `model` string is plain.** At most four lines on the card, no markdown, no second line, no emoji, a
   sentence when it is a line.
@@ -372,6 +377,9 @@ tip's words, and what it draws is what the desk draws.
 | `keep` | "widgets"; "Here are the widgets." and the Widgets card, a row for each widget with the part that is raised; Machine changes to Keep, "Machine stays on the desk."; the Machine card kept | `launcher.Launcher._widgets`, `desk.Desk.apply`, the Widgets card's own QML, `vitals.Vitals` |
 | `why` | the ask "install docker and set it up"; an amber install, counting; Super, "why"; the agent's reason, the install still going | `narrate.shell_step`, `Narrator.why_text` |
 | `undo` | an install and "Installed htop." with Undo; "undo"; "Undoing the last change"; the real undo reply | `narrate`, `launcher.Launcher._undo` |
+| `computer` | "this computer"; "Drawing this computer"; the picture with its one box, "Everything works"; "Everything works here." | `launcher`, `agentd.picture`, `sysmap.capture_computer` |
+| `lock` | "lock"; the sentence that asks for a password first; "set a password", "Opened the password."; "lock" again; "Locked." | `bombadil-lock`, `launcher.Launcher._lock`, `_password` |
+| `bluetooth` | "bluetooth"; "Opening Bluetooth", "Opened Bluetooth."; a window with the headphones that go from New to Connected | `launcher.Launcher._bluetooth`; the window's rows are examples |
 
 Where a scene is less than the whole tip, it says so here, so the next person does not take it for a mistake:
 
@@ -395,6 +403,10 @@ Where a scene is less than the whole tip, it says so here, so the next person do
   own mouse, so the move that takes the browser is said by the tip's line and seen by what follows it. The row above
   the pill is drawn as a line with two buttons, which is what it looks like, in the place of the line it stands
   under. The turn's closing line between the two ("Say continue when you are done.") is left out.
+- `computer` is drawn for a computer on which everything works. A part that needs something would have a box of its own.
+- `lock` shows the words and not the lock screen, nor the drawer the password is typed in. On a computer whose account
+  has a password already, the first `lock` locks.
+- `bluetooth` draws the list with the `window` beat, as rows with a value, and not the program `bluetui` as it looks.
 - The example content of a window (the Tickets rows, Notes, the Brain's rows, the page of loans) is tagged `model`:
   it is the agent's work or somebody's page, not a sentence of the code.
 

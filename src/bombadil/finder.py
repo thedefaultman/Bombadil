@@ -39,6 +39,8 @@ STOP = frozenset("""a an the my me i we you your our to of for and or in on at i
 this that these those with from by as can could would should will please just some any all how what where when
 which who why about into up out open show get make give want need find look there here then so if not no""".split()
                  + ["app", "apps", "application", "program", "thing", "stuff", "one"])
+# Words that start another one and have nothing to do with it: "make it blue" does not ask for Bluetooth.
+UNRELATED = frozenset({("blue", "bluetooth")})
 _WORD = re.compile(r"[a-z0-9]+")
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
@@ -98,7 +100,7 @@ def _hit(q: str, t: str) -> float:
     if q == t:
         return 1.0
     short, long = sorted((q, t), key=len)
-    if len(short) >= 3 and long.startswith(short):
+    if len(short) >= 3 and long.startswith(short) and (short, long) not in UNRELATED:
         return 0.6
     return 0.5 if len(short) >= 5 and _one_off(q, t) else 0.0
 
@@ -150,7 +152,7 @@ def _app_things(app_list: list) -> list[Thing]:
 
 # Commands that only show something: a chip may open these. The others (undo, hide, sign in, ...) change
 # something, so a sentence that nearly names one is not offered it.
-SHOWS = frozenset({"history", "desk", "brain", "wifi", "sound", "brightness", "battery"})
+SHOWS = frozenset({"history", "desk", "brain", "wifi", "bluetooth", "sound", "brightness", "battery"})
 
 
 def _opener(words: list, kinds) -> str:

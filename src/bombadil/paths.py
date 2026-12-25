@@ -43,6 +43,10 @@ def updates_file() -> Path:
     return _env_path("BOMBADIL_UPDATES", Path("/var/lib/bombadil/updates.json"))
 
 
+def updated_file() -> Path:
+    return _env_path("BOMBADIL_UPDATED", Path("/var/lib/bombadil/updated.json"))
+
+
 def voice_lines() -> Path:
     # Resolved like mcp_server._share(): /usr/share/bombadil/share when installed, the checkout otherwise.
     default = Path(__file__).resolve().parents[2] / "share" / "voice" / "lines.toml"

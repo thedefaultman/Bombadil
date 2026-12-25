@@ -260,6 +260,20 @@ def test_the_bars_are_the_filesystems_the_disk_picture_draws_and_the_full_one_is
     assert next(b["picture"] for b in BY_ID["disk"].beats if b.get("picture")) == said.disks["card"]["title"]
 
 
+def test_the_picture_of_this_computer_is_the_one_that_is_drawn_when_everything_works(said):
+    beat = next(b for b in BY_ID["computer"].beats if b.get("picture"))
+    assert beat["picture"] == said.computer["card"]["title"]
+    assert beat["boxes"] == [n["label"] for n in said.computer["card"]["nodes"]] and len(beat["boxes"]) == 1
+    assert BY_ID["computer"].beats[-2]["line"] == said.computer["line"] == said.computer["card"]["say"]
+
+
+def test_the_lock_scene_sets_the_password_the_lock_asked_for_and_then_locks():
+    typed = [b["type"] for b in BY_ID["lock"].beats if "type" in b]
+    lines = [b["line"] for b in BY_ID["lock"].beats if b.get("line")]
+    assert typed == ["lock", "set a password", "lock"]
+    assert f'"{typed[1]}"' in lines[0] and lines[-1] == "Locked."
+
+
 def test_a_finished_job_reads_the_same_on_its_card_and_on_the_line(said):
     """A job that ends is "done in 3 min" on its Watching row, "finished" on the card, and "<title> is done in 3 min."
     on the line, all at the same moment: a scene never shows the line done beside a card that is still counting."""
@@ -381,11 +395,12 @@ def filled(words):
 
 # What else a scene types besides the tip's words: the ask a stop or an undo is of, what waits, what follows.
 EXTRA = {"esc": {"install docker and set it up"}, "pause": {"tidy my downloads", "resume claude"},
-         "whyhere": {"brain"}, "undo": {"install htop"}, "browser": {"continue"}}
+         "whyhere": {"brain"}, "undo": {"install htop"}, "browser": {"continue"}, "lock": {"set a password"}}
 # Where a typed string goes: the launcher's action, or "model" for a sentence for the agent.
 GOES = {"How am I connected?": "picture", "Where did my disk go?": "picture", "How's the machine?": "widget",
         "pause Claude": "rest", "resume claude": "rest", "undo": "undo", "desk": "desk", "brain": "brain",
-        "where did this come from?": "whyhere", "why": "why", "!uname -r": "bang", "widgets": "widgets"}
+        "where did this come from?": "whyhere", "why": "why", "!uname -r": "bang", "widgets": "widgets",
+        "this computer": "picture", "lock": "lock", "set a password": "password", "bluetooth": "bluetooth"}
 
 
 def goes(text):

@@ -53,11 +53,11 @@ check hyprland-running wait_for 120 pgrep -x Hyprland
 uid=$(id -u user 2>/dev/null || echo 1000)
 run="/run/user/$uid"
 sock="$run/bombadil/agentd.sock"
-# Run a command inside the user's Hyprland session.
+# Run a command inside the user's Hyprland session (the newest: one that was killed leaves its folder behind).
 # shellcheck disable=SC2010
 as_user() {
   sudo -u user env HOME=/home/user XDG_RUNTIME_DIR="$run" \
-    HYPRLAND_INSTANCE_SIGNATURE="$(ls "$run/hypr" 2>/dev/null | head -1)" \
+    HYPRLAND_INSTANCE_SIGNATURE="$(ls -t "$run/hypr" 2>/dev/null | head -1)" \
     WAYLAND_DISPLAY="$(cd "$run" 2>/dev/null && ls wayland-* 2>/dev/null | grep -v lock | head -1)" "$@"
 }
 # Call one os-mcp tool the way the agent would.
@@ -109,6 +109,15 @@ check agentd-socket wait_for 90 test -S "$sock"
 check quickshell-running wait_for 60 pgrep -x quickshell
 # Right after login Hyprland can be too busy to answer for a while (the bar is still starting).
 check hypr-config-ok wait_for 6 no_config_errors
+# The idle watch dims, locks and darkens the screen when nobody is there, and nobody is here: these checks can take longer
+# than the ten minutes it waits, and then the pictures are black and a lock screen gets the keys. So it is looked at
+# first, and then stopped for the rest of the run.
+check laptop-idle-watch-running wait_for 60 as_user systemctl --user is-active --quiet bombadil-idle.service
+sleep 3
+# hypridle says so when it does not know a word of its config, and goes on without it.
+idle_config_ok() { local o; o=$(journalctl -b --no-pager -o cat _SYSTEMD_USER_UNIT=bombadil-idle.service 2>&1); tail -n 5 <<<"$o"; ! grep -Eiq 'config error|error in config|does not exist|invalid' <<<"$o"; }
+check laptop-idle-config-ok idle_config_ok
+as_user systemctl --user stop bombadil-idle.service
 check bar-layer wait_for 30 has_layer bombadil-bar
 check virtual-display-size virtual_display_size
 check audio-output wait_for 60 audio_sink
@@ -180,7 +189,7 @@ picture() {
   [[ "$1" != boot ]] || (( $(grep -oE '\\n[0-9.]+ (s|ms|min): ' <<<"$out" | wc -l) >= 3 ))
 }
 check os-mcp-lists-pictures bash -c 'printf "%s\n" "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}" | timeout 20 bombadil-os-mcp | grep -q system_map'
-for kind in network boot disks sound screens; do check "picture-$kind" picture "$kind"; done
+for kind in network boot disks sound screens computer; do check "picture-$kind" picture "$kind"; done
 check picture-service picture service systemd-logind
 shot picture
 
@@ -226,7 +235,10 @@ wait_for 240 calm || say "NOTE the machine was still busy when the keys went in"
 keys meta_l+ret
 check super-return-terminal wait_for 60 has_client 'c["class"]=="foot" and not c["workspace"]["name"].startswith("special:")'
 check super-return-puts-the-drawer-away wait_for 30 drawer_away browser
-as_user pkill -x foot
+# (That one only. `foot --server`, which the session starts for the coding sessions' windows, stays: the checks of the
+# sessions and of the mail engine's windows below open theirs on it, as the desktop does.)
+as_user pkill -xf foot
+check terminal-server-stays pgrep -u user -xf 'foot --server'
 as_user bombadil ask '!sleep 300' >/tmp/smoke.bang.log 2>&1 &
 check bang-turn-running wait_for 30 pgrep -f -x "sleep 300"
 shot pill-working
@@ -460,21 +472,26 @@ if [[ -z "$round_trip" ]]; then
   : >/tmp/smoke.mail.log
   # Thunderbird's windows map while the pill holds the keyboard (a tap on Super), as they do when the engine
   # starts or a compose window opens under someone typing: "silent" has to leave the keyboard where it is, and
-  # the word typed next has to reach the pill (the pill gives the keyboard back after 20 s, so this goes at once).
-  # The pill gives the keyboard back 20 s after the tap (shell.qml), and a slow machine needs most of that for two
-  # terminal windows to map, so the host gets 4 s, not 8, to press each of these two. The times are printed.
+  # the rest of the word has to reach the pill. The pill gives the keyboard back 20 s after the tap, and 60 s after
+  # the last letter once there is one (shell.qml). So the word is begun first, the windows come from the foot server
+  # that runs already (terminal-server-stays), since a slow machine needs a minute to start two terminals, and the
+  # times are printed.
   before=$(launcher_done browser "Opened the browser")
-  { sleep 4; as_user foot --app-id Thunderbird -e sleep 120 & as_user foot --app-id org.mozilla.Thunderbird -e sleep 120 & wait; } >/dev/null 2>&1 &
   tap_at=$SECONDS
   KEYS_WAIT=4 keys meta_l
+  KEYS_WAIT=4 keys b r o w
+  typed_at=$SECONDS
+  for class in Thunderbird org.mozilla.Thunderbird; do
+    as_user footclient --app-id "$class" sleep 1200 >/dev/null 2>&1 &
+  done
   check mail-engine-window-hidden wait_for 60 engine_window_hidden
-  say "NOTE the windows were hidden $((SECONDS - tap_at)) s after the tap (the pill keeps the keyboard 20 s)"
-  KEYS_WAIT=4 keys b r o w s e r ret
+  say "NOTE the windows were hidden $((SECONDS - typed_at)) s after the letters (the pill keeps the keyboard 60 s)"
+  KEYS_WAIT=4 keys s e r ret
   check mail-engine-window-keeps-the-keyboard wait_for 60 launcher_ran browser "Opened the browser" "$before"
   say "NOTE the word was answered $((SECONDS - tap_at)) s after the tap"
   launcher_ran browser "Opened the browser" "$before" || say "DIAG the word did not reach the pill; active window: $(hypr_json activewindow | python3 -c 'import json,sys; print(json.load(sys.stdin).get("class"))' 2>&1)"
   check mail-engine-browser-hide mcp_call hide_panel '{"name":"browser"}'
-  pkill -u user -f '^foot --app-id (org\.mozilla\.)?Thunderbird -e sleep 120$'
+  pkill -u user -fx 'sleep 1200'
   # The setup line owns the pill's line until an AI is signed in, and a notice waits behind it (it is shown only
   # on an idle line), so the notice checks run with the stand-in provider, which needs no sign-in.
   check mail-agentd-signed-in restart_agentd BOMBADIL_PROVIDER=fake
@@ -999,22 +1016,26 @@ refusals() {
 unsigned_is_refused() { local rc; refusals; rc=$?; rm -rf "$scratch"; return $rc; }
 # The units the package turns on once (usr/share/bombadil/enable.system and enable.user), and the ledger that says it did.
 ledger=/var/lib/bombadil/enabled-units
-six_units=("system bombadil-brain-watch.service" "system bombadil-connect.service" "system bombadil-smoke.service"
-           "user bombadil-brain.service" "user bombadil-browserd.service" "user bombadil-mail.service")
-ledger_has_the_six() { local got want; got=$(sort "$ledger" 2>&1); want=$(printf '%s\n' "${six_units[@]}" | sort); echo "$got"; [[ "$got" == "$want" ]]; }
+listed_units=("system bombadil-brain-watch.service" "system bombadil-connect.service" "system bombadil-smoke.service"
+              "system bluetooth.service" "system power-profiles-daemon.service" "system cups.socket"
+              "system bombadil-updates-check.timer" "system linux-modules-cleanup.service"
+              "user bombadil-brain.service" "user bombadil-browserd.service" "user bombadil-mail.service")
+ledger_has_the_listed() { local got want; got=$(sort "$ledger" 2>&1); want=$(printf '%s\n' "${listed_units[@]}" | sort); echo "$got"; [[ "$got" == "$want" ]]; }
 # unit_checks PREFIX [UNIT]: the package's units are as it left them. UNIT is one that was turned off by hand: it still is.
-# bombadil-agentd and bombadil-shell have no [Install] section (Hyprland starts them), nor has bombadil-probe (agentd
-# starts it), so they read "static".
+# bombadil-agentd, bombadil-shell, bombadil-idle (Hyprland starts them), bombadil-lock (bombadil-lock does) and
+# bombadil-probe (agentd does) have no [Install] section, so they read "static".
 unit_checks() {
   local p=$1 off=${2:-} u
-  for u in bombadil-brain-watch bombadil-connect bombadil-smoke; do
-    check "$p-system-unit-$u-enabled" prints enabled systemctl is-enabled "$u.service"
+  for u in bombadil-brain-watch.service bombadil-connect.service bombadil-smoke.service bluetooth.service \
+           power-profiles-daemon.service cups.socket linux-modules-cleanup.service; do
+    check "$p-system-unit-${u%.*}-enabled" prints enabled systemctl is-enabled "$u"
   done
+  check "$p-system-timer-updates-check-enabled" prints enabled systemctl is-enabled bombadil-updates-check.timer
   for u in bombadil-brain bombadil-browserd bombadil-mail; do
     if [[ "$u.service" == "$off" ]]; then check "$p-user-unit-$u-stays-off" prints disabled as_user systemctl --user is-enabled "$u.service"
     else check "$p-user-unit-$u-enabled" prints enabled as_user systemctl --user is-enabled "$u.service"; fi
   done
-  for u in bombadil-agentd bombadil-probe bombadil-shell; do check "$p-user-unit-$u-static" prints static as_user systemctl --user is-enabled "$u.service"; done
+  for u in bombadil-agentd bombadil-probe bombadil-shell bombadil-idle bombadil-lock; do check "$p-user-unit-$u-static" prints static as_user systemctl --user is-enabled "$u.service"; done
 }
 greetd_runs_the_packages_config() { local o; o=$(systemctl show -p ExecStart greetd 2>&1); echo "$o"; grep -qF /usr/share/bombadil/greetd/config.toml <<<"$o"; }
 os_release_has_the_logo() { grep -hxE 'LOGO="?bombadil"?' /usr/lib/os-release /etc/os-release 2>/dev/null | grep -q .; }
@@ -1054,7 +1075,7 @@ check package-signed-copy-verifies signed_copy_verifies
 check package-unsigned-is-refused unsigned_is_refused
 say "NOTE $(tr '\n' ' ' </tmp/smoke.package-unsigned-is-refused.log)"
 unit_checks package
-check package-ledger-has-the-six-units ledger_has_the_six
+check package-ledger-has-the-listed-units ledger_has_the_listed
 check package-greetd-runs-the-packages-config greetd_runs_the_packages_config
 check package-os-release-logo os_release_has_the_logo
 check package-browser-env grep -qx 'BROWSER=/usr/bin/bombadil-browser' /etc/environment
@@ -1063,6 +1084,114 @@ check package-sudoers-mode prints 440 stat -c %a /etc/sudoers.d/bombadil
 check package-hypr-part-loaded wait_for 60 hypr_loads_the_part
 check package-hypr-binds wait_for 30 bombadil_binds
 check package-hypr-config-clean wait_for 30 no_config_errors
+
+# A laptop: its keys, the lock, sleep and the drivers. This machine is a virtual one, so what a battery, a lid, a radio or
+# a graphics card does is not seen here (docs/architecture/hardware.md says what only a real laptop can show).
+laptop_tools() {
+  local b missing=""
+  for b in hyprlock hypridle brightnessctl playerctl powerprofilesctl bluetoothctl bluetui upower fwupdmgr smartctl \
+           bombadil-lock bombadil-sleep bombadil-key; do command -v "$b" >/dev/null || missing+=" $b"; done
+  echo "missing:${missing:- none}"; [[ -z "$missing" ]]
+}
+check laptop-tools-installed laptop_tools
+# logind took the drop-ins: the lid sleeps. The power button of a virtual machine is its host's "shut down", so it stays.
+logind_says() { local o; o=$(busctl get-property org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager "$1" 2>&1); echo "$1: $o"; [[ "$o" == "s \"$2\"" ]]; }
+check laptop-lid-sleeps logind_says HandleLidSwitch suspend
+check laptop-power-button-of-a-vm-powers-off logind_says HandlePowerKey poweroff
+# "power saver" in the pill: agentd is a user service with no session of its own, and may set it all the same.
+power_setting() {
+  local p; for p in power-saver balanced; do
+    as_user systemd-run --user --wait --pipe --quiet powerprofilesctl set "$p" || return 1
+    [[ "$(as_user powerprofilesctl get)" == "$p" ]] || { as_user powerprofilesctl get; return 1; }
+  done
+}
+check laptop-power-setting wait_for 30 power_setting
+# What the installer asks: which driver sets does this computer need? None, in a machine with neither chip.
+no_drivers_needed() { local o rc; o=$(PYTHONPATH=/usr/share/bombadil/src python3 -m bombadil.hardware --drivers 2>&1); rc=$?; echo "rc=$rc $o"; (( rc == 0 )) && [[ -z "$o" ]]; }
+check laptop-needs-no-drivers no_drivers_needed
+
+if [[ "$mode" =~ ^(install|live|)$ ]]; then
+  # The driver sets on the stick are for the kernel on the stick (an image built with BOMBADIL_NO_DRIVERS has none).
+  driver_sets=/var/lib/bombadil/drivers
+  nvidia_set_fits() { bsdtar -tf "$driver_sets"/nvidia/nvidia-open-[0-9]*.pkg.tar.zst | grep "^usr/lib/modules/$(uname -r)/.*/nvidia\.ko"; }
+  broadcom_set_is_whole() { ls "$driver_sets"/broadcom/{broadcom-wl-dkms,linux-headers,dkms,gcc}-[0-9]*.pkg.tar.zst; }
+  if [[ -d "$driver_sets" ]]; then
+    check drivers-nvidia-fits-the-kernel nvidia_set_fits
+    check drivers-broadcom-is-whole broadcom_set_is_whole
+  else
+    say "SKIP drivers: this image was built without the driver sets"
+  fi
+
+  # A volume key changes the level itself (bombadil-key), and the line shows it.
+  volume() { as_user wpctl get-volume @DEFAULT_AUDIO_SINK@; }
+  volume_moved() { local v; v=$(volume); echo "$1 then $v"; [[ -n "$v" && "$v" != "$1" ]]; }
+  as_user wpctl set-volume @DEFAULT_AUDIO_SINK@ 0.40
+  level_before=$(volume)
+  wait_for 240 calm || say "NOTE the machine was still busy when the keys went in"
+  KEYS_WAIT=2 keys volumeup
+  SHOT_WAIT=1 shot volume-key
+  check laptop-volume-key wait_for 30 volume_moved "$level_before"
+  # (The line is gone again after 1.5 s; the bar still knows what it showed last.)
+  level_shown() { local o; o=$(as_user timeout 10 quickshell ipc -p /usr/share/bombadil/shell/shell.qml call level state); echo "$o"; grep -q '"kind":"volume"' <<<"$o"; }
+  check laptop-volume-key-shows wait_for 30 level_shown
+
+  # The lid with another screen, on the real Hyprland: a made-up built-in screen goes off and comes back. (This machine has
+  # no lid, so the two actions are run by hand; that the switch itself arrives is for a real laptop.)
+  inner_on() { hypr_json monitors | grep '"name": "eDP-1"'; }
+  inner_gone() { local o; o=$(hypr_json monitors) && ! grep '"name": "eDP-1"' <<<"$o"; }
+  as_user hyprctl output create headless eDP-1
+  check laptop-lid-second-screen wait_for 30 inner_on
+  as_user bombadil-key lid-close
+  check laptop-lid-close-turns-it-off wait_for 90 inner_gone
+  as_user bombadil-key lid-open
+  check laptop-lid-open-brings-it-back wait_for 90 inner_on
+  as_user hyprctl output remove eDP-1
+  wait_for 120 calm || say "NOTE the machine was still busy after the second screen"
+
+  # The lock. The stick's account has no password: nothing locks, and it says what to do.
+  lock_refuses() { local o rc; o=$(as_user bombadil-lock 2>&1); rc=$?; echo "rc=$rc $o"; (( rc == 3 )) && grep -q 'set a password' <<<"$o" && ! pgrep -x hyprlock; }
+  session_locked() { local o; o=$(hypr_json locked); echo "$o"; grep -Eq '"locked": *true' <<<"$o"; }
+  session_open() { local o; o=$(hypr_json locked); echo "$o"; grep -Eq '"locked": *false' <<<"$o" && ! pgrep -x hyprlock; }
+  # Another hyprlock than PID $1.
+  drawn_again() { local p; p=$(pgrep -x hyprlock); echo "$1 then $p"; [[ -n "$p" && "$p" != "$1" ]]; }
+  if [[ "$(passwd -S user | awk '{print $2}')" == P ]]; then
+    say "SKIP lock: the account has a password already"
+  else
+    check lock-needs-a-password lock_refuses
+    echo user:smoke | chpasswd
+    check lock-locks as_user bombadil-lock
+    check lock-holds-the-screen wait_for 90 session_locked
+    wait_for 120 calm || say "NOTE the machine was still busy when the password went in"
+    shot locked
+    keys n o ret
+    sleep 6
+    check lock-refuses-a-wrong-password session_locked
+    # The lock is the compositor's: with the program that draws it gone the screen stays locked, and it is drawn again.
+    lock_pid=$(pgrep -x hyprlock)
+    pkill -9 -x hyprlock
+    check lock-survives-a-crash session_locked
+    check lock-is-drawn-again wait_for 60 drawn_again "$lock_pid"
+    sleep 8
+    keys s m o k e ret
+    check lock-opens-with-the-password wait_for 90 session_open
+    # Hyprland itself can crash while the screen is locked. Its own starter brings it back without Bombadil's config, where
+    # a second lock screen is refused unless bombadil-lock allows it, and then no password would open the computer.
+    if [[ "$mode" != install ]]; then
+      desktop_again() { local p; p=$(pgrep -x Hyprland); echo "$1 then $p"; [[ -n "$p" && "$p" != "$1" ]]; }
+      check lock-locks-again as_user bombadil-lock
+      desktop_pid=$(pgrep -x Hyprland)
+      kill -9 "$desktop_pid"
+      check lock-desktop-comes-back wait_for 120 desktop_again "$desktop_pid"
+      check lock-holds-after-a-desktop-crash wait_for 120 session_locked
+      wait_for 120 calm || say "NOTE the machine was still busy when the password went in"
+      shot locked-after-a-crash
+      keys s m o k e ret
+      check lock-opens-after-a-desktop-crash wait_for 90 session_open
+    fi
+    passwd -d user >/dev/null
+    shot unlocked
+  fi
+fi
 
 # What the installer must refuse, and what it must do, from the live system (a USB-attached ISO is /dev/sda
 # when the host attaches it that way; a CD has no disk, and the check is then skipped).
@@ -1089,7 +1218,10 @@ if [[ "$mode" == "install-encrypted" ]]; then
 {"disk": "/dev/vda", "timezone": "Europe/Lisbon", "timezone_source": "detected", "hostname": "smoke-laptop", "keymap": "us",
  "carry": [".claude", ".config/bombadil"]}
 PLAN
-  check install-encrypted bash -c "BOMBADIL_INSTALL_GRUB_SERIAL=1 BOMBADIL_INSTALL_CMDLINE='$cmdline_installed' \
+  # As on a laptop with an NVIDIA chip: this computer has none, so the installer is told to add that driver. It comes from
+  # the stick (no network is needed), and what is installed has to start here all the same, on a screen of another kind.
+  add=none; [[ -d /var/lib/bombadil/drivers/nvidia ]] && add=nvidia
+  check install-encrypted bash -c "BOMBADIL_DRIVERS=$add BOMBADIL_INSTALL_GRUB_SERIAL=1 BOMBADIL_INSTALL_CMDLINE='$cmdline_installed' \
     bombadil-install --plan /tmp/smoke-plan.json --password-fd 3 3< <(printf '%s\n' 'correct-horse-battery-staple')"
 fi
 
@@ -1151,6 +1283,21 @@ layout_checks() {
   check layout-snapper bash -c 'snapper list-configs | grep -qw root && snapper list-configs | grep -qw home && snapper -c root --csvout get-config | grep -q "^NUMBER_LIMIT,30"'
   check layout-home-subvolumes bash -c 'for d in .cache .claude .codex .config/chromium Projects; do btrfs subvolume show "/home/user/$d" >/dev/null || exit 1; done'
   check layout-time-sync systemctl is-enabled systemd-timesyncd
+  # The boot menu Esc shows has the way out of a black screen, on this same system and disk.
+  safe_graphics_entry() { sed -n "/^menuentry 'Bombadil (safe graphics)'/,/^}/p" /efi/grub/grub.cfg | tee /dev/stderr | grep -q 'subvol=@.* nomodeset'; }
+  check layout-safe-graphics-entry safe_graphics_entry
+  # The drivers the installer added are the ones it wrote down, each with its module for this kernel. Their files, and what
+  # only the stick does with them, did not come along.
+  drivers_recorded() { python3 -c 'import json; print(" ".join(json.load(open("/var/lib/bombadil/install.json"))["drivers"]))'; }
+  drivers_are_whole() {
+    local d; d=$(drivers_recorded) || return 1
+    echo "recorded: ${d:-none}"
+    [[ ! -e /var/lib/bombadil/drivers && ! -e /usr/lib/bombadil-live && ! -e /etc/systemd/system/bombadil-live-drivers.service ]] || return 1
+    ! ls /var/cache/pacman/pkg/nvidia-* 2>/dev/null || return 1
+    if [[ " $d " == *" nvidia "* ]]; then pacman -Q nvidia-open nvidia-utils && modinfo -F vermagic nvidia | grep "^$(uname -r) "
+    else ! pacman -Q nvidia-utils 2>/dev/null; fi
+  }
+  check layout-drivers drivers_are_whole
   # The package's tmpfiles.d line makes the linger file; nothing else does.
   check layout-linger bash -c 'loginctl show-user user -p Linger --value | grep -qx yes && test -e /var/lib/systemd/linger/user'
   if [[ "$enc" == True ]]; then
@@ -1292,7 +1439,7 @@ if [[ "$mode" == "update" ]]; then
     check update-bar-answers wait_for 30 bar_answers
     unit_checks update "$off_unit"
     check update-ledger-unchanged ledger_unchanged
-    check update-ledger-has-the-six-units ledger_has_the_six
+    check update-ledger-has-the-listed-units ledger_has_the_listed
     check update-undo as_user bombadil undo
     reboot_for_phase_two
   fi

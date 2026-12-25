@@ -17,7 +17,9 @@
 #
 # The install modes need an ISO built with BOMBADIL_TEST_ENTRIES=1 (scripts/build-in-container.sh), which has
 # the boot entries that run them. The ISO is attached as a USB stick with 8 GB of memory, which is how the
-# installer meets copy-to-RAM on a real stick.
+# installer meets copy-to-RAM on a real stick. (MENU_DOWN counts from the first entry; the safe graphics entry sorts
+# after them all. BOMBADIL_NO_DRIVERS=1 makes that ISO about 490 MB smaller. Every mode runs on it too, but then
+# MODE=install-encrypted cannot add NVIDIA's driver from the stick, which it does when the ISO has it.)
 # MODE=update builds the package a second time (scripts/build-in-container.sh package, into out/repo) with a newer
 # release number and a commit that ends in +update, and serves out/repo on 127.0.0.1:8123 while the VM runs: QEMU's
 # user network shows the host to the guest as 10.0.2.2, which is where /etc/pacman.d/bombadil.conf looks first. That line

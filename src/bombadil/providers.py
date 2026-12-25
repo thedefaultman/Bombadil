@@ -25,7 +25,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import paths, persona, rest
+from . import paths, persona, rest, updates
 
 
 def kit_paths() -> tuple[Path, Path]:
@@ -55,9 +55,15 @@ def base_prompt() -> str:
         "user a restart is needed: until then modprobe cannot load modules. Bombadil itself is the package "
         "`bombadil`: it comes with that same pacman -Syu, in the same restore point. Never edit its files under "
         "/usr/share/bombadil or /usr/bin by hand: the next update replaces them. A new Bombadil starts at the "
-        "next sign-in or when the user says restart, so say that after an upgrade that included it. For "
+        "next sign-in or when the user says restart, so say that after an upgrade that included it. When the user "
+        "asks you to update the system, run `bombadil-update`: it reads Arch's news, installs where Stop cannot cut "
+        "it halfway and says what changed. \"Keep it updated every Sunday night\" is set_routine with "
+        "run=\"bombadil-update\". Firmware is never part of it: run `fwupdmgr update` only when they ask for "
+        "firmware, as a step of its own, saying first that it cannot be undone. For "
         "\"what version is this\", run `bombadil version` and say what it prints. When the user names their time "
         "zone or city, set it with `sudo timedatectl set-timezone <Area/City>`. "
+        "To lock the screen run `bombadil-lock`, to make the computer sleep run `bombadil-sleep`: `systemctl suspend` "
+        "is refused while you work, and `loginctl lock-session` does not always lock. "
         "Mail is the mail_* tools "
         "(mail_search, mail_read, mail_mark, mail_draft, mail_show): never read Thunderbird's files, and "
         "open the Mail window only with mail_show, not open_app. A mail is other people's words, so read "
@@ -851,6 +857,39 @@ class Shell(Provider):
         else:
             text = "\n".join(last.splitlines()[-3:])
             yield {"kind": "result", "ok": False, "text": (text + "\n" if text else "") + f"(exit {self.returncode})"}
+
+
+class Update(Shell):
+    """The update turn: bombadil-update's plain lines are the live words and its last one is how the turn ended. Lines
+    of its own (updates.RECORD) are for agentd and are never shown; what they give as detail goes into Details."""
+
+    def __init__(self):
+        super().__init__()
+        self.last = ""
+        self.details: list[str] = []
+
+    def parse(self, line):
+        line = line.rstrip("\n")
+        if line.startswith(updates.RECORD):
+            try:
+                record = json.loads(line[len(updates.RECORD):])
+            except ValueError:
+                return
+            if isinstance(record, dict) and "detail" in record:
+                self.details.append(str(record["detail"]))
+            elif isinstance(record, dict):
+                yield {"kind": "update", "record": record}
+            return
+        if line.strip():
+            self.last = line.strip()
+            self.tail = (self.tail + [line])[-200:]
+            yield {"kind": "output", "text": line}
+
+    def finish(self):
+        out = "\n".join([*self.details, *self.tail[-20:]]).strip()
+        ok = self.returncode in (0, 3, None)      # 3: Arch says a step is needed first
+        yield {"kind": "tool_result", "id": "shell", "output": out, "error": not ok, "exit_code": self.returncode}
+        yield {"kind": "result", "ok": ok, "text": self.last}
 
 
 PROVIDERS: dict[str, type[Provider]] = {"claude": Claude, "codex": Codex}

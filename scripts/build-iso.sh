@@ -16,7 +16,8 @@ if [[ -n "${BOMBADIL_RELEASE:-}" && -n "${BOMBADIL_TEST_ENTRIES:-}" ]]; then
   echo "Error: BOMBADIL_RELEASE and BOMBADIL_TEST_ENTRIES are both set; a release has no test entries" >&2; exit 1
 fi
 # The test entries of the boot menu (a serial console with the smoke test, and one that installs to
-# /dev/vda without asking) are only in builds made for the VM tests, never in a release.
+# /dev/vda without asking) are only in builds made for the VM tests, never in a release. The safe graphics entry is 10-,
+# so it stays in both: the second line of a release's menu, and the last one of a test build's.
 if [[ -z "${BOMBADIL_TEST_ENTRIES:-}" ]]; then
   rm -f "$profile"/efiboot/loader/entries/0[2-9]-*.conf
   # A BOMBADIL_DEV_SERVER left in the shell (it is meant for a package build for a test VM) must not put the VM's host
@@ -64,6 +65,9 @@ if [[ -z "${BOMBADIL_NO_CLIS:-}" ]]; then
   npm install -g --no-fund --no-audit --allow-scripts=@anthropic-ai/claude-code \
     --prefix "$profile/airootfs/usr" @anthropic-ai/claude-code @openai/codex
 fi
+# The drivers only some computers need, as package files the installer picks from. Last before the image is made, so
+# the mirror has little time to change between them and the image's own packages (verify_drivers finds out if it did).
+WORK="$work" "$root/scripts/driver-sets.sh" "$profile"
 # A work directory that is reused skips pacstrap, which would leave the last build's package in the image.
 rm -rf "$work/build"
 mkarchiso -v -w "$work/build" -o "$out" "$profile"
@@ -103,6 +107,39 @@ verify_package() {
   echo "The image holds the package, its units, its commands and its repository entry."
 }
 verify_package
+
+# A driver set fits only the Linux it was packed with. Both come from the package mirror, moments apart, and one that got
+# a new kernel in between makes an image whose NVIDIA driver loads on no computer. That is found here, not on a laptop.
+verify_drivers() {
+  local rootfs="$work/build/x86_64/airootfs" sets set file files release releases linux
+  if [[ -n "${BOMBADIL_NO_DRIVERS:-}" ]]; then
+    echo "Note: this image has no driver sets, so it installs without NVIDIA's driver and Broadcom's Wi-Fi driver"; return 0
+  fi
+  moved() {
+    echo "Error: $1. The package mirror changed while the image was being built: build it again." >&2; exit 1
+  }
+  sets="$rootfs/var/lib/bombadil/drivers"
+  releases=$(cd "$rootfs/usr/lib/modules" && printf '%s\n' */vmlinuz)
+  release="${releases%/vmlinuz}"
+  [[ -f "$rootfs/usr/lib/modules/$release/vmlinuz" ]] || { echo "Error: the image does not have one kernel: $releases" >&2; exit 1; }
+  linux=$(cd "$rootfs/var/lib/pacman/local" && printf '%s\n' linux-[0-9]*)
+  for set in nvidia broadcom; do
+    files=("$sets/$set"/*.pkg.tar.zst)
+    [[ -f "${files[0]}" ]] || { echo "Error: the image has no $set driver set" >&2; exit 1; }
+    # Asked of the image's own list of packages: with nothing but these files, would they install?
+    pacman --config "$work/profile/pacman.conf" --root "$rootfs" --dbpath "$rootfs/var/lib/pacman" --noconfirm \
+      -U --print-format '%n' "${files[@]}" >/dev/null || moved "the $set drivers do not fit the packages in the image"
+  done
+  file=$(printf '%s\n' "$sets"/nvidia/nvidia-open-[0-9]*.pkg.tar.zst)
+  releases=$(tar -tf "$file" | sed -n 's|^usr/lib/modules/\([^/]*\)/.*nvidia\.ko.*|\1|p' | sort -u)
+  [[ "$releases" == "$release" ]] || moved "NVIDIA's driver is for Linux ${releases:-(none)}, and the image has $release"
+  file=$(printf '%s\n' "$sets"/broadcom/linux-headers-[0-9]*.pkg.tar.zst); file="${file##*/linux-headers-}"
+  [[ "${file%-*}" == "${linux#linux-}" ]] || moved "the headers are for Linux ${file%-*}, and the image has ${linux#linux-}"
+  for set in nvidia broadcom; do
+    echo "Driver set $set: $(du -ch "$sets/$set"/*.pkg.tar.zst | awk 'END { print $1 }') on the image, for Linux $release"
+  done
+}
+verify_drivers
 
 # The image trusts the key this build signed with, and checks every update it takes against it. Read back from the tree
 # the image was made from: the keyring files hold that key and only that key, the repository file requires a signature,

@@ -25,7 +25,7 @@ from PySide6.QtCore import QEventLoop, QTimer
 from bombadil import tips as tips_mod
 
 APP_DIR = Path(__file__).resolve().parents[1] / "share" / "apps" / "tips"
-COUNT = 22          # the rows of the shipped table, which MACHINE backs every one of: a new tip is one more here
+COUNT = 25          # the rows of the shipped table, which MACHINE backs every one of: a new tip is one more here
 
 
 def load_app(name: str = "tips_app_under_test"):
@@ -52,7 +52,8 @@ def wait_until(cond, timeout_ms: int = 4000) -> bool:
     return cond()
 
 
-MACHINE = tips_mod.Facts(ai="Claude", installed=True, app="Tickets", project="myapp", desk_seen=True, keep=True)
+MACHINE = tips_mod.Facts(ai="Claude", installed=True, app="Tickets", project="myapp", desk_seen=True, keep=True,
+                         bluetooth=True)
 
 
 _LISTINGS = itertools.count()      # each listing starts from a state of its own: what an earlier one tried is not carried

@@ -305,6 +305,12 @@ def test_the_agent_is_told_how_to_set_the_time_zone():
     assert "sudo timedatectl set-timezone <Area/City>" in providers.system_prompt()
 
 
+def test_the_agent_is_told_which_commands_lock_and_sleep():
+    # Its own turn holds sleep off (awake.py), so what it would type by itself is refused.
+    prompt = providers.system_prompt()
+    assert "`bombadil-lock`" in prompt and "`bombadil-sleep`" in prompt and "`systemctl suspend` is refused" in prompt
+
+
 def test_claude_is_asked_for_sonnet_unless_the_config_says_otherwise(home):
     from bombadil import config
     cmd = providers.get("claude", "/x", model=config.load().model_for("claude")).command(providers.Turn("hi"), Path("/tmp"))

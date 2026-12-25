@@ -6,7 +6,7 @@ desktop you can use and one that is always busy. Bombadil's own rule is simple: 
 nothing is working, the bar, the daemon and the brain together use well under a tenth of a core, and the
 bar tells the compositor it drew a new frame only now and then, not sixty times a second.**
 
-This page is how that was lost once, what it took to find it, the three causes, what keeps it from
+This page is how that was lost once, what it took to find it, the four causes, what keeps it from
 coming back, and the rules to follow when you add something to the shell.
 
 ## What it looked like
@@ -33,7 +33,7 @@ Two measurements, both short enough to rebuild, and both in `tests/desktop/idle.
 A bar at rest commits a frame every ten seconds at most (0.00 to 0.10 a second in the headless test). Each
 cause below was a window committing at a steady rate, and removing the cause moved the rate back to that.
 
-## The three causes
+## The four causes
 
 ```mermaid
 flowchart TD
@@ -48,7 +48,11 @@ flowchart TD
     C1[the seconds counter reads the clock every second] --> C2[its Text changes while hidden]
     C2 --> C3[Qt Quick draws the window again] --> C1
   end
-  a & b & c --> D[the bar commits a frame, the compositor composites it, and on software GL each one costs a core]
+  subgraph r[4. A ring nobody sees]
+    R1[a card folds with a step still under way] --> R2[its ring breathes on, unseen]
+    R2 --> R3[every window of the bar is drawn at each step]
+  end
+  a & b & c & r --> D[the bar commits a frame, the compositor composites it, and on software GL each one costs a core]
 ```
 
 1. **A late frame answer made Qt draw a full-screen window again, forever.** Qt Wayland draws a window
@@ -76,7 +80,18 @@ flowchart TD
    with a setup line up the bar committed one frame a second for no reason. The count is now zero unless
    a turn is working (`mode === "working"`), so nothing changes while the machine rests.
 
-The general lesson for the second and third: **in Qt Quick, "not visible" does not mean "not costing".** A
+4. **A ring nobody saw, and a clock that woke every window** (2026-12-25). A desk card folds away with what it last
+   said, and the Now card's last words are a step still under way, whose ring breathes for as long as it lives. So
+   from the first turn on, the ring of a folded card ran until the next turn. With Qt's own animation driver that
+   was sixty wake-ups a second and no frame at all, and nobody saw it. Then the bar was started with
+   `QSG_USE_SIMPLE_ANIMATION_DRIVER=1`, to have its timers go by the time and not by a count of frames. With that
+   driver Qt asks *every* window of the program for a frame at each step of *any* animation, so the wallpaper and the
+   bar were drawn sixty times a second: Hyprland at 220% and the bar at 100% of a core in the virtual machine with
+   nothing on screen, and 140% against 0.2% in headless sway. The smoke's `idle-cpu` found it before anyone had it.
+   The ring now runs only while it can be seen (`shell/DeskCard.qml`), the bar and the apps have Qt's own driver back,
+   and a wait that matters looks at the time by itself (`shell/Wait.qml`).
+
+The general lesson for the last three: **in Qt Quick, "not visible" does not mean "not costing".** A
 hidden item whose bound value changes still polishes and repaints the window it is in, and an
 infinite animation keeps its window drawing as long as it exists.
 
@@ -87,7 +102,7 @@ a need stands), in ten-second slices, as a share of one core:
 
 | State | Hyprland | the bar | Note |
 |---|---|---|---|
-| Before the fixes, nothing on screen | 265% | 97% | the three causes together |
+| Before the fixes, nothing on screen | 265% | 97% | the first three causes together |
 | Bar stopped | under 0.2% | | the bare compositor draws nothing, so everything below is the bar's doing |
 | At rest, need standing | 1.5 to 2.4% | 7 to 10% | with agentd and the brain, about 12% of one core in all |
 | At rest, at the end of the whole smoke (what `idle-cpu` reads) | 0.3 to 4.8% | 3 to 5% | 6.1, 6.0 and 13.2% of one core in three slices, agentd and the brain 1 to 1.6% each |
@@ -120,12 +135,19 @@ saturated by the roll's frames whatever the surface size, so the transparent are
 software compositor is the worst case for this cost (it composites on the CPU), so a GPU one will not do worse.
 The pictures work can fix the height without this cost in its way.
 
+### What this does not count
+
+The figures are the compositor, the bar, the daemon and the brain. The lock screen, the idle watch (`hypridle`, which
+wakes every five seconds by its own design) and the Bluetooth and power daemons came on 2026-12-25 and are in none of
+them. [What runs beside the bar](architecture/idle-cost.md#what-runs-beside-the-bar) lists each and what it does at rest.
+
 ## What keeps it from coming back
 
 | Where | What it checks | Catches |
 |---|---|---|
 | `tests/test_stone_qml.py` | the knock stops by itself, a new need knocks again, reduced motion never does | cause 2 |
 | `tests/test_pill_qml.py` | the seconds counter is zero unless a turn works | cause 3 |
+| `tests/test_level_qml.py` | the timer behind the level a key changed runs only while the level is up | a new loop of the same kind |
 | `tests/test_theme.py`, `tests/test_appkit_runtime.py` | the launcher and the kit export the timeout, and keep a person's own value | cause 1 |
 | `tests/desktop/idle.py` (run by `tests/desktop/run.sh`) | the bar's frames per second and the stack's CPU, in four quiet scenes | all three, apart from cause 1's size on a fast compositor |
 | `iso/.../bombadil-smoke`, check `idle-cpu` | Hyprland, the bar, the daemon and the brain together, in the real VM, after the whole smoke has run: three 10 s slices, the median under 30% of a core | cause 1 and the rest, on the real compositor |
@@ -163,6 +185,12 @@ VM; a loop that never ends is in every slice, a beat in one.
 - **A timer runs only while something needs it.** The desk's tick and the cards' rings run while a job
   works; `HyprCover` polls the windows 3 times a second only while a window is on the stage. Give a new
   timer a `running:` that is false at rest.
+- **A timer is only as good as the clock Qt gives it.** With its own animation driver Qt counts every frame as one
+  refresh of the screen, however long it took, and puts the clock right when the last animation ends. Then every
+  running `Timer` jumps forward by the difference: in a virtual machine a wait of 20 s ended after 2 to 12. A wait
+  that matters to a person is a `Wait` (`shell/Wait.qml`), which looks at the time when it rings
+  ([Something that waits](architecture/shell.md#something-that-waits)). Do not reach for `QSG_USE_SIMPLE_ANIMATION_DRIVER`
+  instead: see the fourth cause above.
 - **Count frames when you change the bar.** Run `tests/desktop/idle.py` (a couple of minutes) after a
   change to anything that moves, ticks or polls. A new idle scene belongs in it when a feature has a
   state that can last (a long job, a waiting question).

@@ -6,9 +6,10 @@ nmcli -t, systemd-analyze, systemctl show, lsblk -J, findmnt -J, pw-dump, hyprct
 import json
 import time
 
+import fake_sys
 import pytest
 
-from bombadil import cards, sysmap
+from bombadil import cards, hardware, sysmap
 
 # -- what the tools print --
 
@@ -863,7 +864,7 @@ def test_screens_without_hyprland():
 
 def test_capture_dispatches_and_refuses_what_it_cannot_draw():
     assert sysmap.capture("screens", run_=fake({"hyprctl -j monitors": MONITORS}))["card"]["source"] == "screens"
-    with pytest.raises(sysmap.Unavailable, match="I can draw network, boot, service, disks, sound, screens"):
+    with pytest.raises(sysmap.Unavailable, match="I can draw network, boot, service, disks, sound, screens, computer"):
         sysmap.capture("printers", run_=fake({}))
 
 
@@ -1068,3 +1069,100 @@ def test_the_agent_can_point_and_add_a_line_but_not_redraw():
     assert out["text"].endswith("Your router is the old one.")
     assert [n["label"] for n in out["nodes"]] == [n["label"] for n in card["nodes"]]
     assert sysmap.apply_overrides(card, highlight=["nope"])["highlight"] == card["highlight"]
+
+
+# -- this computer --
+
+@pytest.fixture
+def machine(tmp_path, monkeypatch):
+    """The picture of a made-up computer: machine(fake_sys.intel), on the USB stick unless told."""
+    monkeypatch.setattr(hardware, "database", fake_sys.names)
+
+    def draw(make, target="", live=True, change=lambda s: None):
+        s = make(tmp_path / f"{make.__name__}{len(list(tmp_path.iterdir()))}")
+        change(s)
+        monkeypatch.setenv("BOMBADIL_SYS", str((s.live() if live else s).root))
+        return sysmap.capture("computer", target)
+    return draw
+
+
+def test_a_computer_that_works_is_one_box(machine):
+    res = machine(fake_sys.intel)
+    card = res["card"]
+    assert (card["title"], card["source"], card["say"]) == (
+        "This computer: ThinkPad X1 Carbon Gen 9", "computer", "Everything works here.")
+    assert [(n["label"], n["state"], n["note"]) for n in card["nodes"]] == [
+        ("Everything works", "ok", "Graphics, Wi-Fi, Bluetooth, sound, brightness and 4 more")]
+    assert card["links"] == [] and res["line"] == card["say"]
+
+
+def test_only_what_needs_something_stands_out(machine):
+    res = machine(fake_sys.macbook_bcm4360)
+    assert [(n["label"], n.get("sub"), n["state"], n["note"]) for n in res["card"]["nodes"]] == [
+        ("Wi-Fi", "Broadcom BCM4360", "bad", "Needs Broadcom's own driver: say install"),
+        ("Camera", "FaceTime HD camera", "bad", "Has no full driver on Linux yet, so use a USB camera"),
+        ("Everything else works", None, "ok", "Graphics, Bluetooth, sound, brightness, touchpad and 2 more")]
+    assert res["line"] == "Everything works but the Wi-Fi and the camera. The Wi-Fi needs its driver: say install."
+    assert "Wi-Fi (Broadcom BCM4360) [broken]" in res["card"]["text"]
+
+
+def test_a_card_that_waits_for_its_driver_is_amber_and_not_broken(machine):
+    nodes = machine(fake_sys.rtx3060)["card"]["nodes"]
+    assert [(n["label"], n.get("sub"), n["state"]) for n in nodes] == [
+        ("GeForce RTX 3060", None, "warn"), ("Everything else works", None, "ok")]
+    assert nodes[0]["note"] == "Gets NVIDIA's open driver when you install"
+    assert nodes[1]["note"].startswith("Graphics, ")     # the chip the desktop is on
+
+
+def test_one_part_that_works_has_a_box_and_the_answer_when_it_is_asked_about(machine):
+    res = machine(fake_sys.rtx3060, "wifi")
+    nodes = res["card"]["nodes"]
+    assert [(n["label"], n.get("sub"), n["state"]) for n in nodes] == [
+        ("Wi-Fi", "Intel Wi-Fi", "ok"), ("GeForce RTX 3060", None, "warn"), ("Everything else works", None, "ok")]
+    assert res["card"]["highlight"] == [nodes[0]["id"]]
+    assert res["line"] == res["card"]["say"] == "The Wi-Fi works here, and it will once Bombadil is installed."
+    assert "Wi-Fi" not in nodes[2]["note"]
+    assert machine(fake_sys.vm, "bluetooth")["line"] == "This computer has no Bluetooth that Linux can see."
+
+
+def test_a_long_story_still_fits_the_picture(machine):
+    """The worst day: every part that can fail did, in one laptop."""
+    def ruin(s):
+        for link in ("bus/pci/devices/0000:00:14.3/driver", "class/net/wlan0", "class/sound/card0",
+                     "class/bluetooth/hci0", "class/video4linux/video0", "class/backlight/backlight0",
+                     "class/input/input0", "block/nvme0n1"):
+            (s.root / link).unlink()
+        s.usb("1-9", 0x06CB, 0x00FC)
+        s.pci("00:0e.0", 0x8086, 0x9A0B, 0x0104, "vmd")
+        s.pci("07:00.0", 0x10EC, 0x8168, 0x0200)
+        s.pci("01:00.0", 0x10DE, 0x1C20, 0x0300, "nouveau")
+    card = machine(fake_sys.intel, change=ruin)["card"]
+    assert len(card["nodes"]) == 11 and card["nodes"][-1]["label"] == "Everything else works"
+    assert len(card["say"]) <= cards.MAX_SAY and card["say"].endswith(".")
+    assert not any("…" in str(n) for n in card["nodes"])
+
+
+def test_the_agent_gets_every_part_and_the_facts_name_the_devices(machine):
+    res = machine(fake_sys.amd)
+    assert "Wi-Fi: Qualcomm QCNFA765: works. Works." in res["words"].splitlines()
+    assert len(res["words"].splitlines()) == len(res["facts"]) == 10
+    assert {"key": "wired:Realtek RTL8111 Gigabit Ethernet", "label": "Realtek RTL8111 Gigabit Ethernet",
+            "value": "Works."} in res["facts"]
+
+
+def test_a_busy_computer_still_gets_its_answer(tmp_path, monkeypatch):
+    """There is no half of this picture to fall back on, so it is waited for longer than the others."""
+    monkeypatch.setenv("BOMBADIL_SYS", str(fake_sys.intel(tmp_path).root))
+    monkeypatch.setattr(hardware, "database", lambda ask: time.sleep(sysmap.BUDGET + 0.3) or {})
+    assert sysmap.capture("computer")["line"] == "Everything works here."
+
+
+def test_a_computer_that_cannot_be_read(tmp_path, monkeypatch):
+    monkeypatch.setenv("BOMBADIL_SYS", str(tmp_path / "nothing"))
+    with pytest.raises(sysmap.Unavailable, match="could not read what is in this computer"):
+        sysmap.capture("computer")
+    monkeypatch.setattr(hardware, "probe", lambda **_k: time.sleep(1))
+    t = time.monotonic()
+    with pytest.raises(sysmap.Unavailable):
+        sysmap.capture("computer", budget=0.1)
+    assert time.monotonic() - t < 0.8
