@@ -1,0 +1,121 @@
+# The install image: built twice (once with the boot entries the VM tests use and a development key, once as the release
+# that people download), tested in virtual machines with KVM, and published as a release of its own. docs/architecture/releases.md
+# says how the image points at the testing and stable channels and why the release image is not the one that is tested.
+name: Image
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish the image as a release (and not only build and test it)'
+        type: boolean
+        default: false
+  push:
+    branches: [claude/project-thread-krgu2l]   # TEMPORARY: runs this while it is being made, and is removed before merge
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  PACKAGES_URL: https://github.com/${{ github.repository }}/releases/download
+
+jobs:
+  # The image the virtual machines boot. It trusts a development key, has the boot entries the tests use, and is never published.
+  test-image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Build the test image
+        run: BOMBADIL_TEST_ENTRIES=1 scripts/build-in-container.sh
+      - name: Look at what was built
+        run: |
+          ls -l out/*.iso
+          { echo '```'; ls -l out/*.iso | awk '{ print $5, $9 }'; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: test-image
+          path: |
+            out/*.iso
+            out/dev-signing/public.asc
+          compression-level: 0
+          retention-days: 2
+          if-no-files-found: error
+
+  # The image people install from. The release key signs it, and it points at the testing and stable channels.
+  release-image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      SIGNING_KEY: ${{ secrets.BOMBADIL_SIGNING_KEY }}
+      GH_TOKEN: ${{ github.token }}
+    outputs:
+      tag: ${{ steps.name.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: The signing key
+        run: |
+          [[ -n "$SIGNING_KEY" && -s packaging/bombadil-keyring/signing-key.asc ]] \
+            || { echo "::error::The release image is signed with the owner's key: the secret BOMBADIL_SIGNING_KEY and packaging/bombadil-keyring/signing-key.asc are needed."; exit 1; }
+          export GNUPGHOME="$RUNNER_TEMP/gnupg"; mkdir -m 700 "$GNUPGHOME"
+          printf '%s' "$SIGNING_KEY" | base64 -d | gpg --batch --quiet --import 2>/dev/null
+          fpr="$(gpg --batch --with-colons --list-secret-keys | awk -F: '/^fpr:/ { print $10; exit }')"
+          want="$(gpg --batch --show-keys --with-colons packaging/bombadil-keyring/signing-key.asc | awk -F: '/^fpr:/ { print $10; exit }')"
+          [[ -n "$fpr" && "$fpr" == "$want" ]] || { echo "::error::The secret is not a key of $want"; exit 1; }
+          echo "BOMBADIL_SIGN_KEY=$fpr" >> "$GITHUB_ENV"
+          status=0; msg="$(scripts/release/key-status.sh)" || status=$?
+          echo "$msg"; if [[ $status == 1 ]]; then echo "::error::$msg"; exit 1; fi
+      - name: The packages of this commit that testing already holds
+        run: |
+          mkdir -p out/published
+          gh release download testing --repo "$GITHUB_REPOSITORY" --pattern 'bombadil-*.pkg.tar.*' --dir out/published 2>/dev/null || true
+          commit="$(git rev-parse HEAD)"
+          gh release download testing --repo "$GITHUB_REPOSITORY" --pattern builds.json --dir out 2>/dev/null || true
+          if [[ -f out/builds.json ]] && grep -q "$commit" out/builds.json; then
+            echo "testing holds the build of $commit: the image takes its packages as they are published"
+          else
+            echo "::warning::testing holds no build of $commit (the Packages run of the commit has not published): the image is built from its own build of the packages, which a later update replaces."
+          fi
+      - name: Build the release image
+        run: |
+          export BOMBADIL_RELEASE=1 BOMBADIL_GNUPGHOME="$RUNNER_TEMP/gnupg" BOMBADIL_REUSE_DIR="$PWD/out/published"
+          export BOMBADIL_RELEASES_URL="$PACKAGES_URL"
+          scripts/build-in-container.sh
+      - name: Name, checksum, sign and split it
+        id: name
+        run: |
+          sudo chown -R "$(id -u):$(id -g)" out
+          iso="$(ls out/bombadil-*.iso)"; [[ "$(wc -w <<<"$iso")" == 1 ]] || { echo "::error::more than one image in out/"; exit 1; }
+          base="$(basename "$iso" .iso)"           # bombadil-YYYY.MM.DD-x86_64
+          day="${base#bombadil-}"; day="${day%-x86_64}"
+          tag="image-$day-$(git rev-list --count HEAD)"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          mkdir -p release; mv "$iso" "release/$base.iso"; cd release
+          # A release's file is at most 2 GiB: the image is cut into parts that join with cat.
+          split -b 1900MiB -d -a 3 --numeric-suffixes=1 "$base.iso" "$base.iso."
+          sha256sum "$base.iso" "$base.iso."0* > SHA256SUMS
+          GNUPGHOME="$RUNNER_TEMP/gnupg" gpg --batch --yes --armor --detach-sign --local-user "$BOMBADIL_SIGN_KEY" --output SHA256SUMS.asc SHA256SUMS
+          GNUPGHOME="$RUNNER_TEMP/gnupg" gpgconf --kill gpg-agent || true
+          rm "$base.iso"
+          ls -l
+          { echo "### $tag"; echo '```'; cat SHA256SUMS; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-image
+          path: release/
+          compression-level: 0
+          retention-days: 2
+          if-no-files-found: error
+      - name: Take the key off the runner
+        if: always()
+        run: |
+          sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/gnupg" 2>/dev/null || true
+          if [[ -d "$RUNNER_TEMP/gnupg" ]]; then gpgconf --homedir "$RUNNER_TEMP/gnupg" --kill gpg-agent 2>/dev/null || true; rm -rf "$RUNNER_TEMP/gnupg"; fi
