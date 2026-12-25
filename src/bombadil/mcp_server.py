@@ -2,7 +2,8 @@
 
 A small MCP server (JSON-RPC over stdio) that gives whichever agent CLI is running the
 same abilities: slide panels in and out, create and show native apps, draw pictures,
-screenshot, snapshot and roll back, notify, arrange the desk and run jobs in the background.
+screenshot, snapshot and roll back, notify, arrange the desk, run jobs in the background, read
+mail and messages and draft answers, and work on a page in the browser while the person watches.
 Claude Code and Codex both load it from their MCP config, so switching provider changes
 nothing here.
 
@@ -64,6 +65,9 @@ class OsTools:
 
         @t("hide_panel", "Slide a panel back out.", {"name": {"type": "string", "enum": panel_names}}, ["name"])
         def hide_panel(a):
+            if a["name"] == "browser":
+                from .browserd import tools as browser_tools
+                browser_tools.put_away()   # the machine's own doing, not the person putting it away
             return self.hypr.panel(a["name"], show=False)
 
         @t("create_app",
@@ -183,6 +187,9 @@ class OsTools:
 
         from .connect import tools as connect_tools  # messages_unread, message_thread, tasks_waiting, ...
         connect_tools.register(self)
+
+        from .browserd import tools as browser_tools  # browser_open, browser_look, browser_click, ...
+        browser_tools.register(self)
 
         from .appkit import tools as app_tools  # the app kit's tools; they replace the app tools above
         app_tools.register(self)   # last: the tools of the app kit are listed together, at the end

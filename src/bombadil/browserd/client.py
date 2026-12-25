@@ -1,26 +1,34 @@
-"""The blocking client of browserd.sock, for callers that are not in an event loop: agentd's worker threads (the
-Slack setup recipe) and the CLI. It is `connect/client.py` with this service's socket and words.
+"""The client of browserd.sock: blocking for callers that are not in an event loop (agentd's worker threads,
+which run the Slack setup recipe, and the CLI), and `ask` for the ones that are (agentd's hands broker,
+browserd/tools.py). It is `connect/client.py` with this service's socket and words.
 
-Two ways in. `request(op, timeout, **args)` is one call on a connection of its own, and `notify(op, **args)` is the
-same for a poke that must not cost anything (it gives up in 0.3 s and never raises). `Connection` keeps one socket
-for several calls.
+Three ways in. `request(op, timeout, **args)` is one call on a connection of its own, `notify(op, **args)` is
+the same for a poke that must not cost anything (it gives up in 0.3 s and never raises), and `await ask(op,
+timeout, **args)` is one call from the event loop. `Connection` keeps one socket for several blocking calls.
 
 Why it is shaped this way:
 
-- Two exceptions and no others. `BrowserdUnavailable` says the service was not there or stopped answering: its text
-  is always "The browser service is not running." and the technical reason is in `.detail`. `BrowserdError` says the
-  service answered and said no: its text is the service's own sentence, and `.code` is one of the codes in
-  browserd/service.py.
-- A call that times out closes its connection, so a late answer can never be taken for the answer to a later call.
+- Two exceptions and no others. `BrowserdUnavailable` says the service was not there or stopped answering: its
+  text is always "The browser service is not running." and the technical reason is in `.detail`.
+  `BrowserdError` says the service answered and said no: its text is the service's own sentence, and `.code`
+  is one of the codes in browserd/service.py. `.asked` on the first tells a service that was never reached
+  from one that took the request and then went quiet, which may have done it: for a click that is the
+  difference that matters.
+- A call that times out closes its connection, so a late answer can never be taken for the answer to a later
+  call.
 - One call at a time on a connection, so an answer is matched by its `id` alone (a counter).
-- Nothing here retries, and nothing here blocks past the time it was given: the timeout is for the whole call, not
-  for each read. A call to the browser can be slow (opening a page may start the browser), so the default is longer
-  than the connection service's.
-- `wait` is the one op with an argument that is a length of time, and the wire calls it `timeout`, which here is the
-  client's own limit. A caller says how long the service waits as `seconds=`; the client sends it as `timeout` and,
-  unless the caller gave one, allows the call that much and a margin.
+- Nothing here retries, and nothing here blocks past the time it was given: the timeout is for the whole call,
+  not for each read. A call to the browser can be slow (opening a page may start the browser), so the default
+  is longer than the connection service's.
+- `ask` has no thread. The hands' watch is a call that waits for up to half a minute, and one is open for as
+  long as a hand is out: in a thread it could not be called off, and an agentd that is told to stop would wait
+  for it. Here a cancel closes the socket at once and leaves nothing behind.
+- `wait` and `hands_watch` have an argument that is a length of time, and the wire calls it `timeout`, which
+  here is the client's own limit. A caller says how long the service waits as `seconds=`; the client sends it
+  as `timeout` and, unless the caller gave one, allows the call that much and a margin.
 """
 
+import asyncio
 import json
 import socket
 import threading
@@ -33,15 +41,17 @@ CONNECT_SECONDS = 2.0
 CALL_SECONDS = 30.0
 NOTIFY_SECONDS = 0.3
 WAIT_MARGIN_SECONDS = 5.0
+WAITING_OPS = ("wait", "hands_watch")   # the ops that are told how long the service itself may wait
 MAX_LINE = 32 << 20          # an answer is at most this: a service that sends more is not one to listen to
 
 
 class BrowserdUnavailable(Exception):
     """The service was not there, or went quiet or away: what it would have said is not known."""
 
-    def __init__(self, detail: str = ""):
+    def __init__(self, detail: str = "", asked: bool = False):
         super().__init__(DOWN)
         self.detail = detail
+        self.asked = asked       # the request had gone out by then, so it may have been done
 
 
 class BrowserdError(Exception):
@@ -53,8 +63,8 @@ class BrowserdError(Exception):
 
 
 def _encode(msg: dict) -> bytes:
-    """One request line, as text rather than \\u escapes; a lone surrogate cannot be written as text, so that one
-    request is written escaped and the service says what is wrong with it."""
+    """One request line, as text rather than \\u escapes; a lone surrogate cannot be written as text, so that
+    one request is written escaped and the service says what is wrong with it."""
     try:
         return (json.dumps(msg, allow_nan=False, ensure_ascii=False) + "\n").encode()
     except UnicodeEncodeError:
@@ -63,13 +73,21 @@ def _encode(msg: dict) -> bytes:
 
 def _wire(op: str, timeout: float | None, args: dict) -> tuple[dict, float | None]:
     """The request's arguments as the service takes them, and the client's own limit for the call."""
-    if op == "wait" and "seconds" in args:
+    if op in WAITING_OPS and "seconds" in args:
         args = dict(args)
         seconds = args.pop("seconds")
         args["timeout"] = seconds
         if timeout is None and isinstance(seconds, (int, float)) and not isinstance(seconds, bool):
             timeout = seconds + WAIT_MARGIN_SECONDS
     return args, timeout
+
+
+def _result(msg: dict):
+    """What an answer line holds: the result, or `BrowserdError` for a no."""
+    if msg.get("ok") is True:
+        return msg.get("result")
+    raise BrowserdError(str(msg.get("error") or "The browser service could not do that."),
+                        str(msg.get("code") or "error"))
 
 
 class Connection:
@@ -93,8 +111,8 @@ class Connection:
         self._sock = sock
 
     def request(self, op: str, timeout: float | None = None, **args):
-        """One call: the result, `BrowserdError` for a no, `BrowserdUnavailable` for no answer within `timeout`
-        seconds (the connection's own timeout when not given)."""
+        """One call: the result, `BrowserdError` for a no, `BrowserdUnavailable` for no answer within
+        `timeout` seconds (the connection's own timeout when not given)."""
         args, timeout = _wire(op, timeout, args)
         with self._lock:
             sock = self._sock
@@ -107,26 +125,26 @@ class Connection:
             except (TypeError, ValueError):
                 raise BrowserdError("That request cannot be sent.", "bad_request") from None
             deadline = time.monotonic() + (self.timeout if timeout is None else timeout)
+            asked = False
             try:
                 sock.settimeout(max(0.001, deadline - time.monotonic()))
+                asked = True     # from the first byte: what a send that failed got through is not known
                 sock.sendall(line)
                 while True:
                     msg = self._read(sock, deadline)
                     if msg.get("id") == rid or (msg.get("id") is None and "ok" in msg):
                         break   # an answer with no id is the service refusing a line it could not read
-            except BrowserdUnavailable:
+            except BrowserdUnavailable as e:
                 self._drop()
+                e.asked = asked
                 raise
             except TimeoutError:
                 self._drop()
-                raise BrowserdUnavailable(f"no answer to {op} in time") from None
+                raise BrowserdUnavailable(f"no answer to {op} in time", asked) from None
             except OSError as e:
                 self._drop()
-                raise BrowserdUnavailable(f"{type(e).__name__}: {e}") from None
-        if msg.get("ok") is True:
-            return msg.get("result")
-        raise BrowserdError(str(msg.get("error") or "The browser service could not do that."),
-                            str(msg.get("code") or "error"))
+                raise BrowserdUnavailable(f"{type(e).__name__}: {e}", asked) from None
+        return _result(msg)
 
     def close(self) -> None:
         with self._lock:
@@ -162,13 +180,18 @@ class Connection:
             if len(self._buffer) > MAX_LINE and b"\n" not in self._buffer:
                 raise BrowserdUnavailable("the service sent a line that is too long")
         line, _, self._buffer = self._buffer.partition(b"\n")
-        try:
-            msg = json.loads(line)
-        except ValueError:
-            raise BrowserdUnavailable("the service sent something that is not JSON") from None
-        if not isinstance(msg, dict):
-            raise BrowserdUnavailable("the service sent something that is not an object")
-        return msg
+        return _object(line)
+
+
+def _object(line: bytes) -> dict:
+    """One answer line as an object; anything else is a service that cannot be believed."""
+    try:
+        msg = json.loads(line)
+    except (ValueError, RecursionError):
+        raise BrowserdUnavailable("the service sent something that is not JSON") from None
+    if not isinstance(msg, dict):
+        raise BrowserdUnavailable("the service sent something that is not an object")
+    return msg
 
 
 def request(op: str, timeout: float | None = None, **args):
@@ -189,3 +212,43 @@ def notify(op: str, **args) -> bool:
     except (BrowserdUnavailable, BrowserdError):
         return False
     return True
+
+
+async def ask(op: str, timeout: float | None = None, **args):
+    """One call from the event loop, on a connection of its own and with no thread. `timeout` is for
+    connecting and for the whole call together, as `request`'s is, and the exceptions are the same two.
+    Cancelling it closes the socket at once."""
+    args, limit = _wire(op, timeout, args)
+    limit = CALL_SECONDS if limit is None else limit
+    try:
+        line = _encode({**args, "id": 1, "op": op})
+    except (TypeError, ValueError):
+        raise BrowserdError("That request cannot be sent.", "bad_request") from None
+    writer: asyncio.StreamWriter | None = None
+    asked = False
+    try:
+        async with asyncio.timeout(limit):
+            async with asyncio.timeout(min(limit, CONNECT_SECONDS)):
+                reader, writer = await asyncio.open_unix_connection(str(paths.browserd_socket()),
+                                                                    limit=MAX_LINE)
+            asked = True
+            writer.write(line)
+            await writer.drain()
+            while True:
+                raw = await reader.readline()
+                if not raw.endswith(b"\n"):
+                    raise BrowserdUnavailable("the service closed the connection")
+                msg = _object(raw)
+                if msg.get("id") == 1 or (msg.get("id") is None and "ok" in msg):
+                    break   # an answer with no id is the service refusing a line it could not read
+    except BrowserdUnavailable as e:
+        e.asked = asked
+        raise
+    except TimeoutError:
+        raise BrowserdUnavailable(f"no answer to {op} in time", asked) from None
+    except (OSError, ValueError) as e:   # ValueError: an answer over MAX_LINE, or a path no socket can have
+        raise BrowserdUnavailable(f"{type(e).__name__}: {e}", asked) from None
+    finally:
+        if writer is not None:
+            writer.transport.abort()   # not close(): a call that was called off sends nothing more
+    return _result(msg)

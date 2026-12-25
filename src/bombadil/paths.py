@@ -133,6 +133,12 @@ def tips_table() -> Path:
     return Path(__file__).resolve().parents[2] / "share" / "tips" / "tips.toml"
 
 
+def leaving_table() -> Path:
+    """The buttons that are the person's to press (browserd/leaving.py), beside this package like the tips. No variable
+    moves it: what a guard reads should not hang on what somebody put in the environment."""
+    return Path(__file__).resolve().parents[2] / "share" / "bombadil" / "leaving.toml"
+
+
 def mail_socket() -> Path:
     return _env_path("BOMBADIL_MAIL_SOCKET", runtime_dir() / "mail.sock")
 

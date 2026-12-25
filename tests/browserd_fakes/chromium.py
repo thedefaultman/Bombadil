@@ -47,9 +47,11 @@ def free_port() -> int:
 
 
 class Chromium:
-    """Headless Chromium on a temporary profile with its debugging port on `port`."""
+    """Headless Chromium on a temporary profile with its debugging port on `port`. `scale` is how many pixels
+    of the screen one pixel of a page is."""
 
-    def __init__(self):
+    def __init__(self, scale: float = 1):
+        self.scale = scale
         self.port = free_port()
         self.devtools = browser.DevTools(port=self.port)
         self.profile = tempfile.mkdtemp(prefix="bombadil-chromium-")
@@ -61,7 +63,8 @@ class Chromium:
             raise ChromiumUnavailable("no Chromium is installed here")
         self.proc = subprocess.Popen(
             [path, f"--remote-debugging-port={self.port}", "--no-sandbox", "--headless=new", "--disable-gpu",
-             "--no-first-run", "--no-proxy-server", "--window-size=1000,800", f"--user-data-dir={self.profile}",
+             "--no-first-run", "--no-proxy-server", "--window-size=1000,800",
+             f"--force-device-scale-factor={self.scale:g}", f"--user-data-dir={self.profile}",
              "about:blank"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline:

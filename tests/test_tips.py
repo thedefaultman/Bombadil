@@ -33,12 +33,13 @@ from bombadil.tips import (
 TABLE = paths.tips_table()
 ROWS, PROBLEMS = load_rows(TABLE.read_text(encoding="utf-8"))
 BY_ID = {r.id: r for r in ROWS}
-# The brief's seed (docs/design/tips-and-desk-defaults-brief.md, "The seed"), in its order. The rows that wait for
-# their pieces (a coding session by name, mail, noticed) are not here: they ship with those PRs.
+# The brief's seed (docs/design/tips-and-desk-defaults-brief.md, "The seed"), in its order, and the row that came
+# after it with its piece: `browser`, the hands in the browser, last in Work. The rows that wait for their pieces
+# (a coding session by name, mail, noticed) are not here: they ship with those PRs.
 SEED = ["make-an-app", "picture", "esc", "timer", "machine", "bang",
         "change-app", "open-app",
         "passwords",
-        "whyhere", "draw",
+        "whyhere", "draw", "browser",
         "toolchain", "tests", "code-picture",
         "disk", "pause", "desk", "keep", "why", "undo"]
 APP_ONLY = {"draw", "tests", "code-picture"}
@@ -58,8 +59,8 @@ def test_the_table_loads_clean_and_holds_the_seed():
     assert PROBLEMS == []
     assert [r.id for r in tips.ordered(ROWS)] == SEED
     assert {r.id: r.section for r in ROWS} == {
-        **dict.fromkeys(SEED[:6], "start"), **dict.fromkeys(SEED[6:11], "work"),
-        **dict.fromkeys(SEED[11:14], "code"), **dict.fromkeys(SEED[14:], "machine")}
+        **dict.fromkeys(SEED[:6], "start"), **dict.fromkeys(SEED[6:12], "work"),
+        **dict.fromkeys(SEED[12:15], "code"), **dict.fromkeys(SEED[15:], "machine")}
 
 
 def test_ids_are_unique_kebab_case_and_orders_are_unique_in_a_section():
@@ -136,11 +137,16 @@ def test_a_tip_follows_the_voice_rules(row):
     assert all(1 <= len(c.split()) <= 3 for c in row.captions), row.captions
 
 
-def test_captions_are_the_default_three_unless_the_brief_words_a_tips_own():
-    """The brief words the captions of one tip, the first; every other row has the default three, as a proposal
-    for the voice thread."""
-    assert BY_ID["make-an-app"].captions == ("You ask", "It builds", "You have it")
-    assert {r.captions for r in ROWS if r.id != "make-an-app"} == {("You ask", "It works", "You have it")}
+# The tips whose captions are their own. The brief words the first tip's. The browser's are what it teaches: the person
+# watches, takes the browser with a move of the mouse, and says one word to give it back.
+OWN_CAPTIONS = {"make-an-app": ("You ask", "It builds", "You have it"),
+                "browser": ("You ask", "Watch, take over", "Say continue")}
+
+
+def test_captions_are_the_default_three_unless_a_tip_is_named_here_with_its_own():
+    """Every row but the two above has the default three, as a proposal for the voice thread."""
+    assert {tid: BY_ID[tid].captions for tid in OWN_CAPTIONS} == OWN_CAPTIONS
+    assert {r.captions for r in ROWS if r.id not in OWN_CAPTIONS} == {("You ask", "It works", "You have it")}
 
 
 # -- the scenes drawn: the posters on the desk's card and the stage in the Tips app --
@@ -395,8 +401,8 @@ def test_three_stage_frames_of_each_start_here_tip_show_the_ask_the_work_and_the
 
 
 def test_the_contact_sheets_of_the_posters_and_the_stage_payoffs_are_saved(drawn, tmp_path):
-    """One picture of the twenty posters and one of the twenty stage payoffs is made on every run, to look at: an
-    empty poster, an overflowing one or a stray colour is seen at once. BOMBADIL_SCREENS=<dir> keeps them there."""
+    """One picture of every poster and one of every stage payoff is made on every run, to look at: an empty
+    poster, an overflowing one or a stray colour is seen at once. BOMBADIL_SCREENS=<dir> keeps them there."""
     q = drawn.qt
     out = Path(SHEET) if SHEET else tmp_path
     out.mkdir(parents=True, exist_ok=True)
@@ -443,7 +449,7 @@ def ink():
 
 
 CARD_ROW = 272            # the card is 300 wide with 14 px each side
-LINE_CHARS = 45           # what fits 272 px at 13 px when Inter is not here to measure (the longest line is 43)
+LINE_CHARS = 45           # what fits 272 px at 13 px when Inter is not here to measure (the longest line is 44)
 BUTTON_CHARS = 27         # the same for a card's button or marks beside "All tips ›" (the longest is 27)
 BUTTON_INSET = 2 * 12 + 2  # the button's padding and its 1 px borders
 ROW_GAP = 10
@@ -531,6 +537,16 @@ def test_every_local_evidence_names_an_action_the_launcher_has():
     assert tips.JOB_KINDS == jobs.KINDS
 
 
+def test_every_tool_evidence_names_a_tool_the_agent_has():
+    """A tool that is renamed would leave its tip with evidence nothing ever sees, and no error to say so."""
+    from bombadil import mcp_server
+
+    have = set(mcp_server.OsTools().tools)
+    named = {(row.id, e.removeprefix("tool:")) for row in ROWS for e in row.tried_when if e.startswith("tool:")}
+    assert ("browser", "browser_click") in named
+    assert [(tid, name) for tid, name in sorted(named) if name not in have] == []
+
+
 # -- reading a table --
 
 def _row(**over):
@@ -611,7 +627,7 @@ def test_each_gate_brings_its_tips_and_only_those():
     base = set(_ids(Facts()))
     model = set(_ids(Facts(ai="Claude"))) - base
     assert model == {"make-an-app", "esc", "timer", "draw", "toolchain", "pause", "why",
-                     "passwords"}
+                     "passwords", "browser"}
     assert set(_ids(Facts(installed=True))) - base == {"undo"}
     assert set(_ids(Facts(app="Tickets"))) - base == {"open-app"}                       # change-app also needs the AI
     assert set(_ids(Facts(ai="Claude", app="Tickets"))) - base - model == {"open-app", "change-app"}
@@ -623,7 +639,7 @@ def test_each_gate_brings_its_tips_and_only_those():
     assert set(_ids(Facts(sessions=True, mail=True, noticed=True))) == base
 
 
-def test_the_full_machine_backs_all_twenty_in_order():
+def test_the_full_machine_backs_every_tip_in_order():
     assert _ids(Facts(ai="Claude", installed=True, app="Tickets", project="myapp", desk_seen=True, keep=True)) == SEED
 
 
@@ -972,7 +988,8 @@ def test_kept_is_the_hook_for_a_card_that_stays_and_turns_through_every_tip_that
         t.turn(1)
     # Start here, then the sections in order; only a tip whose button fits the card, and only one this machine backs.
     assert list(seen) == [i for i in SEED if i not in APP_ONLY and i != "keep"]
-    assert seen["change-app"] == "Work · 1 of 4" and seen["whyhere"] == "Work · 4 of 4"
+    assert seen["change-app"] == "Work · 1 of 5" and seen["whyhere"] == "Work · 4 of 5"
+    assert seen["browser"] == "Work · 5 of 5"
     assert seen["disk"] == "This machine · 1 of 5" and seen["undo"] == "This machine · 5 of 5"
 
 
@@ -1002,6 +1019,7 @@ def test_showing_a_tip_never_counts(tmp_path):
     (tool_keys("mcp__bombadil-os__create_app"), ["make-an-app"]), (tool_keys("create_app"), ["make-an-app"]),
     (tool_keys("mcp__bombadil-os__show_card"), ["picture", "draw"]),
     (tool_keys("mcp__bombadil-os__system_map"), ["picture"]),
+    (tool_keys("mcp__bombadil-os__browser_click"), ["browser"]), (tool_keys("mcp__bombadil-os__browser_look"), []),
     (tool_keys("mcp__bombadil-os__open_app"), []), (tool_keys("Bash"), []), (tool_keys(None), []),
     (job_keys("timer"), ["timer"]), (job_keys("job"), ["tests"]), (job_keys("watch"), []),
     (BANG, ["bang"])])

@@ -1,21 +1,28 @@
-"""bombadil-browserd: the read half of the browser service (docs/CONNECT.md, "The browser service").
+"""bombadil-browserd: the browser service (docs/CONNECT.md, "The browser service").
 
 One user service holds a connection to the panel's Chromium over its DevTools websocket and answers on
 browserd.sock in JSON lines, the shape of connect.sock: {"id", "op", ...} gets {"id", "ok": true, "result"} or
-{"id", "ok": false, "error": "a sentence", "code"}. It lets the Slack setup recipe (connect/slack_setup.py) open a
-page, read it, point at a button the person is to press, wait for the next page, and take a token off a page into
-the connection service. Each op is one `_op_<name>` here: status, open, tabs, read, find, point, unpoint, wait, take.
+{"id", "ok": false, "error": "a sentence", "code"}. It has two halves with no page in common:
+
+- The reading half lets the Slack setup recipe (connect/slack_setup.py) open a page, read it, point at a
+  button the person is to press, wait for the next page, and take a token off a page into the connection
+  service. Each op is one `_op_<name>` here: status, open, tabs, read, find, point, unpoint, wait, take. It
+  never clicks, types or navigates a page by itself.
+- The hands click, type and scroll for one turn at a time, in the person's sight and until the person reaches
+  for the page: the ops that begin with `hands_`, which are in hands.py. They stop at a button that reaches
+  other people, and they never touch the tab a Slack setup opened (`current`).
 
 Why it is shaped this way:
 
-- It has no hands. It never clicks, types or navigates a page by itself (`open` is the panel opening, through
-  `browser.open_url`, so the panel slides in as it does for every link), and it never runs a script a caller
-  supplied: callers pass data (a word, a selector, a regex), and the only code that reaches a page is the fixed
-  set in overlay.py, with the data as a JSON literal. A request with an argument an op does not take is refused.
-- Only the person's own processes may ask: a peer of another uid is closed at once (SO_PEERCRED), and the socket
-  is 0600. A peer inside an agent's turn (its cgroup is a turn's scope, looked at again for every request, and
-  failing closed) is refused too: the one caller there is, agentd, is no turn's process, and a turn that could ask
-  would choose the pages and, through `take`, the token a connection is given.
+- It never runs a script a caller supplied: callers pass data (a word, a selector, a regex, the text to type),
+  and the only code that reaches a page is the fixed set in overlay.py and handpage.py, with the data as a
+  JSON literal. A request with an argument an op does not take is refused. A page opens through
+  `browser.open_url`, so the panel slides in as it does for every link.
+- Only the person's own processes may ask: a peer of another uid is closed at once (SO_PEERCRED), and the
+  socket is 0600. A peer inside an agent's turn (its cgroup is a turn's scope, looked at again for every
+  request, and failing closed) is refused too: the one caller there is, agentd, is no turn's process, and a
+  turn that could ask would choose the pages, press in them with no guard but this one's, and through `take`
+  choose the token a connection is given.
 - A token goes one way. `take` runs the regex over the page's text and the values of its visible fields and hands
   the first match straight to the connection service's `store_secret`. The value is never returned, logged, put in an
   exception text or kept after the call; the answer says only whether it was stored, and why not in a sentence. `read` hides
@@ -25,11 +32,13 @@ Why it is shaped this way:
 - A request with no `tab` is about the page `open` made last. When that page has been closed it is gone, said once
   ("That page is gone."): a pointer or a read is never moved over to another of the person's pages. Only when nothing
   was opened is it the first page the browser has.
-- Chromium not running, the debugging port closed, a tab that is gone or a page that does not answer are a sentence
-  and a code, never a crash. Codes: `bad_request`, `refused` (the asker is inside an agent's turn), `no_browser`,
-  `no_tab`, `not_found`, `page`, `internal`.
-- The HTTP side of the debugging port stays in browser.py (`DevTools`); this module takes the list of tabs from
-  it and holds one websocket per tab it works on (cdp.py).
+- Chromium not running, the debugging port closed, a tab that is gone or a page that does not answer are a
+  sentence and a code, never a crash. Codes: `bad_request`, `refused` (the asker is inside an agent's turn, or
+  the page is one the hands stay off), `no_browser`, `no_tab`, `not_found`, `page`, `internal`, and of the
+  hands `taken` (the person has the browser), `no_hand`, `stale`, `covered`, `not_field` and `hidden`.
+- The HTTP side of the debugging port stays in browser.py (`DevTools`); this module takes the list of tabs
+  from it and holds one websocket per tab it works on (cdp.py). The hands have one of their own to the tab
+  they are on.
 """
 
 import asyncio
@@ -52,7 +61,7 @@ from .. import browser, paths, procs, ws
 from ..connect import client as connect_client
 from ..connect import protocol
 from ..connect.protocol import REFUSED, Refusal, answer_error, answer_ok, encode, one_line, plain_text
-from . import cdp, overlay
+from . import cdp, hands, overlay
 
 BAD_REQUEST = "bad_request"
 NO_BROWSER = "no_browser"
@@ -68,11 +77,11 @@ NOT_ANSWERING = "The page did not answer."
 UNREADABLE = "The page could not be read just now."
 NOTHING = "Nothing on the page looks like that."
 
-OPS = ("status", "open", "tabs", "read", "find", "point", "unpoint", "wait", "take")
 # Every argument an op takes. A request with another is refused: callers pass data the service knows what to do with.
 ARGS = {"status": (), "open": ("url",), "tabs": (), "read": ("tab", "selector"), "find": ("tab", "text"),
         "point": ("tab", "text", "selector", "label", "ttl"), "unpoint": ("tab",),
-        "wait": ("tab", "url", "text", "timeout"), "take": ("tab", "pattern", "into", "url")}
+        "wait": ("tab", "url", "text", "timeout"), "take": ("tab", "pattern", "into", "url"), **hands.ARGS}
+OPS = tuple(ARGS)
 
 LINE_LIMIT = 1 << 20
 MAX_CLIENTS = 16
@@ -90,7 +99,6 @@ MAX_SELECTOR = 200
 MAX_LABEL = 60
 MAX_PATTERN = 300
 MAX_SECRET = 1000          # a match longer than this is not a token
-LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
 
 _TOKEN_SHAPE = re.compile(r"\bx(?:app|ox[a-z])-[A-Za-z0-9-]{8,}")
 _TAB_ID = re.compile(r"[A-Za-z0-9_.-]{1,80}")
@@ -194,11 +202,13 @@ def hide_tokens(text: str) -> str:
 
 
 class Service:
-    """`devtools`: browser.DevTools of the panel's debugging port. `connect`: the module that speaks to the connection
-    service (`request`); `opener`: how a page is opened (`browser.open_url`). Tests give their own of each."""
+    """`devtools`: browser.DevTools of the panel's debugging port. `connect`: the module that speaks to the
+    connection service (`request`); `opener`: how a page is opened (`browser.open_url`). `panel`
+    (browser.Panel), `cursor` (where the mouse is) and `guard` (leaving.Table) are the hands'. Tests give
+    their own of each."""
 
     def __init__(self, devtools: browser.DevTools | None = None, connect=None, opener=None,
-                 socket_path: Path | None = None, in_turn=None):
+                 socket_path: Path | None = None, in_turn=None, panel=None, cursor=None, guard=None):
         self.in_turn = in_turn or turn_scope      # pid -> is it inside an agent's turn
         self.devtools = devtools or browser.DevTools()
         self.connect = connect or connect_client
@@ -206,6 +216,9 @@ class Service:
         self.socket_path = Path(socket_path) if socket_path else paths.browserd_socket()
         self.sessions: dict[str, cdp.Session] = {}
         self.current: str | None = None       # the tab `open` last made: what a request with no `tab` means
+        self.hands = hands.Hands(self._open_for_hands, self._tabs, avoid=lambda: self.current,
+                                 panel=panel or browser.Panel(devtools=self.devtools), cursor=cursor,
+                                 guard=guard, clean=hide_tokens, log=log)
         self.clients: set[asyncio.Task] = set()
         self.listening = None                 # a threading.Event a test can wait on, set when the socket answers
         self._timers: dict[str, asyncio.TimerHandle] = {}
@@ -259,6 +272,7 @@ class Service:
     async def _close(self, server) -> None:
         if server is not None:
             server.close()
+        await self.hands.close()
         for handle in self._timers.values():
             handle.cancel()
         self._timers.clear()
@@ -340,7 +354,8 @@ class Service:
         if set(req) - {"id", "op", *ARGS[op]}:
             return answer_error(rid, "That request has something the browser service does not take.", BAD_REQUEST)
         try:
-            return answer_ok(rid, await getattr(self, f"_op_{op}")(req))
+            run = self.hands.op(op) if op in hands.ARGS else getattr(self, f"_op_{op}")
+            return answer_ok(rid, await run(req))
         except Refusal as e:
             return answer_error(rid, str(e), e.code)
         except asyncio.CancelledError:
@@ -388,12 +403,8 @@ class Service:
         session = self.sessions.get(tab["id"])
         if session is not None and not session.closed:
             return session
-        address = tab.get("webSocketDebuggerUrl")
-        try:
-            local = isinstance(address, str) and urlsplit(address).hostname in LOCAL_HOSTS
-        except ValueError:
-            local = False
-        if not local:
+        address = cdp.local_address(tab)
+        if address is None:
             raise Refusal(NO_TAB, "That page cannot be reached.")
         async with self._connecting:
             session = self.sessions.get(tab["id"])
@@ -428,6 +439,8 @@ class Service:
                 break
             except cdp.Gone:
                 self.sessions.pop(session.tab_id, None)
+                # a browser that is going away closes its pages first, and says so here
+                await self._tabs()
                 raise Refusal(NO_TAB, GONE) from None
             except cdp.Timeout:
                 raise Refusal(PAGE, NOT_ANSWERING) from None
@@ -473,9 +486,20 @@ class Service:
             return {"up": False, "tabs": 0}
 
     async def _op_open(self, req) -> dict:
-        url = _web_url(req.get("url"))
+        tab = await self._open(_web_url(req.get("url")))
+        self.current = tab["id"]
+        return {"tab": {"id": tab["id"], "url": one_line(tab.get("url") or req["url"], protocol.MAX_URL)}}
+
+    async def _open_for_hands(self, url: str, abandon) -> dict:
+        """A new tab for the hands. `abandon` (a threading.Event) calls it off while the browser is still
+        starting."""
+        return await self._open(url, abandon=abandon)
+
+    async def _open(self, url: str, **kw) -> dict:
+        """A new tab on `url` in the panel, which slides in: what `browser.open_url` says of it, or a
+        sentence."""
         try:
-            tab = await asyncio.to_thread(self.opener, url, devtools=self.devtools)
+            tab = await asyncio.to_thread(self.opener, url, devtools=self.devtools, **kw)
         except RuntimeError as e:
             sentence = "The browser is not installed on this computer." if "not installed" in str(e) \
                 else "The browser would not open the page."
@@ -488,8 +512,7 @@ class Service:
             tab = next((t for t in tabs if browser.same_url(t.get("url", ""), url)), None) or (tabs[0] if tabs else None)
             if tab is None:
                 raise Refusal(NO_TAB, "The page did not open.")
-        self.current = tab["id"]
-        return {"tab": {"id": tab["id"], "url": one_line(tab.get("url") or url, protocol.MAX_URL)}}
+        return tab
 
     async def _op_tabs(self, req) -> dict:
         return {"tabs": [{"id": t["id"], "url": one_line(t.get("url"), protocol.MAX_URL),

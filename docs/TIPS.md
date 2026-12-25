@@ -11,7 +11,7 @@ fed by. The two things a person sees have their own sections at the end of this 
 - [the **Tips card**](#the-tips-card-on-the-desk) on the desk (the still card of a new person's first week).
 
 The scenes a tip plays are drawn by `share/qml/Bombadil/TipScene.qml`, and every row of the table ships with its
-scene; how to write the beats of a tip, the whole vocabulary, the twenty scenes and the test that fails when a
+scene; how to write the beats of a tip, the whole vocabulary, every scene and the test that fails when a
 scene is not true are in [`TIP-SCENES.md`](TIP-SCENES.md).
 
 ## The rules the code keeps
@@ -30,7 +30,7 @@ scene is not true are in [`TIP-SCENES.md`](TIP-SCENES.md).
 
 | File | What it is |
 |---|---|
-| `share/tips/tips.toml` | The twenty seed tips, one `[[tip]]` row each, each with its scene in `beats`. The only place a tip's words live. |
+| `share/tips/tips.toml` | The twenty-one tips, one `[[tip]]` row each, each with its scene in `beats`: the brief's twenty and `browser`, which came with the hands in the browser. The only place a tip's words live. |
 | `src/bombadil/tips.py` | Loads and checks the table, decides which tips this machine can back (`Facts`, `backed`), fills the placeholders, keeps `tips.json`, picks the card, counts tips as tried. Standard library only; every file it reads and the clock are parameters, so the tests hand it text and a date. |
 | `src/bombadil/agentd.py` | Owns one `Tips`. Tells every client the `tips` message when it changed, answers the shell's `tips` ops, remembers a button's words, and feeds `Tips` the evidence it sees (the words typed, a launcher action, a tool, a job, a `!` command, a stop). |
 | `src/bombadil/paths.py` | `tips_file()` (`~/.local/state/bombadil/tips.json`) and `tips_table()` (`share/tips/tips.toml` beside the package). |
@@ -38,7 +38,7 @@ scene is not true are in [`TIP-SCENES.md`](TIP-SCENES.md).
 | `share/apps/tips/` | The Tips app: a built-in kit app, the window where each tip plays. Its own section is below. |
 | `src/bombadil/launcher.py` | `TIPS_COMMANDS`: the words that open the app, and `APP_WIDGETS`, made from it: the desk widgets whose open words are the app's ([one word, two owners](#a-kept-tips-card)). |
 | `src/bombadil/appkit/native/agent.py` | `Agent.draft(text)`: the app's button. |
-| `tests/test_tips.py`, `tests/test_agentd_tips.py`, `tests/test_installer.py` | The table, the gates and the card, and the twenty scenes drawn; agentd's side; the installer's copy. |
+| `tests/test_tips.py`, `tests/test_agentd_tips.py`, `tests/test_installer.py` | The table, the gates and the card, and every scene drawn; agentd's side; the installer's copy. |
 | `tests/tip_truth.py`, `tests/test_tip_truth.py` | The sentences the real code says, made by calling it, and every string of every scene held to them ([`TIP-SCENES.md`](TIP-SCENES.md#the-truth-test)). |
 | `tests/test_tips_app_backend.py`, `tests/test_tips_app_qml.py`, `tests/tips_app_lab.py` | The app's backend and its window, and the fake agentd they stand on. |
 
@@ -75,7 +75,7 @@ exclamation mark, no em-dash, no "will", "tomorrow" or "later".
 | `needs` | Gates, all of which must be met (below). |
 | `card` | `true` by default. `false` when the tip's button does not fit the card's row (the button, its inset and "All tips ›" must fit 272 px): only the app shows it. |
 | `tried_when` | Evidence agentd matches against its own live events (below). |
-| `captions` | Three phase captions of at most three words, under the stage in the app and beneath the three stills under reduced motion. "You ask", "It works", "You have it" unless the brief words a tip's own (it does for the first tip only: "You ask", "It builds", "You have it"). Like the lines, they are proposals for the voice thread. |
+| `captions` | Three phase captions of at most three words, under the stage in the app and beneath the three stills under reduced motion. "You ask", "It works", "You have it" unless a tip has a reason for its own. Two have: the brief words the first tip's ("You ask", "It builds", "You have it"), and `browser`'s are the three things it teaches ("You ask", "Watch, take over", "Say continue"). `tests/test_tips.py` names both. Like the lines, they are proposals for the voice thread. |
 | `beats` | The scene: a list of beats, 6 to 8 s, every string tagged (`TIP-SCENES.md`). Every shipped row has one, and `tests/test_tips.py` fails on a row without. The loader still accepts `beats = []` (a row being added), and the card then has no poster to draw. |
 
 `load_rows` checks every row and **leaves out** a bad one instead of half-using it (a wrong gate, captions that are
@@ -123,9 +123,9 @@ trust the test, which measures one sample name, "Customer Dashboard"; ordinary n
 
 ### Marks and the card
 
-A tip with `marks` and no `words` has no button; the card draws the marks (the Esc key, the word `why`). Tips 3,
-10, 19 and 20 are of this kind: Esc stops a turn, "where did this come from" and "why" and "undo" make sense
-mid-turn or after one, so a button that fills the pill with them would teach nothing.
+A tip with `marks` and no `words` has no button; the card draws the marks (the Esc key, the word `why`). The tips
+`esc`, `whyhere`, `why` and `undo` are of this kind: Esc stops a turn, "where did this come from" and "why" and
+"undo" make sense mid-turn or after one, so a button that fills the pill with them would teach nothing.
 
 ## What the person has been taught: `tips.json`
 
@@ -263,7 +263,7 @@ flips the gate's fact in `read_facts`. `CONTRIBUTING.md` carries this line and p
    true, words that reach nothing, evidence that nothing sees, a row without beats, a scene that is invalid or
    outside 6 to 8 s, a template string that is not a sentence the code says, typed words that are not the tip's,
    and a poster or stage that has text under 12 px or anything clipped.
-6. Look at it: `BOMBADIL_SCREENS=<dir>` saves the contact sheets of the twenty posters and stage payoffs and the
+6. Look at it: `BOMBADIL_SCREENS=<dir>` saves the contact sheets of the posters and the stage payoffs and the
    three stage frames of each Start-here tip. An empty poster or a stray colour is seen at once.
 
 To retire a tip, remove its row. Its id stays in `tried` and `known` in the people's files, which is why an id is
@@ -280,7 +280,7 @@ QT_QPA_PLATFORM=offscreen python3 -m pytest tests/test_tips.py tests/test_tip_tr
   damage, the card (choice, the why line, turning, the first week, keeping), and every kind of evidence. The width
   test measures with Inter at 13 px (Medium for the button); where Inter or PySide6 is not installed it holds the
   line and the card's button to a character count instead (the reverse test, that the app-only tips really do
-  not fit the row, needs the font and is skipped). It also holds the twenty scenes: every row has beats that
+  not fit the row, needs the font and is skipped). It also holds every scene: every row has beats that
   validate and run 6 to 8 s (10 at most) and end on their payoff; every `card = true` poster is drawn offscreen
   with no text under 12 px and nothing off it or cut, no machine's names or figures, no stray orange; every tip is
   drawn at the app's density with nothing elided, its words whole in the pill before Enter and no orange where the
@@ -475,7 +475,7 @@ QT_QPA_PLATFORM=offscreen python3 -m pytest tests/test_tips_app_backend.py tests
   tip fitting 960 x 516 (and two absurdly long ones with a scene, so Replay stands beside them; the 36 px button
   and the 17 px line among the sizes held, words and marks whole when they have the room and elided when they
   have not), the list scrolling with the keys, and no orange of its own in the item tree or the pixels.
-  `BOMBADIL_SCREENS=<dir>` saves pictures (`tips-app-<name>.png`). The window plays the twenty real scenes; the made-up
+  `BOMBADIL_SCREENS=<dir>` saves pictures (`tips-app-<name>.png`). The window plays the real scenes; the made-up
   rows (a very long one, a tip with no scene) are added to the listing by the tests themselves, with a fixture scene
   from `tests/tip_fixtures.py` where Replay has to stand beside the words.
 - The tests wait on conditions and never on a longer sleep, so a busy machine only makes them slower: a tick in
