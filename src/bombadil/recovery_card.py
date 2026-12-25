@@ -325,7 +325,7 @@ def _could_redo(standing, note: dict) -> list[str]:
     starts = [since for _, since in turns if since is not None]
     # A run that never said how it went, begun just before one of those restore points was made: cut off.
     names += [i.name for i in standing.items()
-              if i.kind == ROUTINE and i.spoke is not None and i.ok is None and not i.result
+              if i.kind == ROUTINE and i.unfinished and i.spoke is not None
               and any(since - CUT_OFF_BEFORE <= i.spoke <= since + 2 for since in starts)]
     return list(dict.fromkeys(names))
 

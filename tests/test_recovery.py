@@ -721,7 +721,8 @@ def test_the_note_names_the_turns_and_the_routines_that_were_taken_back(machine)
     machine.turn("tidy downloads", n=4, routine="routine-tidy", provider="claude", undo=False)
     machine.turn("look around", n=5, changed=False)
     machine.turn("back up", n=6, routine="routine-backup", provider="shell", changed=False)
-    machine.turn("clear the cache", n=7, routine="routine-cache", provider="claude", undo=False, irreversible=True)
+    machine.turn("clear the cache", n=7, routine="routine-cache", provider="claude", undo=False, irreversible=True,
+                 changed=False)          # `git push --force` leaves nothing the narrator says was done
     machine.paths.rolled_back.write_text(f"n={good}\nauto=1\nok=1\n")
     machine.recovery().early()
     note = json.loads(machine.paths.note.read_text())

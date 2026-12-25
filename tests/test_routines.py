@@ -951,16 +951,18 @@ async def test_a_routine_cut_off_in_a_taken_back_turn_is_paused(tmp_path, home):
     kept = registry()
     cut = kept.add_routine("Update the computer", NIGHTLY, run="sudo pacman -Syu", turn=1)
     done = kept.add_routine("Read the news", HOURLY, do="Read it.", turn=1)
-    for name in (cut.name, done.name):
+    stopped = kept.add_routine("Sum up the mail", HOURLY, do="Sum it up.", turn=1)
+    for name in (cut.name, done.name, stopped.name):
         kept.mark_due(name)
         assert kept.begin(name, away=True) is not None
-    kept.ended(done.name, True, "Read it.")          # the other never said how it went: the power went
+    kept.ended(done.name, True, "Read it.")          # the first never said how it went: the power went
+    kept.ended(stopped.name, None, "")               # the person stopped this one before it said anything
     d, _ = make(kept)
     note = tmp_path / "note.json"
     began = kept.get(cut.name).spoke
     note.write_text(json.dumps({"id": "boot-7", "ok": True, "turns": [[8, began + 1]], "routines": []}))
     await recovery_card.Recovered(d, note, tmp_path / "seen").hold_back()
-    assert kept.get(cut.name).paused and not kept.get(done.name).paused
+    assert kept.get(cut.name).paused and not kept.get(done.name).paused and not kept.get(stopped.name).paused
     # One cut off long before the turns that were taken back has nothing to do with them.
     kept.resume(cut.name)
     note.write_text(json.dumps({"id": "boot-9", "ok": True, "turns": [[8, began + 3600]], "routines": []}))

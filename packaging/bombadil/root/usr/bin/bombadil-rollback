@@ -51,10 +51,15 @@ swap_in() {  # swap_in NAME NEW ASIDE
 }
 
 # Before $top/ROOT is swapped in. The menu is for it to write; a note it carries is of an older way back, which
-# must not be said, or acted on, a second time. Nothing here can stop the swap.
-prepare_root() {  # prepare_root ROOT
+# must not be said, or acted on, a second time. An undo by number stays with what has happened since, so it gets
+# the running root's note instead (carry). Nothing here can stop the swap.
+prepare_root() {  # prepare_root ROOT [carry]
   local root="$top/$1"
-  [[ ! -e "$root/$NOTE" ]] || : >"$root/$NOTE" || echo "could not clear the note of an older way back" >&2
+  if [[ "${2:-}" == carry && -s "$top/@/$NOTE" ]]; then
+    { mkdir -p "$root/${NOTE%/*}" && cp -p "$top/@/$NOTE" "$root/$NOTE"; } || echo "could not carry the way back's note over" >&2
+  elif [[ -e "$root/$NOTE" ]]; then
+    : >"$root/$NOTE" || echo "could not clear the note of an older way back" >&2
+  fi
   { mkdir -p "$root/${MENU_DUE%/*}" && : >"$root/$MENU_DUE"; } || echo "could not mark the boot menu to be written" >&2
   # Put in by hand, it is not a root a way back is still trying.
   [[ -n "$way_back" ]] || rm -f "$root/$UNTRIED" || true
@@ -106,11 +111,13 @@ fi
 new="@.new-$stamp"
 btrfs subvolume snapshot "$src" "$top/$new" >/dev/null
 aside="@.undone-$stamp"
+carry=carry
 if [[ -n "$way_back" ]]; then
+  carry=""   # the way back writes its own
   # The root an earlier way back put in, which never reached the desktop, is not what the person had.
   [[ ! -e "$top/@/$UNTRIED" ]] || aside="@.tried-$stamp"
   { mkdir -p "$top/$new/${UNTRIED%/*}" && : >"$top/$new/$UNTRIED"; } || echo "could not mark the root as not yet tried" >&2
 fi
-prepare_root "$new"
+prepare_root "$new" "$carry"
 swap_in @ "$new" "$aside"
 echo "root is snapshot $n from the next boot; the previous root is kept as $aside"

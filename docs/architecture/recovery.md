@@ -125,11 +125,11 @@ The picture taken at the start becomes "the last start that worked" only if it c
 
 - a routine whose run, in a turn that was taken back, changed the system or did something that cannot be undone, and a routine whose own command ran there;
 - a routine, or a watcher or promise with a command of its own, that a turn since the restore point set up, also a turn that itself changed nothing. A promise that only reminds and a watcher that only tells are left alone;
-- a routine whose run was cut off (the power went, the start hung) just before a taken-back restore point was made. It has no row in the log, so what it did is not known.
+- a routine whose run was cut off (the power went, the start hung) just before a taken-back restore point was made. It has no row in the log, so what it did is not known. `last.json` says `unfinished` from the start of a run until the run says how it went, which also covers one the person stopped.
 
 It does this once for each way back and keeps the names in `~/.local/state/bombadil/recovery-held`, so what the person resumes stays resumed. What could not be paused is kept there too and tried again at the next start. The line names what is paused at that moment, cut to fit a notice with the count of the rest, and the model is told the whole list. Paused and not stopped: the person can resume one, and `bombadil-rollback undone` can bring the system back.
 
-A root put in by hand (`undo`, `undone`, `refresh`) may carry the note of an older way back. `bombadil-rollback` empties it, so it is not said, or acted on, a second time.
+A root put in by hand may carry the note of an older way back. An `undo` by number gets the running system's note instead, so a line not yet put away is still said after the restart; `undone` and `refresh` empty it. Either way an older way back is not said, or acted on, a second time.
 
 ### The recovery key
 

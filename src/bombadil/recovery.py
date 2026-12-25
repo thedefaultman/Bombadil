@@ -359,12 +359,13 @@ class Recovery:
         taken = [(s, row_of(s, rows)) for s in reversed(self.changes_since(n, points, include=not start))]
         undone = [(row or {}).get("prompt") or s["description"] for s, row in taken]
         # For agentd, which pauses what could redo the change: the routines whose runs changed the system, and what
-        # any turn since then set up that runs something, also a turn that itself changed nothing.
-        turns = [[turn, _epoch(s["date"])] for s in points
-                 if (s["number"] > n or (not start and s["number"] == n))
-                 and (turn := turn_number(s["description"])) is not None]
-        routines = sorted({str(row["routine"]) for _, row in taken
-                           if row and row.get("routine")
+        # any turn since then set up that runs something. Both from every turn since, also one that changed nothing
+        # `undo` could take back.
+        since = [s for s in points if (s["number"] > n or (not start and s["number"] == n))
+                 and turn_number(s["description"]) is not None]
+        turns = [[turn_number(s["description"]), _epoch(s["date"])] for s in since]
+        routines = sorted({str(row["routine"]) for s in since
+                           if (row := row_of(s, rows)) and row.get("routine")
                            and (row.get("undo") or row.get("irreversible") or row.get("provider") == "shell")})
         note = {
             "id": _read(self.p.boot_id) or str(int(self.now())),
