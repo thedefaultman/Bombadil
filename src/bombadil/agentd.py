@@ -96,9 +96,9 @@ Client -> daemon:  {"type": "prompt", "text": "..."}   a turn, or a launcher wor
                    {"type": "proposal", "op": "open"|"edit"|"shown"|"discard", ...}
                                                         the box of a reply or a task on a card (proposals.py)
                    {"type": "browser-tool", "id": s, "turn": n, "op": "open"|"look"|"click"|"type"|"key"|
-                    "scroll"|"read"|"over"|"put_away"|"hiding"|"hid", ...}   the os-mcp browser tools, and its
-                                                        word on what goes in front of the browser; answered
-                                                        with browser-result
+                    "scroll"|"read"|"over"|"put_away"|"hiding", ...}   the os-mcp browser tools, and its word
+                                                        on what goes in front of the browser, which holds
+                                                        until it hangs up; answered with browser-result
                    {"type": "wheel", "op": "done"}      the row "You have the browser": the person is done
                                                         with it (its Continue is the prompt "continue")
                    {"type": "wheel", "op": "show"}      ... a press on its words: the browser panel, from behind
@@ -670,6 +670,8 @@ class AgentD:
         self.hands = browser_tools.Broker(mail=self.mail, say=self._hands_say, wheel=self._wheel_changed,
                                           busy=self.connect_says.any_walk,
                                           still=lambda: os.environ.get("BOMBADIL_REDUCE_MOTION") == "1")
+        self.mail.in_front = self.hands.in_front
+        self._covers: dict = {}                     # connection -> what its tool puts in front of the browser
         self._wheel_line = ""                       # what the row last said
         self._wheel_at = 0                          # the last ask made before the row said that
         self._asked_before = False                  # the running turn is an ask of theirs from before that
@@ -863,6 +865,8 @@ class AgentD:
             pass
         finally:
             greeting.cancel()
+            for call in self._covers.pop(writer, ()):     # what it put in front of the browser is there now
+                self.hands.hid(call)
             self._peers.pop(writer, None)
             if self._bar is writer:
                 self._bar = None
@@ -1106,7 +1110,7 @@ class AgentD:
         elif t == "connect-tool":
             await self._send(writer, await self._connect_tool(msg))
         elif t == "browser-tool":
-            await self._send(writer, await self._browser_tool(msg))
+            await self._send(writer, await self._browser_tool(msg, writer))
         elif t == "wheel":
             op = msg.get("op")
             if op in ("done", "show") and await self._persons(writer):   # an agent does not put the row away
@@ -2228,16 +2232,11 @@ class AgentD:
 
         def alive() -> bool:
             return self.current == turn and not self.stopping
-        op, call = str(msg.get("op", "")), str(msg.get("id") or "")
-        if op == "show":              # its window goes in front of the browser, and the person did not do that
-            self.hands.hiding(call)
         try:
-            ok, text = await self.mail.call(turn, op, msg, typed, alive, self.session_id)
+            ok, text = await self.mail.call(turn, str(msg.get("op", "")), msg, typed, alive, self.session_id)
         except Exception as e:  # noqa: BLE001 - a tool call is always answered
             print(f"agentd: mail-tool: {type(e).__name__}: {e}", file=sys.stderr)
             return result(False, f"Mail failed: {launcher._reason(e)}")
-        finally:
-            self.hands.hid(call)      # (of a call that is not under way this is nothing)
         return result(ok, text[:MAIL_ANSWER_CHARS])
 
     async def _press(self, msg: dict, writer: asyncio.StreamWriter):
@@ -2339,7 +2338,7 @@ class AgentD:
 
     # -- the hands in the browser --
 
-    async def _browser_tool(self, msg: dict) -> dict:
+    async def _browser_tool(self, msg: dict, writer: asyncio.StreamWriter | None = None) -> dict:
         """The os-mcp browser tools. They work in the turn that is running, like mail's, and are answered to
         the one client that asked. An exception's own text is not repeated anywhere: it could quote the page,
         or what was to be typed."""
@@ -2348,15 +2347,18 @@ class AgentD:
         turn = msg.get("turn")
         if self.current is None or isinstance(turn, bool) or turn != self.current or self.stopping:
             return result(False, browser_tools.OVER)
-        self._browsed = True
+        op = str(msg.get("op", ""))
+        if op == "hiding":            # for as long as the tool that says so keeps this connection (`_client`)
+            self._covers.setdefault(writer, []).append(str(msg.get("id") or ""))
+        elif op != "put_away":        # (neither carries a word of a page)
+            self._browsed = True
         typed = mail_tools.typed_words(self.turn_prompt or "")   # the person's own words, as for a mail draft
 
         def alive() -> bool:
             return self.current == turn and not self.stopping
         try:
             # (What the conversation read in an earlier turn, or before agentd started again, is still in it.)
-            ok, text = await self.hands.call(turn, str(msg.get("op", "")), msg, typed, alive, self.session_id,
-                                             self._tainted(turn))
+            ok, text = await self.hands.call(turn, op, msg, typed, alive, self.session_id, self._tainted(turn))
         except Exception as e:  # noqa: BLE001 - a tool call is always answered
             print(f"agentd: browser-tool: {type(e).__name__}", file=sys.stderr)
             return result(False, "The browser did not do that.")

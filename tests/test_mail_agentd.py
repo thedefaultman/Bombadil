@@ -908,9 +908,12 @@ async def test_a_window_agentd_just_opened_is_not_opened_again_by_the_services_e
     await _subscribed(mail)
     await tool(tool_r, tool_w, 1, "search", query="priya")
     assert d.hands._hid_until < time.monotonic()         # no window came for that
-    await tool(tool_r, tool_w, 1, "show", view="all")
-    # The Mail window went in front of the browser panel, and that was not the person's doing.
-    assert d.hands._hid_until > time.monotonic() and d.hands._hiding == set()
+    for op, args in (("draft", {"body": "Yes.", "reply_to": "a1/k1"}), ("show", {"view": "all"})):
+        d.hands._hid_until = 0.0
+        await tool(tool_r, tool_w, 1, op, **args)
+        # The Mail window went in front of the browser panel, and that was not the person's doing.
+        assert d.hands._hid_until > time.monotonic() and d.hands._hiding == set(), op
+    lx.opened.pop(0)
     mail.push({"push": "show", "view": "all", "id": None, "reply": None, "seq": 1})      # the echo
     await asyncio.sleep(0.3)
     assert lx.opened == [{"view": "all"}] and lx.windows == 0

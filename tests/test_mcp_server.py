@@ -708,12 +708,12 @@ def test_a_tool_that_covers_the_browser_says_so_while_it_runs(home, monkeypatch)
     call before it is made."""
     monkeypatch.setenv("BOMBADIL_TURN", "5")
     s, order = make(), []
-    monkeypatch.setattr(mcp_server, "_ask_agentd", lambda m, *a, **k: order.append(m["op"]) or {"ok": True})
+    monkeypatch.setattr(mcp_server, "_ask_on", lambda s, m, *a, **k: order.append(m["op"]) or {"ok": True})
     for name in mcp_server.HIDES_BROWSER:
         assert name in s.tools, name
         s.tools[name] = (s.tools[name][0], lambda a, name=name: order.append(name) or "done")
         assert _said(call(s, name, name="terminal")) == "done"
-        assert order == ["hiding", name, "hid"], name
+        assert order == ["hiding", name], name
         order.clear()
     call(s, "show_panel", name="browser")
     assert order == ["show_panel"]               # its own panel is not in its way
