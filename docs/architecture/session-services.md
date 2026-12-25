@@ -20,7 +20,7 @@ flowchart LR
     SYSTEM["the system manager starts at boot"] --> CONNECT["bombadil-connect, a system unit run as its own user"]
     MANAGER["the user manager starts: at boot with lingering, at the first login without"] --> LINKS["links in default.target.wants start bombadil-brain, bombadil-mail and bombadil-browserd"]
     LOGIN["login: greetd opens the session, start-hyprland starts run-hyprland"] --> HYPR["Hyprland starts and runs the hyprland.start hook"]
-    HYPR --> ONE["stop the bar, import the whole environment, lock if the desktop came back, then restart bombadil-agentd and bombadil-shell"]
+    HYPR --> ONE["stop the bar, import the whole environment, lock if the desktop came back, then restart bombadil-shell, and bombadil-agentd unless Hyprland crashed"]
     HYPR --> IDLE["import the environment, then restart bombadil-idle"]
     IDLE -->|"10 minutes alone, or before sleep"| LOCK["bombadil-lock starts bombadil-lock.service"]
     ONE -->|"not the first desktop of the boot"| LOCK
@@ -52,7 +52,7 @@ sequenceDiagram
 
 The first two crashes of any ten minutes get Bombadil's own desktop back. The third gets the safe mode that was asked for, with its button to load the config: when the config is what crashes, that is the way to a desktop. A crash that cannot be counted counts as a third.
 
-A config can also crash Hyprland before it is up, and then `start-hyprland` does not restart it: it ends, and greetd starts it afresh with no `--safe-mode`, for ever. So `run-hyprland` also counts the starts that are not restarts after a crash, in `$XDG_RUNTIME_DIR/bombadil/starts`, and the start hook of Bombadil's config deletes that file: what is left in it never came up. The third such start in two minutes asks for safe mode itself, and the count begins again, so a config that has been put right is tried. A start that cannot be counted goes ahead as asked. A Hyprland config without Bombadil's part never deletes the file, so three of its starts within two minutes, say by logging out and in, also get one safe mode.
+A config can also crash Hyprland before it is up, and then `start-hyprland` does not restart it: it ends, and greetd starts it afresh with no `--safe-mode`, for ever. So `run-hyprland` also counts the starts that are not restarts after a crash, in `$XDG_RUNTIME_DIR/bombadil/starts`, and the start hook of Bombadil's config deletes that file: what is left in it never came up. The fourth such start in two minutes asks for safe mode itself, after three tries that a passing fault (a graphics card still coming round) can use, and the count begins again, so a config that has been put right is tried. A start that cannot be counted goes ahead as asked. A Hyprland config without Bombadil's part never deletes the file, so four of its starts within two minutes, say by logging out and in, also get one safe mode.
 
 `agentd` runs on through a crash of Hyprland, because it is a user unit and lingering keeps the user manager up, and it may be in the middle of an ask. The hook's usual `restart` of it would end that ask and drop the ones waiting, so after a crash, which `run-hyprland`'s mark `after-crash` tells it, it only starts `agentd` if it is gone. The hook takes the mark before anything that can take time: a hook whose desktop has already crashed again cannot then take the mark meant for the next one. The daemon still holds the old Hyprland's names: `hypr.py` sees that the Hyprland holding the lock beside the socket it knows no longer runs, takes the signature and `WAYLAND_DISPLAY` of the Hyprland that runs, and what it starts from then on gets them.
 
@@ -122,7 +122,7 @@ The `hyprland.start` handler in Bombadil's part of the Hyprland config, `share/h
 
 ```lua
 hl.on("hyprland.start", function()
-    hl.exec_cmd("systemctl --user --no-block stop bombadil-shell; systemctl --user import-environment; timeout 9 bombadil-lock --again; systemctl --user restart bombadil-agentd bombadil-shell")
+    hl.exec_cmd("c=; rm $XDG_RUNTIME_DIR/bombadil/after-crash 2>/dev/null && c=1; rm -f $XDG_RUNTIME_DIR/bombadil/starts; systemctl --user --no-block stop bombadil-shell; systemctl --user import-environment; timeout 9 bombadil-lock --again; if [ $c ]; then systemctl --user start bombadil-agentd; systemctl --user restart bombadil-shell; else systemctl --user restart bombadil-agentd bombadil-shell; fi")
     hl.exec_cmd("systemctl --user import-environment && systemctl --user restart bombadil-idle.service")
     hl.exec_cmd("foot --server")
     hl.exec_cmd("systemctl --user import-environment WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE XDG_CURRENT_DESKTOP"
@@ -132,7 +132,7 @@ hl.on("hyprland.start", function()
 end)
 ```
 
-The commands run beside each other, and the parts of one command run in order. The first has four, joined with `;`, so that each runs whatever became of the one before and no failure keeps the bar away:
+The commands run beside each other, and the parts of one command run in order. The first is joined with `;`, so that each step runs whatever became of the one before and no failure keeps the bar away. It takes the marks `run-hyprland` left ([after a crash](#after-a-crash-of-hyprland)) and then does four things:
 
 ```mermaid
 sequenceDiagram
@@ -148,13 +148,13 @@ sequenceDiagram
         L->>S: restart bombadil-lock.service
         L-->>H: the screen is locked
     end
-    H->>S: restart bombadil-agentd and bombadil-shell
+    H->>S: restart bombadil-shell and bombadil-agentd (after a crash, only start agentd if it is gone)
     H->>S: on its own: restart bombadil-idle.service
 ```
 
 The lock comes before the bar because a desktop that comes back in the same boot, after a crash of Hyprland or a log out, starts with no login screen and must not show what is on the desk to whoever is there. The bar is stopped first for the same reason: after a log out systemd tries to start it again every second, and it would be up as soon as there is a screen. `bombadil-lock --again` knows that this is not the first desktop of the boot from the file `desktop-started` in the runtime folder. The idle watch has a command of its own so that nothing waits for it.
 
-The first command imports the environment with no names and then restarts the daemon and the bar. With no names `systemctl --user import-environment` copies the whole environment of the calling process into the user manager (systemd's documented behaviour, not shown by a file here), so a unit started afterwards, and one restarted after a crash, has the session's variables. `WAYLAND_DISPLAY` and the Hyprland signature exist only inside the session, not in the user manager (the comment in `test_the_session_starts_them_after_handing_over_its_environment` says so).
+The first command imports the environment with no names and then restarts the bar, and the daemon too unless Hyprland crashed, when it only starts it if it is gone. With no names `systemctl --user import-environment` copies the whole environment of the calling process into the user manager (systemd's documented behaviour, not shown by a file here), so a unit started afterwards, and one restarted after a crash, has the session's variables. `WAYLAND_DISPLAY` and the Hyprland signature exist only inside the session, not in the user manager (the comment in `test_the_session_starts_them_after_handing_over_its_environment` says so).
 
 The third command starts `foot --server`, one terminal server for the coding sessions' windows, "so a session's window rises at once" (the file's comment). It is not a unit: no unit runs it and nothing restarts it if it dies, and as a client of the compositor it goes when the compositor does (foot's behaviour, not shown by a file here). `Dev._viewer` opens a session's window through `footclient` only when the server's socket, `$XDG_RUNTIME_DIR/foot-$WAYLAND_DISPLAY.sock`, exists (`foot_server()`, `dev.py:802-805`) and `footclient` is installed; otherwise, or when `footclient` fails, it starts a plain `foot` for that window (`dev.py:514-532`).
 
@@ -414,7 +414,7 @@ Edit `share/hypr/bombadil.lua`, keep `import-environment` before the restart it 
 | The lock, the idle steps and sleep: when `bombadil-lock` locks and when it does not, `--again` and `--came-back`, a lock screen that crashes comes back and one that was opened does not, dim and back, who may sleep and when, the lid, the power button and that of a virtual machine. The scripts run against stand-ins for `systemctl`, `hyprctl`, `passwd` and the others; no `hyprlock` draws | `tests/test_lock.py` |
 | What `agentd` holds while something works, and that it lets go when it is killed | `tests/test_awake.py` |
 | greetd's wait: it ends when the driver has the screen, does not begin when there is nothing to wait for, and never lasts longer than the limit | `tests/test_boot_console.py` |
-| After a crash of Hyprland: the safe mode argument is taken off the first two times in ten minutes, left the third and left when the crash cannot be counted. A Hyprland that never comes up gets safe mode the third time. The hook keeps the daemon, and `hypr.py` finds the Hyprland that came back. That a real one comes back with Bombadil's keys and bar, locked, with the daemon untouched, is the smoke's `desktop-after-a-crash-*` checks in a VM | `tests/test_boot_console.py`, `tests/test_key.py`, `tests/test_hypr.py`; `bombadil-smoke` |
+| After a crash of Hyprland: the safe mode argument is taken off the first two times in ten minutes, left the third and left when the crash cannot be counted. A Hyprland that never comes up gets safe mode the fourth time. The hook keeps the daemon, and `hypr.py` finds the Hyprland that came back. That a real one comes back with Bombadil's keys and bar, locked, with the daemon untouched, is the smoke's `desktop-after-a-crash-*` checks in a VM | `tests/test_boot_console.py`, `tests/test_key.py`, `tests/test_hypr.py`; `bombadil-smoke` |
 | The lists of units to turn on name units that exist, with the four of other packages in the packages Bombadil depends on; the four units without `[Install]` are the ones the smoke calls static | `tests/test_packaging.py`: `test_the_enable_lists_name_units_that_exist_have_an_install_section_and_leave_out_the_ones_started_elsewhere`; `tests/test_vm_harness.py`: `test_the_smokes_unit_lists_are_the_packages_own` |
 | The pill keys are global shortcuts: the binds name `bombadil:pill-release` and `bombadil:pill-press` and start no process, the names are the ones the bar registers on the edge it listens to, and `shell.qml` loads `PillKeys` once, under Hyprland only | `tests/test_iso_profile.py`: `test_the_pill_opens_from_super_and_from_alt_space`, `test_the_pill_keys_start_no_process_the_first_letters_would_wait_for`, `test_the_shortcuts_the_keys_fire_are_the_ones_the_bar_registers_on_the_edge_it_listens_to` |
 | A tap summons the pill on release, Alt+Space on press and not again on release, each tap is one summon, and there are no shortcuts without Hyprland. Quickshell's `GlobalShortcut` is stood in for; the real `PillKeys` and `PillState` load | `tests/test_pill_keys_qml.py` |

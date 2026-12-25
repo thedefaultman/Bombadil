@@ -414,10 +414,10 @@ def test_a_crash_that_cannot_be_counted_gets_the_safe_mode_that_was_asked_for(tm
     assert hyprland_gets(tmp_path, "--safe-mode") == ["--safe-mode"]
 
 
-def test_a_config_that_never_comes_up_gets_safe_mode_the_third_time(tmp_path):
+def test_a_config_that_never_comes_up_gets_safe_mode_the_fourth_time(tmp_path):
     starts, plain = tmp_path / "run/bombadil/starts", ("--watchdog-fd", "4")
-    # greetd starts it again each time it ends before it is up; the third time it is safe mode, on a fresh boot too.
-    assert [hyprland_gets(tmp_path, *plain) for _ in range(3)] == [list(plain), list(plain), [*plain, "--safe-mode"]]
+    # greetd starts it again each time it ends before it is up; the fourth time it is safe mode, on a fresh boot too.
+    assert [hyprland_gets(tmp_path, *plain) for _ in range(4)] == [list(plain)] * 3 + [[*plain, "--safe-mode"]]
     # And the count begins again, so a config that was put right is tried.
     assert not starts.exists() and hyprland_gets(tmp_path, *plain) == list(plain)
     # Starts of long ago say nothing about these.

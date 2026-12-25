@@ -6,15 +6,16 @@
 # without Bombadil's config: a US keyboard, a yellow note and none of the keys. So the argument is taken off and
 # Bombadil's own desktop comes back, locked where there is a password. Safe mode is what starts when
 #   - a desktop crashes three times in ten minutes, or
-#   - Hyprland was started twice in a row in the last two minutes and neither start came up: it ended before it was
-#     ready, so start-hyprland gave up and greetd started it afresh, without --safe-mode, and would for ever.
+#   - Hyprland was started three times in the last two minutes and none of those starts came up: it ended before it
+#     was ready, so start-hyprland gave up and greetd started it afresh, without --safe-mode, and would for ever.
+#     Three tries first, so that a fault that passes in seconds (a graphics card still coming round) costs no desktop.
 # Either way a config that crashes leaves a way to a desktop.
 #
 # Everything else is passed on as it came (--watchdog-fd, --locked), and `exec` leaves start-hyprland waiting for
 # Hyprland itself.
 crashes=3
 within=600
-starts=3
+starts=4
 apart=120
 
 args=() safe=""
