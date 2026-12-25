@@ -76,6 +76,7 @@ Details that keep the count honest:
 - **A start that was never meant to reach a desktop does not count.** A rescue or text target on the kernel line resets the count.
 - **Turning it off stays off.** `bombadil-boot off`, `recovery = false`, or disabling `bombadil-boot-ok.service`: at that start `early` removes the armed marker and sets the count back, so nothing counts where nothing would set the count back. `off` is kept in `/var/log/bombadil/`, which no undo changes, until `bombadil-boot on`.
 - **Safe graphics is neither.** Its kernel line carries `bombadil.safe=1`: reaching the desktop sets the count back, and the last good start stays as it was.
+- **A kernel that is gone goes back at once.** When `/boot/vmlinuz-linux` or `/boot/initramfs-linux.img` of `@` is missing or empty, no start of it can work: the power going while `pacman` installs a kernel leaves it so ([updates](updates.md#stop-cannot-reach-the-install)). GRUB then takes a start counted 1 or 2 as the third, so the menu shows for 10 seconds and the newest change is taken back by itself. Each way back loads its own restore point's kernel, so this one is there.
 
 ### What the menu offers
 

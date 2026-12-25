@@ -1781,6 +1781,7 @@ flowchart TD
 | What goes wrong | What the person sees | Code |
 |---|---|---|
 | Going back does not work | The system starts as it was, and the line says `Bombadil did not start, and going back to an earlier state did not work. Your files are as they were.` (`Going back to an earlier state did not work. Your files are as they were.` when the person chose the entry) | `packaging/bombadil/root/usr/lib/initcpio/bombadil/recover`, `src/bombadil/recovery.py` (`note_line`) |
+| The power went while an update installed and the system's kernel is gone | The menu shows for 10 seconds at the next start and the computer goes back to before the update by itself | `packaging/bombadil/root/etc/grub.d/12_bombadil_recovery` |
 | No start has worked yet, so there is nothing to go back to | The menu shows with the usual entries alone, for 10 seconds and later 30 | `packaging/bombadil/root/etc/grub.d/12_bombadil_recovery` |
 | The computer is shut down or restarted on purpose in the first 30 seconds | That start is not counted. Holding the power button until it is off is counted | `src/bombadil/recovery.py` (`forgive`) |
 | A start in safe graphics reaches the desktop | It is neither a failed start nor a good one: the count goes back to zero, the last good start stays as it was, and the menu keeps offering the change that broke the picture | `src/bombadil/recovery.py` (`watch`), `packaging/bombadil/root/etc/grub.d/11_bombadil_safe_graphics` |

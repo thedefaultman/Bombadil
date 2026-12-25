@@ -14,6 +14,9 @@
 #   try 3     that did not start either: the last good start by itself
 #   try 4     nothing left to try by itself: the menu waits 30 seconds
 #
+# A kernel or start image that is gone or empty (the power went while an update installed, say) cannot start, so a
+# start counted 0, 1 or 2 goes back by itself at once, as the third would.
+#
 # Each entry starts the restore point's own kernel and initramfs with bombadil.rollback=N; the initramfs
 # swaps @ for it before the system is mounted (/usr/lib/initcpio/bombadil). The rest of its kernel line is
 # the one that last reached the desktop (/var/log/bombadil/boot-args.env), since a change that broke a start
@@ -57,6 +60,11 @@ if [ -s /@log/bombadil/boot-args.env ]; then
 fi
 set bombadil_auto=
 if [ -f /@/var/lib/bombadil/recovery/armed -a -s "\$prefix/grubenv" ]; then
+  if [ ! -s /@/boot/vmlinuz-linux -o ! -s /@/boot/initramfs-linux.img ]; then
+    if [ "\$bombadil_try" = "" -o "\$bombadil_try" = "0" -o "\$bombadil_try" = "1" ]; then
+      set bombadil_try=2
+    fi
+  fi
   if [ "\$bombadil_try" = "" -o "\$bombadil_try" = "0" ]; then
     set bombadil_try=1
   elif [ "\$bombadil_try" = "1" ]; then

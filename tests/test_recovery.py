@@ -80,7 +80,7 @@ def test_the_disk_is_opened_before_a_start_is_counted(tmp_path):
     assert "set root=\"$bombadil_root\"" in text.split("save_env bombadil_try", 1)[1]
 
 
-def count(tmp_path, text, env, armed=True, grubenv=True):
+def count(tmp_path, text, env, armed=True, grubenv=True, kernel="x", initramfs="x"):
     """Run GRUB's counting part with bash, which is close enough to GRUB's script for this block."""
     block = text.split("set bombadil_auto=", 1)[1].split("\n# A menu entry")[0]
     root = tmp_path / "disk"
@@ -89,6 +89,11 @@ def count(tmp_path, text, env, armed=True, grubenv=True):
     marker.unlink(missing_ok=True)
     if armed:
         marker.write_text("x")
+    (root / "@/boot").mkdir(parents=True, exist_ok=True)
+    for name, content in (("vmlinuz-linux", kernel), ("initramfs-linux.img", initramfs)):
+        (root / "@/boot" / name).unlink(missing_ok=True)
+        if content is not None:
+            (root / "@/boot" / name).write_text(content)
     prefix = tmp_path / "prefix"
     prefix.mkdir(exist_ok=True)
     (prefix / "grubenv").unlink(missing_ok=True)
@@ -99,7 +104,7 @@ def count(tmp_path, text, env, armed=True, grubenv=True):
         'set() { local kv="$1"; printf -v "${kv%%=*}" %s "${kv#*=}"; }',
         "save_env() { saved=$bombadil_try; }",
         f'prefix="{prefix}"',
-        "bombadil_auto=" + block.replace("/@/var", f"{root}/@/var"),
+        "bombadil_auto=" + block.replace("/@/", f"{root}/@/"),
         'echo "$saved|${default:-}|${timeout_style:-}|${timeout:-}|${bombadil_auto:-}"',
     ])
     r = subprocess.run(["bash", "-c", script], env={"PATH": "/usr/bin:/bin", **env}, capture_output=True, text=True,
@@ -131,6 +136,19 @@ def test_with_no_change_to_take_back_two_failures_go_straight_to_the_last_good_s
 def test_with_nothing_to_go_back_to_the_menu_waits_and_picks_nothing(tmp_path):
     third = count(tmp_path, menu_text(tmp_path), {"bombadil_try": "2"})
     assert third == {"try": "4", "default": "", "style": "menu", "timeout": "10", "auto": ""}
+
+
+@pytest.mark.parametrize("gone", [{"kernel": None}, {"kernel": ""}, {"initramfs": None}])
+def test_a_kernel_or_start_image_that_is_gone_goes_back_at_the_first_start(tmp_path, gone):
+    text, env = menu_text(tmp_path), {"bombadil_t1": "41", "bombadil_good": "40"}
+    back = {"try": "3", "default": "bombadil-step", "style": "menu", "timeout": "10", "auto": "bombadil.auto=1"}
+    for tried in ({}, {"bombadil_try": "0"}, {"bombadil_try": "1"}, {"bombadil_try": "2"}):
+        assert count(tmp_path, text, {**env, **tried}, **gone) == back
+    # Further on the count goes as it did.
+    assert count(tmp_path, text, {**env, "bombadil_try": "3"}, **gone)["default"] == "bombadil-good"
+    assert count(tmp_path, text, {**env, "bombadil_try": "4"}, **gone)["default"] == ""
+    # And where nothing counts, nothing goes back.
+    assert count(tmp_path, text, env, armed=False, **gone)["default"] == ""
 
 
 @pytest.mark.parametrize("missing", ["armed", "grubenv"])
