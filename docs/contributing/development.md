@@ -1592,8 +1592,8 @@ Each of these was verified in the files named. Defects of the product are in
   pytest reports as a warning in every run. The stand-in browser in `tests/test_signin.py` sometimes leaves
   an `http.client.IncompleteRead` in its `_browse` thread, which pytest reports as a second warning.
 - agentd's handling of a coding tool's hook line has no unit test. No test sends `dev-signal` to a running
-  `AgentD` (`src/bombadil/agentd.py:800`), and none reads the `kind: "dev"` row that `_dev_signals` writes to the
-  turn log when a session ends on its own (`agentd.py:1019`) or the line `bombadil history` prints for it
+  `AgentD` (`src/bombadil/agentd.py:802`), and none reads the `kind: "dev"` row that `_dev_signals` writes to the
+  turn log when a session ends on its own (`agentd.py:1025`) or the line `bombadil history` prints for it
   (`src/bombadil/watch.py:284`). `Dev.signal` is tested on its own in `tests/test_dev.py`, and the desktop test
   sends real hooks through `bin/bombadil-signal`.
 - The repository has no pre-commit file. The Packages workflow (`.github/workflows/packages.yml`) runs the packaging

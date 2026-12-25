@@ -256,7 +256,7 @@ Checked on 29 to 30 Sep 2026 against main at d9dde3b and the branches named. Sev
 - **Open work on those dates:** the app kit, the coding sessions and native sign-in were drafts, and the earlier changes the card builds on were merged. In `main` at 26843d3 the app kit and native sign-in are merged and the coding sessions are not. By 2026-11-09 (`main` at `ca7f80a`) the coding sessions are merged too.
 
 **To verify in the VM before building:**
-1. Resume behaviour: set the voice to Merry, run a turn, switch to Quiet, resume both providers, and confirm the new voice wins and the old one is not obeyed. If either keeps the old prompt, the persona goes to the front of each prompt through the existing `self.notes` prefix (agentd.py:3919-3922) as a single short line.
+1. Resume behaviour: set the voice to Merry, run a turn, switch to Quiet, resume both providers, and confirm the new voice wins and the old one is not obeyed. If either keeps the old prompt, the persona goes to the front of each prompt through the existing `self.notes` prefix (agentd.py:3925-3928) as a single short line.
 2. That the card takes the keyboard when the browser panel slides away, through `summonHere`, and that typing in the name field does not reach the pill.
 3. That Quickshell's `IdleMonitor` reports idle under Hyprland, or that a hypridle listener can feed the same message.
 4. How long the compositor survives `systemctl poweroff`, to see whether the goodbye is drawn, and whether it should wait for the end of the start text.
