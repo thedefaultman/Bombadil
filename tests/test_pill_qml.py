@@ -1433,6 +1433,23 @@ def test_what_you_asked_to_be_told_shows_for_a_moment_while_a_turn_runs_and_afte
     assert not bar.warnings
 
 
+def test_a_line_that_counts_the_minutes_down_is_one_piece_of_news_during_a_turn(bar):
+    bar.send(kind="turn_start", turn=1, prompt="install blender")
+    bar.send(kind="status", turn=1, text="Installing Blender", source="step")
+    at = time.time()
+    _asked_for(bar, line="Design review in 5 min", at=at)
+    assert bar.text() == "Design review in 5 min"
+    bar.pill.setProperty("flashFor", 200)
+    bar.pump(0.6)
+    _asked_for(bar, line="Design review in 4 min", at=at)
+    assert bar.text() == "Installing Blender"                 # the turn's line is not taken again each minute
+    bar.send(kind="turn_end", turn=1, seconds=3, changed=False, summary="Installed Blender.")
+    bar.pill.setProperty("fadeAfter", 100)
+    bar.pump(0.6)
+    assert bar.text() == "Design review in 4 min"             # and it says the minutes that are left
+    assert not bar.warnings
+
+
 def test_what_you_asked_to_be_told_is_before_the_news_and_after_a_warning(bar):
     now = time.time()
     _asked_for(bar, id=1, at=now - 60)
@@ -1774,7 +1791,7 @@ def test_the_line_stops_waiting_once_every_held_fact_is_answered(bar):
 
 def test_the_dot_leaves_a_reply_the_person_is_writing_alone(bar):
     feed(bar, type="card", card={"type": "message", "id": "m1", "title": "Priya", "say": ""})
-    bar.call("compose", "m1", True, True)
+    bar.call("compose", "m1", True, True, True)
     bar.call("toggleAi")
     assert bar.sent[-1] == {"type": "ai", "op": "get"}
     assert not any(m == {"type": "holding"} for m in bar.sent)

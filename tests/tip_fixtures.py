@@ -1,7 +1,7 @@
 """Tips written for the tests of the scene renderer (tests/test_tip_scene_qml.py, tests/test_tip_scene.py).
 
 The renderer is built and tested against these, not against the shipped tips (whose beats are in
-share/tips/tips.toml and are held by tests/test_tip_truth.py and tests/test_tips.py), so a seed tip's wording
+share/tips/tips.toml and are held by tests/test_tip_truth.py and tests/test_tips.py), so a tip's wording
 can change without a renderer test failing. Between them they use every beat kind, every key and every
 modifier of the vocabulary (docs/TIP-SCENES.md).
 """

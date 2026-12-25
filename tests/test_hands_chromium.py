@@ -1155,11 +1155,28 @@ def test_this_page_is_the_tab_in_front_and_is_never_taken_elsewhere(stage):
     assert stage.js(HOSTS, theirs["id"]) == 0
 
 
+def test_a_call_in_a_window_of_its_own_is_never_this_page(another, make, request):
+    site = chromium.Pages(render([""]))
+    request.addfinalizer(site.stop)
+    stage = make(another(app=site.base + "/two"))        # as calls.py opens one
+    call = until(lambda: stage.proc.devtools.tabs(), 5, "the call")[0]["id"]
+    until(lambda: stage.js("document.title", call) == "Page two", 5, "its page")
+    stage.begin()
+    assert stage.refused("look").code == "no_tab"        # there is no page in the panel
+    theirs = stage.proc.devtools.new_tab(site.base + "/three")["id"]
+    stage.proc.devtools.activate(theirs)
+    until(lambda: stage.js("document.readyState", theirs) == "complete", 5, "their page")
+    stage.proc.devtools.activate(call)                   # they were in the call last
+    assert stage.js("document.visibilityState", call) == "visible"
+    got = stage.hand("look")
+    assert got["own"] is False and stage.tab == theirs and stage.js(HOSTS, call) == 0
+
+
 def test_the_page_slack_is_being_connected_in_is_left_alone(stage):
     slack = stage.ask("open", url=stage.site.base + "/two")["tab"]["id"]
     stage.begin()
     e = stage.refused("look")
-    assert e.code == "refused" and "Slack" in str(e)
+    assert e.code == "refused" and "being connected" in str(e)
     stage.hand("open", url=stage.site.base + "/three")
     stage.hand("click", ref=stage.ref("Quiet"))
     assert stage.runner.call(lambda: stage.service.current) == slack and stage.tab != slack

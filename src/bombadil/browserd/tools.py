@@ -114,8 +114,8 @@ NOT_KEPT = "[page not kept]"
 TYPED_NOT_KEPT = "[typed text not kept]"
 
 OVER = "That turn is over, so the browser stays as it is."
-BUSY = ("Slack is being connected in the browser just now, so the hands stay off it. Finish anything else, "
-        "then end with one short line saying what is left for the user, like: Say continue when Slack is "
+BUSY = ("Something is being connected in the browser just now (Slack, a calendar), so the hands stay off it. Finish "
+        "anything else, then end with one short line saying what is left for the user, like: Say continue when it is "
         "connected.")
 RESTARTED = "The browser service started again. Look at the page again."
 NO_SUCH = "The browser cannot do that. It can open, look, click, type, key, scroll, read and hand over."
@@ -521,8 +521,8 @@ class Broker:
     `ask(op, timeout, **args)` reaches the service. `mail` is the mail broker whose ledger of "this turn has
     read other people's words" this one shares. `say(text, plain, tool)` puts a line above the pill: `plain`
     is the same line without the page's words, for the log, and `tool` the tool it is about. `wheel(state)` is
-    told {"on", "line", "host"} at every change. `busy()` says a Slack setup is using the browser, and
-    `still()` that the person wants no motion."""
+    told {"on", "line", "host"} at every change. `busy()` says that the setup of a
+    connection is using the browser, and `still()` that the person wants no motion."""
 
     def __init__(self, ask: Callable[..., Awaitable] = browserd_client.ask,
                  mail: mail_tools.Broker | None = None,

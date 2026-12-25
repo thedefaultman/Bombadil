@@ -207,7 +207,7 @@ If the boot order is not set, open the **one-time boot menu** while the computer
 2. `Copying rootfs image to RAM...` on a dark screen: the computer copies the system into its memory first. With a slow stick this takes **up to three minutes**, so do not switch it off. Then the screen is quiet, in a dark ground colour.
 3. The desk: a wallpaper and a **pill** (a single input line) at the bottom. There is no login screen and no password on the stick; it signs `user` in by itself.
 
-**If the screen stays black** for longer than that, hold the power button until the computer is off, start it again, and in the menu take the second line, `Bombadil (safe graphics)`, with the arrow keys and Enter. It uses no graphics driver, so it is slower and has one resolution, and everything else is the same ([the whole way](ux/flows.md#31-a-black-screen-and-safe-graphics)).
+**If the screen stays black** for longer than that, hold the power button until the computer is off, start it again, and in the menu take the second line, `Bombadil (safe graphics)`, with the arrow keys and Enter. It uses no graphics driver, so it is slower and has one resolution, and everything else is the same ([the whole way](ux/flows.md#33-a-black-screen-and-safe-graphics)).
 
 This is the live system: it starts from the stick, what you change while it runs is held in memory, and the computer's disk is not touched. Nothing you do here survives power-off, except what the installer carries to the installed system (step 8).
 

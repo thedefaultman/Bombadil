@@ -528,7 +528,7 @@ def test_the_reading_half_never_opens_the_page_for_the_hands(served):
     tab = browserd.request("open", url="https://api.slack.test/apps")["tab"]
     browserd.request("hands_begin", hand=HAND)
     kind, words = code("hands_look", hand=HAND)
-    assert kind == "refused" and words == "Slack is being connected in that page, so the hands stay off it."
+    assert kind == "refused" and words == "Something is being connected in that page, so the hands stay off it."
     assert served.current == tab["id"]
 
 

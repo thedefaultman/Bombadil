@@ -35,9 +35,10 @@ replaces anything, and a file that did not read cleanly is copied to `words.toml
 
 - `Action` has a new last field, `word: str = ""`: the phrase that matched, when a word did.
   agentd logs `via: "word"` and `word` from it.
-- `match(text, app_list=None, *, use_words=True)`: order is unchanged (core commands, apps, panels,
-  utility words), then "noticed", then words.toml **last**; other branches' projects, sessions and
-  aliases go above the words line. A word matches the whole normalised text, or the text after an
+- `match(text, app_list=None, dev_names=None, busy=False, kept=(), *, use_words=True)`: everything Bombadil
+  answers comes first, in [the order of the launcher](../architecture/agentd.md#launcher-words) (core commands,
+  projects and sessions, the words for Autopilot, messages and the day, apps, panels, utility words, "noticed",
+  widgets), and words.toml comes **last**. A word matches the whole normalised text, or the text after an
   opening verb (`OPEN_VERBS`), never after close/hide. Returns
   `Action("app"|"panel", target, "open", title, word=phrase)`. A word that is put away, or whose app
   is gone, matches nothing. "!..." never matches.

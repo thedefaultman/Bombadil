@@ -154,7 +154,7 @@ A model turn (no `kind`):
 | `t`, `prompt`, `result`, `ok`, `snapshot`, `provider`, `session`, `stopped`, `summary`, `details` | as before (`t` is when the row was written, the turn's end) |
 | `id` | the per-turn log's stem, `<ms>-<n>`: lasting and unique, unlike the turn counter |
 | `started`, `seconds` | epoch seconds the turn began, and its length |
-| `origin` | `typed` (the pill), `button`, `app`, `session` (a coding session's, or one that `Fix` in [Autopilot](architecture/autopilot.md) asks for), `routine`, `loop`, `retry`, `cli` (`bombadil ask` sends it; it is never counted). Only `typed` can count, and of those a bare "continue" or "go on" does not (`answer`, [what counts](loop/counting.md#rules-worth-knowing)). A turn that is run again after a sign-in keeps the origin it was asked with (and who asked, for a coding session's), so a loop's or a routine's prompt is not counted as their words the second time |
+| `origin` | `typed` (the pill), `button`, `app`, `session` (a coding session's, an agent's, or one that a press on a notice asks for: `Fix` in [Autopilot](architecture/autopilot.md), `Brief me` on [the line before a meeting](architecture/agentd.md#the-day)), `routine` ([a routine's run](architecture/autopilot.md#a-routines-run)), `loop`, `retry`, `cli` (`bombadil ask` sends it; it is never counted). Only `typed` can count, and of those a bare "continue" or "go on" does not (`answer`, [what counts](loop/counting.md#rules-worth-knowing)). A turn that is run again after a sign-in keeps the origin it was asked with (and who asked, for a coding session's), so a loop's or a routine's prompt is not counted as their words the second time |
 | `tools` | `{"n": steps, "names": [unique tool names in order of first use]}` |
 | `model`, `cost`, `usage` | the provider's model name, dollars, `{input, output, cache_read, cache_write}`; null when the provider does not say |
 | `rate_limit` | the provider's rate-limit event when it sent one, else null |
@@ -167,7 +167,9 @@ A launcher action (`kind: "local"`): `t`, `prompt` (what they typed, or the acti
 button), `action`, `target`, `result`, `ok`, plus `v: 2`, `verb` (open, close, hide, stop, undo…),
 `via` (`typed`, `button` or `word`), `word` (the phrase, when `via` is `word`), `of` (the id of the
 turn it acted on: stop, undo) and `of_snapshot` (the restore point it went back to, undo). A stop
-is logged now too. A turn's "undone by" is worked out by readers: the `undo` row whose
+is logged now too. A `local` row that no launcher action wrote (a gesture at the desk, a job, a press, what a
+promise said) has `v` and none of the others, and neither do the rows of the words `voice` and `autopilot`; the
+counting uses none of those rows. A turn's "undone by" is worked out by readers: the `undo` row whose
 `of_snapshot` is that turn's `snapshot`, or whose `of` is its `id`.
 
 What the loop itself writes (`kind: "improve"`, the trail): `t`, `id`, `what` (`word`, `app`,
@@ -265,8 +267,8 @@ reads only the groups that could be ripe, so what it costs does not grow with ev
 ## Launcher
 
 `words.toml` (`[[word]]` with `phrase`, `opens = {kind, name}`, `made`, `from_group`, `away`) is
-matched last in `launcher.match`, after apps, panels, utilities and (when they exist) projects,
-sessions and aliases, so a word never shadows anything. It can only open or show. At most 30; one
+matched last in `launcher.match`, after every word of Bombadil's own (Autopilot, messages and the day
+among them), apps, panels, utilities, projects and sessions, so a word never shadows anything. It can only open or show. At most 30; one
 unused for 28 days is put away (`away = true`) with Bring back. The word "noticed" (and "show
 noticed", "open noticed") opens the card and the Noticed window (which ships in `share/apps/noticed`, so it
 is there without being copied; the pill says "Opened Noticed." only when it opened); "hide noticed" hides the widget
@@ -277,8 +279,9 @@ agent's turn "hide noticed" is refused, and the other words only open the window
 
 Only forms whose builder exists on this machine are offered. Today: **a word** (a row in words.toml,
 no model) and **a new app** (an ordinary turn, origin `loop`, from the row's button). Cards,
-widgets, preferences and kit parts wait for the pieces the brief names. Routines and watchers wait to be
-joined to [Autopilot](architecture/autopilot.md), which can keep them.
+widgets, routines, watchers, preferences and kit parts wait for the pieces the brief names. Autopilot keeps
+watchers and routines now ([its page](architecture/autopilot.md)), but the loop does not hand it one yet, so a
+repeat is never offered as either.
 
 ## Not built yet (later pieces, room is left for them)
 

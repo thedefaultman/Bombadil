@@ -1073,6 +1073,8 @@ def _os_tool(tool: str, a: dict) -> Step | None:
         return Step("Looking at what waits on you")
     if tool == "connections":
         return Step("Checking what is connected")
+    if tool == "calendar":
+        return Step("Looking at your calendar")
     if tool == "propose":
         return Step(_PROPOSE_WORDS.get(str(a.get("kind") or ""), "Drafting a reply"))
     # The hands in the browser: lines only. A click on a page is not in a restore point, so nothing here
@@ -1551,7 +1553,8 @@ MAX_READS = 50
 # What the tools that read other people's messages and tasks say they read: (label, kind, outside).
 CONNECT_READS = {"mcp__bombadil-os__messages_unread": ("your messages", "messages", True),
                  "mcp__bombadil-os__message_thread": ("a conversation", "messages", True),
-                 "mcp__bombadil-os__tasks_waiting": ("what waits on you", "tasks", True)}
+                 "mcp__bombadil-os__tasks_waiting": ("what waits on you", "tasks", True),
+                 "mcp__bombadil-os__calendar": ("your calendar", "calendar", True)}
 # The browser tools that put a page's words in front of the agent. (The rest answer with an address and a
 # title, and are not used without one of these.)
 BROWSER_READS = tuple(f"mcp__bombadil-os__browser_{verb}" for verb in ("look", "read", "click"))

@@ -23,6 +23,8 @@ from PySide6.QtGui import QGuiApplication
 
 from bombadil import tips as tips_mod
 
+EVERY = len(tips_mod.read_table())      # what a machine that backs every tip of the shipped table lists
+
 
 @pytest.fixture(scope="module")
 def qt():
@@ -109,11 +111,11 @@ def test_the_list_is_what_agentd_said_in_the_order_of_the_sections(agentd, backe
     fake = agentd()
     b = backend()
     assert up(b)
-    assert b.count == len(fake.tips) == lab.COUNT
+    assert b.count == len(fake.tips) == EVERY
     kinds = [(r["kind"], r["title"] or r["key"]) for r in rows(b)]
     assert [t for k, t in kinds if k == "section"] == ["Start here", "Work", "Code", "This machine"]
     assert kinds[0] == ("section", "Start here")
-    assert len(rows(b)) == lab.COUNT + 4
+    assert len(rows(b)) == EVERY + len(tips_mod.SECTIONS)
     # Inside a section, the fixed order the table gave.
     start = [t["id"] for t in b.tips if t["section"] == "start"]
     assert start == ["make-an-app", "picture", "esc", "timer", "machine", "bang"]
@@ -133,7 +135,7 @@ def test_the_first_tip_is_in_front_and_the_list_says_where_it_is(agentd, backend
 
 def test_it_shows_only_what_agentd_lists(agentd, backend, home):
     few = lab.listing(home, facts=tips_mod.Facts(ai="Claude"))
-    assert 0 < len(few) < lab.COUNT
+    assert 0 < len(few) < EVERY
     agentd(few)
     b = backend()
     assert up(b)
@@ -167,7 +169,7 @@ def test_new_tips_are_in_new_alone_after_the_sections(agentd, backend, home):
     under_new = [r["key"] for r in rows(b)[-3:]]
     assert under_new == ["section:new", "bang", "undo"]
     keys = [r["key"] for r in rows(b) if r["kind"] == "tip"]
-    assert len(keys) == len(set(keys)) == lab.COUNT             # each tip once
+    assert len(keys) == len(set(keys)) == EVERY                 # each tip once
     assert ids(b)[-2:] == ["bang", "undo"]                       # Down goes through them last
 
 
@@ -552,7 +554,7 @@ def test_it_says_so_while_agentd_is_away_and_keeps_trying_until_it_is_back(agent
     lab.spin(350)                                      # several tries on a 120 ms clock
     assert not b.connected and b.count == 0
     fake.start()
-    assert lab.wait_until(lambda: b.connected and b.count == lab.COUNT)
+    assert lab.wait_until(lambda: b.connected and b.count == EVERY)
     assert b.selected == "make-an-app"
     asked = len(fake.of("tips", "list"))
     lab.spin(400)                                      # it stops asking once it has the list
@@ -576,7 +578,7 @@ def test_an_agentd_that_hangs_up_or_says_nothing_is_away_and_nothing_is_left_ope
     assert not b.connected
     assert most <= 1                                   # and never has two out at once (counted here, not by the fake)
     fake.mode = "answer"
-    assert lab.wait_until(lambda: b.connected and b.count == lab.COUNT, 6000)
+    assert lab.wait_until(lambda: b.connected and b.count == EVERY, 6000)
     settle(fake)
 
 
@@ -593,7 +595,7 @@ def test_an_agentd_that_takes_the_line_and_says_nothing_is_not_asked_back_to_bac
     assert not b.connected and fake.connections == 1
     assert len(out_now(b, mod)) == 0                    # and between the tries nothing is held open
     fake.mode = "answer"
-    assert lab.wait_until(lambda: b.connected and b.count == lab.COUNT, 5000)    # the next try, QUIET_MS after the first
+    assert lab.wait_until(lambda: b.connected and b.count == EVERY, 5000)    # the next try, QUIET_MS after the first
     assert lab.wait_until(lambda: b._retry.isActive() is False)
 
 
@@ -624,7 +626,7 @@ def test_looking_asks_once_and_finds_out_that_agentd_went_away_after_the_list(ag
     assert lab.wait_until(lambda: not b.connected)
     assert b._retry.isActive() is True
     fake.start()
-    assert lab.wait_until(lambda: b.connected and b.count == lab.COUNT)
+    assert lab.wait_until(lambda: b.connected and b.count == EVERY)
     assert b._retry.isActive() is False
 
 
@@ -672,7 +674,7 @@ def test_the_tip_in_front_survives_agentd_going_away_and_coming_back(agentd, bac
     fake.tips = lab.listing(home, tried=("timer",))
     fake.start()
     assert lab.wait_until(lambda: b.connected)
-    assert b.selected == "disk" and b.count == lab.COUNT
+    assert b.selected == "disk" and b.count == EVERY
     assert next(r for r in rows(b) if r["key"] == "timer")["tried"]
 
 

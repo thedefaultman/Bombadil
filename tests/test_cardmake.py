@@ -287,7 +287,8 @@ def test_connected_here_lists_each_account_and_each_connection_with_its_state_an
     assert by["conn:mcp:notion"]["state"] == "bad" and by["conn:mcp:notion"]["sub"] == "Notion no longer accepts this."
     for key in ("mail:a1", "conn:slack:w1", "conn:mcp:linear"):
         assert by[key]["actions"] == [{"id": "disconnect", "label": "Disconnect", "style": "quiet"}]
-    assert [r["id"] for r in card["rows"] if r["id"].startswith("add:")] == ["add:jira", "add:todoist", "add:clickup"]
+    assert [r["id"] for r in card["rows"] if r["id"].startswith("add:")] == [
+        "add:calendar", "add:jira", "add:todoist", "add:clickup"]
     assert by["add:jira"]["actions"] == [{"id": "connect", "label": "Connect", "style": "quiet"}]
     assert by["add:jira"]["state"] == "gone" and by["add:jira"]["sub"] == "Issues assigned to you."
     accepted(card)
@@ -324,6 +325,57 @@ def test_what_a_connection_says_about_itself_is_cut_to_a_row():
     card = cardmake.connected_card([conn(note="x" * 400, state="error")])
     assert len(card["rows"][0]["sub"]) <= cardmake.ROW_SUB
     accepted(card)
+
+
+def calendar(n=1, name="Work", **more):
+    return conn("calendar", f"calendar:c{n}", name, kind="calendar", **{"reads": "Your meetings.", **more})
+
+
+def test_a_calendar_has_a_row_of_its_own_by_its_name_with_what_it_reads_or_what_it_has_to_say():
+    rows = cardmake.connected_card([
+        calendar(1), calendar(2, "Google Calendar", note="Not read since Tue 18:00."), calendar(3, ""),
+        calendar(4, "School", state="blocked", note="This calendar hides its private link."),
+        calendar(5, "Old", state="error", note="The private link of this calendar no longer works. Connect it again.")])
+    accepted(rows)
+    by = {r["id"]: r for r in rows["rows"]}
+    assert [(r["title"], r["sub"], r["state"]) for r in rows["rows"][:5]] == [
+        ("Calendar: Work", "Your meetings.", "ok"), ("Google Calendar", "Not read since Tue 18:00.", "ok"),
+        ("Calendar", "Your meetings.", "ok"), ("Calendar: School", "This calendar hides its private link.", "warn"),
+        ("Calendar: Old", "The private link of this calendar no longer works. Connect it again.", "bad")]
+    assert by["conn:calendar:c1"]["actions"] == [{"id": "disconnect", "label": "Disconnect", "style": "quiet"}]
+    assert "add:calendar" in by and "add:slack" in by       # the one that stopped says to connect it again
+    # A note beside "ok" is a calendar's way of speaking; any other service that is well says what it reads.
+    assert cardmake.connected_card([conn(note="x")])["rows"][0]["sub"] == "Direct messages, mentions and threads."
+
+
+def test_a_calendar_that_says_connect_it_again_has_a_connect_on_the_card():
+    dead = calendar(2, "Old", state="error", note="This link no longer works. Connect it again.")
+    for conns, offered in (([dead], True), ([calendar(1), dead], True), ([dead, calendar(1)], True),
+                           ([calendar(1)], False), ([calendar(1, state="signin")], False),
+                           ([calendar(1, state="blocked", note="This calendar hides its private link.")], False)):
+        card = cardmake.connected_card(conns)
+        accepted(card)
+        rows = [r["id"] for r in card["rows"]]
+        assert rows.count("add:calendar") == int(offered) and rows[:len(conns)] == [f"conn:{c['id']}" for c in conns]
+    # That is a calendar's alone: any other service that stopped is on the card once.
+    assert "add:notion" not in [r["id"] for r in cardmake.connected_card(
+        [conn("notion", "mcp:notion", "Notion", state="error", note="Notion no longer accepts this.")])["rows"]]
+
+
+def test_with_no_calendar_there_is_one_quiet_offer_and_what_is_connected_is_never_pushed_out_by_offers():
+    offers = [r for r in cardmake.connected_card([calendar(state="off")])["rows"] if r["id"] == "add:calendar"]
+    assert offers == [{"id": "add:calendar", "title": "Calendar", "sub": "Your meetings and what is due.", "when": "",
+                       "state": "gone", "opens": None,
+                       "actions": [{"id": "connect", "label": "Connect", "style": "quiet"}]}]
+    accounts = [{"id": f"a{n}", "email": f"alex{n}@example.com", "state": "ok"} for n in range(4)]
+    card = cardmake.connected_card([conn(), conn("linear", "mcp:linear", "Linear"), *map(calendar, range(1, 4))], accounts)
+    accepted(card)
+    assert len(card["rows"]) == cardmake.MAX_ROWS
+    assert [r["id"].split(":")[0] for r in card["rows"]] == ["mail"] * 4 + ["conn"] * 5 + ["add"] * 3
+
+
+def test_a_calendar_that_could_not_be_read_is_not_a_place_unread_messages_come_from():
+    assert cardmake.unread_card([], NOW, ["calendar:c1"])["say"] == "Nothing unread right now."
 
 
 # -- the proposal, drawn late --

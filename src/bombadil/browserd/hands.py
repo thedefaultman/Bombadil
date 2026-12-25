@@ -31,8 +31,8 @@ Why it is shaped this way:
 - What the person did is told as pages and the names of what they pressed. Nothing that was typed is ever in
   it, by either of them, nor in a log or an error; a password's box is not even read.
 - The person's own tabs are theirs. The hands open pages in a tab of their own, may work in the tab in front
-  of the person when asked about "this page", and never take that one to another address. The tab of a Slack
-  setup is not touched at all.
+  of the person when asked about "this page", and never take that one to another address. The tab in which a
+  connection is being set up is not touched at all, and a video call's own window is never "this page".
 - It ends. A hand nobody asks about for `LEASE_S` is a hand whose agentd has died, one the person has had for
   `WHEEL_S` has been forgotten, and the end of a hand takes everything of ours off the page.
 """
@@ -136,7 +136,7 @@ MOVED_ON = "The page went on to something else while it was typed in. Look again
 KEYS_MOVED = "The page went on to something else, so the key was not pressed. Look again."
 FIDGETS = "The mouse did not keep still, so nothing was pressed. Try again."
 RESTLESS = "The page did not keep still, so nothing was pressed. Look again."
-SLACKS = "Slack is being connected in that page, so the hands stay off it."
+CONNECTS = "Something is being connected in that page, so the hands stay off it."
 DEAF = ("That page keeps the mouse to itself, so the hands would not notice the user reaching for it, and they stay "
         "off it.")
 THIS_BUTTON = "this button"
@@ -905,13 +905,18 @@ class Hand:
                 if urlsplit(str(t.get("url") or "")).scheme in ("http", "https", "file")]
         if not tabs:
             raise Refusal(NO_TAB, NO_PAGE)
-        front = tabs[0]                     # the browser lists the one used last first
-        for tab in tabs[:6]:
-            if await self.hands.in_front(tab):
+        front = None
+        for tab in tabs[:6]:                # the browser lists the one used last first
+            place = await self.hands.place(tab)
+            if place == "front":
                 front = tab
                 break
+            if place != "apart":
+                front = front or tab
+        if front is None:
+            raise Refusal(NO_TAB, NO_PAGE)
         if front["id"] == self.hands.avoid():
-            raise Refusal(REFUSED, SLACKS)
+            raise Refusal(REFUSED, CONNECTS)
         await self.hands.bring(front["id"])
         await self._enter(front, own=False)
 
@@ -1667,21 +1672,24 @@ class Hands:
             return await asyncio.wait_for(asyncio.to_thread(self.panel.shown), 3.0)
         return None
 
-    async def in_front(self, tab: dict) -> bool:
-        """Is this tab the one its window shows? Asked over a connection of its own, which leaves nothing
-        behind."""
+    async def place(self, tab: dict) -> str:
+        """Where this tab is: "front" (the one the panel shows), "behind" another, or "apart": in a window of its
+        own beside the panel, as a video call is (calls.py). That is never "this page": everybody in the call would
+        hear and see what the hands do there. Asked over a connection of its own, which leaves nothing behind."""
         address = cdp.local_address(tab)
         if address is None:
-            return False
+            return "behind"
         try:
             session = await cdp.Session.open(tab["id"], address, lambda *a: None, timeout=1.5)
         except (cdp.CdpError, OSError, ValueError, ws.WebSocketError):
-            return False
+            return "behind"
         try:
             got = await session.evaluate(handpage.expression("page"), 1.5)
-            return isinstance(got, dict) and got.get("hidden") is False
+            if not isinstance(got, dict):
+                return "behind"
+            return "apart" if got.get("apart") is True else "front" if got.get("hidden") is False else "behind"
         except cdp.CdpError:
-            return False
+            return "behind"
         finally:
             await session.close()
 

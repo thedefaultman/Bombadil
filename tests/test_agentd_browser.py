@@ -261,12 +261,13 @@ async def test_a_restarted_service_gets_a_new_hand_for_a_look(browserd):
 
 
 @pytest.mark.asyncio
-async def test_the_hands_keep_off_the_browser_while_slack_is_being_connected(browserd):
+@pytest.mark.parametrize("service", ["slack", "calendar"])
+async def test_the_hands_keep_off_the_browser_while_something_is_being_connected(browserd, service):
     async with Bar() as bar:
         await bar.ask("open example.com")
-        bar.d.connect_says._flows["slack"] = object()
+        bar.d.connect_says._flows[service] = object()
         assert await bar.tool("open", url="https://example.com/") == (False, browser_tools.BUSY)
-        bar.d.connect_says._flows.pop("slack")
+        bar.d.connect_says._flows.pop(service)
         assert (await bar.tool("open", url="https://example.com/"))[0]
         await bar.end()
 

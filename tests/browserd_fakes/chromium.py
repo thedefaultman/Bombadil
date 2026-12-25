@@ -48,10 +48,12 @@ def free_port() -> int:
 
 class Chromium:
     """Headless Chromium on a temporary profile with its debugging port on `port`. `scale` is how many pixels
-    of the screen one pixel of a page is."""
+    of the screen one pixel of a page is. `app`: it starts with that address in a window of its own, as a video call
+    has one (calls.py), and with no other."""
 
-    def __init__(self, scale: float = 1):
+    def __init__(self, scale: float = 1, app: str = ""):
         self.scale = scale
+        self.app = app
         self.port = free_port()
         self.devtools = browser.DevTools(port=self.port)
         self.profile = tempfile.mkdtemp(prefix="bombadil-chromium-")
@@ -65,7 +67,8 @@ class Chromium:
             [path, f"--remote-debugging-port={self.port}", "--no-sandbox", "--headless=new", "--disable-gpu",
              "--no-first-run", "--no-proxy-server", "--window-size=1000,800",
              f"--force-device-scale-factor={self.scale:g}", f"--user-data-dir={self.profile}",
-             "about:blank"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+             f"--app={self.app}" if self.app else "about:blank"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
             if self.proc.poll() is not None:

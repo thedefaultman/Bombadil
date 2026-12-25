@@ -27,7 +27,7 @@ What the scripts do:
 - `probe`: the address and whether some words are on the page, for `wait`.
 - `collect`: the page's text and the values of the fields a person can see, and the address they are on, for `take`:
   a field the page keeps hidden (a collapsed box, a hidden input) holds nothing the person has been shown, so
-  nothing of it is taken.
+  nothing of it is taken. A field that shows dots (a password's) is one they can see, and its value is taken.
 
 A target that is wholly outside the window is scrolled into view when it is pointed at: a pointer to something
 nobody can see helps nobody, and a scroll changes nothing in the page.

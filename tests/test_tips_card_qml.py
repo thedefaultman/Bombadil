@@ -502,7 +502,7 @@ def test_every_card_tip_of_the_real_table_renders_without_overflow(make, tmp_pat
     messages = all_card_messages(tmp_path)
     table = {r.id: r for r in tips_mod.read_table()}
     cards = [i for i, r in table.items() if r.card and tips_mod.backed(r, SAMPLE)]
-    assert sorted(messages) == sorted(cards) and len(cards) == 21                  # the three app-only tips are the app's
+    assert sorted(messages) == sorted(cards) and len(cards) == len(table) - 4      # the four app-only tips are the app's
     for width, height in SIZES:
         c = make(width, height)
         for tid, msg in messages.items():

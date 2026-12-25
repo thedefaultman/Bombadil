@@ -56,6 +56,8 @@ an injected time. Thresholds come from `config.toml` `[offers]` (`offers.Config`
   said aloud ("my password is ...", "sudo password ...", "login as x pass y", "my pin is ...", an SSN, a
   CVV), and what a secret looks like (a key's prefix such as `sk-`, `ghp_`, `AKIA` or `xox`, a JWT, a long
   token, a card or SSN number). Such an ask is never counted and its words are never written to `loop.db`.
+  A calendar's private link typed in the pill does not get that far: agentd takes it before the words have a
+  row in `turns.jsonl` ([the day](../architecture/agentd.md#the-day)).
   "Passwords" on its own (the passwords app), "login" and "sign in", and "pin" without a value or "my" in
   front count like any other ask.
 - Same request: verb kinds agree, and `0.4 * text + 0.6 * route` is at least 0.5, or text alone is at

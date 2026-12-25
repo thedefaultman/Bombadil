@@ -755,7 +755,7 @@ def test_the_page_of_a_slack_setup_is_the_persons_again_when_nobody_has_asked_ab
         time.sleep(0.5)
         assert "Two" in stage.ask("read")["text"]           # the setup looks at its page
         stage.begin()
-        assert "Slack" in str(stage.refused("look"))
+        assert "being connected" in str(stage.refused("look"))
     time.sleep(1.1)
     assert stage.hand("look")["page"]["title"] == "Two"
     assert "Two" in stage.ask("read")["text"]                # and "the page opened last" is still that one

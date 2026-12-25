@@ -188,6 +188,23 @@ def test_removing_a_connection_removes_its_secrets_and_its_seen_times_and_nobody
     assert store.connection("slack:w2") is not None
 
 
+def test_a_secret_that_was_removed_is_in_no_file_of_the_folder(store):
+    make(store, "slack:w1")
+    make(store, "slack:w2", name="Beta", created=2.0)
+    store.secrets("slack:w1").set("app_token", CANARY)
+    store.secrets("slack:w1").set("user_token", "kept-" * 2000 + CANARY)     # long enough for pages of its own
+    store.secrets("slack:w2").set("app_token", "token-of-another")
+
+    def files_with(words: str) -> list[str]:
+        return [p.name for p in store.path.parent.iterdir() if words.encode() in p.read_bytes()]
+    assert files_with(CANARY)
+    store.settle()
+    assert files_with(CANARY) == ["connect.db"]      # it has been in the database itself, and not only in its log
+    store.remove_connection("slack:w1")
+    assert files_with(CANARY) == [] and files_with("kept-kept-") == []
+    assert files_with("token-of-another") and store.secrets("slack:w2").get("app_token") == "token-of-another"
+
+
 # -- seen --
 
 def test_a_seen_time_only_goes_forward(store):

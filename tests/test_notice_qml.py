@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 from qml_theme import THEME
+from test_today_qml import tab_of_the_shell
 
 from bombadil import cards
 
@@ -210,10 +211,10 @@ def test_a_notice_takes_the_idle_line_with_its_chips(bar):
 def test_a_chip_sends_its_notice_and_its_own_id_and_lets_the_keyboard_go(bar):
     bar.notice(4, "Priya Shah: Launch date", actions=REPLY)
     bar.click_item(bar.chips()[0][1])
-    assert bar.sent[-1] == {"type": "notice_action", "id": 4, "action": "reply"}
+    assert presses(bar)[-1] == {"type": "notice_action", "id": 4, "action": "reply"}
     assert bar.win.property("handOffs") == 1   # the window Reply opens must be able to take the keyboard
     bar.click_item(bar.chips()[1][1])
-    assert bar.sent[-1] == {"type": "notice_action", "id": 4, "action": "open"}
+    assert presses(bar)[-1] == {"type": "notice_action", "id": 4, "action": "open"}
     assert shown(bar)   # only agentd ends it: the answer to a chip may be a failure said on the notice itself
 
 
@@ -235,7 +236,7 @@ def test_the_primary_chip_is_orange_and_the_quiet_one_plain(bar):
 def test_the_cross_puts_it_away_and_tells_agentd(bar):
     bar.notice(1, "Priya Shah: Launch date", actions=REPLY)
     bar.click_item(bar.item("noticeDismiss"))
-    assert bar.sent[-1] == {"type": "notice_dismiss", "id": 1}
+    assert presses(bar)[-1] == {"type": "notice_dismiss", "id": 1}
     assert bar.notices == [] and not shown(bar)
     bar.feed(type="notice_end", id=1)   # agentd's own word on it changes nothing more
     assert bar.notices == []
@@ -268,6 +269,99 @@ def test_a_warning_stays_ahead_of_news(bar):
     bar.notice(4, "That was not your press on Send.", tone="error")
     assert bar.text() == "That was not your press on Send."   # newest first among warnings
     assert bar.lines()[1].startswith("I can't tell")
+
+
+MEETING = "Design review in 5 min · Meet"
+JOIN = [{"id": "join", "label": "Join", "style": "primary"}, {"id": "brief", "label": "Brief me", "style": "quiet"}]
+BROKEN = "I cannot check “The ISO is done”: command not found"
+FIX = [{"id": "fix", "label": "Fix", "style": "primary"}, {"id": "stop", "label": "Stop", "style": "quiet"}]
+
+
+def meeting(bar, id, line=MEETING, actions=JOIN, at=None):
+    """The line before a meeting, as agenda.py posts it."""
+    bar.feed(type="notice", id=id, source="calendar", line=line, tone="ask", actions=actions, ttl=900, keep=True,
+             at=at if at is not None else 1000.0 + id)
+
+
+def test_a_warning_that_was_read_gives_the_line_to_a_meeting_and_has_it_again_after(bar):
+    bar.pill.setProperty("readFor", 300)
+    bar.notice(1, BROKEN, tone="error", actions=FIX)
+    bar.pump(0.8)
+    assert bar.text() == BROKEN                                        # alone it stays, and nothing counts
+    assert not bar.item("statusLine").findChild(QtCore.QObject, "lineTimer").property("running")
+    meeting(bar, 2)
+    assert bar.text() == MEETING and bar.labels() == ["Join", "Brief me"] and bar.text("noticeMore") == "+1"
+    assert bar.item("statusLine").property("errored") is False
+    bar.snap("notice-5-meeting-over-a-read-warning")
+    meeting(bar, 2, "Design review in 4 min · Meet")
+    assert bar.text() == "Design review in 4 min · Meet"               # (the minutes are no news to the order)
+    bar.notice(3, "Priya Shah: Launch date", actions=REPLY)
+    assert bar.lines() == ["Design review in 4 min · Meet", BROKEN, "Priya Shah: Launch date"]
+    bar.feed(type="notice_end", id=2)
+    assert bar.text() == BROKEN and bar.labels() == ["Fix", "Stop"]
+    assert bar.item("statusLine").property("markEdge").name() == THEME["bad"] and bar.warnings == []
+
+
+def test_a_new_warning_is_read_before_a_meeting_and_not_taken_from_under_the_pointer(bar):
+    bar.pill.setProperty("readFor", 600)
+    meeting(bar, 1)
+    bar.notice(2, UNSURE, tone="error")
+    assert bar.text() == UNSURE and bar.text("noticeMore") == "+1"     # what is new comes first
+    bar.pump(0.3)
+    assert bar.text() == UNSURE
+    bar.hover(bar.item("statusLine"))
+    bar.pump(1.0)
+    assert bar.text() == UNSURE                                        # being read
+    bar.away()
+    bar.pump(0.3)
+    assert bar.text() == MEETING and bar.labels() == ["Join", "Brief me"]
+    # A pointer that was only left there does not keep the meeting from being seen.
+    bar.notice(3, BROKEN, tone="error", actions=FIX)
+    bar.pill.setProperty("hovers", 1)
+    bar.pill.setProperty("readFor", 100)
+    assert bar.text() == BROKEN
+    bar.pump(1.0)
+    assert bar.text() == MEETING
+    bar.pill.setProperty("hovers", 0)
+    bar.pill.setProperty("readFor", 600)
+    bar.feed(type="notice_end", id=3)
+    # The same warning with something new to say is new, and has its time again.
+    bar.notice(2, "Nothing was sent.", tone="error", at=2000.0)
+    assert bar.text() == "Nothing was sent."
+    bar.pump(1.0)
+    assert bar.text() == MEETING
+    bar.click_item(bar.item("noticeDismiss"))
+    assert bar.text() == "Nothing was sent." and bar.warnings == []
+
+
+def test_a_warning_covered_by_a_turn_has_not_been_read(bar):
+    bar.pill.setProperty("readFor", 500)
+    bar.call("submit", "install ffmpeg")
+    bar.send(kind="turn_start", turn=1, prompt="install ffmpeg")
+    bar.notice(1, UNSURE, tone="error")
+    meeting(bar, 2)
+    bar.pump(0.8)                                                      # the turn has the line all this time
+    bar.send(kind="turn_end", turn=1, seconds=3, changed=False, summary="Installed ffmpeg.")
+    assert bar.text() == UNSURE
+    bar.pill.setProperty("fadeAfter", 100)
+    bar.pump(1.0)
+    assert bar.text() == MEETING and bar.pill.property("mode") == "idle"
+
+
+def test_only_a_line_with_something_to_press_goes_before_a_warning_that_was_read(bar):
+    bar.pill.setProperty("readFor", 200)
+    bar.notice(1, UNSURE, tone="error")
+    bar.pump(0.6)
+    bar.feed(type="notice", id=2, source="autopilot", line="Call the dentist", tone="done", keep=True, at=1002.0)
+    bar.notice(3, "Priya Shah: Launch date", actions=REPLY)
+    assert bar.lines() == [UNSURE, "Call the dentist", "Priya Shah: Launch date"]
+    # A second warning is read in its turn; the one that was read before it does not come between.
+    meeting(bar, 4)
+    bar.notice(5, "I could not make that draft.", tone="error")
+    assert bar.text() == "I could not make that draft."
+    bar.pump(0.6)
+    assert bar.lines() == [MEETING, "I could not make that draft.", UNSURE, "Call the dentist",
+                           "Priya Shah: Launch date"]
 
 
 def test_a_changed_notice_keeps_its_id_and_moves_to_the_front(bar):
@@ -315,6 +409,200 @@ def test_an_answer_to_something_typed_covers_a_notice_for_a_moment(bar):
     bar.pill.setProperty("fadeAfter", 200)
     bar.pump(0.8)
     assert bar.text() == "Priya Shah: Launch date"
+
+
+WHICH = "Which calendar shall I connect?"
+CANCEL = [{"id": "cancel", "label": "Cancel", "style": "quiet"}]
+CALENDARS = [{"id": "google", "label": "Google", "style": "primary"}, {"id": "outlook", "label": "Outlook"},
+             {"id": "link", "label": "Another"}]
+
+
+def which(bar, id, at=None):
+    bar.feed(type="notice", id=id, source="calendar", line=WHICH, tone="ask", keep=True, actions=CALENDARS, ttl=300,
+             at=1000.0 + id if at is None else at)
+
+
+@pytest.mark.parametrize("ok, says", [(False, "No calendar is connected yet."), (True, WHICH)])
+def test_a_word_that_ends_in_a_question_shows_its_chips_at_once(bar, ok, says):
+    bar.notice(1, "Priya Shah: Launch date", actions=REPLY)
+    bar.call("submit", "today")
+    bar.send(kind="local", action="messages", target="today", phase="start", text="Looking at the day.")
+    which(bar, 2)
+    assert not shown(bar)
+    bar.send(kind="local", action="messages", target="today", phase="done", ok=ok, text=says, asks=2)
+    assert bar.text() == WHICH and bar.labels() == ["Google", "Outlook", "Another"]
+    # One that has gone meanwhile leaves the word its own line.
+    bar.feed(type="notice_end", id=2)
+    bar.call("submit", "today")
+    bar.send(kind="local", action="messages", target="today", phase="done", ok=ok, text=says, asks=2)
+    assert bar.text() == says and bar.chips() == [] and bar.warnings == []
+
+
+def test_the_question_of_a_word_is_not_behind_an_older_card_nor_the_setup_line(bar):
+    card, errors = cards.accept({"type": "list", "id": "list:connected", "title": "Connected here", "source": "connect",
+                                 "rows": [{"id": "slack:w1", "title": "Slack", "state": "ok"}]})
+    assert card is not None, errors
+    done = dict(kind="local", phase="done", asks=2)
+    bar.feed(type="card", card=card)
+    which(bar, 2)
+    bar.send(**done, action="connect", target="calendar", ok=True, text=WHICH)
+    assert bar.pill.property("card") is not None and bar.labels() == ["Google", "Outlook", "Another"]
+    bar.send(**done, action="messages", target="today", ok=False, text="No calendar is connected yet.")     # no day came in its place
+    assert bar.pill.property("card") is None and bar.labels() == ["Google", "Outlook", "Another"]
+    bar.feed(type="setup", state="signed_out", line="Claude signed you out.", tone="error",
+             actions=[{"id": "signin", "label": "Sign in", "style": "primary"}])
+    bar.send(**done, action="messages", target="today", ok=False, text="No calendar is connected yet.")
+    assert bar.text() == WHICH and bar.pill.property("mode") == "setup"
+    bar.feed(type="notice_end", id=2)
+    assert bar.text() == "Claude signed you out." and bar.warnings == []
+
+
+def test_the_question_of_a_word_is_read_over_a_running_turn_and_has_its_chips_when_it_ends(bar):
+    bar.send(kind="turn_start", turn=1, prompt="install ffmpeg")
+    bar.send(kind="status", turn=1, text="Installing ffmpeg", source="step")
+    done = dict(kind="local", action="messages", target="today", phase="done", ok=False, text="No calendar is connected yet.")
+    bar.send(kind="local", action="messages", target="today", phase="start", text="Looking at the day.")
+    which(bar, 2, at=time.time())
+    bar.send(**done, asks=2)
+    assert bar.text() == WHICH and not shown(bar)       # over the turn's line, and its own words do not take it away
+    bar.send(kind="turn_end", turn=1, seconds=3, changed=False, summary="Installed ffmpeg.")
+    bar.call("submit", "today")
+    bar.send(**done, asks=2)
+    assert shown(bar) and bar.labels() == ["Google", "Outlook", "Another"]
+    bar.send(kind="turn_start", turn=2, prompt="hello")
+    bar.send(**done)
+    assert bar.text() == "No calendar is connected yet." and bar.warnings == []     # a word with no question says its own
+
+
+RESTS = "Claude is at its limit until 15:00. Your apps and files still work."
+FOUND = "Kept for 15:00. Found on this computer:"
+
+
+def rests(bar, line=RESTS):
+    """The AI is out of plan: its line comes for 12 s, and again when the pill is asked for."""
+    bar.feed(type="setup", state="resting", provider="claude", line=line, tone="step", actions=[],
+             rest={"provider": "claude", "why": "limit", "hint": "Open or find anything. Asks wait for 15:00.",
+                   "wait": "15:00"})
+
+
+def faded(bar):
+    """The line on screen has had its time."""
+    bar.pill.setProperty("lineAt", bar.pill.property("lineAt") - 20000)
+    bar.pump(0.6)
+
+
+def asked(bar, id=2):
+    """The word `today` with no calendar connected, typed while the AI rests: it ends in the question which one."""
+    bar.call("submit", "today")
+    bar.send(kind="local", action="messages", target="today", phase="start", text="Looking at the day.")
+    which(bar, id)
+    bar.send(kind="local", action="messages", target="today", phase="done", ok=False,
+             text="No calendar is connected yet.", asks=id)
+
+
+@pytest.mark.parametrize("owed", ["after an answer", "after a turn that was cut off", "what was found"])
+def test_the_question_of_a_word_comes_before_what_is_owed_while_the_ai_rests(bar, owed):
+    bar.feed(type="entries", entries=[{"name": "today", "title": "Today", "kind": "command", "words": ["today"]}])
+    bar.notice(1, "Priya Shah: Launch date", actions=REPLY)
+    after = RESTS
+    if owed == "after a turn that was cut off":
+        bar.send(kind="turn_start", turn=1, prompt="make me a habit tracker")
+        bar.send(kind="turn_end", turn=1, seconds=40, changed=True, requeued=True, line="Claude hit its limit partway.")
+        rests(bar)
+        assert bar.text() == "Claude hit its limit partway."
+    else:
+        rests(bar)
+        faded(bar)
+        bar.send(kind="local", action="messages", target="unread", phase="done", ok=True, text="Nothing unread right now.")
+        bar.feed(type="summon")                                        # Super, while that is still read
+        assert bar.text() == "Nothing unread right now."
+    if owed == "what was found":
+        after = FOUND
+        bar.call("submit", "!ls")
+        bar.send(kind="turn_start", turn=8, prompt="!ls")
+        bar.feed(type="found", turn=7, line=FOUND, matches=[{"id": "1", "kind": "app", "label": "Passwords", "hint": "App"}])
+        bar.send(kind="turn_end", turn=8, seconds=0.1, changed=False, summary="Listed.")
+    asked(bar)
+    assert bar.text() == WHICH and bar.labels() == ["Google", "Outlook", "Another"]
+    faded(bar)
+    assert bar.text() == WHICH                                         # for as long as it is asked
+    bar.feed(type="notice_end", id=2)
+    assert bar.text() == after and bar.pill.property("mode") == "resting"       # it comes then, and is not lost
+    faded(bar)
+    assert bar.text() == "Priya Shah: Launch date"                     # once
+    assert bar.warnings == []
+
+
+def test_what_a_press_on_the_question_brings_has_the_line_before_what_is_owed(bar):
+    """The first step of the setup says what to do on the page that opens: "Claude is at its limit" is no answer to it."""
+    bar.notice(1, "Priya Shah: Launch date", actions=REPLY)
+    rests(bar)
+    faded(bar)
+    asked(bar)
+    bar.feed(type="summon")
+    bar.click_item(bar.chips()[0][1])
+    assert presses(bar)[-1] == {"type": "notice_action", "id": 2, "action": "google"}
+    bar.away()
+    bar.feed(type="notice_end", id=2)                                  # (agentd ends the question first)
+    assert bar.pill.property("mode") == "idle" and bar.text() == "Priya Shah: Launch date"
+    bar.notice(3, "Setting up your calendar.", tone="step", actions=CANCEL, source="connect")
+    faded(bar)
+    assert bar.text() == "Setting up your calendar." and bar.labels() == ["Cancel"]
+    # What is owed is not lost: it comes after the next line that goes, once.
+    bar.send(kind="local", action="volume", phase="done", ok=True, text="The volume is 30.")
+    faded(bar)
+    assert bar.text() == RESTS
+    faded(bar)
+    assert bar.text() == "Setting up your calendar."
+    # Another question, which goes without a press of the person's: now it is owed at once.
+    which(bar, 4)
+    bar.feed(type="summon")
+    bar.feed(type="notice_end", id=4)
+    assert bar.text() == RESTS and bar.warnings == []
+
+
+def test_the_line_that_says_the_ai_rests_waits_while_a_question_is_on_the_line(bar):
+    """However it comes: the AI begins to rest, says another hour, or what was found arrives late."""
+    which(bar, 2)
+    rests(bar)
+    assert bar.text() == WHICH
+    rests(bar, "Claude is at its limit until 16:00.")
+    bar.feed(type="found", turn=7, line=FOUND, matches=[])
+    assert bar.text() == WHICH
+    # An ask that is typed is answered at once, as ever, and the question has the line again after it.
+    bar.call("submit", "make me a habit tracker")
+    assert bar.text() == "Claude is at its limit until 16:00."
+    faded(bar)
+    assert bar.text() == WHICH and shown(bar)
+    bar.feed(type="notice_end", id=2)
+    assert not shown(bar) and bar.pill.property("mode") == "idle"      # it was said meanwhile
+    # A question that goes with its agentd leaves nothing to say over a bar that has lost it.
+    which(bar, 3)
+    bar.feed(type="summon")
+    bar.call("lost")
+    assert bar.pill.property("mode") == "idle" and bar.warnings == []
+
+
+def test_the_line_that_says_the_ai_rests_waits_for_a_question_over_the_line_of_a_card(bar):
+    """The words that came with a card stay for as long as it does, and what has something to press is on them."""
+    card, errors = cards.accept({"type": "list", "id": "list:connected", "title": "Connected here", "source": "connect",
+                                 "rows": [{"id": "slack:w1", "title": "Slack", "state": "ok"}]})
+    assert card is not None, errors
+    bar.feed(type="card", card=card)
+    bar.send(kind="local", action="connections", phase="done", ok=True, text="Everything is connected.")
+    which(bar, 2)
+    faded(bar)
+    assert bar.text() == WHICH and bar.pill.property("mode") == "local"
+    rests(bar)
+    assert bar.text() == WHICH and bar.labels() == ["Google", "Outlook", "Another"]
+    bar.feed(type="notice_end", id=2)
+    assert bar.text() == RESTS and bar.pill.property("mode") == "resting"       # it comes then, and is not lost
+    # The setup line is of what the AI was before: that it rests has its place at once.
+    which(bar, 3)
+    bar.feed(type="setup", state="signed_out", line="Claude signed you out.", tone="error", actions=[])
+    assert bar.text() == WHICH
+    rests(bar, "Claude is at its limit until 16:00.")
+    assert bar.text() == "Claude is at its limit until 16:00." and bar.warnings == []
 
 
 def test_the_setup_line_has_the_line_until_the_machine_can_talk(bar):
@@ -385,7 +673,7 @@ def test_a_press_goes_to_the_notice_it_was_drawn_for(bar):
     bar.notice(1, "Leo Park: Quick question", actions=REPLY)
     bar.notice(2, "Priya Shah: Launch date", actions=REPLY)
     bar.click_item(bar.chips()[0][1])
-    assert bar.sent[-1] == {"type": "notice_action", "id": 2, "action": "reply"}
+    assert presses(bar)[-1] == {"type": "notice_action", "id": 2, "action": "reply"}
     # Each chip carries its own notice's id, so a stale one could not be pressed for the newer.
     assert [a["notice"] for a in bar.notices[0]["actions"]] == [2, 2]
     assert [a["notice"] for a in bar.notices[1]["actions"]] == [1, 1]
@@ -462,7 +750,7 @@ def test_on_a_narrow_line_the_chips_go_under_the_words_and_still_answer(bar):
     bar.snap("notice-4-narrow")
     bar.pump(0.3)   # the line grows to take the second row; a chip outside it is clipped, not pressable
     bar.click_item(bar.chips()[0][1])
-    assert bar.sent[-1] == {"type": "notice_action", "id": 7, "action": "reply"}
+    assert presses(bar)[-1] == {"type": "notice_action", "id": 7, "action": "reply"}
     bar.notice(8, "Just so you know")   # no chips: no second row
     assert bar.chips() == [] and bar.items("noticeRow") == []
     bar.win.setWidth(820)
@@ -499,6 +787,23 @@ def test_a_warning_is_read_over_a_closing_line_that_would_stay_for_good(bar):
     assert bar.pill.property("mode") == "idle" and shown(bar) and bar.text() == UNSURE
     bar.click_item(bar.item("noticeDismiss"))
     assert bar.text() == RECEIPT   # the receipt is next, not the Installed line that already went
+
+
+def test_an_answer_to_what_a_turn_wants_to_keep_leaves_a_meetings_join_on_the_line(bar):
+    held = {"id": "h-1", "text": "Likes green tea", "from": "a.example"}
+    bar.send(kind="turn_start", turn=4, prompt="read that page")
+    bar.send(kind="turn_end", turn=4, seconds=3, summary="Read it.", held=[held])
+    bar.feed(type="card", card={"type": "list", "id": "holding", "title": "What I am holding", "source": "holding",
+                                "say": "", "rows": [{"id": "h-1", "title": "From a.example", "sub": held["text"],
+                                                     "actions": [{"id": "keep", "label": "Keep"}]}]})
+    bar.pill.setProperty("fadeAfter", 200)
+    meeting(bar, 1)
+    bar.pump(0.8)                                                              # the closing line has its time first
+    assert bar.pill.property("sticky") and bar.pill.property("lineRead")
+    assert bar.text() == MEETING and bar.labels() == ["Join", "Brief me"]
+    bar.feed(type="memory", op="keep", id="h-1", ok=True)                      # Keep, on the card's row
+    assert bar.pill.property("sticky") is False
+    assert bar.text() == MEETING and bar.labels() == ["Join", "Brief me"] and bar.warnings == []
 
 
 def test_news_waits_behind_a_sticky_line_and_comes_when_it_gives_way(bar):
@@ -554,7 +859,7 @@ def test_a_chip_the_person_pressed_is_gone_when_agentd_ends_it_though_the_pointe
     bar.hover(reply)
     assert bar.pill.property("hovers") == 1
     bar.click_item(reply)
-    assert bar.sent[-1] == {"type": "notice_action", "id": 2, "action": "reply"}
+    assert presses(bar)[-1] == {"type": "notice_action", "id": 2, "action": "reply"}
     bar.feed(type="notice_end", id=2)   # agentd answered the press and ended it
     assert bar.lines() == ["Leo Park: Quick question"] and bar.labels() == ["Reply", "Open"]
     assert bar.pill.property("hovers") == 1   # still over the line, now the next one's
@@ -634,6 +939,410 @@ def test_the_bar_loads_without_qml_warnings(bar):
     assert bar.warnings == []
 
 
+# -- the keyboard: Tab in the pill's empty field goes to the chips of the notice on the line --
+
+# What the bar has round the line: the real card above it, and the pill's field with the handlers of shell.qml, which
+# needs Quickshell.
+KEYS = """
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+import "%%s"
+
+Window {
+    id: w
+    width: 820; height: 720; visible: true
+    color: "#3b4a5a"
+    property var sent: []
+    property int handOffs: 0
+    property int typings: 0
+    function feed(line) { pillState.handle(JSON.parse(line)) }
+    PillState {
+        id: pillState
+        objectName: "pill"
+        onOutgoing: msg => w.sent = w.sent.concat([msg])
+        onHandOff: w.handOffs += 1
+        onTyping: w.typings += 1
+        onFocusPill: input.forceActiveFocus()
+    }
+    QtObject { id: devState; objectName: "sessions"; property var sessions: []; property int nexts: 0
+               function next() { nexts += 1 } }
+    QtObject { id: root; objectName: "root"; property int released: 0; function release() { released += 1 } }
+    QtObject { id: cardHost; property var item: host }
+    ColumnLayout {
+        anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 12 }
+        spacing: 8
+        CardHost { id: host; pill: pillState; maxHeight: 420; Layout.fillWidth: true }
+        StatusLine { id: statusLine; objectName: "statusLine"; pill: pillState; field: input; Layout.fillWidth: true }
+        PersonaCard { pill: pillState; Layout.fillWidth: true }
+        Rectangle {
+            Layout.fillWidth: true; implicitHeight: 52; radius: 26; color: "#f01a1d21"
+            TextField {
+                id: input
+                objectName: "pillField"
+                anchors { fill: parent; margins: 8 }
+                focus: true
+                %s
+            }
+        }
+    }
+}
+"""
+TAB, BACK, ENTER, ESC, SPACE = (getattr(QtCore.Qt, f"Key_{k}") for k in ("Tab", "Backtab", "Return", "Escape", "Space"))
+
+
+@pytest.fixture
+def keyed(app, tmp_path, monkeypatch):
+    monkeypatch.setitem(globals(), "HARNESS", KEYS % tab_of_the_shell())
+    b = Bar(app, tmp_path)
+    b.send(type="status", busy=False, provider="claude", queue=[])
+    b.field = b.item("pillField")
+    b.field.forceActiveFocus()
+    yield b
+    b.win.close()
+    b.engine.deleteLater()
+    b.pump()
+
+
+@pytest.fixture
+def levelled(app, tmp_path, monkeypatch):
+    """The same with the level a key shows over the line (tests/test_level_qml.py), as shell.qml has it."""
+    source = (KEYS % tab_of_the_shell()).replace(
+        "    ColumnLayout {\n", "    LevelState { id: levelState; objectName: \"level\" }\n    ColumnLayout {\n", 1).replace(
+        "pill: pillState; field: input;", "pill: pillState; field: input; level: levelState;")
+    assert "level: levelState" in source and "LevelState {" in source
+    monkeypatch.setitem(globals(), "HARNESS", source)
+    b = Bar(app, tmp_path)
+    b.send(type="status", busy=False, provider="claude", queue=[])
+    b.field = b.item("pillField")
+    b.field.forceActiveFocus()
+    yield b
+    b.win.close()
+    b.engine.deleteLater()
+    b.pump()
+
+
+def level(bar):
+    QtCore.QMetaObject.invokeMethod(bar.win.findChild(QtCore.QObject, "level"), "show", QtCore.Qt.DirectConnection,
+                                    *[QtCore.Q_ARG("QVariant", a) for a in ("volume", 45, False, "")])
+    bar.pump(0.1)
+    assert bar.item("statusLine").property("levelTop") is True
+
+
+def press(bar, *keys):
+    for key in keys:
+        QtTest.QTest.keyClick(bar.win, key)
+        bar.pump(0.02)
+
+
+def on(bar):
+    """What has the keyboard: a chip by its label, a card's button by its own, else the item's name."""
+    it = bar.win.activeFocusItem()
+    if it is None:
+        return None
+    return next((label for label, chip in bar.chips() if chip == it), it.property("label") or it.objectName())
+
+
+def presses(bar):
+    return [m for m in bar.sent if m["type"].startswith("notice")]
+
+
+def test_tab_goes_over_the_chips_and_the_cross_and_back_to_the_pill(keyed):
+    bar = keyed
+    press(bar, TAB)
+    assert on(bar) == "pillField"                                      # nothing on the line: nothing to go to
+    meeting(bar, 1)
+    seen = []
+    for _ in range(5):
+        press(bar, TAB)
+        seen.append(on(bar))
+    assert seen == ["Join", "Brief me", "noticeDismiss", "pillField", "Join"]
+    assert bar.win.property("typings") == 5                            # (the bar's idle wait starts again at each)
+    seen = []
+    press(bar, TAB, TAB)
+    for _ in range(3):
+        press(bar, BACK)
+        seen.append(on(bar))
+    assert seen == ["Brief me", "Join", "pillField"]
+    seen = []
+    for _ in range(4):                                                 # and in from its other end
+        press(bar, BACK)
+        seen.append(on(bar))
+    assert seen == ["noticeDismiss", "Brief me", "Join", "pillField"]
+    assert presses(bar) == [] and bar.win.property("handOffs") == 0
+    # Words that are typed stay the person's: Tab completes them, and Shift+Tab leaves them alone too.
+    bar.field.setProperty("text", "zzz")
+    press(bar, TAB, BACK)
+    assert on(bar) == "pillField" and bar.field.property("text") == "zzz" and bar.warnings == []
+
+
+def test_enter_and_space_press_the_chip_the_keyboard_is_on(keyed):
+    bar = keyed
+    meeting(bar, 4)
+    press(bar, TAB, ENTER)
+    assert presses(bar) == [{"type": "notice_action", "id": 4, "action": "join"}]
+    assert bar.win.property("handOffs") == 1                           # the call's window can take the keyboard
+    press(bar, TAB, SPACE)
+    assert presses(bar)[1:] == [{"type": "notice_action", "id": 4, "action": "brief"}]
+    press(bar, TAB, SPACE)                                             # the cross
+    assert presses(bar)[2:] == [{"type": "notice_dismiss", "id": 4}]
+    assert bar.notices == [] and on(bar) == "pillField" and bar.warnings == []
+
+
+def test_the_chip_with_the_keyboard_has_the_ring_of_every_other_control(keyed):
+    bar = keyed
+    meeting(bar, 1)
+    bar.pump(0.4)
+
+    def rings():
+        found = sorted(bar.items("keyRing"), key=lambda r: r.mapToScene(QtCore.QPointF(0, 0)).x())
+        return [(QtQml.QQmlProperty(r, "border.width").read(), QtQml.QQmlProperty(r, "border.color").read().name())
+                for r in found]
+    assert [width for width, _ in rings()] == [0, 0, 0]
+    press(bar, TAB)
+    assert rings()[0] == (THEME["focusRing"], THEME["borderActive"]) and [w for w, _ in rings()[1:]] == [0, 0]
+    line = bar.item("statusLine")
+    for ring in bar.items("keyRing"):                                  # (the line cuts off what stands out of it)
+        box = ring.mapRectToItem(line, QtCore.QRectF(0, 0, ring.width(), ring.height()))
+        assert QtCore.QRectF(0, 0, line.width(), line.height()).contains(box)
+    bar.snap("notice-6-join-has-the-keyboard")
+    press(bar, TAB, TAB)
+    assert [w for w, _ in rings()] == [0, 0, THEME["focusRing"]]
+    bar.snap("notice-7-the-cross-has-the-keyboard")
+
+
+def test_esc_on_a_chip_puts_the_notice_away_and_the_pill_has_the_keyboard(keyed):
+    bar = keyed
+    bar.notice(1, "Priya Shah: Launch date", actions=REPLY)
+    meeting(bar, 2)
+    for tabs in (1, 3):                                                # from a chip, and from the cross
+        press(bar, *[TAB] * tabs)
+        press(bar, ESC)
+        assert on(bar) == "pillField"
+    assert presses(bar) == [{"type": "notice_dismiss", "id": 2}, {"type": "notice_dismiss", "id": 1}]
+    assert bar.notices == [] and bar.win.property("handOffs") == 0 and bar.warnings == []
+
+
+def test_a_notice_that_goes_gives_the_keyboard_to_the_pill_and_never_to_the_next_ones_chip(keyed):
+    bar = keyed
+    bar.notice(1, "Priya Shah: Launch date", actions=REPLY)
+    meeting(bar, 2)
+    for tabs in (1, 3):
+        press(bar, *[TAB] * tabs)
+        assert on(bar) != "pillField"
+        meeting(bar, 10 + tabs)                                        # a newer one takes the line
+        assert on(bar) == "pillField"
+        press(bar, ENTER, SPACE)                                       # what was meant for the one before
+        assert bar.field.property("text") == " "
+        bar.field.setProperty("text", "")
+        press(bar, *[TAB] * tabs)
+        bar.feed(type="notice_end", id=10 + tabs)                      # and agentd ends it
+        assert on(bar) == "pillField"
+    press(bar, TAB)
+    bar.send(kind="turn_start", turn=1, prompt="from an app")          # a turn takes the line
+    assert bar.chips() == [] and on(bar) == "pillField"
+    assert presses(bar) == [] and bar.warnings == []
+
+
+def test_the_minutes_that_count_down_leave_the_keyboard_where_it_is(keyed):
+    bar = keyed
+    meeting(bar, 1)
+    press(bar, TAB, TAB)
+    chip = bar.win.activeFocusItem()
+    meeting(bar, 1, "Design review in 4 min · Meet", at=1001.0)
+    assert bar.text() == "Design review in 4 min · Meet" and on(bar) == "Brief me" and bar.win.activeFocusItem() == chip
+    # A chip that is there again has it too: a call was added, and Join came before Brief me.
+    meeting(bar, 2, "Budget in 5 min", actions=JOIN[1:])
+    press(bar, TAB)
+    assert on(bar) == "Brief me"
+    meeting(bar, 2, "Budget in 4 min · Meet", at=1002.0)
+    assert bar.labels() == ["Join", "Brief me"] and on(bar) == "Brief me"
+    meeting(bar, 2, "Budget in 3 min", actions=JOIN[:1], at=1002.0)
+    assert bar.labels() == ["Join"] and on(bar) == "pillField" and bar.warnings == []
+
+
+def test_a_warning_is_not_taken_from_under_the_keyboard(keyed):
+    bar = keyed
+    bar.pill.setProperty("readFor", 300)
+    bar.notice(1, BROKEN, tone="error", actions=FIX)
+    meeting(bar, 2)
+    press(bar, TAB)
+    bar.pump(0.8)
+    assert bar.text() == BROKEN and on(bar) == "Fix"
+    press(bar, BACK)
+    bar.pump(0.4)
+    assert bar.text() == MEETING and on(bar) == "pillField" and bar.warnings == []
+
+
+def test_a_volume_key_leaves_the_keyboard_on_the_chip_it_is_on(levelled):
+    """The sound is turned up, and then Enter is pressed on Join."""
+    bar = levelled
+    meeting(bar, 1)
+    press(bar, TAB)
+    level(bar)
+    assert on(bar) == "Join" and bar.pill.property("noticeKeys") is True
+    press(bar, ENTER)
+    assert presses(bar) == [{"type": "notice_action", "id": 1, "action": "join"}]
+    # From the field, which had it as the level came.
+    bar.feed(type="notice_end", id=1)
+    meeting(bar, 2)
+    level(bar)
+    press(bar, TAB, TAB)
+    assert on(bar) == "Brief me"
+    press(bar, BACK, BACK)
+    assert on(bar) == "pillField" and bar.warnings == []
+
+
+def test_a_warning_is_not_taken_from_under_the_keyboard_by_a_volume_key(levelled):
+    bar = levelled
+    bar.pill.setProperty("readFor", 400)
+    bar.notice(1, BROKEN, tone="error", actions=FIX)
+    meeting(bar, 2)
+    press(bar, TAB)
+    bar.pump(0.6)
+    level(bar)
+    assert bar.text() == BROKEN and on(bar) == "Fix"
+    chip = dict(bar.chips())["Fix"]
+    at = chip.mapToScene(QtCore.QPointF(chip.width() / 2, chip.height() / 2)).toPoint()
+    QtTest.QTest.mouseClick(bar.win, QtCore.Qt.MouseButton.LeftButton, QtCore.Qt.KeyboardModifier.NoModifier, at)
+    bar.pump(0.05)
+    assert presses(bar) == [] and bar.warnings == []                   # and nobody presses what they cannot see
+
+
+def test_a_notice_with_no_chips_has_its_cross_and_a_narrow_line_is_gone_through_alike(keyed):
+    bar = keyed
+    bar.notice(1, "Just so you know")
+    press(bar, TAB)
+    assert on(bar) == "noticeDismiss"
+    press(bar, BACK)
+    assert on(bar) == "pillField"
+    bar.win.setWidth(400)
+    meeting(bar, 2)
+    bar.pump(0.3)
+    assert bar.item("statusLine").property("narrow") is True
+    seen = []
+    for key in (TAB, TAB, TAB, BACK, TAB, TAB):
+        press(bar, key)
+        seen.append(on(bar))
+    assert seen == ["Join", "Brief me", "noticeDismiss", "Brief me", "noticeDismiss", "pillField"]
+    # Shift+Tab in the empty field goes in from the other end, however wide the line is.
+    for width in (400, 820, 400):
+        bar.win.setWidth(width)
+        bar.pump(0.3)
+        seen = []
+        for _ in range(4):
+            press(bar, BACK)
+            seen.append(on(bar))
+        assert seen == ["noticeDismiss", "Brief me", "Join", "pillField"]
+        bar.field.forceActiveFocus()
+    # The line turns narrow while its cross has the keyboard: that says nothing in the log, and the chips are still
+    # on the way there from a card.
+    bar.win.setWidth(820)
+    bar.pump(0.3)
+    press(bar, TAB, TAB, TAB)
+    bar.win.setWidth(400)
+    bar.pump(0.3)
+    assert on(bar) == "noticeDismiss" and bar.warnings == []
+    press(bar, TAB)
+    assert on(bar) == "pillField" and bar.item("noticeDismiss").property("activeFocusOnTab") is False
+    press(bar, TAB)
+    bar.win.setWidth(820)                                              # the window beside it went: the chips move up
+    bar.pump()
+    assert bar.labels() == ["Join", "Brief me"] and on(bar) == "pillField" and bar.warnings == []
+
+
+def test_a_list_card_comes_first_and_tab_goes_on_from_it_to_the_line(keyed):
+    bar = keyed
+    made, errors = cards.accept({"type": "list", "id": "list:connected", "title": "Connected here", "source": "connect",
+                                 "rows": [{"id": "slack:w1", "title": "Slack", "state": "ok",
+                                           "actions": [{"id": "disconnect", "label": "Disconnect"}]}]})
+    assert made is not None, errors
+    sessions, root = [bar.win.findChild(QtCore.QObject, n) for n in ("sessions", "root")]
+    sessions.setProperty("sessions", [{"key": "a"}])
+    meeting(bar, 1)
+    bar.feed(type="card", card=made)
+    for width in (820, 400):                                           # beside a window the line is narrow
+        bar.win.setWidth(width)
+        bar.pump(0.3)
+        seen = []
+        for _ in range(5):
+            press(bar, TAB)
+            seen.append(on(bar))
+        assert seen == ["Disconnect", "Join", "Brief me", "noticeDismiss", "pillField"]
+    press(bar, TAB, TAB, BACK)
+    assert on(bar) == "Disconnect"                                     # and back the way it came
+    bar.field.forceActiveFocus()
+    bar.feed(type="card", card={"type": "list", "id": "list:connected", "gone": True})
+    press(bar, TAB)
+    assert on(bar) == "Join" and sessions.property("nexts") == 0       # the line, then the sessions
+    press(bar, ESC, TAB)
+    assert on(bar) == "pillField" and sessions.property("nexts") == 1 and root.property("released") == 1
+    assert bar.warnings == []
+
+
+def test_super_leaves_a_question_on_the_line_and_its_buttons_a_tab_away_while_the_ai_rests(keyed):
+    bar = keyed
+    rests(bar)
+    faded(bar)
+    asked(bar)
+    for _ in range(2):
+        bar.feed(type="summon")                                        # Super: the Enter gave the keyboard back
+        assert bar.text() == WHICH and bar.labels() == ["Google", "Outlook", "Another"]
+    press(bar, TAB)
+    assert on(bar) == "Google"
+    press(bar, ENTER)
+    assert presses(bar) == [{"type": "notice_action", "id": 2, "action": "google"}]
+    bar.feed(type="notice_end", id=2)
+    bar.notice(4, "Setting up your calendar.", tone="step", actions=CANCEL, source="connect")
+    assert bar.text() == "Setting up your calendar." and on(bar) == "pillField"
+    bar.feed(type="notice_end", id=4)
+    bar.feed(type="summon")
+    assert bar.text() == RESTS and on(bar) == "pillField"              # why the AI does not answer, now that it is free
+    faded(bar)
+    # With news on the line, or with nothing, Super says it at once.
+    bar.notice(3, "Priya Shah: Launch date", actions=REPLY)
+    bar.feed(type="summon")
+    assert bar.text() == RESTS and bar.warnings == []
+
+
+def test_shift_tab_in_the_empty_field_goes_back_to_the_name_when_it_is_asked(keyed):
+    bar = keyed
+    meeting(bar, 1)
+    bar.feed(type="persona_ask", line="What shall I call you?", name="", voice="merry", current=False,
+             voices=[{"id": "merry", "name": "Merry", "card": "Hello{n}."}])
+    for width in (820, 400):
+        bar.win.setWidth(width)
+        bar.pump(0.3)
+        bar.field.forceActiveFocus()                                   # (Super on the name card: the keys go to the pill)
+        press(bar, BACK)
+        assert on(bar) == "nameField"                                  # it stands next to the field, before the line
+    press(bar, ESC)
+    bar.pump(0.4)
+    bar.field.forceActiveFocus()
+    press(bar, BACK)
+    assert on(bar) == "noticeDismiss" and bar.warnings == []
+
+
+def test_buttons_that_change_under_the_keyboard_leave_the_way_back_to_the_pill(keyed):
+    bar = keyed
+    bar.feed(type="card", card=reply_card())
+    meeting(bar, 1)
+    press(bar, TAB, TAB)
+    assert on(bar) == "Brief me"
+    meeting(bar, 1, "Design review in 4 min", actions=JOIN[1:])        # its call is gone, and Join with it
+    assert on(bar) == "Brief me"
+    press(bar, BACK)
+    assert on(bar) == "pillField" and bar.warnings == []               # and not into the card above
+
+
+def test_the_shell_gives_the_line_the_pills_field_and_asks_for_tab_only_when_it_goes_there():
+    shell = (SHELL / "shell.qml").read_text()
+    assert re.search(r"StatusLine \{\s*id: statusLine\s[^}]*\bfield: input\b", shell)
+    # The empty pill says that Tab goes to a waiting session ("reviewer on Acme: run the migration?   ⇥") only while it
+    # does: with a notice on the line it goes to that one's chips.
+    assert re.search(r'devState\.line \+ \(pillState\.noticeShown \? "" : "   ⇥"\)', shell)
+
+
 # -- Reply on a message or a notification: the card that comes of it takes the keyboard --
 
 def reply_card(by="person", id="msg:n7"):
@@ -658,12 +1367,40 @@ def keys(bar):
 def test_a_reply_chip_asks_for_the_keyboard_and_the_card_with_a_box_that_comes_takes_it(bar, source):
     bar.notice(3, "Priya Shah: Can we lock the 14th?", actions=REPLY, ttl=300, source=source)
     bar.click_item(bar.chips()[0][1])
-    assert bar.sent[-1] == {"type": "notice_action", "id": 3, "action": "reply"}
+    assert presses(bar)[-1] == {"type": "notice_action", "id": 3, "action": "reply"}
     assert keys(bar) == 0                                  # nothing yet: the card is not there
     bar.feed(type="card", card=reply_card())
     assert keys(bar) == 1
     bar.feed(type="card", card=reply_card())               # the same card again (a draft changed): once is enough
     assert keys(bar) == 1
+
+
+def test_a_reply_that_goes_back_to_an_agents_draft_takes_the_keyboard_and_no_other_draft_does(bar):
+    """A notice does not say which card its Reply will bring, but agentd ends it right after that card."""
+    def reply(id):
+        bar.notice(id, "Priya Shah in #launch: Can we lock the 14th?", actions=REPLY, ttl=60, source="connect")
+        bar.click_item(bar.chips()[0][1])
+    reply(3)
+    bar.feed(type="card", card=reply_card(by="agent", id="msg:n8"))    # what a turn just drafted for somebody else
+    bar.feed(type="desk", rail=[])
+    assert keys(bar) == 0
+    bar.feed(type="card", card=reply_card(by="agent"))
+    bar.feed(type="notice_end", id=3)
+    assert keys(bar) == 1
+    # Not a draft that is up when the notice ends for another reason, nor one that comes with the end of another
+    # notice, nor one that comes too late.
+    reply(4)
+    bar.feed(type="card", card=reply_card(by="agent", id="msg:n8"))
+    bar.feed(type="desk", rail=[])
+    bar.feed(type="notice_end", id=4)
+    reply(5)
+    bar.notice(6, "Priya Shah: Launch date", actions=REPLY)
+    bar.feed(type="card", card=reply_card(by="agent", id="msg:n8"))
+    bar.feed(type="notice_end", id=6)
+    bar.pill.setProperty("_askedAt", bar.pill.property("_askedAt") - 9000)
+    bar.feed(type="card", card=reply_card(by="agent"))
+    bar.feed(type="notice_end", id=5)
+    assert keys(bar) == 1 and bar.warnings == []
 
 
 def test_a_card_an_agent_opened_does_not_take_the_keyboard(bar):
