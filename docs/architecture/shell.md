@@ -254,6 +254,7 @@ The one timer of `LevelState`, a [`Wait`](#something-that-waits), runs only whil
 
 | Chips | Component | From | A click |
 |---|---|---|---|
+| What a turn learned, forgot or holds for Keep: one chip of each under the closing line, with the fact (or how many) and Forget, Put back, Keep or See. A held one is amber. Objects named `memoryChip_learned`, `_forgot` and `_held` | `MemoryChip.qml`, in `StatusLine.qml`'s `memoryRow` (mode `closing`, no notice) | `pill.learned`, `forgot` and `held`, from `turn_end`; a `memory` message marks the one a press answered. A held chip keeps the line, as `sticky` does ([memory](memory.md)) | `pill.memoryPress(op, id)` sends `memory`; See calls `pill.seeMemory()` |
 | Queued prompts, grey, "next" (or when it will run while the AI rests) and the text, and an ×. Objects named `queuedChip` | `QueueChips.qml` | `pill.queue`: replaced by every `status`, added by a `queued` event, removed by `unqueued` and by the `turn_start` of that turn | the × calls `pill.unqueue(turn)`: sends `unqueue` and drops the chip at once (not while disconnected) |
 | Setup choices under the setup line, and the button under the resting line. Objects named `setupChip` | `SetupChips.qml` | `pill.setupActions`, from the `setup` message: `[{id, label, style}]`. Visible only while mode is `setup` or `resting`, and not while a notice covers the line | `pill.setupAction(id)`: hands the keyboard off unless `id` is `cancel`, `resume` or `retry`, then sends `setup_action` |
 | Up to three things found on this computer for a kept ask. Objects named `foundChip` | `FoundChips.qml` | `pill.foundChips`, from the `found` message ([While the AI rests](#while-the-ai-rests)) | `pill.openFound(id)`: hands the keyboard off, sends `found_open`, drops the chips |
@@ -299,7 +300,7 @@ When agentd's `setup` message has state `resting` (a provider refused an ask bec
 
 ### The AI card
 
-A tap on the stone while no turn runs calls `pillState.toggleAi()`: it opens `AiCard.qml` and sends `{"type": "ai", "op": "get"}`. agentd answers with an `ai` message of `rows: [{name, title, state, text, on, enabled, current}]` and sends it again on every change. The card is 360 wide, draws one row per AI (the title, "· ready") with a 36 by 20 switch, orange when on, and shows only while `aiOpen` is true and there is a row. A switch that is not `enabled` (not signed in, not installed) is dimmed and inert. A tap on a switch sends `{"type": "ai", "op": "pause" | "resume", "provider": name}` (the same as typing "pause claude"); the row follows the next `ai` message, not the tap. The card goes on a second tap on the stone, on `Esc`, on typing, when a turn starts (the stone is Stop) and when the connection is lost; letting the keyboard go does not close it. Its fades take `Kit.Theme.normal` and `Kit.Theme.fast`, so they are instant under reduced motion. The design is in [the brief](../design/poor-man-switch-brief.md#the-switch).
+A tap on the stone while no turn runs calls `pillState.toggleAi()`: it opens `AiCard.qml`, sends `{"type": "holding"}` for the card of what agentd is holding ([memory](memory.md)), and `{"type": "ai", "op": "get"}`. A second tap puts both away (`closeAi` dismisses the holding card too). agentd answers with an `ai` message of `rows: [{name, title, state, text, on, enabled, current}]` and sends it again on every change. The card is 360 wide, draws one row per AI (the title, "· ready") with a 36 by 20 switch, orange when on, and shows only while `aiOpen` is true and there is a row. A switch that is not `enabled` (not signed in, not installed) is dimmed and inert. A tap on a switch sends `{"type": "ai", "op": "pause" | "resume", "provider": name}` (the same as typing "pause claude"); the row follows the next `ai` message, not the tap. The card goes on a second tap on the stone, on `Esc`, on typing, when a turn starts (the stone is Stop) and when the connection is lost; letting the keyboard go does not close it. Its fades take `Kit.Theme.normal` and `Kit.Theme.fast`, so they are instant under reduced motion. The design is in [the brief](../design/poor-man-switch-brief.md#the-switch).
 
 ### The Widgets card
 
@@ -534,6 +535,7 @@ Field lists are in [agentd.md](agentd.md#messages-agentd-sends). This table says
 | `entries` | `entries`, for Tab and the `↵` hint | |
 | `setup` | `state` (including `resting`), `line`, `tone`, `actions` and, while resting, `rest` (`provider`, `title`, `phase`, `view` are not read) | |
 | `ai` | `aiRows`, the rows of the AI card ([The AI card](#the-ai-card)) | |
+| `memory` | marks the chip of the fact a press answered (`Forgotten`, `Kept`, `Put back`) | |
 | `found` | `found`, the chips of what was found, while resting ([While the AI rests](#while-the-ai-rests)) | |
 | `welcome` | mode `welcome` with `text`, if nothing holds the line; `first` picks how long it stays; answers `welcomed` ([The welcome line and the name card](#the-welcome-line-and-the-name-card)) | |
 | `persona_ask` | `personaAsk` (`line`, `name`, `voice`, `current`, `voices`: each `{id, name, card, reply}`): the name card opens, and a welcome on screen ends | |
@@ -576,7 +578,9 @@ Field lists are in [agentd.md](agentd.md#messages-agentd-sends). This table says
 | `{"type": "close_details"}` | `Esc` on an empty pill, while connected | `PillState.closeDetails` |
 | `{"type": "open", "kind", "value"}` | a picture's box that names a file, a service, a package or a page | `PillState.openThing` |
 | `{"type": "setup_action", "id"}` | a setup chip (the ids are in [agentd.md](agentd.md#messages-a-client-sends): `provider:<name>`, `signin`, `show`, `cancel`, `wifi`, `resume`, `raise`, `retry`) | `PillState.setupAction` |
-| `{"type": "ai", "op": "get"}` | a tap on the stone while no turn runs and the card is closed | `PillState.toggleAi` |
+| `{"type": "ai", "op": "get"}`, `{"type": "holding"}` | a tap on the stone while no turn runs and the card is closed | `PillState.toggleAi` |
+| `{"type": "holding", "card": "memory"}` | See on a chip of several facts | `PillState.seeMemory` |
+| `{"type": "memory", "op": "keep" \| "forget" \| "put_back", "id"}` | a press on a chip's button | `PillState.memoryPress` |
 | `{"type": "ai", "op": "pause" \| "resume", "provider"}` | a switch on the AI card | `PillState.setAi` |
 | `{"type": "found_open", "turn", "id"}` | a found chip | `PillState.openFound` |
 | `{"type": "notice_action", "id", "action"}` | a chip of a notice | `PillState.noticeAction` |

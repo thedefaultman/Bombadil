@@ -395,7 +395,8 @@ async def test_the_socket_is_open_to_everyone_and_the_state_is_private(conn):
 
 
 async def test_a_peer_outside_the_uid_range_is_refused_and_closed(places, started):
-    c = await Connect.start(places, uids=(1000, 2000))
+    mine = os.getuid()   # a range without whoever runs the tests: root here, an ordinary account on a runner
+    c = await Connect.start(places, uids=(mine + 1, mine + 1000))
     started.append(c)
     reader, writer = await asyncio.open_unix_connection(str(c.service.socket_path))
     answer = json.loads(await asyncio.wait_for(reader.readline(), 3))

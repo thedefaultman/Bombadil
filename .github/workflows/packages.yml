@@ -26,8 +26,7 @@ jobs:
         with:
           fetch-depth: 0
       - name: Packaging and release tests
-        # As root, as in the container the tests were written in: one of them reads a file that systemd-sysusers makes
-        # unreadable to anyone else.
+        # As root, as in the container the tests were written in.
         run: |
           sudo python3 -m pip install --quiet --break-system-packages pytest
           sudo python3 -m pytest -q -p no:cacheprovider tests/test_packaging.py tests/test_iso_profile.py tests/test_channels.py tests/test_publish.py tests/test_release.py
