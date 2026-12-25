@@ -16,6 +16,11 @@ on:
 permissions:
   contents: read
 
+# One image build for a ref at a time: a later push replaces the one still running.
+concurrency:
+  group: image-${{ github.ref }}
+  cancel-in-progress: true
+
 defaults:
   run:
     shell: bash
@@ -38,15 +43,60 @@ jobs:
         run: |
           ls -l out/*.iso
           { echo '```'; ls -l out/*.iso | awk '{ print $5, $9 }'; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      # The development key that signed the image has to sign the newer package the update test serves, so it goes along.
+      - name: Pack the development key
+        run: sudo tar -C out -cf out/dev-signing.tar dev-signing && sudo chown "$(id -u):$(id -g)" out/dev-signing.tar
       - uses: actions/upload-artifact@v4
         with:
           name: test-image
           path: |
             out/*.iso
-            out/dev-signing/public.asc
+            out/dev-signing.tar
           compression-level: 0
           retention-days: 2
           if-no-files-found: error
+
+  # The virtual machines: the stick boots and is checked, the installer installs to a disk that is then booted and checked,
+  # and an installed disk takes a newer signed package with pacman. KVM is on the runner once it is made writable.
+  vm:
+    needs: test-image
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [live, install, update]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: test-image
+          path: out
+      - name: QEMU, firmware and KVM
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-system-x86 qemu-utils ovmf
+          sudo chmod 666 /dev/kvm
+          test -w /dev/kvm && echo "KVM is usable" || echo "::warning::no KVM: the VM runs in software and is slow"
+          tar -C out -xf out/dev-signing.tar
+          ls -l out
+      - name: Run the VM test
+        env:
+          MODE: ${{ matrix.mode }}
+          TIMEOUT: '3000'
+        run: scripts/test-vm.sh
+      - name: Keep the logs and screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vm-${{ matrix.mode }}
+          path: |
+            out/test/*.log
+            out/test/*.png
+          retention-days: 7
+          if-no-files-found: ignore
 
   # The image people install from. The release key signs it, and it points at the testing and stable channels.
   release-image:
@@ -119,3 +169,39 @@ jobs:
         run: |
           sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/gnupg" 2>/dev/null || true
           if [[ -d "$RUNNER_TEMP/gnupg" ]]; then gpgconf --homedir "$RUNNER_TEMP/gnupg" --kill gpg-agent 2>/dev/null || true; rm -rf "$RUNNER_TEMP/gnupg"; fi
+
+  # The release: a release of its own that holds the parts of the image, the checksums and their signature. It runs only when
+  # asked, from main, and after the image has been booted in every mode.
+  publish:
+    needs: [vm, release-image]
+    if: inputs.publish && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.release-image.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-image
+          path: release
+      - name: Publish
+        run: |
+          cp packaging/bombadil-keyring/signing-key.asc release/bombadil-signing-key.asc
+          cd release
+          sha256sum -c SHA256SUMS --ignore-missing
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
+            --title "Bombadil install image ${TAG#image-}" --notes-file - ./* <<EOF
+          The install image, in parts: a release file is at most 2 GiB. Download every part, \`SHA256SUMS\` and \`SHA256SUMS.asc\`, then:
+
+          \`\`\`sh
+          cat bombadil-*.iso.0* > bombadil.iso
+          sha256sum --ignore-missing -c SHA256SUMS
+          gpg --import bombadil-signing-key.asc && gpg --verify SHA256SUMS.asc SHA256SUMS
+          \`\`\`
+
+          Write \`bombadil.iso\` to a USB stick. docs/INSTALL.md in the repository says how, and what to expect. A computer installed from it updates from the \`stable\` release of this repository, which holds only builds the owner's key signed.
+          EOF

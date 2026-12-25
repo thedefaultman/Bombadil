@@ -117,7 +117,7 @@ verify_signing() {
   [[ -r "$chan" ]] || { echo "Error: the image has no /etc/pacman.d/bombadil-channel" >&2; exit 1; }
   if [[ -n "${BOMBADIL_RELEASE:-}" ]]; then
     grep -qxF "Server = $BOMBADIL_RELEASES_URL/stable" "$chan" || { echo "Error: the channel file in the image does not name $BOMBADIL_RELEASES_URL/stable" >&2; exit 1; }
-    cmp -s "$keyring_asc" "$root/packaging/bombadil-keyring/signing-key.asc" || { echo "Error: a release must trust packaging/bombadil-keyring/signing-key.asc and no other key" >&2; exit 1; }
+    [[ "$(sha256sum < "$keyring_asc")" == "$(sha256sum < "$root/packaging/bombadil-keyring/signing-key.asc")" ]] || { echo "Error: a release must trust packaging/bombadil-keyring/signing-key.asc and no other key" >&2; exit 1; }
   elif grep -q '^Server = https' "$chan" && [[ -z "${BOMBADIL_RELEASES_URL:-}" ]]; then
     echo "Error: the channel file in the image names a server, and this build was given no address for releases" >&2; exit 1
   fi
