@@ -313,7 +313,7 @@ def test_one_at_a_time_three_waiting_newest_first(store, home):
     d.close()
 
 
-def test_describe_commands_answer_once_with_nothing_else_to_do():
+def test_describe_commands_answer_once_with_nothing_else_to_do(home):
     claude = providers.Claude("x").describe_command()
     assert claude[:2] == ["claude", "-p"] and claude[claude.index("--model") + 1] == "haiku"
     assert claude[claude.index("--tools") + 1] == "" and "--strict-mcp-config" in claude

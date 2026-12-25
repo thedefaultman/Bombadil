@@ -384,6 +384,9 @@ BRAIN_NOTES = {"brain": "opened the Brain", "whyhere": "the brain answered in th
 # for this long, the line says so instead of staying on its last words; the watchdog looks every tick.
 NO_PROGRESS_SECS = 30.0
 WATCHDOG_TICK = 5.0
+# A CLI that waits for the network says so again at least about once a minute (Codex) and says nothing when it is back:
+# a longer silence than this between two notices means it got through in between.
+OFFLINE_GAP = 90.0
 # How long what homefix says (a file moved aside, lines it could not keep) stays above the pill.
 HOMEFIX_NOTICE_SECS = 120.0
 # What a failed result says when the account, not the request, is the problem (then the provider's
@@ -4216,9 +4219,24 @@ class AgentD:
         # "last": when the provider last sent an event; "tools": the tool calls still running (a long
         # install says nothing until it is done); "quiet": the line says the provider went quiet.
         # "busy"/"retrying": the CLI said it is retrying (a busy API, or anything else); "offline": since when it
-        # has done nothing but wait for the network; "gave_up": this turn was ended for that.
+        # has done nothing but wait for the network, "noticed": when it last said so; "gave_up": this turn was
+        # ended for that.
         state = {"session": None, "error": False, "last": time.monotonic(), "tools": set(), "quiet": False,
-                 "busy": False, "retrying": False, "offline": None, "gave_up": False}
+                 "busy": False, "retrying": False, "offline": None, "noticed": 0.0, "gave_up": False}
+
+        def no_network():
+            """The CLI says once more that it is waiting for the network. A CLI that waits for ever would hold every
+            later ask behind this one, so past its limit the turn is ended: here, on its own word that it is still
+            offline, whatever command it has left running."""
+            now = time.monotonic()
+            if state["offline"] is None or now - state["noticed"] > OFFLINE_GAP:
+                state["offline"] = now
+            state["noticed"] = now
+            limit = self._turn_provider.offline_limit
+            if (limit is not None and now - state["offline"] > limit and not state["gave_up"] and not self.stopping
+                    and not self._installing()):
+                state["gave_up"] = True
+                self._background(self._stop_proc(proc, self._unit))
 
         async def pump():
             async for raw in proc.stdout:
@@ -4238,9 +4256,10 @@ class AgentD:
                     if ev["kind"] == "retry":
                         state["busy"] = ev.get("busy", True)   # waiting out a busy API: connected, not stuck
                         state["retrying"] = True
-                        if ev.get("network") and state["offline"] is None:
-                            state["offline"] = time.monotonic()
-                    if ev["kind"] == "tool" and ev.get("id"):
+                        if ev.get("network"):
+                            no_network()
+                    # A plan is not something that runs, and Codex answers it only when the turn ends.
+                    if ev["kind"] == "tool" and ev.get("id") and ev.get("name") != "TodoWrite":
                         state["tools"].add(ev["id"])
                     elif ev["kind"] == "tool_result":
                         state["tools"].discard(ev.get("id"))
@@ -4261,12 +4280,6 @@ class AgentD:
                     name = self.provider.name.capitalize()
                     await self._step_line(f"{name} is busy, trying again" if state["busy"]
                                           else f"{name} is not answering; check the connection")
-                give_up = self._turn_provider.offline_limit
-                if give_up is not None and state["offline"] is not None and time.monotonic() - state["offline"] > give_up:
-                    # A CLI that waits for the network for ever would hold every later ask behind this one.
-                    state["gave_up"] = True
-                    self._background(self._stop_proc(proc, self._unit))
-                    return
 
         reading = asyncio.create_task(pump())
         exited = asyncio.create_task(_exited(proc))

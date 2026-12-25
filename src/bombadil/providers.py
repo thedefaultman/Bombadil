@@ -25,6 +25,7 @@ import urllib.parse
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import ClassVar
 
 from . import memory, paths, persona, rest, updates
 
@@ -645,8 +646,8 @@ MCP_ENV = ["HYPRLAND_INSTANCE_SIGNATURE", "XDG_RUNTIME_DIR", "WAYLAND_DISPLAY", 
            "BOMBADIL_REDUCE_MOTION", "BROWSER", "LIBVA_DRIVER_NAME", "__GLX_VENDOR_LIBRARY_NAME"]
 
 # The settings of the machine's own turns, on top of the person's Codex config. Each was tried with Codex 0.180.0
-# against a scripted API (docs/architecture/agentd.md, "What differs under Codex"). Codex.accepted() drops a key that
-# a later Codex no longer knows, because one unknown -c key stops the whole turn.
+# against a scripted API (docs/architecture/agentd.md, "What differs under Codex"). Codex._settings() leaves out a key
+# that a later Codex no longer knows, because one unknown -c key stops the whole turn.
 CODEX_SETTINGS = (
     # Only Bombadil's own tools, as --strict-mcp-config does for Claude: a ChatGPT account's connectors and plugins
     # would bring tools that send, and Codex runs them without asking.
@@ -657,6 +658,10 @@ CODEX_SETTINGS = (
     "features.sleep_tool=false",
     # Its own memories stay off too: memory.md is the one memory (memory.py).
     "features.memories=false",
+    # No helper agents, also on a resumed turn and under a config that turns their second version on, which
+    # --no-subagents does not reach.
+    "features.multi_agent=false",
+    "features.multi_agent_v2=false",
     # Bombadil's tools as tools and not a name the model has to search: the pictures they return then reach the
     # model, and a slow one (a promise, an app) is waited for. 25000: an answer of the connection tools is up to
     # 60,000 characters.
@@ -673,10 +678,16 @@ CODEX_SETTINGS = (
 CODEX_ONE_LINE_SETTINGS = ("features.shell_tool=false", "features.view_image=false", "features.goals=false",
                            "features.apps=false", "features.plugins=false", "features.memories=false",
                            "features.sleep_tool=false", "features.image_generation=false",
-                           "skills.include_instructions=false", "analytics.enabled=false")
+                           "skills.include_instructions=false", "features.multi_agent=false",
+                           "features.multi_agent_v2=false", "analytics.enabled=false")
 
 # The flags Bombadil passes `codex exec` where this Codex has them (the smoke test says when one is gone).
 CODEX_FLAGS = ("--reasoning-summary", "--no-subagents", "--ignore-user-config", "--ephemeral", "--web-search", "--effort")
+
+# Keys of the person's config that say where requests go and how to sign in. With any of them set the describer keeps the
+# config, or a file's text would go to OpenAI instead of to their own proxy or model.
+CODEX_KEEP_CONFIG = ("model_provider", "model_providers", "openai_base_url", "chatgpt_base_url", "profile",
+                     "cli_auth_credentials_store", "forced_login_method", "forced_chatgpt_workspace_id")
 
 # Appended to the system prompt under Codex: what this CLI does differently from what the prompt assumes.
 CODEX_PROMPT = (
@@ -734,7 +745,7 @@ class Codex(Provider):
     SESSION_GONE = (r"no rollout found for thread id",)
 
     # What a version of the CLI does not know, by (path, its file's change time): asked once of each.
-    _unknown: dict[tuple[str, int], tuple[frozenset[str], str]] = {}
+    _unknown: ClassVar[dict[tuple[str, int], tuple[frozenset[str], str]]] = {}
 
     def __init__(self, mcp_command: str, model: str | None = None):
         super().__init__(mcp_command, model)
@@ -801,31 +812,55 @@ class Codex(Provider):
         _, help_ = self._knows()
         return [x for flag in wanted if not help_ or flag[0] in help_ for x in flag]
 
-    def _their_servers(self) -> list[str]:
-        """MCP servers of the person's own Codex config. They are for their coding sessions, not the machine's
-        turns, as Claude gets --strict-mcp-config."""
+    def _their_config(self) -> dict | None:
+        """The person's own Codex config: {} when there is none, None when there is one that Python cannot read (Codex
+        takes a BOM and newer TOML than Python's reader does)."""
         try:
-            with (self.home / "config.toml").open("rb") as f:
-                servers = tomllib.load(f).get("mcp_servers")
-        except (OSError, ValueError, RecursionError):
+            data = (self.home / "config.toml").read_bytes()
+        except FileNotFoundError:
+            return {}
+        except OSError:
+            return None
+        try:
+            return tomllib.loads(data.decode("utf-8-sig"))
+        except (ValueError, RecursionError):
+            return None
+
+    def _their_server_names(self) -> list[str]:
+        config = self._their_config()
+        if config is not None:
+            servers = config.get("mcp_servers")
+            return list(servers) if isinstance(servers, dict) else []
+        # Codex's own reading of it, then. A file it refuses too stops every turn before anything runs.
+        r = self._status([self.binary, "mcp", "list", "--json"], timeout=10)
+        try:
+            listed = json.loads(r.stdout) if r is not None and r.returncode == 0 else []
+            return [s["name"] for s in listed if isinstance(s.get("name"), str)]
+        except (ValueError, TypeError, AttributeError, RecursionError):
             return []
-        if not isinstance(servers, dict):
+
+    def _their_servers_off(self) -> list[str]:
+        """The MCP servers of the person's own config, switched off: they are for their coding sessions, not for the
+        machine's own runs, as Claude gets --strict-mcp-config. One inline table, because a server's name may hold a
+        dot; it goes ahead of the bombadil-os keys, which a later table would replace."""
+        names = [n for n in self._their_server_names() if n != "bombadil-os"]
+        if not names:
             return []
-        return [n for n in servers if n != "bombadil-os" and re.fullmatch(r"[A-Za-z0-9_-]+", n)]
+        table = ",".join(f"{json.dumps(n, ensure_ascii=False)}={{enabled=false}}" for n in names)
+        return ["-c", f"mcp_servers={{{table}}}"]
 
     def command(self, turn: Turn, workdir: Path) -> list[str]:
         self._begin(turn.session_id, workdir)
         # The same overrides on a fresh and a resumed turn; a resumed turn without them loses the
         # OS tools. developer_instructions appends to Codex's prompt (instructions replaces it).
         prompt = json.dumps(system_prompt(self.name, CODEX_PROMPT), ensure_ascii=False)
-        overrides = ["-c", f"mcp_servers.bombadil-os.command={json.dumps(self.mcp_command)}",
+        overrides = [*self._their_servers_off(),
+                     "-c", f"mcp_servers.bombadil-os.command={json.dumps(self.mcp_command)}",
                      "-c", f"mcp_servers.bombadil-os.env_vars={json.dumps(MCP_ENV)}",
                      "-c", f"developer_instructions={prompt}",
                      # Required: Codex says nothing when the server does not start, and waits only a second for a
                      # slow one before it asks the model, which then has no tools.
                      *self._settings(("mcp_servers.bombadil-os.required=true", *CODEX_SETTINGS))]
-        for server in self._their_servers():
-            overrides += ["-c", f"mcp_servers.{server}.enabled=false"]
         # A summary of its thinking, for the line: no model asks for one by itself.
         overrides += self._flags(("--reasoning-summary", "auto"))
         overrides.append("--skip-git-repo-check")
@@ -1044,11 +1079,14 @@ class Codex(Provider):
     def describe_command(self, model=None):
         # One line about a file, whose content is the prompt: nothing to run, nothing of the account's or of the
         # person's config, no session kept, the small effort. As Claude's --tools "" --safe-mode. The sign-in is
-        # still used. Read-only for whatever is left.
+        # still used. Read-only for whatever is left. A config that says where requests go is kept, less its servers.
+        config = self._their_config()
+        own = config is None or any(key in config for key in CODEX_KEEP_CONFIG)
         cmd = [self.binary, "exec", "--skip-git-repo-check", "--sandbox", "read-only",
-               *self._flags(("--ignore-user-config",), ("--ephemeral",), ("--no-subagents",),
-                            ("--web-search", "disabled"), ("--effort", "low")),
-               *self._settings(CODEX_ONE_LINE_SETTINGS)]
+               *([] if own else self._flags(("--ignore-user-config",))),
+               *self._flags(("--ephemeral",), ("--no-subagents",), ("--web-search", "disabled"), ("--effort", "low")),
+               *self._settings(CODEX_ONE_LINE_SETTINGS),
+               *(self._their_servers_off() if own else [])]
         if model:
             cmd += ["--model", model]
         return [*cmd, "-"]
@@ -1075,19 +1113,16 @@ class Codex(Provider):
         # An API key in the environment is used without any stored login.
         if os.environ.get("CODEX_API_KEY"):
             return True
-        # A provider of one's own (a proxy, a local model) has no login to look for.
-        try:
-            with (self.home / "config.toml").open("rb") as f:
-                if tomllib.load(f).get("model_provider", "openai") != "openai":
-                    return None
-        except (OSError, ValueError, RecursionError):
-            pass
         # Exit 0 when credentials are stored, whatever their age; a turn finds out the rest.
         r = self._status([self.binary, "login", "status"])
         if r is None:
             return None
         if r.returncode == 0:
             return True
+        # A provider of one's own (a proxy, a local model) needs none. Asked second: a stored login must count, or
+        # `codex login`, which deletes it, would be started under such a config.
+        if (self._their_config() or {}).get("model_provider", "openai") != "openai":
+            return None
         return False if "Not logged in" in (r.stderr + r.stdout) else None
 
     def plain_error(self, text):
@@ -1115,9 +1150,14 @@ class Codex(Provider):
 
 
 def _refused(setting: str, refused) -> bool:
-    """Is this "key=value" under a key the CLI said it does not know?"""
-    key = setting.partition("=")[0]
-    return any(key == r or key.startswith(r + ".") for r in refused)
+    """Is this "key=value" under a key the CLI said it does not know? A "*" in what it said stands for one name, as in
+    "mcp_servers.*.required"."""
+    parts = setting.partition("=")[0].split(".")
+    for key in refused:
+        want = key.split(".")
+        if len(want) <= len(parts) and all(w in ("*", p) for w, p in zip(want, parts)):
+            return True
+    return False
 
 
 class Shell(Provider):

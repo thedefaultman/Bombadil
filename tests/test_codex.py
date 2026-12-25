@@ -2,6 +2,7 @@
 installed CLI what it knows, and reading `codex exec --json`. The line shapes are the ones Codex 0.180.0 printed against
 a scripted API (docs/architecture/agentd.md, "What differs under Codex")."""
 
+import asyncio
 import json
 
 import pytest
@@ -43,16 +44,25 @@ def began(kind, **fields):
 
 # -- the command --
 
+# Written out, so that a setting dropped from the adapter is noticed here.
+FENCE = ("features.apps=false", "features.plugins=false", "features.goals=false", "features.sleep_tool=false",
+         "features.memories=false", "features.multi_agent=false", "features.multi_agent_v2=false",
+         'features.code_mode.direct_only_tool_namespaces=["mcp__bombadil_os"]', "tool_output_token_limit=25000",
+         "tools.update_plan.enabled=true", "features.unified_exec_tty=false", "features.omit_skill_descriptions=false",
+         "tools.experimental_request_user_input.enabled=false", "analytics.enabled=false",
+         "mcp_servers.bombadil-os.required=true")
+
+
 @pytest.mark.parametrize("session", [None, "t1"])
 def test_every_turn_of_the_machines_own_has_only_bombadils_tools(codex, home, session):
-    config(home, '[mcp_servers.mine]\ncommand = "x"\n[mcp_servers."bombadil-os"]\ncommand = "old"\n')
+    config(home, '[mcp_servers.mine]\ncommand = "x"\n[mcp_servers."my.mail@x/y"]\ncommand = "y"\n'
+                 '[mcp_servers."bombadil-os"]\ncommand = "old"\n')
     cmd = codex.command(providers.Turn("hi", session_id=session), home / "work")
     set_ = overrides(cmd)
-    for wanted in providers.CODEX_SETTINGS:
-        assert wanted in set_
-    assert "mcp_servers.bombadil-os.required=true" in set_
-    assert "mcp_servers.mine.enabled=false" in set_
-    assert "mcp_servers.bombadil-os.enabled=false" not in set_
+    assert set(FENCE) <= set(set_)
+    # One table, so that a name with a dot is named too, ahead of the keys for Bombadil's own, which it would replace.
+    off = 'mcp_servers={"mine"={enabled=false},"my.mail@x/y"={enabled=false}}'
+    assert set_.index(off) < set_.index(next(o for o in set_ if o.startswith("mcp_servers.bombadil-os.command=")))
     assert cmd[cmd.index("--reasoning-summary") + 1] == "auto"
     # No helper agents, said once: a resumed conversation keeps it and `resume` does not take the flag.
     assert ("--no-subagents" in cmd) is (session is None)
@@ -61,7 +71,32 @@ def test_every_turn_of_the_machines_own_has_only_bombadils_tools(codex, home, se
 def test_a_broken_codex_config_stops_nothing(codex, home):
     config(home, "this is not toml [")
     set_ = overrides(codex.command(providers.Turn("hi"), home / "work"))
-    assert [o for o in set_ if o.startswith("mcp_servers.") and o.endswith(".enabled=false")] == []
+    assert [o for o in set_ if o.startswith("mcp_servers=")] == []
+
+
+# A config Codex reads and Python does not: it starts with a BOM, or uses a newer TOML.
+@pytest.mark.parametrize("text", ['\ufeff[mcp_servers.mine]\ncommand = "x"\n',
+                                  '[mcp_servers.mine]\ncommand = "x"\nenv = { A = "1",\n B = "2", }\n'])
+def test_a_config_only_codex_can_read_still_has_its_servers_switched_off(codex, home, monkeypatch, text):
+    script = fake_cli(home, monkeypatch)
+    listed = json.dumps([{"name": "mine", "enabled": True}])
+    script.write_text(script.read_text().replace('case "$*" in "exec --help")',
+                                                 f"case \"$*\" in \"mcp list --json\") echo '{listed}'; exit 0;; esac\n"
+                                                 'case "$*" in "exec --help")'))
+    config(home, text)
+    assert 'mcp_servers={"mine"={enabled=false}}' in overrides(codex.command(providers.Turn("hi"), home / "work"))
+
+
+def test_a_key_under_any_server_name_is_left_out(codex, home, monkeypatch):
+    bin_ = home / "bin"
+    bin_.mkdir()
+    (bin_ / "codex").write_text('#!/bin/sh\ncase "$*" in *"-c mcp_servers.bombadil-os.required="*) '
+                                "echo 'Error: unknown configuration field `mcp_servers.*.required` for -c/--config.' >&2;"
+                                " exit 1;; esac\nexit 0\n")
+    (bin_ / "codex").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_}:/usr/bin:/bin")
+    set_ = overrides(codex.command(providers.Turn("hi"), home / "work"))
+    assert not any(".required=" in o for o in set_) and any(o.startswith("mcp_servers.bombadil-os.command=") for o in set_)
 
 
 def test_what_the_os_tools_need_reaches_them(codex, home):
@@ -103,8 +138,27 @@ def test_the_one_line_about_a_file_can_do_nothing_and_keeps_nothing(codex, home)
     cmd = codex.describe_command("small-model")
     assert cmd[cmd.index("--sandbox") + 1] == "read-only"
     assert "--ephemeral" in cmd and "--ignore-user-config" in cmd and cmd[cmd.index("--web-search") + 1] == "disabled"
-    assert "features.shell_tool=false" in overrides(cmd) and "features.apps=false" in overrides(cmd)
+    assert {"features.shell_tool=false", "features.view_image=false", "features.goals=false", "features.apps=false",
+            "features.plugins=false", "features.memories=false", "features.sleep_tool=false",
+            "features.image_generation=false", "features.multi_agent=false", "features.multi_agent_v2=false",
+            "skills.include_instructions=false", "analytics.enabled=false"} <= set(overrides(cmd))
     assert cmd[cmd.index("--model") + 1] == "small-model" and cmd[-1] == "-"
+
+
+@pytest.mark.parametrize("own", ['model_provider = "local"\n', 'openai_base_url = "http://127.0.0.1:1/v1"\n',
+                                 '\ufeffmodel_provider = "local"\n'])
+def test_the_description_of_a_file_goes_where_the_persons_config_sends_requests(codex, home, own):
+    config(home, own + '[mcp_servers.mine]\ncommand = "x"\n')
+    cmd = codex.describe_command()
+    # Without the config the file's text would go to OpenAI instead: it is kept, with its servers switched off.
+    assert "--ignore-user-config" not in cmd
+    assert 'mcp_servers={"mine"={enabled=false}}' in overrides(cmd)
+    assert cmd[cmd.index("--sandbox") + 1] == "read-only" and "features.shell_tool=false" in overrides(cmd)
+
+
+def test_a_config_that_cannot_be_read_is_not_ignored_for_a_description(codex, home):
+    config(home, "x = { a = 1,\n b = 2, }\n")                  # Codex takes this; where it sends requests is unknown
+    assert "--ignore-user-config" not in codex.describe_command()
 
 
 # -- the stream --
@@ -226,8 +280,11 @@ def test_who_is_signed_in_without_a_stored_login(codex, home, monkeypatch):
     monkeypatch.delenv("CODEX_API_KEY")
     fake_cli(home, monkeypatch)
     assert codex.signed_in() is False
-    config(home, 'model_provider = "local"\n')   # its own provider: there is no login to look for
+    config(home, 'model_provider = "local"\n')   # its own provider needs no login
     assert codex.signed_in() is None
+    (home / "bin" / "codex").write_text("#!/bin/sh\necho 'Logged in using ChatGPT'\nexit 0\n")
+    # A stored login counts whatever the provider: `codex login`, which deletes it, must not be started over it.
+    assert codex.signed_in() is True
 
 
 # -- in the daemon --
@@ -237,41 +294,65 @@ def codex_script(*lines, then=""):
     return f"import sys, time\nsys.stdin.read()\n{printed}{then}"
 
 
+WAITING = {"type": "error", "message": "Reconnecting... waiting for network (error sending request)"}
+AGAIN = f"for _ in range(100):\n    time.sleep(0.2)\n    print({json.dumps(json.dumps(WAITING))}, flush=True)\n"
+FINISH = f"print({json.dumps(json.dumps({'type': 'turn.completed'}))}, flush=True)\n"
+
+
+async def _turn(home, monkeypatch, script, limit=1.5, gap=None):
+    monkeypatch.setattr(agentd, "WATCHDOG_TICK", 0.1)
+    monkeypatch.setattr(ScriptedCodex, "offline_limit", limit)
+    if gap is not None:
+        monkeypatch.setattr(agentd, "OFFLINE_GAP", gap)
+    d = agentd.AgentD(ScriptedCodex(script), agentd._NoSnapshots())
+    server, r, w = await _start(d)
+    await _ask(w, "hello")
+    msgs = await _read_until(r, "turn_end")
+    w.close()
+    server.cancel()
+    return msgs
+
+
+def errors(msgs):
+    return [m["text"] for m in msgs if m.get("kind") == "error"]
+
+
+PLAN = began("todo_list", items=[{"text": "Look", "completed": False}])
+SERVER = began("command_execution", command="npm run dev")
+
+
 @pytest.mark.asyncio
-async def test_a_turn_with_no_network_is_ended(home, monkeypatch):
+@pytest.mark.parametrize("before, said_while_waiting", [
+    ([], True),
+    ([PLAN], True),                 # a plan is not a step that stays running
+    ([SERVER], False),              # its command may still be at work: nothing is claimed about the connection
+    ([PLAN, SERVER], False),
+])
+async def test_a_turn_that_only_waits_for_the_network_is_ended(home, monkeypatch, before, said_while_waiting):
+    # Also with a command it left running: the CLI says it is offline, whatever that command does.
     monkeypatch.setattr(agentd, "NO_PROGRESS_SECS", 0.5)
-    monkeypatch.setattr(agentd, "WATCHDOG_TICK", 0.1)
-    monkeypatch.setattr(ScriptedCodex, "offline_limit", 2.0)
-    waiting = {"type": "error", "message": "Reconnecting... waiting for network (error sending request)"}
-    script = codex_script({"type": "thread.started", "thread_id": "t1"}, waiting, then="time.sleep(60)\n")
-    d = agentd.AgentD(ScriptedCodex(script), agentd._NoSnapshots())
-    server, r, w = await _start(d)
-    await _ask(w, "hello")
-    msgs = await _read_until(r, "turn_end")
-    assert [m["text"] for m in msgs if m.get("kind") == "error"] == [
-        "Codex could not reach its server; check the connection"]
+    script = codex_script({"type": "thread.started", "thread_id": "t1"}, *before, WAITING, then=AGAIN)
+    msgs = await _turn(home, monkeypatch, script)
+    assert errors(msgs) == ["Codex could not reach its server; check the connection"]
     assert not msgs[-1]["stopped"]
-    assert any(m.get("source") == "step" and m.get("text") == "Codex is not answering; check the connection"
-               for m in msgs)
-    w.close()
-    server.cancel()
+    assert said_while_waiting == any(
+        m.get("source") == "step" and m.get("text") == "Codex is not answering; check the connection" for m in msgs)
 
 
 @pytest.mark.asyncio
-async def test_a_network_that_comes_back_is_not_ended(home, monkeypatch):
-    monkeypatch.setattr(agentd, "WATCHDOG_TICK", 0.1)
-    monkeypatch.setattr(ScriptedCodex, "offline_limit", 1.0)
-    waiting = {"type": "error", "message": "Reconnecting... waiting for network (error sending request)"}
-    back = done("agent_message", text="Done.")
-    script = codex_script(waiting, back, then=f"time.sleep(2)\nprint({json.dumps(json.dumps({'type': 'turn.completed'}))})\n")
-    d = agentd.AgentD(ScriptedCodex(script), agentd._NoSnapshots())
-    server, r, w = await _start(d)
-    await _ask(w, "hello")
-    msgs = await _read_until(r, "turn_end")
-    assert not [m for m in msgs if m.get("kind") == "error"]
-    assert next(m for m in msgs if m.get("kind") == "result")["ok"]
-    w.close()
-    server.cancel()
+async def test_a_network_that_comes_back_without_a_word_is_not_cut_off(home, monkeypatch):
+    # Codex prints nothing when it reconnects, and the model may think for longer than the limit before it does.
+    script = codex_script(WAITING, then=f"time.sleep(2.5)\n{FINISH}")
+    msgs = await _turn(home, monkeypatch, script, limit=1.0)
+    assert not errors(msgs) and next(m for m in msgs if m.get("kind") == "result")["ok"]
+
+
+@pytest.mark.asyncio
+async def test_a_later_short_drop_is_counted_from_its_own_start(home, monkeypatch):
+    line = json.dumps(json.dumps(WAITING))
+    script = codex_script(WAITING, then=f"time.sleep(2)\nprint({line}, flush=True)\ntime.sleep(0.2)\n{FINISH}")
+    msgs = await _turn(home, monkeypatch, script, limit=1.0, gap=1.0)
+    assert not errors(msgs)
 
 
 @pytest.mark.asyncio
@@ -284,11 +365,27 @@ async def test_a_conversation_codex_no_longer_has_is_forgotten(home):
     await _ask(w, "hello")
     msgs = await _read_until(r, "turn_end")
     said = [m["text"] for m in msgs if m.get("kind") == "error"]
-    assert said == ["Codex no longer has the previous conversation (the previous conversation is gone; "
-                    "the next prompt starts a new one)"]
+    assert said == [("Codex no longer has the previous conversation (the previous conversation is gone; "
+                     "the next prompt starts a new one)")]
     assert d.session_id is None
     w.close()
     server.cancel()
+
+
+@pytest.mark.asyncio
+async def test_no_sign_in_starts_by_itself_over_a_login_that_is_still_stored(home, monkeypatch):
+    started = []
+
+    async def start_signin(self, *a, **k):
+        started.append(1)
+
+    monkeypatch.setattr(agentd.AgentD, "start_signin", start_signin)
+    monkeypatch.setattr(ScriptedCodex, "signed_in", lambda self: True)   # one refused request, a login still there
+    refused = {"type": "error", "message": "unexpected status 401 Unauthorized: nope"}
+    msgs = await _turn(home, monkeypatch, codex_script(refused, then="time.sleep(30)\n"))
+    assert errors(msgs) == ["Codex signed you out."]
+    await asyncio.sleep(0.5)
+    assert started == []
 
 
 def test_the_offline_wait_is_only_codexs(codex):
