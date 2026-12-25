@@ -261,7 +261,8 @@ def test_setup_and_the_cli_restart_the_daemon_through_systemd():
 
 def test_the_installed_system_prunes_its_restore_points_and_takes_no_hourly_ones():
     install = (PAYLOAD / "usr/bin/bombadil-install").read_text()
-    assert "set-config TIMELINE_CREATE=no NUMBER_CLEANUP=yes NUMBER_LIMIT=30" in install
+    assert "-c root set-config TIMELINE_CREATE=no NUMBER_CLEANUP=yes NUMBER_LIMIT=30" in install
+    assert "-c home set-config TIMELINE_CREATE=no NUMBER_CLEANUP=yes NUMBER_LIMIT=60" in install   # two a turn
     assert re.search(r"^systemctl enable .*\bsnapper-cleanup\.timer\b", install, re.M)
     # The config has to exist before it is changed.
     assert install.index("create-config") < install.index("set-config")

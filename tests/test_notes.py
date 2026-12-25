@@ -10,7 +10,7 @@ from datetime import datetime
 import pytest
 from test_agentd import _ask, _events_until, _read_until, _start
 
-from bombadil import agentd, launcher, notes, paths, providers
+from bombadil import agentd, homeundo, launcher, notes, paths, providers
 
 
 def at(hour, minute, day=(2026, 10, 5)) -> datetime:
@@ -284,6 +284,29 @@ def test_a_note_taken_back_can_be_written_again(home):
     assert not place.path.exists()
 
 
+def test_every_write_of_a_note_is_recorded_for_undo_to_leave(home):
+    place = notes.day_place(at(9, 0))
+    seen = lambda: [p for _, p in homeundo.own_writes()]     # noqa: E731
+    note = notes.add(place, "only", at(9, 0), "a")
+    assert seen() == [str(place.path)]
+    notes.take_back(note)
+    notes.put_back(note)
+    notes.add(place, "two", at(9, 1), "b")
+    notes.take_back(note)     # an older one, taken out of the middle of the file
+    assert seen() == [str(place.path)] * 5
+    assert all(abs(time.time() - t) < 60 for t, _ in homeundo.own_writes())
+
+
+def test_a_linked_note_is_recorded_where_it_really_is(home, tmp_path):
+    target = tmp_path / "elsewhere.md"
+    target.write_text("# mine\n")
+    place = notes.day_place(at(9, 0))
+    place.path.parent.mkdir(parents=True)
+    place.path.symlink_to(target)
+    notes.add(place, "one", at(9, 0), "a")
+    assert [p for _, p in homeundo.own_writes()] == [str(target)]
+
+
 def test_the_word_opens_todays_last_meeting_file_when_there_is_no_day_file(home):
     now = datetime.now()
     early, late = (notes.meeting_place(event(title, now.replace(hour=9, minute=0), now.replace(hour=10, minute=0)))
@@ -455,6 +478,115 @@ async def test_undo_right_after_a_note_takes_back_the_note_and_touches_nothing_e
     assert ran == ["undo"]
     log = await _log(3)     # the machine's undo is written after its line
     assert [(x["action"], x.get("verb")) for x in log] == [("note", "add"), ("note", "take"), ("undo", "undo")]
+    w.close()
+    server.cancel()
+
+
+@pytest.mark.asyncio
+async def test_redo_right_after_writes_the_note_again_and_touches_nothing_else(home, monkeypatch):
+    d = agentd.AgentD(providers.Fake("x"), agentd._NoSnapshots())
+    ran = _undoes(d, monkeypatch)
+    server, r, w = await _start(d)
+    await _note_over(r, w, "note: oops")
+    before = _today_file().read_bytes()
+    for _ in range(2):     # and "undo" then takes it out again, as often as asked
+        await _ask(w, "undo")
+        await r.readline()
+        await _done_taken(r)
+        assert not _today_file().exists()
+        await _ask(w, "redo")
+        assert json.loads(await r.readline()) == {"type": "local", "action": "redo"}
+        _, again = await _done(r)
+        assert again["text"] == "Noted in today's notes again." and again["verb"] == "add"
+        assert again["undo_msg"]["op"] == "undo" and _today_file().read_bytes() == before
+    assert ran == []
+    w.write((json.dumps(again["undo_msg"]) + "\n").encode())      # its line's Undo works too
+    await w.drain()
+    await _done_taken(r)
+    assert not _today_file().exists() and ran == []
+    await _ask(w, "redo")     # and after that button as well
+    await r.readline()
+    await _done(r)
+    assert _today_file().read_bytes() == before and ran == []
+    w.close()
+    server.cancel()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("between", ["history", "hello"])
+async def test_redo_after_anything_else_means_the_machine(home, monkeypatch, between):
+    d = agentd.AgentD(providers.Fake("x"), agentd._NoSnapshots())
+    ran = _undoes(d, monkeypatch)
+    server, r, w = await _start(d)
+    await _note_over(r, w, "note: oops")
+    await _ask(w, "undo")
+    await r.readline()
+    await _done_taken(r)
+    await _ask(w, between)
+    if between == "hello":
+        await _read_until(r, "turn_end")
+    else:
+        await _done(r, launcher.match(between, []).kind)
+    await _ask(w, "redo")
+    await _done(r, "redo")
+    assert ran[-1] == "redo" and not _today_file().exists()
+    w.close()
+    server.cancel()
+
+
+@pytest.mark.asyncio
+async def test_redo_after_the_machine_was_undone_means_the_machine(home, monkeypatch):
+    d = agentd.AgentD(providers.Fake("x"), agentd._NoSnapshots())
+    ran = _undoes(d, monkeypatch)
+    server, r, w = await _start(d)
+    await _note_over(r, w, "note: oops")
+    await _ask(w, "undo")     # the note
+    await r.readline()
+    await _done_taken(r)
+    await _ask(w, "undo")     # the machine
+    await _done(r, "undo")
+    await _ask(w, "redo")
+    await _done(r, "redo")
+    assert ran == ["undo", "redo"] and not _today_file().exists()
+    w.close()
+    server.cancel()
+
+
+@pytest.mark.asyncio
+async def test_after_a_redo_that_failed_undo_says_so_and_touches_nothing(home, monkeypatch):
+    d = agentd.AgentD(providers.Fake("x"), agentd._NoSnapshots())
+    ran = _undoes(d, monkeypatch)
+    server, r, w = await _start(d)
+    await _note_over(r, w, "note: oops")
+    await _ask(w, "undo")
+    await r.readline()
+    await _done_taken(r)
+
+    def full(note):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(notes, "put_back", full)
+    await _ask(w, "redo")
+    await r.readline()
+    _, failed = await _done(r)
+    assert failed["ok"] is False and failed["text"] == "Could not write that note again: No space left on device."
+    await _ask(w, "undo")
+    await r.readline()
+    _, told = await _done_taken(r)
+    assert told["text"].startswith("No note to take back there.") and ran == []
+    w.close()
+    server.cancel()
+
+
+@pytest.mark.asyncio
+async def test_redo_with_no_note_taken_back_means_the_machine(home, monkeypatch):
+    d = agentd.AgentD(providers.Fake("x"), agentd._NoSnapshots())
+    ran = _undoes(d, monkeypatch)
+    server, r, w = await _start(d)
+    await _note_over(r, w, "note: kept")
+    await _ask(w, "redo")
+    await _done(r, "redo")
+    assert ran == ["redo"] and _today_file().read_text().count("kept") == 1
     w.close()
     server.cancel()
 

@@ -29,6 +29,7 @@ from bombadil import (
     autopilot,
     cards,
     desk,
+    homeundo,
     jobs,
     launcher,
     narrate,
@@ -165,6 +166,9 @@ def launched(said, home, monkeypatch):
     ok, text = lx.run(routes["undo"])
     assert ok
     said.add("line", text, "launcher.Launcher._undo")
+    # A turn of the pill's has restore points of /home as well, and one that changed no file of them says so.
+    said.add("line", launcher._undone("install htop", homeundo.Outcome(found=True)),
+             "launcher._undone, a turn with restore points of home")
     # The desk answers the word "desk" by folding and then unfolding.
     d = desk.Desk()
     said.add("line", d.apply("toggle")[1], "desk.Desk.apply(toggle)")

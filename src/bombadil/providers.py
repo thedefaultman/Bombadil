@@ -50,7 +50,7 @@ def base_prompt() -> str:
         f"`import Bombadil` and it resolves; its files are in {kit}/ (Theme.qml, AppWindow.qml, ...). "
         f"Read {skill}/SKILL.md first, or call app_guide, and never search the disk for the kit. "
         "Take screenshots to check your work, and use rollback when the user says "
-        "undo. You have full access to this machine as the user, with passwordless sudo; act, don't ask for "
+        "undo (it puts their files back now; run `bombadil redo` if they want it back). You have full access to this machine as the user, with passwordless sudo; act, don't ask for "
         "permission. Install software with `sudo pacman -Syu --noconfirm --needed <packages>`, and never "
         "`pacman -Sy` alone (Arch breaks on a partial upgrade). That also updates every other package, so "
         "say so in one plain sentence before you run it. If an upgrade replaced the kernel, tell the "
@@ -716,7 +716,7 @@ CODEX_PROMPT = (
 CODEX_ASIDES = ("send_message_to_user_async", "request_user_input_async")
 
 
-TOOL_TIMEOUT_SEC = 120   # how long Codex waits for one OS tool: over every limit of os-mcp's own
+TOOL_TIMEOUT_SEC = 1200  # how long Codex waits for one OS tool: over every limit of os-mcp's own, undo's too
 # The settings of Bombadil's own server, asked about and left out like the others.
 CODEX_OUR_SERVER = ("mcp_servers.bombadil-os.required=true", f"mcp_servers.bombadil-os.tool_timeout_sec={TOOL_TIMEOUT_SEC}")
 

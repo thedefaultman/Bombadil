@@ -58,7 +58,7 @@ and keep its [principles](../principles.md) without asking the people who wrote 
 | a desk widget, a card on the desk, how a card is dragged or folded by hand, or a job kind | `architecture/desk.md`, and `ux/keys-and-timings.md` for the gesture |
 | a colour, size, type or motion value | `design-system/README.md` |
 | a systemd unit, or what restarts the session | `architecture/session-services.md`, and the page of the piece the unit runs (`architecture/agentd.md`, `architecture/shell.md`, `architecture/mail.md`, `architecture/brain.md`) |
-| a restore point, how many are kept, or undo | `architecture/restore-points.md` |
+| a restore point, how many are kept, or undo | `architecture/restore-points.md`, and `architecture/home-undo.md` for the files of the home folder |
 | the browser panel or provider sign-in | `architecture/browser-and-signin.md` |
 | Mail or the brain | `architecture/mail.md` with `MAIL.md`, `architecture/brain.md` with `BRAIN.md` |
 | the calendar, the word `today`, Join, the line before a meeting or how a calendar is connected | `architecture/calendar.md` with `CALENDAR.md`; what every connection shares stays in `architecture/connect.md` with `CONNECT.md` |

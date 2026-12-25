@@ -537,7 +537,7 @@ beats = [
   { type = "undo", phase = 1 },
   { key = "enter" },
   { stone = "rest", line = "Undoing the last change", tag = "template" },
-  { line = "Undone. System files go back to before “install htop” when you restart. Your home folder and apps stay as they are.", tag = "template", phase = 2 },
+  { line = "Undone. System files go back to before “install htop” when you restart. No file of yours needed putting back; projects and apps’ data are never put back.", tag = "template", phase = 2 },
   { hold = 900 },
 ]
 

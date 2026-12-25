@@ -1482,16 +1482,63 @@ if [[ "$mode" == "undo" ]]; then
     check grub-menu-hidden grep -q '^GRUB_TIMEOUT_STYLE=hidden' /etc/default/grub
     layout_checks
     check snapshots-available as_user python3 -c 'import sys; sys.path.insert(0, "/usr/share/bombadil/src"); from bombadil import snapshots; sys.exit(not snapshots.Snapshots().available)'
-    check snapshot-turn as_user python3 -c 'import sys; sys.path.insert(0, "/usr/share/bombadil/src"); from bombadil import snapshots; print(snapshots.Snapshots().create("turn:1: smoke change"))'
+    # A turn through agentd, as a person's is: a restore point of the system and of home before it, one of home after
+    # it. It changes, removes, makes and renames files the person had, and the person changes some again afterwards.
+    u=/home/user/Documents/smoke-undo
+    check home-before-the-turn as_user bash -c 'mkdir -p ~/Documents/smoke-undo/folder && cd ~/Documents/smoke-undo && echo before >edit.txt && echo before >keep.txt && echo before >gone.txt && echo inside >folder/inside.txt'
+    folder_number=$(stat -c %i "$u/folder" 2>/dev/null)
+    sleep 3
+    check turn-changes-files as_user timeout 300 bombadil ask '!cd ~/Documents/smoke-undo && echo after >edit.txt && echo after >keep.txt && rm gone.txt && echo made >made.txt && mv folder moved && sudo sh -c "echo changed >/etc/bombadil-smoke-marker"'
+    holds() { cat "$u/$1" 2>&1; [[ "$(cat "$u/$1" 2>/dev/null)" == "$2" ]]; }
+    check turn-ran holds made.txt made
+    check turn-changed-the-system test -e /etc/bombadil-smoke-marker
+    # A save in the few seconds after a turn counts as made during it.
+    sleep 6
+    check change-after-the-turn as_user bash -c 'cd ~/Documents/smoke-undo && echo mine >keep.txt && echo new >later.txt'
+    said() { local want=$1; shift; as_user timeout 600 "$@" | tee /dev/stderr | grep -q "$want"; }
+    as_before() {
+      ls -laR "$u"
+      holds edit.txt before && holds gone.txt before && holds folder/inside.txt inside &&
+        [[ "$(stat -c %i "$u/folder")" == "$folder_number" && ! -e "$u/made.txt" && ! -e "$u/moved" ]]
+    }
+    as_the_turn_left_it() {
+      ls -laR "$u"
+      holds edit.txt after && holds made.txt made && holds moved/inside.txt inside &&
+        [[ "$(stat -c %i "$u/moved")" == "$folder_number" && ! -e "$u/gone.txt" && ! -e "$u/folder" ]]
+    }
+    newer_stays() { holds keep.txt mine && holds later.txt new; }
+    # Which root the next start mounts: the one running now, or what "undo" put in its place.
+    next_start_keeps_this_root() {
+      local top next booted
+      booted=$(findmnt -no OPTIONS / | grep -o 'subvolid=[0-9]*' | cut -d= -f2)
+      top=$(mktemp -d)
+      mount -o subvolid=5 "$(findmnt -no SOURCE / | sed 's/\[.*//')" "$top" || return 1
+      next=$(btrfs inspect-internal rootid "$top/@")
+      umount "$top"; rmdir "$top"
+      echo "running subvolume $booted, next start $next"
+      [[ -n "$booted" && "$booted" == "$next" ]]
+    }
+    next_start_takes_another_root() { ! next_start_keeps_this_root; }
     check restore-point-has-a-kernel bash -c 'n=$(snapper -c root list --columns number | tail -n 1 | tr -d " "); test -s "/.snapshots/$n/snapshot/boot/vmlinuz-linux"'
-    check change-system bash -c 'echo changed > /etc/bombadil-smoke-marker'
     # Every restore point is one snapper may prune, and the installed config keeps only 30.
     check snapshot-is-prunable bash -c 'snapper -c root --jsonout list | grep -Eq "\"cleanup\": *\"number\""'
     check snapshots-are-pruned bash -c 'grep -q "^NUMBER_LIMIT=\"30\"" /etc/snapper/configs/root && grep -q "^TIMELINE_CREATE=\"no\"" /etc/snapper/configs/root && systemctl is-enabled --quiet snapper-cleanup.timer'
-    check undo as_user bombadil undo
+    check undo said 'keep.txt alone: changed since' bombadil undo
+    check undo-put-the-home-file-back as_before
+    check undo-keeps-what-changed-since newer_stays
+    check undo-put-what-the-turn-made-in-the-trash grep -qx made /home/user/.local/share/Trash/files/made.txt
+    check undo-takes-the-system-back-at-the-next-start next_start_takes_another_root
+    check redo said 'Redone' bombadil redo
+    check redo-puts-the-turn-back as_the_turn_left_it
+    check redo-keeps-what-changed-since newer_stays
+    check redo-keeps-this-system next_start_keeps_this_root
+    check undo-again said 'keep.txt alone: changed since' bombadil undo
+    check undo-again-puts-the-files-back as_before
+    check undo-again-takes-the-system-back next_start_takes_another_root
     reboot_for_phase_two
   fi
   check undo-applied bash -c '! test -e /etc/bombadil-smoke-marker'
+  check undo-files-stay-after-the-restart bash -c 'cd /home/user/Documents/smoke-undo && grep -qx before edit.txt && grep -qx before gone.txt && grep -qx mine keep.txt && grep -qx new later.txt && test -s folder/inside.txt && ! test -e made.txt'
   # The kernel that started is the one that goes with these modules: a restore point holds both.
   check undo-kernel-matches-modules bash -c 'test -d "/usr/lib/modules/$(uname -r)" && modinfo -k "$(uname -r)" btrfs >/dev/null'
   check undo-layout-kept bash -c 'findmnt -no OPTIONS / | grep -Eq "subvol=/@(,|$)" && test -s /boot/vmlinuz-linux'

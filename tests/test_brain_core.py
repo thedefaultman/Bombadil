@@ -7,6 +7,7 @@ import time
 import pytest
 
 from bombadil.brain import actors, rules, words
+from bombadil.brain import store as storemod
 from bombadil.brain.ingest import Ingest, Who, fingerprint_url
 from bombadil.brain.store import Store
 
@@ -99,6 +100,32 @@ def test_store_rolls_back_a_failed_transaction():
     assert s.by_path("/h/a") is None
 
 
+def test_store_record_of_saves_folds_bursts_and_answers_for_a_time():
+    s = Store()
+    env = (b"/h/.env", None, 0)
+    for t in (100, 130, 180):          # one burst: one row, stretched
+        s.add_written([(t, *env)], now=200)
+    s.add_written([(500, *env), (500, b"/h/new", b"/h/old", 1)], now=600)
+    assert s.one("SELECT COUNT(*) AS n FROM written")["n"] == 3
+    assert [r["path"] for r in s.written(150, 160)] == [b"/h/.env"]
+    assert s.written(250, 400) == []   # nothing was saved then
+    assert sorted((r["path"], r["old"], r["whole"]) for r in s.written(499, 501)) == [
+        (b"/h/.env", None, 0), (b"/h/new", b"/h/old", 1)]
+
+
+def test_store_record_of_saves_is_bounded_in_rows_and_age(monkeypatch):
+    monkeypatch.setattr(storemod, "WRITTEN_KEEP", 100)
+    s = Store()
+    count = lambda: s.one("SELECT COUNT(*) AS n FROM written")["n"]
+    assert s.add_written([(1000.0 + i, f"/h/{i}".encode(), None, 0) for i in range(100)], now=1100) == 0.0
+    cut = max(s.add_written([(1100.0 + i, f"/h/{100 + i}".encode(), None, 0)], now=2000) for i in range(900))
+    assert 100 <= count() <= 110
+    assert cut >= 1880 and s.written(0, cut) == []          # the oldest went, and it says up to when
+    assert s.written(1999, 1999)[0]["path"] == b"/h/999"    # the newest stayed
+    s.add_written([(5_000_000.0, b"/h/late", None, 0)], now=5_000_000.0)
+    assert count() == 1                                     # the rest were older than the record goes back
+
+
 # -- rules --
 
 @pytest.mark.parametrize("rel,kind,private", [
@@ -185,6 +212,19 @@ def test_actors_turn_session_app_you_system():
     assert (you.kind, you.via, you.prog) == ("you", "foot", "nvim")
     assert actors.from_event({"cgroup": "/system.slice/x.service", "uid": 0, "comm": "pacman"}).kind == "system"
     assert actors.from_event({"op": "offline"}).kind == "unknown"
+
+
+@pytest.mark.parametrize("chain", [
+    [[9, "python3", "python3 -I /usr/bin/bombadil-home-files put 3 4"]],
+    [[9, "sudo", "sudo -n bombadil-home-files put 3 4"], [8, "python3", "python3 -m bombadil.agentd"]],
+])
+def test_what_undo_puts_back_is_nobodys_save(chain):
+    ran = actors.from_event({"cgroup": YOU_CG, "uid": 0, "comm": chain[0][1], "chain": chain})
+    assert ran.kind == "system"
+    # Looking at the helper's own file, or a helper of yours of that name without root, is still you.
+    look = [[9, "vim", "sudo vim /usr/bin/bombadil-home-files"]]
+    assert actors.from_event({"cgroup": YOU_CG, "uid": 0, "comm": "vim", "chain": look}).kind == "you"
+    assert actors.from_event({"cgroup": YOU_CG, "uid": 1000, "comm": "python3", "chain": chain}).kind == "you"
 
 
 def test_actors_session_names_come_from_the_registry(tmp_path):

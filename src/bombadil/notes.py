@@ -23,7 +23,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from pathlib import Path
 
-from . import paths, today
+from . import homeundo, paths, today
 
 WORD = "note"                       # alone, it opens the file a note would go to (or today's)
 PREFIX = re.compile(r"\s*note\s*:(.*)\Z", re.IGNORECASE | re.DOTALL)
@@ -206,6 +206,7 @@ def add(place: Place, text: str, when: datetime, ident: str) -> Note:
     entry = _entry(text, when)
     with _LOCK:
         written, created = _append(place, entry)
+        homeundo.own_write(place.path)
     return Note(ident, place, entry.encode("utf-8", "replace"), written, created)
 
 
@@ -225,6 +226,7 @@ def take_back(note: Note) -> None:
                 path.unlink()
             else:
                 os.truncate(path, keep)
+            homeundo.own_write(path)
             return
         at = data.rfind(note.entry)
         while at > 0 and data[at - 1:at] != b"\n":      # a whole line, not the end of a longer one
@@ -232,12 +234,14 @@ def take_back(note: Note) -> None:
         if at < 0:
             raise Gone("the note changed since it was written")
         _replace(path, data[:at] + data[at + len(note.entry):])
+        homeundo.own_write(path)
 
 
 def put_back(note: Note) -> Note:
     """Write a note that was taken back again, as it was."""
     with _LOCK:
         written, created = _append(note.place, note.entry.decode("utf-8", "replace"))
+        homeundo.own_write(note.path)
     return replace(note, written=written, created=created)
 
 
