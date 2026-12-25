@@ -15,18 +15,26 @@ import Quickshell.Hyprland
 QtObject {
     id: keys
     required property var pill   // the PillState to summon
+    property var loop: null      // the LoopState that tells agentd a key was pressed here (it cannot see one)
+
+    // agentd hears of the key first, so that how long the keyboard took is counted from the press. It is one
+    // line on an open socket: nothing waits for it.
+    function summon() {
+        if (loop) loop.summonedHere()
+        pill.summon("")
+    }
 
     // (A QtObject has no default property for children: each shortcut is a property.)
     property GlobalShortcut tap: GlobalShortcut {
         appid: "bombadil"
         name: "pill-release"
         description: "Tap Super: the pill takes the keyboard (a second tap gives it back)"
-        onReleased: keys.pill.summon("")
+        onReleased: keys.summon()
     }
     property GlobalShortcut key: GlobalShortcut {
         appid: "bombadil"
         name: "pill-press"
         description: "Alt+Space: the pill takes the keyboard (a second press gives it back)"
-        onPressed: keys.pill.summon("")
+        onPressed: keys.summon()
     }
 }
