@@ -119,7 +119,8 @@ def test_the_pkgbuild_says_what_the_package_is():
     assert "options=(!strip !debug !docs !emptydirs)" in text
     # The files a person may edit and an update must not overwrite (the sudoers file is one: a person who tightens
     # NOPASSWD keeps the rule, and the new file comes beside it as .pacnew, which sudo skips for its dot).
-    assert pkgbuild_backup() == ["etc/bombadil/config.toml", "etc/pacman.d/bombadil.conf", "etc/sudoers.d/bombadil"]
+    # The repository file with its signature policy is not here: it is Bombadil's, and an update puts it back. The channel is.
+    assert pkgbuild_backup() == ["etc/bombadil/config.toml", "etc/pacman.d/bombadil-channel", "etc/sudoers.d/bombadil"]
     assert [b for b in pkgbuild_backup() if not (PAYLOAD / b).is_file()] == []
     # The installer gets the sudoers file from the package, as pacstrap installs it, and neither copies nor rewrites it,
     # so it does not depend on an update replacing it.
@@ -324,7 +325,7 @@ def test_the_iso_build_makes_the_package_and_reads_it_back_from_the_image_tree()
     assert text.index("export SOURCE_DATE_EPOCH=") < text.index('"$root/scripts/build-package.sh" "$work/repo"')
     assert '"$root/scripts/pacman-conf-with-repo.sh" "$root/iso/pacman.conf" "$profile/pacman.conf" "$work/repo"' in text
     assert 'cp -a "$work/repo" "$profile/airootfs/var/lib/bombadil/repo"' in text
-    assert 'echo bombadil >> "$profile/packages.x86_64"' in text
+    assert "for pkg in bombadil bombadil-keyring; do" in text and 'echo "$pkg" >> "$profile/packages.x86_64"' in text
     # A work directory that is reused skips pacstrap, so the build tree is removed first.
     assert text.index('rm -rf "$work/build"') < text.index("mkarchiso -v")
     # After mkarchiso, and before the image is read back, the tree is asked for what the package should have left.
@@ -349,7 +350,7 @@ def test_the_image_pacman_conf_gets_the_repository_above_core_and_the_source_fil
     section = lines.index("[bombadil]")
     assert section < lines.index("[core]") < lines.index("[extra]")
     block = lines[section:lines.index("[core]")]
-    assert block[:3] == ["[bombadil]", "SigLevel = Optional TrustAll", f"Server = file://{repo}"]
+    assert block[:3] == ["[bombadil]", "SigLevel = Never", f"Server = file://{repo}"]
     # Everything else is the source file, in order.
     assert [ln for ln in lines if ln not in block] == source.splitlines()
     # The same file again changes nothing about the source, and a file with no [core] is refused.
@@ -429,21 +430,24 @@ def server_lines(path: Path) -> list[str]:
     return [ln for ln in path.read_text().splitlines() if ln.strip() and not ln.startswith("#")]
 
 
-def test_a_release_lists_only_the_copy_on_the_image_and_a_test_build_puts_the_laptops_host_first(tmp_path):
+def test_a_release_requires_a_signature_and_a_test_build_puts_the_laptops_host_first(tmp_path):
     conf = "etc/pacman.d/bombadil.conf"
-    # The file in the source tree is what a release ships: SigLevel and the copy on the image, and a comment first.
-    assert server_lines(PAYLOAD / conf) == ["SigLevel = Optional TrustAll", "Server = file:///var/lib/bombadil/repo"]
+    # The file in the source tree is what a release ships: every package and the database signed, the channel, and the
+    # copy on the image, with a comment first that says what the file is.
+    assert server_lines(PAYLOAD / conf) == ["SigLevel = Required DatabaseRequired", "Include = /etc/pacman.d/bombadil-channel",
+                                            "Server = file:///var/lib/bombadil/repo"]
     assert (PAYLOAD / conf).read_text().startswith("#"), "a comment says what the file is"
+    assert "TrustAll" not in (PAYLOAD / conf).read_text() and "Optional" not in (PAYLOAD / conf).read_text()
     # No file of the release names the address, bar the smoke test that reaches the host on the laptop.
     release = stage(tmp_path / "release")
     named = [p.relative_to(release).as_posix() for p in release.rglob("*")
              if p.is_file() and not p.is_symlink() and b"10.0.2.2" in p.read_bytes()]
     assert [n for n in named if n != "usr/bin/bombadil-smoke"] == []
     assert (release / conf).read_bytes() == (PAYLOAD / conf).read_bytes()
-    # A build made for a test VM lists the host first (QEMU and WSL guests see it at 10.0.2.2), then the copy.
+    # A build made for a test VM lists the host first (QEMU and WSL guests see it at 10.0.2.2), then the channel and the copy.
     dev = stage(tmp_path / "dev", dev_server=True)
-    assert server_lines(dev / conf) == ["SigLevel = Optional TrustAll", "Server = http://10.0.2.2:8123",
-                                        "Server = file:///var/lib/bombadil/repo"]
+    assert server_lines(dev / conf) == ["SigLevel = Required DatabaseRequired", "Server = http://10.0.2.2:8123",
+                                        "Include = /etc/pacman.d/bombadil-channel", "Server = file:///var/lib/bombadil/repo"]
     assert stat.S_IMODE((dev / conf).stat().st_mode) == stat.S_IMODE((release / conf).stat().st_mode)
     # That file is the only difference between the two builds.
     differ = subprocess.run(["diff", "-rq", str(release), str(dev)], capture_output=True, text=True).stdout

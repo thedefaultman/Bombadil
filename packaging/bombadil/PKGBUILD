@@ -13,17 +13,18 @@ license=(MIT)
 depends=(sudo pacman systemd python python-cryptography python-httpx python-mcp pyside6 quickshell
          qt6-declarative qt6-5compat qt6-wayland hyprland greetd foot tmux nodejs chromium thunderbird
          poppler grim slurp wl-clipboard libnotify snapper btrfs-progs cryptsetup gptfdisk parted
-         dosfstools grub efibootmgr mkinitcpio arch-install-scripts networkmanager)
+         dosfstools grub efibootmgr mkinitcpio arch-install-scripts networkmanager bombadil-keyring)
 source=()
 options=(!strip !debug !docs !emptydirs)
 install=bombadil.install
-# What a person may change and an update must not take back: the settings, the repository list and the sudoers file (a
+# What a person may change and an update must not take back: the settings, the channel and the sudoers file (a
 # person who tightens NOPASSWD keeps the rule; the new file arrives beside it as .pacnew, which sudo ignores because
 # the name has a dot in it). Every other file in /etc is Bombadil's own policy or default and is replaced by each
 # update on purpose, so a change in the source reaches every machine with the package: the managed settings of
-# Chromium, Claude Code, Codex and Thunderbird, the default browser (mimeapps.list), the GRUB console parameters and
-# the GRUB screen script. A person's own choices go in their home or in a file of their own, not in those.
-backup=(etc/bombadil/config.toml etc/pacman.d/bombadil.conf etc/sudoers.d/bombadil)
+# Chromium, Claude Code, Codex and Thunderbird, the default browser (mimeapps.list), the GRUB console parameters, the
+# GRUB screen script, and the repository file with its signature policy (etc/pacman.d/bombadil.conf), which a person
+# does not get to loosen. A person's own choices go in their home or in a file of their own, not in those.
+backup=(etc/bombadil/config.toml etc/pacman.d/bombadil-channel etc/sudoers.d/bombadil)
 
 package() {
   : "${BOMBADIL_STAGE:?BOMBADIL_STAGE is set by scripts/build-package.sh}"

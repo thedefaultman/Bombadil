@@ -1,9 +1,9 @@
 # Testing the whole system in a VM
 
 > **Status:** Shipped
-> **Code:** `scripts/test-vm.sh`, `scripts/qmp.py`, `scripts/build-iso.sh`, `scripts/build-package.sh`, `scripts/build-in-container.sh`, `scripts/wsl-vm.sh`, `packaging/bombadil/root/usr/bin/bombadil-smoke`, `packaging/bombadil/root/usr/bin/bombadil-install`, `packaging/bombadil/root/usr/bin/bombadil-rollback`, `packaging/bombadil/root/usr/lib/systemd/system/bombadil-smoke.service`, `iso/efiboot/loader/entries/02-bombadil-serial.conf`, `iso/efiboot/loader/entries/03-bombadil-install-test.conf`, `iso/efiboot/loader/entries/04-bombadil-install-encrypted-test.conf`, `iso/efiboot/loader/entries/05-bombadil-refresh-test.conf`, `iso/efiboot/loader/entries/06-bombadil-install-update-test.conf`, `src/bombadil/fake_signin.py`, `scripts/vm-tools/vmsmoke`, `tests/desktop/idle.py`, `tests/test_iso_profile.py`, `tests/test_installer.py`, `tests/test_boot_console.py`, `tests/test_brain_service.py`, `tests/test_vm_harness.py`
+> **Code:** `scripts/test-vm.sh`, `scripts/qmp.py`, `scripts/build-iso.sh`, `scripts/build-package.sh`, `scripts/pacman-conf-with-repo.sh`, `scripts/release/dev-key.sh`, `scripts/build-in-container.sh`, `scripts/wsl-vm.sh`, `packaging/bombadil/root/usr/bin/bombadil-smoke`, `packaging/bombadil/root/usr/bin/bombadil-install`, `packaging/bombadil/root/usr/bin/bombadil-rollback`, `packaging/bombadil/root/usr/lib/systemd/system/bombadil-smoke.service`, `iso/efiboot/loader/entries/02-bombadil-serial.conf`, `iso/efiboot/loader/entries/03-bombadil-install-test.conf`, `iso/efiboot/loader/entries/04-bombadil-install-encrypted-test.conf`, `iso/efiboot/loader/entries/05-bombadil-refresh-test.conf`, `iso/efiboot/loader/entries/06-bombadil-install-update-test.conf`, `src/bombadil/fake_signin.py`, `scripts/vm-tools/vmsmoke`, `tests/desktop/idle.py`, `tests/test_iso_profile.py`, `tests/test_installer.py`, `tests/test_boot_console.py`, `tests/test_brain_service.py`, `tests/test_vm_harness.py`, `tests/repo/smoke-signing.sh`
 > **Design:** there is no brief for the test layers; [developing and testing](development.md) places this layer among the others
-> **Verified:** 2026-11-13 against the merge of `main` (`dbad5ec`) into the installed-OS branch (`ff02c26`), for the modes and host logic of `scripts/test-vm.sh` and `scripts/wsl-vm.sh`, the six boot entries and the build flags that add them, `scripts/build-package.sh`, `scripts/build-in-container.sh`, and the smoke's checks of the package, the update, the layout, the refresh and the homefix steps. All of it was read from the scripts and from the tests that pin them. Run for this check: `tests/test_iso_profile.py` (52 passed), `tests/test_packaging.py` (42) and `tests/test_vm_harness.py` (63 passed, `test_no_file_in_the_repo_names_the_retired_updater` among them), and `bash -n` on `scripts/test-vm.sh`, `scripts/wsl-vm.sh`, `scripts/build-package.sh`, `scripts/build-iso.sh`, `scripts/build-in-container.sh`, `bombadil-smoke`, `bombadil-install` and `bombadil-rollback`. No VM was booted and no ISO or package was built, so what a mode does on a disk is what its code and tests say. The page's other claims (the pill shortcuts, Super+Return, the sign-in cancel, the idle cost, the stone's knock and the mail and notification blocks) are `main`'s check of 2026-11-12 at `7d37bc5`: their anchors were moved through the diff and the claims were not read again. The rest was checked on 2026-11-09 against `main` at `ca7f80a` and on 2026-11-08 at `7176e55`.
+> **Verified:** 2026-11-13 against the merge of `main` (`dbad5ec`) into the installed-OS branch (`ff02c26`), for the modes and host logic of `scripts/test-vm.sh` and `scripts/wsl-vm.sh`, the six boot entries and the build flags that add them, `scripts/build-package.sh`, `scripts/build-in-container.sh`, and the smoke's checks of the package, the update, the layout, the refresh and the homefix steps. All of it was read from the scripts and from the tests that pin them. Run for this check: `tests/test_iso_profile.py` (52 passed), `tests/test_packaging.py` (42) and `tests/test_vm_harness.py` (63 passed, `test_no_file_in_the_repo_names_the_retired_updater` among them), and `bash -n` on `scripts/test-vm.sh`, `scripts/wsl-vm.sh`, `scripts/build-package.sh`, `scripts/build-iso.sh`, `scripts/build-in-container.sh`, `bombadil-smoke`, `bombadil-install` and `bombadil-rollback`. No VM was booted and no ISO or package was built, so what a mode does on a disk is what its code and tests say. The page's other claims (the pill shortcuts, Super+Return, the sign-in cancel, the idle cost, the stone's knock and the mail and notification blocks) are `main`'s check of 2026-11-12 at `7d37bc5`: the claims were not read again. The rest was checked on 2026-11-09 against `main` at `ca7f80a` and on 2026-11-08 at `7176e55`. The sentences about signing (the development key in `out/dev-signing`, the `package-*` and `update-*` checks of signatures, what `MODE=update` proves, the key traps of `scripts/wsl-vm.sh`) were written on 2026-12-25 against the signed-repository branch (`f465cde`) and the VM tooling that follows it: read from the scripts, with `tests/test_vm_harness.py` passing and `tests/repo/smoke-signing.sh` passing (28 checks) against real pacman in a container. No VM was booted, so what the stick's `pacman-init.service` loads, and an update through a real guest, are what the code says. On 2026-12-25 the page's four line anchors (into `scripts/build-iso.sh`, `bombadil-smoke` twice and `bombadil-install`) were opened and compared with the lines they name, against the files of this branch; one had moved (the one before the sign-in block named line 562, and `forget_persona` is now called at line 568) and was corrected, and the sentence on `scripts/pacman-conf-with-repo.sh` (it writes `SigLevel = Never`, for the build machine's copy only) was corrected.
 
 Unit tests cover the Python and the QML that load without a compositor, and a headless desktop test
 (`tests/desktop/run.sh`) drives the bar and the daemon in a sway session against a scripted model
@@ -58,7 +58,7 @@ have them. The unit runs only when the kernel command line has
 `bombadil.smoke` (`ConditionKernelCommandLine`, after `greetd.service`; systemd matches the bare word as the
 left side of `bombadil.smoke=<mode>` too, which is its behaviour and not shown by a file here). The argument
 and its value pick the mode. A plain build has the boot entry `01` only: `scripts/build-iso.sh` deletes
-`entries/0[2-9]-*.conf` unless `BOMBADIL_TEST_ENTRIES` is set (`build-iso.sh:13-27`), and its comment says the
+`entries/0[2-9]-*.conf` unless `BOMBADIL_TEST_ENTRIES` is set (`build-iso.sh:18-32`), and its comment says the
 test entries (a serial console with the smoke test, and ones that install to `/dev/vda` without asking) are only in
 builds made for the VM tests and never in a release. A build made with
 `BOMBADIL_TEST_ENTRIES=1` adds `02` to `06`, and it builds the image's package with `BOMBADIL_DEV_SERVER=1`, so the
@@ -139,7 +139,7 @@ What the host needs:
 | `python3` | For `scripts/qmp.py`. |
 | an ISO | The newest `out/*.iso`, or `ISO`. The lookup runs in every mode, so `MODE=installed` with no ISO in `out/` and no `ISO` stops before it boots anything. |
 | a second, older ISO | `MODE=refresh` only: `OLD_ISO`, an ISO built before this disk layout, with its install test entry. |
-| Docker or Podman, and port 8123 on the host | `MODE=update` only (`REUSE_DISK=1` skips only the install): the newer package is built every run in the same kind of container as the ISO (`scripts/build-in-container.sh package`, into `out/repo`), and `python3 -m http.server` serves it on `127.0.0.1:8123` while the VM runs. The host stops the run before the VM starts when the server does not answer there, so a port that is taken fails here and not as a guest that talks to something else |
+| Docker or Podman, and port 8123 on the host | `MODE=update` only (`REUSE_DISK=1` skips only the install): the newer package is built every run in the same kind of container as the ISO (`scripts/build-in-container.sh package`, into `out/repo`) and signed with the development key in `out/dev-signing`, and `python3 -m http.server` serves it on `127.0.0.1:8123` while the VM runs. The host stops the run before the VM starts when the server does not answer there, so a port that is taken fails here and not as a guest that talks to something else |
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -203,7 +203,7 @@ The exit status:
 | 0, for `update` | The install log has `PASS install` (not read with `REUSE_DISK=1`), the first boot of the installed system ended in `REBOOT pass=<n> fail=0`, and each log read has `DONE pass=<n> fail=0` and no `FAIL` line. The only boot that has a `DONE` is the second one, so a failure in the first shows through the `REBOOT` line. The `SKIP signin` rule is the same as for `install`. |
 | 0, for `refresh` | The old install and the refresh logs have `DONE` with `fail=0`, the refreshed log has `REBOOT pass=<n> fail=0`, none of the three has a `FAIL`, and the old system started again (`PASS hyprland-running` after the `REBOOT` line, with none of the refreshed system's `layout-` or `refresh-` checks in it). This mode does not look for `SKIP signin`. |
 | 1 | Any of those is not met, including a boot that ran to the timeout without a `DONE` line. In an install mode a first boot without its `PASS` line ends the run before the installed disk boots (in `update` this is also true of a first boot of the installed system that did not end in `REBOOT pass=<n> fail=0`); in `refresh`, so does an `OLD_ISO` that did not install and a refresh without `PASS refresh-runs`. `MODE=refresh` with no `OLD_ISO` also exits 1. |
-| 2 | No OVMF file is found, `MODE` is not one of the six, `MODE=installed` finds no `out/test/disk.qcow2` (so does `REUSE_DISK=1`), there is no ISO to boot, or the ISO has no boot entry for the mode (`need_entries`). In `update` also: the build of the newer package left no repository, or the server did not come up on `127.0.0.1:8123`. |
+| 2 | No OVMF file is found, `MODE` is not one of the six, `MODE=installed` finds no `out/test/disk.qcow2` (so does `REUSE_DISK=1`), there is no ISO to boot, or the ISO has no boot entry for the mode (`need_entries`). In `update` also: `out/dev-signing` holds no key (the ISO was built with one that is gone, and a package signed with a new key is one the VM refuses), the install's log says the image trusts keys that do not include the one in `out/dev-signing`, the build of the newer package left no repository, or the server did not come up on `127.0.0.1:8123`. |
 
 ## What each mode proves
 
@@ -216,7 +216,7 @@ Every VM start runs the live checks below (`live` and `install` add the sign-in 
 | `install` | live checks, `bombadil-install`, then the installed disk with `undo` | the install boots, has the layout, and an undo takes a change back across a reboot | two, and the second one starts twice |
 | `install-encrypted` | the installer with a password, then the disk | GRUB asks for the password once and nothing asks again | two |
 | `refresh` | an older ISO installs, this ISO refreshes the disk, the disk starts | the refresh keeps the home folder, the sign-in and the computer's name, keeps the old system aside, and puts it back; the home folder's old `hyprland.lua` is split (below) | three, and the last one starts twice |
-| `update` | the install of `install-update`, a newer package served by the host, then the disk with `update` | pacman updates Bombadil, nothing it should keep is lost, and an undo brings the old build back | two, and the second one starts twice |
+| `update` | the install of `install-update`, a newer package served by the host, then the disk with `update` | pacman, requiring the signature, updates Bombadil from a build signed with the image's key, nothing it should keep is lost, and an undo brings the old build back | two, and the second one starts twice |
 | `installed` | the disk an earlier run left | its second boot again, at the password prompt too | one |
 
 Each boot is held to `TIMEOUT` seconds (2400 unless set; 5400 in the install example above), not the whole run. Without
@@ -253,8 +253,28 @@ the real `[options]` and only `[bombadil]` (the VM has no route to the Arch mirr
 build. That line is in the file of a package built with `BOMBADIL_DEV_SERVER=1` only: the test ISO has it because
 `build-iso.sh` implies the switch from `BOMBADIL_TEST_ENTRIES`, and `test-vm.sh` sets it for the newer package, so pacman
 does not replace the unmodified file on the disk with one that lacks the line. A release image has no such line.
-Afterwards the smoke checks that the version changed to the served build (its commit ends in `+update`), that pacman still
-owns the package's files and finds none missing, that `/usr/bin/agentd` is still a link, that the migrate log has no
+
+The repository is signed and the guest requires it: the file says `SigLevel = Required DatabaseRequired`, and the
+update's pacman.conf includes that file, so the signature is checked by the guest's own pacman and not by a stand-in. The
+image trusts one development key, the one that signed its repository and its `bombadil-keyring` package, which
+`scripts/build-package.sh` makes in `out/dev-signing` on a first build and keeps. The newer package is built in the same
+checkout, so it is signed with the same folder (`scripts/build-in-container.sh` refuses `BOMBADIL_DEV_KEY_DIR` with exit 2:
+the folder is the checkout's). A folder that is gone would be made anew with a key no image has heard of, and the VM would
+refuse the update after the longest part of the run; so the host stops with exit 2 before it touches anything when
+`out/dev-signing` holds no key, and before the build when the install's log says the image trusts keys that do not
+include it (`NOTE the image trusts <fingerprint>...`, which the smoke prints from `/usr/share/pacman/keyrings/bombadil-trusted`).
+What a passing `MODE=update` proves about signing is that an update signed with the image's key installs through pacman's own
+check; that pacman refuses what is not signed is the job of `package-unsigned-is-refused`, which runs on a scratch repository
+in every mode, so it does not depend on a second build with another key.
+
+Afterwards the smoke checks that the host served the database's signature (`update-host-serves-a-signature`) and that the
+log of the update names the `bombadil` repository, went through `checking package integrity` and says nothing of an
+unknown trust, an invalid signature or a key it could not find (`update-signature-was-checked`); a failed update whose log
+says such a thing ends with a line that names the probable cause, a package signed by another development key than the
+image's. It checks that the version changed to the served build (its commit ends in `+update`), that pacman still
+owns the package's files and finds none missing, that the repository file still requires signatures and lists the VM's host
+first and the copy on the image last, that the keyring package's keys are still in pacman's keyring
+(`update-repo-requires-signatures`, `update-repo-has-its-servers`, `update-keyring-is-loaded`), that `/usr/bin/agentd` is still a link, that the migrate log has no
 `FAILED` line from this update, that Hyprland runs without config errors and the bar answers, that the package's units are
 still enabled, that the ledger of enabled units is unchanged and that the unit it turned off is still off. Then
 `bombadil undo` and a reboot. The second boot checks that the old version, the old package, the stub in the home folder
@@ -294,7 +314,7 @@ when the kernel has one. The host reads the log every two seconds, answers a `SH
 | `FAIL <name>: <tail>` | A check failed. The tail is the last 300 bytes of its output, with newlines turned into spaces. | none |
 | `SHOT <name>` | The guest wants a picture, then sleeps `SHOT_WAIT` seconds (8 by default). | A screenshot to `out/test/<boot>-<name>.png`, once per name, so the second pass of the undo round trip takes none of the shots whose names the first pass used. The name matches `[a-z0-9-]*`. Nothing reads the picture; it is for the person who opens it. |
 | `KEYS <bootid>-<n> <qcode>...` | The guest wants these keys pressed, then sleeps `KEYS_WAIT` seconds (8 by default). | One QMP `send-key` per word, once per `<bootid>-<n>`. A `+` joins keys pressed together. |
-| `NOTE <text>` | The machine was still busy when the keys went in, when the pictures were taken or when the idle cost was measured. After the `idle-cpu` check, passing or failing, one `NOTE` line also holds that check's whole output with its newlines turned into spaces: the three slices, `middle slice <n> (limit <n>)` and, when one did not run, `not running: <names>`. | none |
+| `NOTE <text>` | The machine was still busy when the keys went in, when the pictures were taken or when the idle cost was measured. After the `idle-cpu` check, passing or failing, one `NOTE` line also holds that check's whole output with its newlines turned into spaces: the three slices, `middle slice <n> (limit <n>)` and, when one did not run, `not running: <names>`. In every mode, the package checks print two more: `NOTE the image trusts <fingerprint>...`, the keys of the keyring package's `bombadil-trusted`, and one that holds the output of `package-unsigned-is-refused` with its newlines turned into spaces (what pacman refused, and `took <n> s`). | none, except that `MODE=update` reads `NOTE the image trusts` from the install's log, to see that the key it signs the update with is one of them. |
 | `DIAG <text>` | What the machine looked like when something went wrong: after each of the first four `FAIL` lines, two lines `DIAG <name> windows:` and `DIAG <name> programs:`, and the cases under [When a check fails](#when-a-check-fails). | none |
 | `AGENTD-LOG: <line>`, `MAIL-LOG: <line>` | The last 60 lines of `/tmp/smoke.agentd.log`, printed at the end of the sign-in block, and the last 30 of `/tmp/smoke.mail.log`, printed at the end of the mail block. Each appears in a passing run of the modes that run its block: `MAIL-LOG:` in every mode but `undo`, `AGENTD-LOG:` in `live` and `install`. `AGENTD-LOG:` is printed again when `signin-page-again` fails. | none |
 | `SKIP signin: <reason>` | The sign-in checks did not run. It is printed in the `live` and `install` modes only, the ones that run those checks. | The run exits 1 when this is in the first log, except in `refresh`, which does not look. |
@@ -420,8 +440,20 @@ Every mode runs the common checks. The catalogue, with every check name, is in
 - **The package**, in every mode (the `package-*` checks, which `update` runs again after the update as `update-*`). `pacman -Qo` says `bombadil`
   owns the commands, the user unit, the sudoers file and the skeleton's `hyprland.lua`, `pacman -Qk` finds no missing
   file, `/usr/bin/agentd` is a link, nothing named `bombadil*` is loose in the local bin directory, `bombadil version`
-  prints its line, `[bombadil]` is above `[core]` in `pacman.conf` and lists the image's repository copy as a server, that copy is
-  readable by everyone, and no file under `/etc` names the build directory. The six units the
+  prints its line, `[bombadil]` is above `[core]` in `pacman.conf`, and `/etc/pacman.d/bombadil.conf` requires a signature on every
+  package and on the database (`pacman-conf` says `PackageRequired` and `DatabaseRequired` and neither `Optional` nor `TrustAll`)
+  and lists the image's repository copy as its last server, with the VM's host first in a build made for a test; the copy is readable by everyone,
+  and no file under `/etc` names the build directory. The signing is held to the same standard in every mode: the package owns
+  `bombadil-channel`, which answers (`package-owns-channel`, `package-channel-answers`); `bombadil-keyring` owns the three files under
+  `/usr/share/pacman/keyrings` and has none missing; every key named in `bombadil-trusted` is in pacman's keyring with full
+  validity (`package-keyring-is-loaded`, so the install's `pacman-key --populate` took); every package and both databases of the copy
+  under `/var/lib/bombadil/repo` have a signature that `pacman-key --verify` accepts (`package-signed-copy-verifies`); and a
+  scratch repository shows that a package with no signature, a database with none, and one signed by a key pacman does not hold are
+  each refused, with a signed one taken as the control (`package-unsigned-is-refused`: it reads the machine's own rules, because
+  `pacman -U` takes an unsigned local file under Arch's default `LocalFileSigLevel`, and it takes a fraction of a second where it
+  was run in a container, so it is in every mode, the stick's included; the check's comment says to leave it to `tests/repo/e2e.sh`
+  if a VM ever shows it taking over ten seconds). The smoke prints two `NOTE` lines for them: the keys the image trusts, and what the
+  refusal check saw, with how long it took. The six units the
   package turns on are in the ledger and enabled (the two that Hyprland starts read `static`), greetd runs the config the
   package owns, os-release has `LOGO=bombadil`, `/etc/environment` points `BROWSER` at `/usr/bin`, the sudoers file is mode
   0440, and the home's `hyprland.lua` loads Bombadil's part, Hyprland has its binds and reports no config errors.
@@ -511,7 +543,7 @@ Every mode runs the common checks. The catalogue, with every check name, is in
   name the smoke typed. A sign-in that turns ready with no `persona.toml` puts the first-run card up and writes
   the file, and the mail and notification blocks sign in on the stand-in before the voice block does. So the
   smoke removes the file itself: `forget_persona` (`bombadil-smoke:359`) runs in every mode but `undo` and `update`, after
-  the notification checks and before the sign-in block (`bombadil-smoke:562`), and `no-persona-before-voice`
+  the notification checks and before the sign-in block (`bombadil-smoke:568`), and `no-persona-before-voice`
   does not fail on a second run in a VM that stays up (`vmsmoke`). What stays: in `install` the installer
   carries `~/.config/bombadil` to the disk (it is on `install/carry.list`, and on the encrypted plan's own
   list), so the installed system starts with the name the smoke typed and the voice card does not ask again
@@ -546,6 +578,14 @@ Every mode runs the common checks. The catalogue, with every check name, is in
   (`scripts/build-in-container.sh package`, into `out/repo`), so Docker or Podman is needed, and it is built every run:
   its version day is the ISO's own and its release number is the time, which is always above the image's. It is built
   with `BOMBADIL_DEV_SERVER=1`, so it carries the same repository file as the image.
+- **The update is signed with the image's key, and that key lives in `out/dev-signing`.** Remove that folder after an ISO
+  was built and the next build makes another key, which no disk installed from that ISO trusts; `MODE=update` says so and
+  exits 2 before it touches the disk. Build the ISO again, or put the folder back. `scripts/wsl-vm.sh` keeps its own, in the
+  `out/` of the clone it builds in: it makes the key before it builds the image, builds the ISO again when the key changed, and
+  remembers the key of the ISO it last installed or refreshed from: `update` on a disk installed before the
+  repository was signed, or after the folder was removed, stops with one line that says the disk would refuse the package
+  and needs `refresh`; a plain start prints the same line. The ISO cache of `wsl-vm.sh` covers `scripts/build-package.sh`,
+  `scripts/release/` and `packaging/`, which holds the keyring, so a change to any of them builds a new image.
 - **A user unit that is enabled for everyone is turned off with `systemctl --global disable`.** `systemctl --user disable`
   leaves the link in `/etc/systemd/user` where it is and says so, so it would not test that an update leaves a turned-off
   unit off.
@@ -632,6 +672,6 @@ end in `[[:space:]]*$`, because a serial console ends lines with a carriage retu
 once for every time GRUB asks (`seen > typed`), because the installed system restarts itself once; and that the
 smoke and the installer name the stick refusal in the same words. `tests/test_boot_console.py` keeps the serial
 entries 02 and 03 loud (no `quiet`, no colour parameters), because the host reads them on the serial console; it
-does not look at 04 and 05. `tests/test_vm_harness.py` reads the rest of this page's scripts: it runs `scripts/test-vm.sh` against stand-ins for QEMU, `qemu-img` and the container runtime (which entry the host picks for each mode, what `MODE=update` does when the entry or the disk is missing, that it builds and serves the newer package and stops the server, and that it fails when the first boot did not end clean), keeps the entries numbered without gaps with `06` equal to `03` but for its mode word, and runs the smoke's package, version, ledger, migrate-log and stub checks in bash on small fake roots. Nothing there boots a guest: the encrypted and refresh modes of `test-vm.sh` are read only through the two text pins above and these stand-ins. No test reads the `idle-cpu` check either: the smoke is parsed with `bash -n`, and the headless desktop
+does not look at 04 and 05. `tests/test_vm_harness.py` reads the rest of this page's scripts: it runs `scripts/test-vm.sh` against stand-ins for QEMU, `qemu-img` and the container runtime (which entry the host picks for each mode, what `MODE=update` does when the entry or the disk is missing, that it builds and serves the newer package and stops the server, and that it fails when the first boot did not end clean), keeps the entries numbered without gaps with `06` equal to `03` but for its mode word, and runs the smoke's package, version, ledger, migrate-log, stub and signing checks in bash on small fake roots (the signing ones against stand-ins for `pacman`, `pacman-key`, `gpg` and `bombadil-channel`, and the update's log checks against a log of a good update and one of an update signed by a key the image does not hold). It also pins what `scripts/test-vm.sh` and `scripts/wsl-vm.sh` do about the development key (see [Traps](#traps)) and that no script or packaged file says the repository is trusted unsigned (`trusted without a signature` or `Optional TrustAll`). The one file that writes `SigLevel = Never` is `scripts/pacman-conf-with-repo.sh`, into the copy of `iso/pacman.conf` that `mkarchiso` reads on the build machine while the image is built; that copy never reaches the image, whose own `/etc/pacman.d/bombadil.conf` says `SigLevel = Required DatabaseRequired`. `tests/repo/smoke-signing.sh` is the check that no stand-in can give: it builds a signed repository, puts a container in the state an installed image leaves, runs the smoke's own signing functions against real pacman (they must pass), and then breaks the machine one way at a time (a signature missing or changed, a key out of the keyring, `SigLevel` asking for less, a file of the keyring package gone, the VM's host missing from the file), each of which must fail its check. It needs a throwaway Arch container (its header has the command) and pytest does not run it. Nothing there boots a guest: the encrypted and refresh modes of `test-vm.sh` are read only through the two text pins above and these stand-ins. No test reads the `idle-cpu` check either: the smoke is parsed with `bash -n`, and the headless desktop
 test (`tests/desktop/run.sh`) runs `idle.py` for the same cost on a compositor that draws in memory. Run one file with `pytest tests/test_iso_profile.py`; they do not
 boot anything.
