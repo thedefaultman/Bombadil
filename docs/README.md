@@ -12,6 +12,10 @@ Everything about how Bombadil is designed, how it is built and how to build on i
 
 [CONTRIBUTING.md](../CONTRIBUTING.md) is the short version for a pull request, and [AGENTS.md](../AGENTS.md) is the same for an AI coding agent.
 
+## I want to put Bombadil on a computer, or update it
+
+- [Installing Bombadil](INSTALL.md): the download and how to check it (checksums and the owner's signature), writing the stick, the installer's questions, how an installed computer is updated and what it does when an update is refused, the refresh that keeps the home folder, the Windows laptop VM, and what to do when a step goes wrong.
+
 ## I want to understand a piece
 
 | Piece | Status | Page |

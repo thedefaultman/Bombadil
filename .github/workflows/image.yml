@@ -240,5 +240,5 @@ jobs:
           gpg --verify SHA256SUMS.asc SHA256SUMS
           \`\`\`
 
-          Write \`$ISO\` to a USB stick (docs/architecture/iso-and-install.md in the repository says how, and what to expect). A computer installed from it updates from the \`stable\` release of this repository, which holds only builds the owner's key signed.
+          Write \`$ISO\` to a USB stick (docs/INSTALL.md in the repository says how to check the download, how to write the stick and what to expect). A computer installed from it updates from the \`stable\` release of this repository, which holds only builds the owner's key signed.
           EOF
