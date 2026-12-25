@@ -195,6 +195,9 @@ the rest of the repository: `--no-links` skips the link checks and `--no-leaks` 
 run looks for leaks only. It reports fixtures too, such as the sample addresses in the Mail tests and the
 placeholder home folders, so judge each hit.
 
+**Merge conflicts.** A line that starts with a conflict marker (seven `<` or seven `>` and a space) fails
+the check: a join that was committed half done otherwise reads as two versions of a page, one after the other.
+
 **Links.** It verifies that every relative link and anchor in Markdown and HTML resolves: Markdown links,
 images and reference definitions (a link's text may wrap over lines), the `href`, `src`, `poster` and
 `srcset` of HTML, and the anchor of a `#` heading by GitHub's rule or of an `<a name>` or `<a id>`; a

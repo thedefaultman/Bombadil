@@ -13,8 +13,8 @@ PATH outside the repo root, is an error, never skipped. Only files with a suffix
 LICENSE) are read; images, and scripts without a suffix, are not.
 --mermaid renders every diagram with Mermaid's CLI (`mmdc`; set MMDC to its path and MMDC_CONFIG to a
 puppeteer config file if the default browser needs flags such as --no-sandbox).
-Exit status is 1 when a link or anchor is broken, a code fence is never closed, a diagram does not
-parse, or a hard leak is found, and 2 when the check could not run (a missing PATH or terms file, a PATH
+Exit status is 1 when a link or anchor is broken, a code fence is never closed, a merge conflict
+marker is left in a file, a diagram does not parse, or a hard leak is found, and 2 when the check could not run (a missing PATH or terms file, a PATH
 outside the repo root, or no `mmdc` for --mermaid).
 
 Hard leaks (checked unless --no-leaks): e-mail addresses, session, message and account ids, claude.ai working URLs,
@@ -307,6 +307,9 @@ def main() -> int:
             text = f.read_text(errors="replace")
         except OSError:
             continue
+        for n, line in enumerate(text.split("\n"), 1):     # a join half done reads as two pages in one
+            if line.startswith(("<<<<<<< ", ">>>>>>> ")):
+                errors.append(f"{rel}:{n}: a merge conflict marker is left here")
         if not a.no_links:
             if suffix == ".md":
                 open_fences: list[int] = []
