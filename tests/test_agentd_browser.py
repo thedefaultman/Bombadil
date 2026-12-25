@@ -635,6 +635,29 @@ async def test_a_turn_that_a_limit_cut_off_is_told_that_it_had_pressed_something
 
 
 @pytest.mark.asyncio
+async def test_what_a_first_try_had_pressed_is_told_to_the_third_too(browserd, person, home, monkeypatch):
+    """The second try is refused before it does anything, so there is nothing of its own to tell."""
+    monkeypatch.setattr(rest, "RESET_GRACE", 0.0)
+    cut = "[The last try was cut off after: clicking or typing on a page in the browser."
+    async with Bar(Scripted(LIMIT)) as bar:
+        await bar.ask("make me a token on example.com")
+        turn = bar.turn
+        await bar.tool("look")
+        await bar.tool("click", ref="e1")
+        for _ in range(2):
+            (home / "mode").write_text("x")
+            _go_on(bar)
+            await bar.hears(lambda m: m.get("kind") == "turn_end" and m.get("requeued"))
+            await bar.hears(lambda m: m.get("kind") == "turn_start")
+            assert (await _next(bar)).startswith(cut) and bar.turn == turn
+        assert bar.d._resume_notes
+        await bar.end()
+        await until(lambda: not bar.d._resume_notes)
+        assert not (await bar.ask("and what is the time")).startswith("[The last try")
+        await bar.end()
+
+
+@pytest.mark.asyncio
 async def test_a_turn_that_a_lost_login_cut_off_runs_again_without_the_browser_too(browserd, person, home, monkeypatch):
     class Gone(Scripted):
         def signed_out(self, text):

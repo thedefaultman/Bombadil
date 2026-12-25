@@ -3778,6 +3778,7 @@ class AgentD:
                 await self._signed_out_turn(turn_id, prompt, stopped)
             await self._routine_over(turn_id)
             if not any(i == turn_id for i, _ in self.pending):     # not one that runs again, in the same place
+                self._resume_notes.pop(turn_id, None)
                 if self._chain_kind.get(turn_id) == "news" and not self._chain[turn_id].done:
                     await self._drop_after(turn_id)     # however it ended, short of doing the step
                 self._chain.pop(turn_id, None)
@@ -3933,7 +3934,7 @@ class AgentD:
                 # typed. Next to their own words and after the rest, and in brackets of its own: it holds a
                 # page's words.
                 turn.prompt = turn.prompt.removesuffix(prompt) + f"{seen}\n\n{prompt}"
-            cut = self._resume_notes.pop(self.current, None)
+            cut = self._resume_notes.get(self.current)      # (kept until it is over: it can be cut off again)
             if cut:
                 # A try that the limit or a lost sign-in stopped halfway: the CLI may or may not have kept it in the
                 # conversation.

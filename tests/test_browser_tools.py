@@ -334,13 +334,14 @@ async def test_a_reason_nobody_knows_yet_is_a_takeover_and_not_a_sign_in(browser
     assert (await told("look"))[1].endswith("like: Say continue when I should go on.")
 
 
-def asks_with(went, op="hands_click"):
-    """The service as it answers an act whose press had gone out when the person took the browser."""
+def asks_with(went, op="hands_click", code="taken"):
+    """The service as it answers an act whose press had gone out when the person took the browser, or when the
+    rest of it was refused."""
     async def ask(name, timeout=None, **args):
         try:
             return await client.ask(name, timeout, **args)
         except client.BrowserdError as e:
-            if name == op and e.code == "taken":
+            if name == op and e.code == code:
                 e.went = went
             raise
     return ask
@@ -384,6 +385,31 @@ async def test_a_takeover_with_nothing_gone_out_claims_no_click(browserd, went):
     told.broker.end(1, "s1")
     told.broker.begin(2, "s1", "continue")
     assert "already" not in told.broker.notes()
+
+
+@pytest.mark.asyncio
+async def test_what_a_refused_act_had_done_already_counts_for_a_try_that_runs_again(browserd):
+    """agentd tells it to the turn when a limit cuts it off (`_acted`)."""
+    told = Told(ask=asks_with({"kind": "type", "name": "Room number"}, "hands_type", "page"))
+    await told("look")
+    browserd.fail("hands_click", "That moved away.")
+    await told("click", ref="e1")
+    browserd.stop_at("hands_click", "leaving", "Send")
+    await told("click", ref="e1")
+    assert told.broker.acted is False                   # nothing was pressed
+    browserd.fail("hands_type", "The page went on to something else, so the key was not pressed. Look again.")
+    assert (await told("type", ref="e2", text="214", enter=True))[0] is False
+    assert told.broker.acted is True
+    told.broker.end(1, "s1")
+    told.broker.begin(2, "s1", "go on")
+    await told("look")
+    assert told.broker.acted is False
+    browserd.errors.clear()
+    browserd.stop_at("hands_type", "leaving", "Send")
+    await told("type", ref="e2", text="hi alex")        # held back before a word of it
+    assert told.broker.acted is False
+    await told("type", ref="e2", text="hi alex", enter=True)
+    assert told.broker.acted is True
 
 
 @pytest.mark.asyncio

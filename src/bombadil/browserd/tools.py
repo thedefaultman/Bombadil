@@ -862,10 +862,10 @@ class Broker:
                 got = await self.ask(op, left, hand=hand.name, **args)
                 break
             except browserd_client.BrowserdError as e:
+                went = getattr(e, "went", None)
+                self.acted = self.acted or bool(went)
                 if e.code in ("taken", "hidden"):
-                    went = getattr(e, "went", None)
                     hand.went = went if isinstance(went, dict) else {}
-                    self.acted = self.acted or bool(hand.went)
                     await self._hear(hand)
                     if self._hand is not hand and not self._taken:   # it was the machine's own panel (`_learn`)
                         if fresh and not again:
@@ -894,6 +894,7 @@ class Broker:
             # (With Enter asked for, only Enter was held back: a call that is taken for refused is made again,
             # and then the words are there twice.)
             typed = op == "hands_type" and args.get("enter") and stop.get("why") in ("leaving", "unreadable")
+            self.acted = self.acted or bool(typed)
             raise Refused(_also(IN_THE_BOX if typed else "", held))
         if got.get("done") is not True:
             raise Refused("The browser did not do that. Look at the page again.")
