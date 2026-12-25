@@ -1435,6 +1435,8 @@ sequenceDiagram
 | The check does not work when it is made | Nothing is kept. The agent is told why and mends it in the same turn | `src/bombadil/standing.py` (`_first`) |
 | The person presses Stop while it is being set up | `Stopped.`, and nothing is kept | `src/bombadil/standing.py` (`add`, `still`) |
 | The check stops working later | After a day and five looks, or at the second look when a command in it is gone: `I cannot check “<title>”: <what it said>` in red, with `Fix` (a turn that mends it) and `Stop`. Until then the row says `has not managed to look since <time>` | `bin/bombadil-check`, `src/bombadil/autopilot.py` (`_broken`) |
+| A download is slow, or stalls | Nothing until the file is whole: for up to a minute after the last bytes, while the program that writes it has it open | `bin/bombadil-check`, `src/bombadil/standing.py` (`_WRITTEN`) |
+| A disk or a share is unmounted and comes back | Nothing for what it held already; what was added meanwhile is told | `src/bombadil/standing.py` (`_LAND`) |
 | The laptop is offline or shut | Nothing. It looks again when it can | `bin/bombadil-check` |
 | agentd is not running when it comes true | The line comes when agentd is back | `src/bombadil/autopilot.py` (`start`) |
 | More lines than there is room for | Four are up. The rest come back, the newest first, as those are put away | `src/bombadil/notices.py`, `src/bombadil/autopilot.py` (`_fill`) |

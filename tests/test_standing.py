@@ -5,8 +5,11 @@ first look runs). The same things on a real systemd: tests/standing/on_systemd.p
 
 import json
 import os
+import re
+import shlex
 import shutil
 import subprocess
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
@@ -68,7 +71,7 @@ def kept(home):
 def look(s, name):
     """One look, as the unit makes it: True when the user would be told, and then `due` is there."""
     had = (s.folder(name) / "due").exists()
-    r = subprocess.run([str(CHECK), str(s.folder(name))], check=False)
+    r = subprocess.run(command(s, name), check=False)
     assert r.returncode in (0, 1)
     due = s.folder(name) / "due"
     assert due.exists() is (had or r.returncode == 0)
@@ -76,6 +79,12 @@ def look(s, name):
         assert s.fired(name)
         due.write_text(f"{int(s.now())}\n")       # the look goes by the real clock
     return r.returncode == 0
+
+
+def command(s, name, key="ExecCondition"):
+    """What the unit runs, as systemd reads it."""
+    line = next(x for x in unit(s, name).splitlines() if x.startswith(f"{key}=") and "bombadil-check" in x)
+    return [w.replace("%%", "%").replace("$$", "$") for w in shlex.split(line.partition("=")[2])]
 
 
 def unit(s, name, ext="service"):
@@ -374,17 +383,161 @@ def test_new_files_in_a_folder_need_no_script(kept):
     assert told()[0] == "c landed"       # it went and came back
 
 
-def test_a_file_still_being_written_waits(kept):
+@pytest.mark.parametrize("where, seconds", [("folder", 10), ("file", 4)])
+def test_a_file_is_told_when_it_is_whole(kept, where, seconds):
+    """A download that writes for a while, and stalls for longer than a moment before its end."""
     folder = paths.home() / "in"
     folder.mkdir()
-    kept.add("watch", "New files", "{out}", path=str(folder))
     f = folder / "big.iso"
+    kept.add("promise", "The ISO", "{out}", path=str(folder if where == "folder" else f))
+    done = []
+
+    def write():
+        with f.open("w") as out:
+            for _ in range(seconds):
+                out.write("x")
+                out.flush()
+                time.sleep(1)
+            time.sleep(4)             # nothing comes, and it is still open
+            out.write("the end")
+        done.append(time.monotonic())
+    writer = threading.Thread(target=write)
+    writer.start()
+    time.sleep(0.5)
+    try:
+        assert look(kept, "promise-the-iso")
+        assert done and time.monotonic() - done[0] < 8 and f.read_text().endswith("the end")
+    finally:
+        writer.join()
+
+
+def test_a_date_ahead_of_the_clock_is_no_writing(kept):
+    folder = paths.home() / "photos"
+    folder.mkdir()
+    for kind, path in (("Photos", folder), ("One", folder / "a.jpg")):
+        kept.add("watch", kind, "{out}", path=str(path))
+    f = folder / "a.jpg"
     f.write_text("x")
-    ahead = time.time() + 30             # written to again and again
-    os.utime(f, (ahead, ahead))
-    assert not look(kept, "watch-new-files")
-    os.utime(f, (ahead - 90, ahead - 90))
-    assert look(kept, "watch-new-files")
+    os.utime(f, (time.time() + 10_000, time.time() + 10_000))       # a camera whose clock is ahead
+    assert look(kept, "watch-photos") and look(kept, "watch-one")
+
+
+def test_a_disk_that_goes_and_comes_makes_nothing_new(kept):
+    """What is not mounted is an empty folder. ("/" among what was seen says that something was mounted.)"""
+    folder = paths.home() / "share"
+    folder.mkdir()
+    old(folder / "a")
+    old(folder / "b")
+    kept.add("watch", "x", "{out}", path=str(folder))
+    seen = kept.folder("watch-x") / "work" / "seen"
+    assert seen.read_text() == "a\nb\n"
+    seen.write_text("/\na\nb\n")
+    (folder / "a").rename(paths.home() / "a")
+    (folder / "b").rename(paths.home() / "b")
+    assert not look(kept, "watch-x") and seen.read_text() == "/\na\nb\n"
+    old(folder / "c")                    # put in the folder itself while the disk is away: that is news
+    assert look(kept, "watch-x") and seen.read_text() == "c\n"
+
+
+def test_one_file_that_goes_and_comes_as_it_was_is_no_change(kept):
+    f = paths.home() / "report"
+    old(f)
+    kept.add("watch", "x", "{out}", path=str(f))
+    f.rename(paths.home() / "away")
+    assert not look(kept, "watch-x")
+    (paths.home() / "away").rename(f)
+    assert not look(kept, "watch-x")
+
+
+def test_a_folder_of_thousands_costs_little(kept):
+    folder = paths.home() / "many"
+    folder.mkdir()
+    for n in range(5000):
+        (folder / f"{n}.jpg").touch()
+    kept.add("watch", "x", "{out}", path=str(folder))
+    began = time.monotonic()
+    assert not look(kept, "watch-x")
+    assert time.monotonic() - began < 5              # (0.3 s here; a process for each file took 8)
+
+
+def test_what_changes_during_a_look_is_looked_at_again(kept):
+    f = paths.home() / "build.log"
+    f.write_text("going\n")
+    kept.add("watch", "The build", "done", check=f"grep -q done {f}", path=str(f))
+    (kept.folder("watch-the-build") / "check").write_text(
+        f"#!/bin/bash\ngrep -q done {f} && exit 0\n[ -e once ] || echo done >> {f}\ntouch once\nexit 1\n")
+    assert look(kept, "watch-the-build")
+    # A check that changes what it watches does not go round for ever.
+    (kept.folder("watch-the-build") / "due").unlink()
+    (kept.folder("watch-the-build") / "check").write_text(f"#!/bin/bash\necho x >> count\necho x >> {f}\nexit 1\n")
+    assert not look(kept, "watch-the-build")
+    assert (kept.folder("watch-the-build") / "work" / "count").read_text() == "x\n" * 4
+
+
+def test_what_lands_while_the_last_one_is_told_is_told_next(kept, tmp_path):
+    """systemd starts nothing for a change while the unit runs, so the unit looks until there is nothing new."""
+    folder = paths.home() / "in"
+    folder.mkdir()
+    name = kept.add("watch", "x", "{out}", path=str(folder)).item.name
+    old(folder / "one")
+    assert look(kept, name)
+    old(folder / "two")
+    # A bombadil that tells agentd, which takes what is due; the second time a file lands meanwhile.
+    here = tmp_path / "bin"
+    here.mkdir()
+    (here / "bombadil-check").symlink_to(CHECK)
+    due, told = kept.folder(name) / "due", tmp_path / "told"
+    (here / "bombadil").write_text(
+        f"#!/bin/bash\ncat '{kept.folder(name)}/said' >> '{told}'\n[ -e '{folder}/three' ] || "
+        f"touch -d '1 hour ago' '{folder}/three'\nrm -f '{due}'\n")
+    (here / "bombadil").chmod(0o755)
+    after = command(kept, name, "ExecStart")
+    assert after[-2] == "--after"
+    waits = subprocess.Popen([str(here / "bombadil-check"), *after[1:]])
+    time.sleep(1.2)
+    assert not told.exists()                 # not before agentd has read the first
+    due.unlink()
+    assert waits.wait(20) == 0
+    assert told.read_text().split() == [f"{folder}/two", f"{folder}/three"]
+    # A promise is over once it is told, so it has no such step; and agentd starts one look when it has read the word.
+    kept.add("promise", "y", "{out}", path=str(folder))
+    assert "--after" not in unit(kept, "promise-y")
+    old(folder / "four")
+    assert look(kept, name)
+    kept.sd.calls.clear()
+    kept.done(kept.take(name))
+    assert kept.sd.calls == [["systemctl", "--user", "start", "--no-block", f"bombadil-{name}.service"]]
+
+
+def test_a_seldom_look_goes_by_the_clock_on_the_wall(kept):
+    """A timer that counts seconds stands still while a laptop sleeps: "every day" would be every third."""
+    name = kept.add("watch", "Version 3", "out", check="echo x >> looks; exit 1", every=86400).item.name
+    timer = unit(kept, name, "timer")
+    assert re.search(r"^OnCalendar=\*:\d\d$", timer, re.MULTILINE) and "OnUnitInactiveSec" not in timer
+    assert command(kept, name)[1:3] == ["--every", "86400"]
+    looks, looked = kept.folder(name) / "work" / "looks", kept.folder(name) / "looked"
+    n = len(looks.read_text().split())
+    assert not look(kept, name) and not look(kept, name) and len(looks.read_text().split()) == n + 1
+
+    def ago(hours):
+        os.utime(looked, (time.time() - hours * 3600,) * 2)
+    ago(23)
+    assert not look(kept, name) and len(looks.read_text().split()) == n + 1
+    ago(23.9)
+    assert not look(kept, name) and len(looks.read_text().split()) == n + 2
+    # One that could not look tries again within the hour.
+    (kept.folder(name) / "check").write_text("#!/bin/bash\necho x >> looks\nexit 9\n")
+    ago(24)
+    assert not look(kept, name) and not look(kept, name) and len(looks.read_text().split()) == n + 4
+    # The list says when it will look, and not when the timer asks next.
+    os.utime(looked, (NOON, NOON))
+    kept.sd.timers = [{"next": (NOON + 1200) * 1e6, "unit": f"bombadil-{name}.timer"}]
+    assert kept.next_times() == {name: NOON + 1200 + 24 * 3600}
+    kept.pause(name)
+    kept.resume(name)
+    assert not looked.exists()
+    assert "OnUnitInactiveSec=3600" in unit(kept, kept.add("watch", "y", "y", check="exit 1", every=3600).item.name,
+                                            "timer")
 
 
 def test_one_file_appearing_or_changing(kept):

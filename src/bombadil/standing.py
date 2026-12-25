@@ -17,6 +17,7 @@ item in ~/.local/state/bombadil/standing/ keeps what the units themselves cannot
     work/        where it runs, so that a file it writes there is never taken for one of these
     was, said    what it found the last time, so a watcher speaks when something becomes so and not all the time
     fails        how often in a row the check could not look, and since when; `broken` when the user is to be told
+    looked       when the last look was that could (its time), for the ones that look seldom
     due          it has come true and agentd has not read it yet
     run          the command that starts when it comes true, exactly as it was given
     paused       the person paused it
@@ -34,6 +35,7 @@ nothing a person or a page wrote reaches a unit file except on one line of its o
 """
 
 import json
+import math
 import os
 import re
 import shlex
@@ -43,6 +45,7 @@ import sys
 import threading
 import time
 import unicodedata
+import zlib
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta
@@ -66,7 +69,9 @@ MAX_SCRIPT = 20_000
 MAX_OUT = 64_000             # of what a check printed (bin/bombadil-check cuts it there, at the start of a line)
 MIN_EVERY, MAX_EVERY = 15, 7 * 24 * 3600
 EVERY = {"promise": 60, "watch": 300}      # seconds between two looks when nobody said
-PATH_EVERY = 600             # a folder is also looked at this often: a change while the check ran is not seen
+PATH_EVERY = 600             # a path is also looked at this often, for what its watch could not see (a share)
+SELDOM = 4 * 3600            # a look as seldom as this goes by the wall clock: a laptop sleeps, and `every` would too
+HALF_HOUR = 1800             # bombadil-check --every looks this much early, so an hourly tick is not just too soon
 FARTHEST = 2 * 366 * 24 * 3600             # a promise for a time further off than this is a mistake
 LATE = 120.0                 # seconds after its time that a promise says it is late
 OWN_LATE = 600.0             # a watcher of Bombadil's own that does not want missed times: older than this is missed
@@ -294,38 +299,59 @@ class Line:
 # -- the check for a path --
 # Ours, so "tell me when a PDF lands in Downloads" needs no script from the agent. Each prints the full path of what it
 # found, one a line, and leaves what it has seen in .seen-next, which bin/bombadil-check keeps once the user is as good
-# as told. A file still being written (its time is a moment ago, or it is a browser's half download) waits a little and
-# is otherwise left for the next look. So is what is more than one look can carry, and what came while this one ran is
-# looked at before it ends.
+# as told. A file still being written is not there yet: something was written a moment ago, or, for up to a minute after
+# that, a program of the person's has it open to write (a download that stalls). `.again` then asks bombadil-check for
+# another look soon.
+
+_WRITTEN = """
+writing() { find /proc/[0-9]*/fd -maxdepth 1 -type l -perm -200 -lname '/*' -printf '%l\\n' 2>/dev/null; }
+fresh() {
+    local changed written age
+    read -r changed written < <(stat -c '%Z %Y' -- "$1" 2>/dev/null) || return 1
+    # A date that came with the file can be anything, one ahead of the clock too: the earlier of the two counts.
+    [ "$written" -lt "$changed" ] || written=$changed
+    age=$(($(date +%s) - written))
+    [ $age -gt -120 ] && [ $age -lt 60 ] || return 1
+    [ $age -ge 2 ] || return 0
+    [ -n "${open+x}" ] || open=$(writing)
+    [[ $'\\n'$open$'\\n' == *$'\\n'"$(realpath -- "$1")"$'\\n'* ]]
+}
+"""
 
 _LAND = """#!/bin/bash
 # What is new in a folder, since the last look. Written by Bombadil.
 export LC_ALL=C
 shopt -s nocasematch
-folder={folder}
-files={files}
-[ -d "$folder" ] || exit 1
+folder=@FOLDER@
+files=@FILES@
+ls -U -- "$folder/" > /dev/null 2>&1 || exit 1       # it is gone, or its disk does not answer
 list() (
     cd -- "$folder" 2>/dev/null || exit 0
+    [ "$(stat -c %d .)" = "$(stat -c %d ..)" ] || echo /      # a disk or a share is mounted there
     for f in *; do
         case $f in *$'\\n'* | *.part | *.crdownload | *.download | *.tmp | *.partial) continue ;; esac
         # shellcheck disable=SC2053  # a pattern on purpose
         [[ $f == $files ]] && [ -e "$f" ] && printf '%s\\n' "$f"
     done
     exit 0
-)
-fresh() {{ [ $(($(date +%s) - $(stat -c %Y -- "$folder/$1" 2>/dev/null || echo 0))) -lt 2 ]; }}
+)@WRITTEN@
 list | sort > .now
 if [ ! -e seen ]; then mv -f .now .seen-next; exit 1; fi
+if [ "$(grep -cx / seen)" != "$(grep -cx / .now)" ]; then
+    # A disk that went leaves an empty folder, and one that came brings what it had: neither makes a file new.
+    [ -s .now ] || exit 1
+    if grep -qx / .now; then mv -f .now .seen-next; exit 1; fi
+fi
 comm -12 seen .now > .seen-next
 found=1 size=0 waits=0
 for _ in 1 2 3; do
     left=
     while IFS= read -r f; do
-        while fresh "$f" && [ $waits -lt 8 ]; do sleep 1; waits=$((waits + 1)); done
-        if fresh "$f"; then left=1; continue; fi
+        if [ "$f" = / ]; then rm -f .seen-next; exit 1; fi      # the disk came while we looked
+        while fresh "$folder/$f" && [ $waits -lt 8 ]; do sleep 1; waits=$((waits + 1)); unset open; done
+        if fresh "$folder/$f"; then left=1; continue; fi
         [ -e "$folder/$f" ] || continue
-        size=$((size + ${{#folder}} + ${{#f}} + 2))
+        size=$((size + ${#folder} + ${#f} + 2))
         [ $size -le 60000 ] || break 2
         printf '%s\\n' "$f" >> .seen-next
         printf '%s\\n' "$folder/$f"
@@ -335,36 +361,43 @@ for _ in 1 2 3; do
     [ -n "$left" ] || [ -n "$(sort .seen-next | comm -13 - .now)" ] || break
 done
 sort -o .seen-next .seen-next
+[ -z "$left" ] || : > .again
 exit $found
 """
 
 _FILE = """#!/bin/bash
 # Has a file appeared or changed, since the last look? Written by Bombadil.
-file={file}
-mark() {{ stat -c '%Y %s %i' -- "$file" 2>/dev/null || echo none; }}
+file=@FILE@
+mark() { stat -c '%Y %s' -- "$file" 2>/dev/null || echo none; }@WRITTEN@
 now=$(mark)
 if [ ! -e seen ]; then printf '%s\\n' "$now" > .seen-next; exit 1; fi
-[ "$now" = "$(cat seen)" ] && exit 1
-for _ in 1 2 3 4 5; do
-    [ $(($(date +%s) - $(stat -c %Y -- "$file" 2>/dev/null || echo 0))) -lt 2 ] || break
-    sleep 1
-done
-now=$(mark)
+if [ "$now" = none ] || [ "$now" = "$(cat seen)" ]; then exit 1; fi
+if fresh "$file"; then : > .again; exit 1; fi
 printf '%s\\n' "$now" > .seen-next
-[ "$now" != none ] || exit 1
 printf '%s\\n' "$file"
 """
+
+
+def _fill(script: str, **what: str) -> str:
+    for key, value in {"WRITTEN": _WRITTEN.rstrip("\n"), **what}.items():
+        script = script.replace(f"@{key}@", value, 1)
+    return script
 
 
 def path_check(path: str) -> str:
     """The script that looks at a folder for new files (any, or the ones ~/Downloads/*.pdf means), or at a file for a
     change."""
     if os.path.isdir(path):
-        return _LAND.format(folder=shlex.quote(path), files="'*'")
+        return _fill(_LAND, FILES="'*'", FOLDER=shlex.quote(path))
     parent, name = os.path.split(path)
     if is_pattern(name):       # only * and ? are signs in it
-        return _LAND.format(folder=shlex.quote(parent), files=shlex.quote(re.sub(r"([^\w*?])", r"\\\1", name)))
-    return _FILE.format(file=shlex.quote(path))
+        return _fill(_LAND, FILES=shlex.quote(re.sub(r"([^\w*?])", r"\\\1", name)), FOLDER=shlex.quote(parent))
+    return _fill(_FILE, FILE=shlex.quote(path))
+
+
+def _watched(item: "Item") -> str:
+    """The folder or the file systemd watches for an item with a path."""
+    return str(Path(item.path).parent) if is_pattern(Path(item.path).name) else item.path
 
 
 def _script(text: str) -> str:
@@ -648,7 +681,8 @@ class Standing:
                  "",
                  "[Service]",
                  "Type=oneshot",
-                 "TimeoutStartSec=90",
+                 # With a path it goes on looking while a file is being written (each look has its own end).
+                 f"TimeoutStartSec={'infinity' if item.path else 90}",
                  "NoNewPrivileges=yes",
                  "Nice=10",
                  "Restart=on-failure",       # the disk was full or the machine went down: the word is left again
@@ -658,8 +692,14 @@ class Standing:
             if os.environ.get(var):
                 lines.append(f"Environment={_arg(var + '=' + os.environ[var]).replace('$$', '$')}")
         if item.checked:
-            lines.append(f"ExecCondition={_arg(_bin('bombadil-check'))} {_arg(folder)}")
-        lines += [f"ExecStart={_arg(_bin('bombadil'))} autopilot fire {item.name}", "", f"[{SECTION}]"]
+            check = _arg(_bin("bombadil-check")) + (f" --path {_arg(_watched(item))}" if item.path else "") \
+                + (f" --every {item.every}" if (item.every or 0) >= SELDOM else "")
+            lines.append(f"ExecCondition={check} {_arg(folder)}")
+        lines.append(f"ExecStart={_arg(_bin('bombadil'))} autopilot fire {item.name}")
+        if item.path and item.kind == "watch":
+            # systemd does not see what lands while this unit runs, so it looks until there is nothing new.
+            lines.append(f"ExecStart={check} --after {_arg(folder)}")
+        lines += ["", f"[{SECTION}]"]
         lines += [f"{key}={_esc(value)}" for key, value in keys if value not in (None, "")]
         return "\n".join(lines) + "\n"
 
@@ -677,11 +717,14 @@ class Standing:
             # From the end of one look to the start of the next, so a slow look is never on top of another.
             slack = max(1, min(60, item.every // 10))
             soon = 1 if item.path else min(30, item.every)       # at sign-in too: what came while it was off is seen
-            out["timer"] = head + f"[Timer]\nOnActiveSec={soon}\nOnUnitInactiveSec={item.every}\n" \
+            # That clock stands still while a laptop sleeps. A seldom look asks each hour whether it is time
+            # (bombadil-check --every), which also tries again within the hour when the network was not up yet.
+            often = f"OnCalendar=*:{zlib.crc32(item.name.encode()) % 60:02}\n" if item.every >= SELDOM \
+                else f"OnUnitInactiveSec={item.every}\n"
+            out["timer"] = head + f"[Timer]\nOnActiveSec={soon}\n{often}" \
                 + f"AccuracySec={slack}s\n\n[Install]\nWantedBy=timers.target\n"
         if item.path:
-            watched = str(Path(item.path).parent) if is_pattern(Path(item.path).name) else item.path
-            out["path"] = head + f"[Path]\nPathChanged={watched.replace('%', '%%')}\n\n" \
+            out["path"] = head + f"[Path]\nPathChanged={_watched(item).replace('%', '%%')}\n\n" \
                                  "[Install]\nWantedBy=paths.target\n"
         return out
 
@@ -766,7 +809,7 @@ class Standing:
                 return item
             folder = self.folder(item.name)
             # Files that came while a watcher was paused are not news; what a promise is for still is.
-            for f in ("fails", "broken", *(("work/seen",) if item.kind == "watch" else ()), "paused"):
+            for f in ("fails", "broken", "looked", *(("work/seen",) if item.kind == "watch" else ()), "paused"):
                 (folder / f).unlink(missing_ok=True)
             triggers = self._triggers(item.name)
             if triggers:
@@ -908,6 +951,8 @@ class Standing:
                     self._write(folder / "last.json", json.dumps({"at": firing.at}), 0o600)
                 for f in ("broken", "due"):      # `due` last: until it is gone, the check does not look again
                     (folder / f).unlink(missing_ok=True)
+                if firing.item.path:      # what landed while `due` was there was not looked at
+                    self._systemctl("start", "--no-block", f"bombadil-{name}.service")
 
     # -- lines nobody has seen --
     # A notice lives in agentd's memory. A promise's line is what the person asked for, so it is on the disk until
@@ -979,4 +1024,12 @@ class Standing:
             m = re.fullmatch(r"bombadil-(.+)\.timer", str(row.get("unit") if isinstance(row, dict) else ""))
             if m and isinstance(row.get("next"), (int, float)) and row["next"]:
                 out[m[1]] = row["next"] / 1e6
+        for name, tick in out.items():
+            item = self.get(name)
+            if item is not None and (item.every or 0) >= SELDOM:       # the timer asks each hour; when it will look
+                try:
+                    wait = (self.folder(name) / "looked").stat().st_mtime + item.every - HALF_HOUR - tick
+                except OSError:
+                    continue
+                out[name] = tick + max(0, math.ceil(wait / 3600)) * 3600
         return out

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Promises and watchers on a real systemd: real units, a real agentd (with the Fake provider) and a real folder.
 
-    python3 tests/standing/on_systemd.py        in a session of a user whose `systemctl --user` works; about 40 seconds
+    python3 tests/standing/on_systemd.py        in a session of a user whose `systemctl --user` works; about a minute
 
 pytest has a stand-in for systemd (tests/test_standing.py), so this is the check that systemd does what the units
 ask of it: fire at a time, catch up with one that went by, notice a file, look every so often, stay quiet while
@@ -97,6 +97,41 @@ async def main():
         assert out == f"{folder}/one  two's.pdf", out
         assert Path(group).name.startswith(procs.AGENT_SCOPES), group       # its doing is never taken for the person's
         ok("its command gets the path, and runs as the agent's")
+        whole, size, inbox, all_ = tmp / "whole.iso", tmp / "size", tmp / "in", tmp / "all"
+        inbox.mkdir()
+        await asyncio.to_thread(add, "promise", "whole", "The ISO is whole", path=str(whole),
+                                run=f"stat -c %s \"$OUT\" > '{size}'")
+        one = await asyncio.to_thread(add, "watch", "inbox", "{out} is in", path=str(inbox),
+                                run=f"printf '%s\n' \"$OUT\" >> '{all_}'")
+        await asyncio.sleep(1.5)
+
+        async def download():
+            with whole.open("w") as f:                 # nothing is told while it is written, or while it stalls
+                for pause in (1, 1, 1, 1, 1, 1, 1, 4):
+                    f.write("x")
+                    f.flush()
+                    await asyncio.sleep(pause)
+            return time.monotonic()
+        task = asyncio.create_task(download())
+        for n, gap in (("a", 0.0), ("b", 2.1), ("c", 0.6)):      # systemd starts nothing for what lands while it runs
+            await asyncio.sleep(gap)
+            (inbox / n).write_text("x")
+        await asyncio.sleep(1)
+        (inbox / "d.crdownload").write_text("x")
+        await asyncio.sleep(0.06)
+        (inbox / "d.crdownload").rename(inbox / "d")
+        began = time.monotonic()
+        async with asyncio.timeout(15):
+            while not all_.exists() or {Path(x).name for x in all_.read_text().splitlines()} != set("abcd"):
+                await asyncio.sleep(0.1)
+        ok("files that land close after one another are all told", time.monotonic() - began)
+        await asyncio.to_thread(kept.remove, one.name)
+        ended = await task
+        async with asyncio.timeout(12):
+            while not (size.exists() and size.read_text()):
+                await asyncio.sleep(0.1)
+        assert size.read_text() == "8\n", size.read_text()
+        ok("a slow download is told when it is whole", time.monotonic() - ended)
         said = tmp / "said"
         await asyncio.to_thread(a.d.jobs.start, "Reloaded", f"echo \"$(basename '{tmp}') 100%\" > '{said}'", seconds=2)
         systemctl("daemon-reload")                     # as every promise that is kept or let go does
@@ -145,7 +180,7 @@ async def main():
 
 if __name__ == "__main__":
     try:
-        asyncio.run(asyncio.wait_for(main(), 90))
+        asyncio.run(asyncio.wait_for(main(), 110))
     finally:
         k = Standing()
         for item in k.items():
