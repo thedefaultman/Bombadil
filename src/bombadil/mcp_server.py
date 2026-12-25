@@ -222,11 +222,32 @@ class OsTools:
         def set_watcher(a):
             return _autopilot({"op": "watch", **{k: a.get(k) for k in when}})
 
+        @t("set_routine",
+           "Do something again and again by itself: \"every night, clear old installers out of Downloads\", \"on Mondays "
+           "at nine, tell me what changed in the project\". Only when the user asks for it in this turn. First do it "
+           "once yourself, now, so they see what it does; then keep it with this. `title` is its short name in the "
+           "user's list. `when` is a systemd calendar time: `*-*-* 22:00`, `Mon *-*-* 09:00`, `Mon..Fri 08:30`, "
+           "`*-*-01 07:00`. Give one of `do` and `run`. `run` is a shell command, for what needs no judgment: it costs "
+           "no AI, so prefer it. `do` is the task in words you will be given each time, in a new conversation that "
+           "knows nothing of this one, so write everything it needs, with full paths. Move files to the trash with "
+           "`gio trash` and do not delete them. It waits until the user is away from the computer; `exact` true runs "
+           "it at that very time, when they named an hour that matters. `tell` true puts its answer above the bar "
+           "each time, for what they want to read. Each run has its own restore point, and two failures in a row "
+           "pause it. When you were asked to fix a paused one, the same title puts the new one in its place.",
+           {"title": {"type": "string"}, "when": {"type": "string"}, "do": {"type": "string"},
+            "run": {"type": "string"}, "exact": {"type": "boolean"}, "tell": {"type": "boolean"}}, ["title", "when"])
+        def set_routine(a):
+            return _autopilot({"op": "routine", **{k: a.get(k) for k in ("title", "when", "do", "run", "exact", "tell")}})
+
         @t("autopilot",
-           "What runs on its own on this computer: promises, watchers and background jobs, with when each looks next "
-           "and when it last spoke. list gives them with their names; pause, resume and stop take a name (or a title). "
+           "What runs on its own on this computer: routines, promises, watchers, background jobs, the machine's own "
+           "care and anything else on a timer, with when each comes next and how it last went. list gives them with "
+           "their names; pause, resume and stop take a name (or a title), and run runs a routine once this turn is "
+           "over. hold lets no routine and no upkeep start until release: \"hold everything\", \"resume everything\". "
+           "resume, run and release only when the user asked for it in this turn. "
            "Use it when the user asks what you are watching or wants one gone; never stop one they did not mean.",
-           {"op": {"type": "string", "enum": ["list", "pause", "resume", "stop"]}, "name": {"type": "string"}},
+           {"op": {"type": "string", "enum": ["list", "pause", "resume", "stop", "run", "hold", "release"]},
+            "name": {"type": "string"}},
            ["op"])
         def autopilot(a):
             return _autopilot({"op": a["op"], "name": a.get("name")})
@@ -367,7 +388,7 @@ def _autopilot(a: dict) -> str:
     """Ask agentd to keep, list, pause or stop a promise or a watcher (autopilot.py), as `_job` asks it for a job."""
     turn = os.environ.get("BOMBADIL_TURN", "")
     if not turn.isdigit():
-        raise ToolError("Promises and watchers can only be kept from inside a turn, and this process was not told "
+        raise ToolError("Promises, watchers and routines can only be kept from inside a turn, and this process was not told "
                         "which.")
     msg = {"type": "standing-tool", "id": uuid.uuid4().hex, "turn": int(turn),
            **{k: v for k, v in a.items() if v is not None}}

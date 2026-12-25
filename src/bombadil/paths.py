@@ -198,3 +198,9 @@ def browserd_socket() -> Path:
 def proposals_file() -> Path:
     """What waits for a press: the open proposals (docs/CONNECT.md)."""
     return _env_path("BOMBADIL_PROPOSALS", state_dir() / "proposals.json")
+
+
+def own_command(name: str) -> str:
+    """Our own command, the checkout's when this runs from one (as launcher._bombadil does)."""
+    local = Path(__file__).resolve().parents[2] / "bin" / name
+    return str(local) if local.exists() else f"/usr/bin/{name}"

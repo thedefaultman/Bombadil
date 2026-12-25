@@ -19,7 +19,7 @@ QtObject {
     signal windowOpened()
     // A button or a small x on a rows card was pressed, or a row that opens something was tapped.
     // DeskState answers the ones that are its own (Why? and the x on Watching, Open on Needs you, the
-    // disk on Machine, and on Away its Open and Why? and a tap on a row, which says it was seen); the
+    // disk on Machine, and on Away its Open, Why? and Undo and a tap on a row, which says it was seen); the
     // signals stay open for anyone else.
     signal rowAction(string widget, string key, string action)
     signal rowRemove(string widget, string key)
@@ -924,7 +924,7 @@ QtObject {
     // What a row may say: dots and plain lines, a button that is one of these. A row is agentd's words, so
     // only its shape is held here: known kinds, known tones, no row without a key, nothing past the sixth.
     // Every row "opens" its own having been seen: a tap on a row puts the card away (so does one on its header).
-    readonly property var awayButtons: ["Open", "Why?"]
+    readonly property var awayButtons: ["Open", "Why?", "Undo"]
     readonly property int awayMaxRows: 6
 
     function _cleanAwayRows(list) {
@@ -964,6 +964,7 @@ QtObject {
         const id = at >= 0 ? String(key).slice(at + 1) : ""
         if (action === "Open" && String(key).startsWith("dev:") && id !== "") outgoing({ type: "dev", action: "open", key: id })
         else if (action === "Why?" && String(key).startsWith("job:") && id !== "") outgoing({ type: "jobs", op: "why", id: id })
+        else if (action === "Undo" && String(key).startsWith("turn:")) outgoing({ type: "away", op: "undo", key: String(key) })
         awaySeen()
     }
 

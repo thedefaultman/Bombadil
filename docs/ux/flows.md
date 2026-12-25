@@ -1425,8 +1425,11 @@ sequenceDiagram
 3. When it comes true, one line rises above the pill with the sentence that was asked for. About a new file it has `Open`; a watcher's has `Stop watching`. It stays until the person presses something on it or its `×`, over a restart too. It does not wait for a sign-in or for the line under an open card, and during a turn it shows for 8 seconds over the turn's line and again when the turn ends.
 4. A watcher that speaks again keeps to its one line: `c.pdf is in Downloads · 3 times since 12:10`, and `Open` is the folder.
 5. A time that went by while the computer was off is told at the next sign-in: `Late, this was for 17:00: Call the dentist`. A line that nobody put away says what day it is from when it is said again: `From Tue 17:00: Call the dentist`.
-6. `autopilot`, `what are you watching`, `promises` or `my reminders` opens the one list of everything that runs on its own: Promises, Watching, Running now. Each row says how it looks, whether it runs a command, and when it last spoke or comes next, with `Pause` or `Resume` and `Stop`. A click on a row opens the drawer with the person's words, the check and what it last found, and the list stays beside it. `Tab` in the empty pill goes to the rows.
+6. `autopilot`, `what are you watching`, `promises` or `my reminders` opens the one list of everything that runs on its own: Routines, Promises, Watching, Running now, The machine's care, Something else. Each row says how it looks, whether it runs a command, and when it last spoke or comes next, with `Pause` or `Resume` and `Stop`. A click on a row opens the drawer with the person's words, the check and what it last found, and the list stays beside it. `Tab` in the empty pill goes to the rows.
 7. `pause new pdfs`, `resume new pdfs`, `stop watching new pdfs` and `forget the dentist` do the same by name, with no model.
+8. Something to do again and again is a routine: `every night, clear old installers out of Downloads`. It is done once at once, and the closing line says `I'll do this every night at 22:00.` What a turn kept, of any kind, stands beside its closing line as a small chip with a clock, its title, when, and `Stop`, and slides into the dot after 10 seconds.
+9. The next runs wait until nobody has touched the computer for 5 minutes, unless the person named the hour. Each is a turn with a restore point. Back at the computer, While you were away says what ran and how it ended, with `Undo` when it changed the system.
+10. `run clear old installers` runs it now, once, even when it is paused. `hold everything` keeps routines and the machine's own care waiting until `resume everything`, over a restart too; promises and watchers still speak.
 
 ### Where it breaks and what the person sees
 
@@ -1441,9 +1444,14 @@ sequenceDiagram
 | agentd is not running when it comes true | The line comes when agentd is back | `src/bombadil/autopilot.py` (`start`) |
 | More lines than there is room for | Four are up. The rest come back, the newest first, as those are put away | `src/bombadil/notices.py`, `src/bombadil/autopilot.py` (`_fill`) |
 | `stop <name>` could mean two things | It goes to the agent, which asks: two rows with that title, an app or a project of that name, or a question (`cancel the dentist?`) | `src/bombadil/launcher.py` (`_kept_action`) |
-| The person asks for something every night | The agent says it cannot do that yet: routines are Designed | [the brief](../design/passenger-brief.md#4-promises-that-keep-and-one-autopilot-list) |
+| A routine fails | Its row says `did not work 22:04` and its last line. After the second in a row it is paused and one red line says so, with `Fix` (a turn that puts a mended one in its place, or resumes it) and `Stop`. The line is there after a restart too | `src/bombadil/standing.py` (`ended`), `src/bombadil/autopilot.py` (`_mend`) |
+| A routine comes due with no network, or with the plan used up | Nothing. It runs once when it can, and that is no failure. A routine that needs no AI goes ahead of it | `src/bombadil/agentd.py` (`_routine_start`) |
+| The plan runs out in the middle of a routine | It is due again and runs once the limit has lifted, unless it was stopped, paused or held meanwhile | `src/bombadil/agentd.py` (`_routine_again`), `src/bombadil/standing.py` (`again`, `begin`) |
+| `resume everything`, and a timer of the machine will not start | `Routines run again. Could not start “<name>” again: <why>. It starts by itself when the computer does.` | `src/bombadil/upkeep.py` (`release`) |
+| `Undo` in While you were away, and something else ran after it | Nothing is undone, and the line says so. After `Undo` in the pill the card's own is gone | `src/bombadil/agentd.py` (`_away_undo`), `src/bombadil/away.py` (`undoes`) |
+| The agent says "I'll let you know" and sets up nothing | It is asked once, before the turn ends, to keep the promise or to take it back; the person sees the second answer | `bin/bombadil-promise-check` |
 
-Tests: `tests/test_standing.py` and `tests/test_autopilot.py` (the units, the looks, the lines, the list and the words, with a stand-in for systemd), `tests/test_pill_qml.py` and `tests/test_connect_cards_qml.py` (the line and the list in the bar), and `tests/standing/on_systemd.py` on a real systemd. How it is built is in [Autopilot](../architecture/autopilot.md).
+Tests: `tests/test_routines.py`, `tests/test_routine_turns.py` and `tests/test_promise_check.py` (routines, holding, the machine's care, the promise check), `tests/test_standing.py` and `tests/test_autopilot.py` (the units, the looks, the lines, the list and the words, with a stand-in for systemd), `tests/test_pill_qml.py` and `tests/test_connect_cards_qml.py` (the line and the list in the bar), and `tests/standing/on_systemd.py` on a real systemd. How it is built is in [Autopilot](../architecture/autopilot.md).
 
 ## 27. From a repeat to a word
 
