@@ -1,7 +1,7 @@
 #!/bin/sh
 # The screen GRUB asks for the disk's password on: Inter, and the ground with the mark behind it.
 #
-# grub-mkconfig runs the scripts in this folder in name order, and the cryptomount of the entry that starts is
+# grub-mkconfig runs the scripts in this folder in name order, and a cryptomount further down grub.cfg is
 # what asks for the password, so this one comes first (a theme, which GRUB only applies once the menu shows, would
 # never be seen: the menu is hidden). It says nothing unless the terminal is the graphical one: bombadil-install sets that
 # (/etc/default/grub.d/bombadil.cfg) only after it has made the font, and a test install that reads GRUB on
