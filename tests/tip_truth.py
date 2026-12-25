@@ -12,9 +12,12 @@ Nothing here knows a scene: it only says what the code says. The scene's example
 import asyncio
 import json
 import re
+import tempfile
 from collections import defaultdict
 from pathlib import Path
 from types import SimpleNamespace
+
+import pytest
 
 from bombadil import (
     agentd,
@@ -131,10 +134,12 @@ def launched(said, home, monkeypatch):
     """The launcher's words for what it does: its lines while it works, what it answers, and where words go."""
     routes = {}
     for words in ("How am I connected?", "Where did my disk go?", "How's the machine?", "pause Claude",
-                  "resume claude", "undo", "desk", "widgets", "brain", "where did this come from?"):
+                  "resume claude", "undo", "desk", "widgets", "brain", "where did this come from?", "this computer",
+                  "lock", "set a password", "bluetooth"):
         routes[words] = launcher.match(words, [SimpleNamespace(name="tickets", title="Tickets")], busy=True)
     said.routes = routes
-    for action in (routes["How am I connected?"], routes["Where did my disk go?"], routes["undo"]):
+    for action in (routes["How am I connected?"], routes["Where did my disk go?"], routes["undo"],
+                   routes["this computer"], routes["lock"], routes["bluetooth"]):
         said.add("line", launcher.Launcher.doing(action), f"launcher.Launcher.doing({action.kind})")
     # "Opened Tickets.": the drawer's answer is not the sentence; the launcher's is.
     placement = SimpleNamespace(show=lambda name: f"{name} shown", hide=lambda name: "", close=lambda name: "")
@@ -166,6 +171,28 @@ def launched(said, home, monkeypatch):
     said.pressed = text
     for wid, widget in desk.WIDGETS.items():
         said.add("label", widget.title, f"desk.WIDGETS[{wid}]")
+    computer_words(said, lx, monkeypatch)
+
+
+def computer_words(said, lx, monkeypatch):
+    """The words that lock the screen and open the password and Bluetooth, with the commands answering as they do."""
+    # bombadil-lock's own sentence for an account with no password, as the script has it.
+    script = (ROOT / "packaging/bombadil/root/usr/bin/bombadil-lock").read_text(encoding="utf-8")
+    no_password = re.search(r"1\) echo '([^']+)'; return 3", script).group(1)
+    monkeypatch.setattr(launcher.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(launcher.hardware, "probe",
+                        lambda **_kw: [launcher.hardware.Row("bluetooth", "Bluetooth", launcher.hardware.WORKS)])
+    monkeypatch.setattr(lx, "details", lambda argv, toggle=False: "shown")
+    for code, out in ((3, no_password), (0, "")):
+        monkeypatch.setattr(lx, "_run", lambda argv, _c=code, _o=out, **_kw: SimpleNamespace(
+            args=argv, returncode=_c, stdout=_o, stderr=""))
+        ok, text = lx.run(said.routes["lock"])
+        assert ok is (code == 0) and (ok or text == no_password)
+        said.add("line", text, "launcher.Launcher._lock")
+    for word in ("set a password", "bluetooth"):
+        ok, text = lx.run(said.routes[word])
+        assert ok, text
+        said.add("line", text, f"launcher.Launcher._{said.routes[word].kind}")
 
 
 class _Snaps(snapshots.Snapshots):
@@ -270,6 +297,19 @@ def drawn(said):
         if mount.startswith("/") and full:
             said.add("bar", mount, "sysmap.capture_disks")
             said.bars[mount] = (int(full.group(1)), node.get("state") in ("warn", "bad"))
+    # A laptop on which everything works, as tests/test_hardware.py has it, with the names of its parts.
+    import fake_sys
+    with tempfile.TemporaryDirectory() as tmp, pytest.MonkeyPatch.context() as mp:
+        tree = fake_sys.intel(Path(tmp))
+        (tree.root / "class/dmi/id/product_version").write_text("")     # a computer with no model to its name
+        (tree.root / "class/dmi/id/product_name").write_text("")
+        mp.setenv("BOMBADIL_SYS", str(tree.root))
+        mp.setattr(sysmap.hardware, "database", fake_sys.names)
+        said.computer = sysmap.capture("computer", budget=5.0)
+    said.add("picture", said.computer["card"]["title"], "sysmap.capture_computer")
+    said.add("line", said.computer["line"], "sysmap.capture_computer")
+    for node in said.computer["card"]["nodes"]:
+        said.add("box", node["label"], "sysmap.capture_computer")
 
 
 def agent_says(said, monkeypatch):
@@ -291,10 +331,11 @@ def agent_says(said, monkeypatch):
         for kind, kw in seen:
             if kind == "status":
                 said.add("line", kw["text"], "agentd.AgentD.stop")
-        for words, card in (("How am I connected?", said.network), ("Where did my disk go?", said.disks)):
+        for words, card in (("How am I connected?", said.network), ("Where did my disk go?", said.disks),
+                            ("this computer", said.computer)):
             seen.clear()
             action = said.routes[words]
-            monkeypatch.setattr(agentd.sysmap, "capture", lambda *a, _c=card, **k: {"card": {**_c["card"], "text": "x"}})
+            monkeypatch.setattr(agentd.sysmap, "capture", lambda *a, _c=card, **k: {**_c, "card": {**_c["card"], "text": "x"}})
             await d.picture(action, words)
             for kind, kw in seen:
                 if kind == "local" and kw.get("text"):

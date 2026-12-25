@@ -1,0 +1,14 @@
+[Unit]
+Description=Bombadil live: Broadcom's own Wi-Fi driver, for a chip that needs it
+# Nothing waits for this one: the desktop starts beside it, and Wi-Fi appears when the driver is ready.
+ConditionPathExists=/var/lib/bombadil/drivers/broadcom
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# The build takes seconds. A chip or a stick that hangs is given up on.
+TimeoutStartSec=5min
+Nice=10
+IOSchedulingClass=idle
+ExecStart=/usr/bin/bash /usr/lib/bombadil-live/drivers
+[Install]
+WantedBy=multi-user.target

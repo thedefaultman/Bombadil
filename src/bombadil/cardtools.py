@@ -15,7 +15,7 @@ import json
 import os
 import socket
 
-from . import cards, config, paths, sysmap
+from . import cards, config, hardware, paths, sysmap
 
 ACK_TIMEOUT = 2.0
 
@@ -95,17 +95,19 @@ SHOW_CARD = (
     "(every box has side before or after; the same key on both sides puts them on one row), timeline (boxes "
     "with a time). At most 12 boxes and 16 links, labels up to 32 characters, one plain sentence in `say`. "
     "Highlight the box to look at. It draws diagrams only (messages, tasks and lists come from the person's "
-    "connections). For THIS machine's network, boot, a service, disks, sound or screens use "
-    "system_map instead: it reads the real machine, and you must never draw its state from memory. After "
-    "the picture say one short line, not a description of it."
+    "connections). For THIS machine's network, boot, a service, disks, sound, screens or what "
+    "works on it use system_map instead: it reads the real machine, and you must never draw its state from "
+    "memory. After the picture say one short line, not a description of it."
 )
 SYSTEM_MAP = (
     "Draw a picture of a part of this machine, captured from the real machine in a fraction of a second "
     "(no model involved): network (this laptop, Wi-Fi or cable, the router, the internet and the AI "
     "provider, the first broken link in red), boot (what starts when the machine boots, the slow step in "
     "amber), service (one service and what it needs; give target), disks (disks, partitions, where they are "
-    "mounted and how full), sound (which app plays to which speaker) or screens (the monitors). Use it for "
-    "\"how am I connected\", \"why is boot slow\", \"where did my disk go\", \"what does bluetooth need\". "
+    "mounted and how full), sound (which app plays to which speaker), screens (the monitors) or computer "
+    "(what this computer is made of: graphics, Wi-Fi, Bluetooth, sound, camera and so on, what works and what "
+    "needs a driver; give target for one part). Use it for \"how am I connected\", \"why is boot slow\", \"where "
+    "did my disk go\", \"what does bluetooth need\", \"does my camera work\". "
     "highlight names a box id to point at (optional); say adds one sentence under the picture (optional, "
     "plain words, at most 160 characters). The result is the picture in words: add one short line, don't "
     "repeat it."
@@ -138,7 +140,8 @@ def register(tools) -> None:
 
     @t("system_map", SYSTEM_MAP, {
         "kind": {"type": "string", "enum": list(sysmap.KINDS)},
-        "target": {"type": "string", "description": "service only: the unit, like bluetooth or NetworkManager."},
+        "target": {"type": "string", "description": "service: the unit, like bluetooth or NetworkManager. computer: "
+                                                    f"one part ({', '.join(hardware.KEYS)}), or nothing for all."},
         "highlight": {"type": "string", "description": "The id of a box to point at."},
         "say": {"type": "string", "description": "One sentence under the picture."},
     }, ["kind"])
@@ -149,4 +152,6 @@ def register(tools) -> None:
             return str(e)
         card = sysmap.apply_overrides(res["card"], a.get("highlight"), a.get("say"))
         shown, note = deliver(card)
-        return card["text"] + ("\n(shown above the bar)" if shown else f"\n({note})")
+        # The picture of the computer folds what works into one line; the agent gets every part.
+        words = "\n".join(filter(None, [card["text"], res.get("words")]))
+        return words + ("\n(shown above the bar)" if shown else f"\n({note})")

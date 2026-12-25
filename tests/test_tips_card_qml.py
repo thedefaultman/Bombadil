@@ -32,7 +32,8 @@ QtTest = pytest.importorskip("PySide6.QtTest", exc_type=ImportError)
 
 ROOT = Path(__file__).resolve().parents[1]
 SHELL = ROOT / "shell"
-SAMPLE = Facts(ai="Claude", installed=True, app="Customer Dashboard", project="myapp", desk_seen=True, keep=True)
+SAMPLE = Facts(ai="Claude", installed=True, app="Customer Dashboard", project="myapp", desk_seen=True, keep=True,
+                  bluetooth=True)
 SIZES = [(1280, 720), (1920, 1080)]
 FADE = "QQuickNumberAnimation"
 
@@ -448,7 +449,7 @@ def test_a_press_for_a_tip_that_is_not_the_cards_sends_nothing(make):
 def test_a_tip_with_no_button_draws_its_marks_which_are_not_buttons(make):
     c = make(kept=True)
     seen = {}
-    while len(seen) < 20:
+    while len(seen) < 23:
         card = c.tips.message()["card"]
         if card["id"] in seen:
             break
@@ -501,7 +502,7 @@ def test_every_card_tip_of_the_real_table_renders_without_overflow(make, tmp_pat
     messages = all_card_messages(tmp_path)
     table = {r.id: r for r in tips_mod.read_table()}
     cards = [i for i, r in table.items() if r.card and tips_mod.backed(r, SAMPLE)]
-    assert sorted(messages) == sorted(cards) and len(cards) == 17                  # the three app-only tips are the app's
+    assert sorted(messages) == sorted(cards) and len(cards) == 20                # the three app-only tips are the app's
     for width, height in SIZES:
         c = make(width, height)
         for tid, msg in messages.items():
@@ -528,7 +529,8 @@ def test_every_card_tip_of_the_real_table_renders_without_overflow(make, tmp_pat
 
 def test_a_long_name_in_a_button_is_elided_and_never_overflows(make):
     longest = "M" * 18
-    facts = Facts(ai="Claude", installed=True, app=longest, project="myapp", desk_seen=True, keep=True)
+    facts = Facts(ai="Claude", installed=True, app=longest, project="myapp", desk_seen=True, keep=True,
+                  bluetooth=True)
     c = make(kept=True, facts=facts)
     for _ in range(20):
         msg = c.tips.message()

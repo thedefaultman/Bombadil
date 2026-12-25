@@ -1,0 +1,68 @@
+#!/bin/bash
+# What hypridle.conf (beside this) does to the screens.
+#
+#   screen dim | undim   turn the light down, and back to exactly what it was
+#   screen off | on      the picture off and on
+#   screen woke          after the computer slept
+#
+# Nothing here can fail in a way that matters: a machine without a backlight (a desktop computer) is not dimmed.
+export LC_ALL=C
+shopt -s nullglob
+
+lights=${BOMBADIL_SYS:-/sys}/class/backlight
+run=${XDG_RUNTIME_DIR:-/run/user/$UID}/bombadil
+kept=$run/dimmed
+
+# Only the backlight class: a keyboard's lights are not the screen.
+set_light() { timeout 2 brightnessctl --quiet --class=backlight --device="$1" set "$2" >/dev/null 2>&1; }
+# (After a crash this session still names the Hyprland that is gone; then whichever runs is asked.)
+picture() {
+    local what="hl.dsp.dpms({ action = \"$1\" })"
+    timeout 3 hyprctl dispatch "$what" >/dev/null 2>&1 || timeout 3 hyprctl -i 0 dispatch "$what" >/dev/null 2>&1
+}
+
+# One at a time: whoever touches a key while the light is still going down gets it back after that, not before.
+alone() { { mkdir -p "$run" && exec 9>"$run/light.lock"; } 2>/dev/null && flock -w 5 9; }
+
+undim() {
+    local name was
+    [[ -e $kept ]] || return 0
+    while read -r name was; do set_light "$name" "$was"; done <"$kept"
+    rm -f "$kept"
+}
+
+case ${1:-} in
+    dim)
+        alone
+        # hypridle can say it twice (a video that ends starts its count again); the light it finds then is the dim one.
+        [[ -e $kept ]] && exit 0
+        # All of them are read before the first is changed: two names can be the same light.
+        dim=()
+        for light in "$lights"/*; do
+            now="" most=""
+            { read -r now <"$light/brightness"; read -r most <"$light/max_brightness"; } 2>/dev/null
+            [[ $now =~ ^[0-9]+$ && $most =~ ^[0-9]+$ ]] || continue
+            # A tenth of full, and never 0, which is no light at all on some screens. What is darker already stays.
+            low=$((most / 10 > 0 ? most / 10 : 1))
+            ((now > low)) && dim+=("${light##*/} $now $low")
+        done
+        ((${#dim[@]})) || exit 0
+        # Written down first: a light that cannot be given back is not taken.
+        for light in "${dim[@]}"; do echo "${light% *}"; done >"$kept" 2>/dev/null || exit 0
+        for light in "${dim[@]}"; do set_light "${light%% *}" "${light##* }"; done
+        ;;
+    undim) alone; undim ;;
+    off) picture off ;;
+    on) picture on ;;
+    woke)
+        picture on
+        # hypridle does each thing once until somebody touches a key. A lid that opens is not a key, so a computer that
+        # woke in a bag would stay lit and awake. Starting it again starts the count again (and gives the light back).
+        systemctl --user --no-block restart bombadil-idle.service >/dev/null 2>&1
+        ;;
+    *)
+        echo "screen: no such thing to do: ${1:-(none)}" >&2
+        exit 2
+        ;;
+esac
+exit 0

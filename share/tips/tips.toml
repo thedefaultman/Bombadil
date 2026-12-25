@@ -475,3 +475,71 @@ beats = [
   { line = "Undone. System files go back to before “install htop” when you restart. Your home folder and apps stay as they are.", tag = "template", phase = 2 },
   { hold = 900 },
 ]
+
+[[tip]]
+id = "computer"
+section = "machine"
+order = 7
+line = "See what works on this computer."
+words = "this computer"
+marks = []
+needs = []
+card = true
+tried_when = ["local:picture:computer"]
+captions = ["You ask", "It works", "You have it"]
+beats = [
+  { key = "super" },
+  { type = "this computer" },
+  { key = "enter", phase = 1 },
+  { stone = "rest", line = "Drawing this computer", tag = "template" },
+  { picture = "This computer", tag = "template", boxes = ["Everything works"], phase = 2 },
+  { line = "Everything works here.", tag = "template" },
+  { hold = 1600 },
+]
+
+[[tip]]
+id = "lock"
+section = "machine"
+order = 8
+line = "Say lock when you step away."
+words = "lock"
+marks = []
+needs = ["installed"]
+card = true
+tried_when = ["local:lock"]
+captions = ["You ask", "It works", "You have it"]
+beats = [
+  { key = "super" },
+  { type = "lock" },
+  { key = "enter", phase = 1 },
+  { stone = "rest", line = 'Set a password first: type "set a password".', tag = "template" },
+  { type = "set a password" },
+  { key = "enter" },
+  { line = "Opened the password.", tag = "template" },
+  { type = "lock", phase = 2 },
+  { key = "enter" },
+  { line = "Locked.", tag = "template" },
+  { hold = 800 },
+]
+
+[[tip]]
+id = "bluetooth"
+section = "machine"
+order = 9
+line = "Say bluetooth to connect headphones."
+words = "bluetooth"
+marks = []
+needs = ["bluetooth"]
+card = true
+tried_when = ["local:bluetooth"]
+captions = ["You ask", "It works", "You have it"]
+beats = [
+  { key = "super" },
+  { type = "bluetooth" },
+  { key = "enter", phase = 1 },
+  { stone = "rest", line = "Opening Bluetooth", tag = "template" },
+  { line = "Opened Bluetooth.", tag = "template" },
+  { window = "Bluetooth", tag = "model", rows = [["Headphones", "New"], ["Mouse", "Connected"]], phase = 2 },
+  { window = "Bluetooth", tag = "model", rows = [["Headphones", "Connected"], ["Mouse", "Connected"]], reload = true },
+  { hold = 1300 },
+]

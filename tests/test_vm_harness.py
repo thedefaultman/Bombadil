@@ -115,7 +115,10 @@ def smoke_word(options: str) -> str | None:
 
 def test_the_entries_are_numbered_without_gaps_and_sorted_by_their_names():
     files = entry_files()
-    assert [f.name[:2] for f in files] == [f"{n:02d}" for n in range(1, len(files) + 1)]
+    # The safe graphics entry is 10-: after every test entry, so scripts/test-vm.sh and scripts/wsl-vm.sh count the same
+    # number of presses down (MENU_DOWN) to an entry as they always have, on an older ISO too.
+    assert files[-1].name == "10-bombadil-safe-graphics.conf"
+    assert [f.name[:2] for f in files[:-1]] == [f"{n:02d}" for n in range(1, len(files))]
     for f in files:
         assert entry(f)["sort-key"] == f.name[:2], f.name
     assert {smoke_word(entry(f)["options"]) for f in files} >= {
@@ -149,12 +152,26 @@ def test_every_test_entry_keeps_its_kernel_output_for_the_serial_log():
         assert "console=ttyS0,115200" in options and "quiet" not in options.split(), f.name
 
 
-def test_a_release_build_drops_every_test_entry_and_keeps_the_first():
+def test_every_menu_down_of_the_host_script_lands_on_the_entry_of_its_mode():
+    # systemd-boot sorts by sort-key and starts on the default, the first one: MENU_DOWN=n is the entry n below it.
+    text = TEST_VM.read_text()
+    order = [entry(f)["options"] for f in sorted(entry_files(), key=lambda f: entry(f)["sort-key"])]
+    wanted = {"1": "", "2": "install", "3": "install-encrypted", "4": "refresh", "5": "install-update"}
+    assert set(re.findall(r"MENU_DOWN=(\d+)", text)) == set(wanted)
+    for down, word in wanted.items():
+        assert smoke_word(order[int(down)]) == word, down
+    assert smoke_word(order[0]) is None and "nomodeset" not in order[0]
+
+
+def test_a_release_build_drops_every_test_entry_and_keeps_the_first_and_the_safe_one():
     import fnmatch
 
     glob = re.search(r'rm -f "\$profile"/efiboot/loader/entries/(\S+)', BUILD_ISO.read_text()).group(1)
     names = [f.name for f in entry_files()]
-    assert [n for n in names if not fnmatch.fnmatch(n, glob)] == ["01-bombadil.conf"]
+    kept = [n for n in names if not fnmatch.fnmatch(n, glob)]
+    assert kept == ["01-bombadil.conf", "10-bombadil-safe-graphics.conf"]
+    assert [entry(ENTRIES / n)["title"] for n in kept] == ["Bombadil", "Bombadil (safe graphics)"]
+    assert not any(smoke_word(entry(ENTRIES / n)["options"]) is not None for n in kept)
 
 
 def modes_the_smoke_handles() -> set[str]:
@@ -311,7 +328,7 @@ def test_the_package_checks_name_the_six_owned_paths_and_the_facts_of_the_brief(
         "package-repo-above-core",
         "package-no-build-path-in-etc",
         "package-repo-db-readable-by-everyone",
-        "package-ledger-has-every-unit",
+        "package-ledger-has-the-listed-units",
         "package-greetd-runs-the-packages-config",
         "package-os-release-logo",
         "package-browser-env",
@@ -341,25 +358,25 @@ def test_the_smokes_unit_lists_are_the_packages_own():
         [f"system {u}" for u in enable_list("enable.system")]
         + [f"user {u}" for u in enable_list("enable.user")]
     )
-    assert len(enable_list("enable.system")) + len(enable_list("enable.user")) == 8
-    loops = re.findall(r"for u in ([a-z -]+); do", smoke_function("unit_checks"))
+    assert len(enable_list("enable.system")) + len(enable_list("enable.user")) == 11
+    loops = re.findall(r"for u in ([a-z. -]+); do", smoke_function("unit_checks").replace("\\\n", " "))
     system, user, static = (set(words.split()) for words in loops)
-    assert system == {u.removesuffix(".service") for u in enable_list("enable.system") if u.endswith(".service")}
-    timers = [u for u in enable_list("enable.system") if not u.endswith(".service")]
+    timers = [u for u in enable_list("enable.system") if u.endswith(".timer")]
     assert timers == ["bombadil-updates-check.timer"] and f"systemctl is-enabled {timers[0]}" in smoke_function("unit_checks")
+    assert system == set(enable_list("enable.system")) - set(timers)   # by their whole names: one of them is a socket
     assert user == {u.removesuffix(".service") for u in enable_list("enable.user")}
-    # The two that Hyprland starts, and the prober that agentd starts, have no [Install] section, and are not in
-    # either list.
+    # The three that Hyprland starts, the one bombadil-lock does and the prober that agentd starts have no [Install]
+    # section, and are not in either list.
     units = PAYLOAD / "usr/lib/systemd/user"
     no_install = {
         p.stem for p in units.glob("*.service") if not re.search(r"^\[Install\]", p.read_text(), re.M)
     }
-    assert static == no_install == {"bombadil-agentd", "bombadil-probe", "bombadil-shell"}
+    assert static == no_install == {"bombadil-agentd", "bombadil-probe", "bombadil-shell", "bombadil-idle", "bombadil-lock"}
 
 
 def test_the_ledger_check_wants_exactly_the_listed_lines(tmp_path):
     ledger = tmp_path / "enabled-units"
-    six = [
+    listed = [
         "system bombadil-brain-watch.service",
         "system bombadil-connect.service",
         "system bombadil-smoke.service",
@@ -370,15 +387,15 @@ def test_the_ledger_check_wants_exactly_the_listed_lines(tmp_path):
 
     def run():
         script = (
-            f"ledger={ledger}\nlisted_units=({' '.join(chr(34) + u + chr(34) for u in six)})\nledger_has_every_unit"
+            f"ledger={ledger}\nlisted_units=({' '.join(chr(34) + u + chr(34) for u in listed)})\nledger_has_the_listed"
         )
-        return run_functions(["ledger_has_every_unit"], script)
+        return run_functions(["ledger_has_the_listed"], script)
 
-    ledger.write_text("\n".join(reversed(six)) + "\n")
+    ledger.write_text("\n".join(reversed(listed)) + "\n")
     assert run().returncode == 0
-    ledger.write_text("\n".join(six[:5]) + "\n")
+    ledger.write_text("\n".join(listed[:-1]) + "\n")
     assert run().returncode != 0
-    ledger.write_text("\n".join(six + ["user bombadil-extra.service"]) + "\n")
+    ledger.write_text("\n".join(listed + ["user bombadil-extra.service"]) + "\n")
     assert run().returncode != 0
     ledger.unlink()
     assert run().returncode != 0
@@ -1430,6 +1447,21 @@ def test_build_in_container_gives_the_dev_server_switch_to_a_package_build_and_t
     assert "BOMBADIL_TEST_ENTRIES=1" in args and not [a for a in args if a.startswith("BOMBADIL_DEV_SERVER")]
 
 
+def test_build_in_container_hands_on_the_switch_that_leaves_the_driver_sets_out(tmp_path):
+    host = Host(tmp_path)
+    env = {
+        "PATH": f"{host.stub / 'bin'}:{os.environ['PATH']}",
+        "STUB": str(host.stub),
+        "HOME": str(host.stub),
+        "CONTAINER_RUNTIME": str(host.stub / "bin/docker"),
+    }
+    script = host.tree / "scripts/build-in-container.sh"
+    for extra, want in (({}, False), ({"BOMBADIL_NO_DRIVERS": "1"}, True)):
+        (host.stub / "docker.args").unlink(missing_ok=True)
+        subprocess.run(["bash", str(script)], env={**env, **extra}, capture_output=True, check=True)
+        assert ("BOMBADIL_NO_DRIVERS=1" in host.calls("docker.args")) is want
+
+
 def test_build_in_container_builds_a_release_image_from_signed_packages_with_no_key_in_the_container(tmp_path):
     # The key is in the container that builds and signs the packages, and never in the one that installs npm packages as root.
     host = Host(tmp_path)
@@ -1562,6 +1594,7 @@ def test_the_isos_key_names_every_script_that_the_iso_build_runs():
         called |= set(re.findall(r"\$root/(scripts/[\w./-]+\.sh)\b", "\n".join(code)))
     assert {
         "scripts/build-package.sh",
+        "scripts/driver-sets.sh",
         "scripts/pacman-conf-with-repo.sh",
         "scripts/release/dev-key.sh",
         "scripts/release/verify-repo.sh",
@@ -1583,6 +1616,7 @@ def test_the_isos_key_covers_what_the_two_packages_and_their_signing_are_made_fr
         "install",
         "scripts/build-package.sh",
         "scripts/build-iso.sh",
+        "scripts/driver-sets.sh",
         "scripts/pacman-conf-with-repo.sh",
         "scripts/release/make-signing-key.sh",
         "scripts/release/dev-key.sh",
@@ -1647,6 +1681,7 @@ class WslTree:
             "packaging/bombadil-keyring/PKGBUILD",
             "packaging/bombadil-keyring/revoked",
             "scripts/build-package.sh",
+            "scripts/driver-sets.sh",
             "scripts/pacman-conf-with-repo.sh",
             "scripts/release/verify-repo.sh",
             "docs/page.md",
@@ -1731,6 +1766,7 @@ def test_the_iso_is_built_after_the_key_with_the_key_folder_and_reused_only_whil
             "packaging/bombadil-keyring/revoked",
             "packaging/bombadil/PKGBUILD",
             "scripts/build-iso.sh",
+            "scripts/driver-sets.sh",
             "scripts/pacman-conf-with-repo.sh",
         ),
         start=2,

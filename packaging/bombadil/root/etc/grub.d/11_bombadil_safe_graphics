@@ -1,0 +1,26 @@
+#!/bin/sh
+# "Bombadil (safe graphics)" in the menu F4 shows at the start: the same system with no graphics driver, on the picture the
+# firmware set up, for a screen that stays black.
+#
+# The entry is 10_linux's own first one with one more kernel argument, so its disk, its password, its kernel and
+# its initramfs are the ones the normal entry has, now and each time grub.cfg is written again. The kernel is
+# /boot/vmlinuz-linux by name, so an update or an undo changes both entries at once.
+#
+# NVIDIA's driver does not look at nomodeset, so its modules are kept out by name. A computer without it does not mind.
+#
+# Nothing here may stop grub-mkconfig: a menu without this entry still starts the computer.
+linux="${0%/*}/10_linux"
+[ -x "$linux" ] || exit 0
+GRUB_CMDLINE_LINUX_DEFAULT="${GRUB_CMDLINE_LINUX_DEFAULT:-} nomodeset module_blacklist=nvidia,nvidia_modeset,nvidia_drm,nvidia_uvm"
+GRUB_DISABLE_SUBMENU=
+GRUB_SAVEDEFAULT=false
+export GRUB_CMDLINE_LINUX_DEFAULT GRUB_DISABLE_SUBMENU GRUB_SAVEDEFAULT
+entry=$("$linux" 2>/dev/null | awk '!inside && /^menuentry / { inside = 1; next } inside { print } inside && /^}/ { exit }')
+# Only a whole entry goes in: grub-mkconfig refuses the file, and with it the install, when a bracket is missing.
+case "$entry" in
+  *"	linux	"*" nomodeset "*"
+}") ;;
+  *) echo "The safe graphics entry was not made: 10_linux wrote nothing it can be made from" >&2; exit 0 ;;
+esac
+echo "menuentry 'Bombadil (safe graphics)' --class bombadil --class gnu-linux --class gnu --class os \$menuentry_id_option 'bombadil-safe-graphics' {"
+printf '%s\n' "$entry"

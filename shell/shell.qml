@@ -204,6 +204,21 @@ ShellRoot {
         function state(): string { return JSON.stringify(pillState.snapshot()) }
     }
 
+    // The keys for the sound and the screen's light: bombadil-key makes the change and says here how things stand, and
+    // the line above the pill shows it for a moment, on the screen the person is on. It takes no keyboard.
+    LevelState { id: levelState }
+    IpcHandler {
+        target: "level"
+        function show(kind: string, value: int, muted: bool): void {
+            levelState.show(kind, value, muted, root.focusedScreen())
+        }
+        // What it is showing, as JSON, for the tests of the whole desktop.
+        function state(): string {
+            return JSON.stringify({ on: levelState.on, kind: levelState.kind, value: levelState.value,
+                                    muted: levelState.muted, words: levelState.words, screen: levelState.screen })
+        }
+    }
+
     // The coding sessions (dev.py): their dots, and the line the pill shows while one waits.
     DevState {
         id: devState
@@ -555,16 +570,17 @@ ShellRoot {
                 onCleared: root.release()
             }
 
-            Timer {
+            Wait {
                 // Summoned and left alone: give the keyboard back to the windows. Typing starts
-                // the wait again; text already typed stays in the pill.
+                // the wait again; text already typed stays in the pill. In real time (Wait.qml): given back too
+                // early, the words typed next go to the window underneath.
                 id: idle
                 // (a person writing a reply in a card is not idle, and a longer pause is a person thinking)
-                interval: pillState.composing ? 120000 : (input.text === "" ? 20000 : 60000)
+                wait: pillState.composing ? 120000 : (input.text === "" ? 20000 : 60000)
                 // Not while a card is up: the Widgets card and the Noticed card are read at the person's pace, and
                 // the persona card is waiting for an answer that is slow to type; the keyboard stays.
                 running: win.summoned && !widgetsCard.shown && !personaCard.shown && !noticedCard.shown
-                onTriggered: root.release()
+                onOver: root.release()
             }
 
             // The cards that folded, beside the pill. A drag from them reports the screen's coordinates,
@@ -622,6 +638,9 @@ ShellRoot {
                     id: statusLine
                     pill: pillState
                     here: win.welcomeHere
+                    level: levelState
+                    // (a screen unplugged meanwhile: show it everywhere, not nowhere)
+                    levelHere: levelState.screen === "" || levelState.screen === win.modelData.name || !root.hasScreen(levelState.screen)
                     Layout.fillWidth: true
                     Layout.maximumWidth: Math.max(360, win.pillMax)
                     Layout.alignment: Qt.AlignHCenter

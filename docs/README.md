@@ -32,6 +32,7 @@ Everything about how Bombadil is designed, how it is built and how to build on i
 | How Bombadil's updates are signed and reach an installed computer: the key, the testing and stable channels, and the install image's release | Partly shipped | [releases](architecture/releases.md) |
 | What keeps the session alive | Partly shipped | [session services](architecture/session-services.md) |
 | The index that writes itself | Partly shipped | [brain](architecture/brain.md), contract [BRAIN.md](BRAIN.md) |
+| One image on a computer nobody has seen, with or without NVIDIA: drivers, safe graphics, the laptop's keys, lid and power button, the lock screen, idle and sleep, and "this computer" | Partly shipped | [hardware](architecture/hardware.md) |
 | Named coding sessions and the dots above the pill | Partly shipped | [coding sessions](architecture/coding-sessions.md) |
 | A name, three voices, and the lines said when the person arrives or leaves | Partly shipped | [voice](architecture/voice.md) |
 | What a person can ask, one tip at a time, from a table the machine checks: the card on the desk, and the Tips app that plays each tip on a small copy of the screen | Shipped | [tips](architecture/tips.md), contracts [TIPS.md](TIPS.md) and [TIP-SCENES.md](TIP-SCENES.md) |
@@ -48,7 +49,7 @@ A row that names a contract has a flat page in `docs/` that holds the exact wire
 ## I want to know how it should look and feel
 
 - [The interaction model](ux/README.md): the surfaces, the stone's states, one conversation, and a gallery of screens.
-- [Flows](ux/flows.md): first boot, sign-in, a turn, undo, building an app, coding sessions, the Away card, a message and its reply, connecting a service, keeping a widget on the desk, and what the person sees when something fails.
+- [Flows](ux/flows.md): first boot, sign-in, a turn, undo, building an app, coding sessions, the Away card, a message and its reply, connecting a service, keeping a widget on the desk, locking and closing the lid, "this computer", headphones, a screen that stays black, and what the person sees when something fails.
 - [Keys, timings and limits](ux/keys-and-timings.md): every key, duration and limit, with where it is defined.
 - [The design system](design-system/README.md): colour, type, shape, motion, icons and the tokens that carry them.
 - [Brand assets](brand/README.md): the mark and its files.

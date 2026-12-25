@@ -4,9 +4,10 @@ import asyncio
 import json
 import threading
 
+import fake_sys
 import pytest
 
-from bombadil import cards, cardtools, mcp_server, sysmap
+from bombadil import cards, cardtools, hardware, mcp_server, sysmap
 
 
 class FakeAgentd:
@@ -135,6 +136,20 @@ def test_system_map_draws_the_real_machine_and_the_agent_only_points(tools, home
     sent = fake.got[0]["card"]
     assert sent["highlight"] == ["router"] and sent["source"] == "network"
     fake.close()
+
+
+def test_system_map_of_the_computer_tells_the_agent_every_part(tools, home, monkeypatch, tmp_path):
+    """The picture folds what works into one box. The agent is asked about that too ("do I have Bluetooth?")."""
+    monkeypatch.setenv("BOMBADIL_SYS", str(fake_sys.macbook_bcm4360(tmp_path).live().root))
+    monkeypatch.setattr(hardware, "database", fake_sys.names)
+    monkeypatch.setattr(cardtools, "deliver", lambda card: (True, ""))
+    out = call(tools, "system_map", {"kind": "computer"}).splitlines()
+    assert out[0].startswith("This computer: MacBookPro11,1: Wi-Fi (Broadcom BCM4360) [broken]; ")
+    assert out[1] == "Everything works but the Wi-Fi and the camera. The Wi-Fi needs its driver: say install."
+    assert "Wi-Fi: Broadcom BCM4360: needs. Needs Broadcom's own driver, which the installer adds: say install." in out
+    assert "sound: Cirrus Logic CS4208: works. Works." in out
+    assert out[-1] == "(shown above the bar)"
+    assert "The Wi-Fi needs its driver" in call(tools, "system_map", {"kind": "computer", "target": "wifi"})
 
 
 def test_system_map_that_cannot_read_says_why_as_the_answer(tools, monkeypatch):

@@ -1522,7 +1522,7 @@ def test_the_shell_gives_the_keyboard_to_the_cards_box_only_when_the_card_asks()
 def test_the_shell_draws_a_card_with_a_box_on_one_screen_and_not_while_typing_idle_takes_the_keys_back():
     shell = shell_text()
     assert 'property: "onThisScreen"' in shell and "root.cardScreen === win.modelData.name" in shell
-    assert "interval: pillState.composing ? 120000" in shell
+    assert "wait: pillState.composing ? 120000" in shell
     assert re.search(r"function onTyping\(\) \{ if \(win.summoned\) idle.restart\(\) \}", shell)
     assert "cardHost.item.preferredWidth" in shell
 

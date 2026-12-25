@@ -12,10 +12,24 @@ import Quickshell.Hyprland
 // has registered without a word, so the names are the same in the lua; tests/test_iso_profile.py
 // holds them together. Make this once: the protocol refuses a second registration of the same
 // appid and name, and the client that comes second crashes, so it is not made per screen.
+//
+// A tap that came to nothing gets another one. While the bar is still starting, or the machine is flat out, Hyprland
+// keeps the taps and the bar gets them all at once when it listens again: the first gave the pill the keyboard and the
+// second took it back, so a person who tapped twice saw nothing. Taps this close together are one wish, and count once.
 QtObject {
     id: keys
     required property var pill   // the PillState to summon
+    readonly property int together: 400   // ms
+    property double last: -1e9
+    property var clock: () => Date.now()   // (a test has its own)
     property var loop: null      // the LoopState that tells agentd a key was pressed here (it cannot see one)
+
+    function tapped() {
+        const at = clock()
+        const again = at >= last && at - last < together   // (a clock set back never makes the keys deaf)
+        last = at
+        if (!again) summon()
+    }
 
     // agentd hears of the key first, so that how long the keyboard took is counted from the press. It is one
     // line on an open socket: nothing waits for it.
@@ -29,12 +43,12 @@ QtObject {
         appid: "bombadil"
         name: "pill-release"
         description: "Tap Super: the pill takes the keyboard (a second tap gives it back)"
-        onReleased: keys.summon()
+        onReleased: keys.tapped()
     }
     property GlobalShortcut key: GlobalShortcut {
         appid: "bombadil"
         name: "pill-press"
         description: "Alt+Space: the pill takes the keyboard (a second press gives it back)"
-        onPressed: keys.summon()
+        onPressed: keys.tapped()
     }
 }
