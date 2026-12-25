@@ -3,11 +3,19 @@ line says. The copying itself is tests/test_homefiles.py."""
 
 import json
 import subprocess
+import time
 
 import pytest
 
-from bombadil import homeundo, launcher, snapshots
+from bombadil import homeundo, launcher, paths, snapshots
 from bombadil.brain import client as brain_client
+
+
+@pytest.fixture(autouse=True)
+def own_state(tmp_path, monkeypatch):
+    """Putting back notes when it ran: in this test's folder, never the real one."""
+    monkeypatch.delenv("BOMBADIL_STATE", raising=False)
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
 
 
 @pytest.fixture
@@ -509,11 +517,19 @@ def made(*paths):
     return {"written": list(paths), "removed": [], "files": list(paths), "left": {}, "failed": {}}
 
 
+def asked_at(made):
+    """The moment a restore point was asked for, which is taken off so the rest compares."""
+    at = float(made[3].pop("bombadil_at"))
+    assert abs(time.time() - at) < 60
+    return at
+
+
 def test_a_turn_gets_a_pre_and_a_post_marked_with_its_system_restore_point():
     s = Home([])
     u = homeundo.HomeUndo(snaps=s)
     pre = u.before(7, 41, "turn:7: tidy")
     u.after(pre, "turn:7: tidy")
+    asked_at(s.made[0])
     assert s.made == [("turn:7: tidy", "pre", None, {"bombadil_root": 41, "turn": 7}),
                       ("turn:7: tidy", "post", 1, None)]
 
@@ -541,6 +557,7 @@ def test_a_turn_that_undid_something_counts_from_that_moment_on():
     assert [(w, e) for w, e, _ in run.calls] == [(4, 6)]
     s = Home([])
     assert homeundo.HomeUndo(snaps=s).mark(41)
+    asked_at(s.made[0])
     assert s.made == [("undone inside this turn", "single", None, {"bombadil_mid": 41})]
 
 
@@ -573,6 +590,29 @@ def test_what_you_and_your_apps_wrote_during_the_turn_is_left():
         snapshots.Snapshot(41, "turn:2: x", at=990.0))
     assert asked == [("written", 1000.0, 1035.0)]     # a few seconds past the second restore point
     assert run.calls[0][2] == {"leave": ["u/mine.txt", "u/dir/"], "since": 1000.0}
+
+
+def test_what_putting_back_wrote_is_not_taken_for_your_save(home, monkeypatch):
+    """An undo right after a turn (or a redo, then undo again) writes within the few seconds past its second restore
+    point: the Brain is not asked about that time."""
+    windows = []
+
+    def brain(op, **args):
+        windows.append((args["since"], args["until"]))
+        return {"paths": [], "covered": True}
+
+    rows = pair(1, 41)                                  # before at 1000, after at 1030
+    rows[0].data["bombadil_at"] = "1000.4"
+    root = snapshots.Snapshot(41, "turn:2: x", at=990.0)
+    u = homeundo.HomeUndo(snaps=Home(rows), runner=Helper(), brain=brain)
+    monkeypatch.setattr(time, "time", lambda: 1031.5)
+    u.put_back(root)
+    u.put_back(root)
+    assert windows == [(1000.4, 1035.0), (1000.4, pytest.approx(1031.499))]
+    # One that ran inside the turn (the agent's own undo) is before the second restore point: it cuts nothing.
+    (paths.state_dir() / "undo-runs.json").write_text("[1012.0]")
+    u.put_back(root)
+    assert windows[-1] == (1000.4, 1035.0)
 
 
 def test_without_the_brain_the_files_still_go_back():
@@ -629,3 +669,73 @@ def test_home_undo_is_off_where_home_has_no_restore_points(tmp_path):
     u = homeundo.HomeUndo(snaps=snapshots.Snapshots("home", configs_dir=tmp_path))
     assert not u.available
     assert not u.put_back(snapshots.Snapshot(1, "turn:1: x")).found
+
+
+def test_a_file_held_in_a_turn_since_the_undo_is_tried_once_more_then_given_up(home):
+    s = Root(2)
+    f = Files({1: ["one.txt"], 2: ["two.txt"]}, left={3: {"books.db": "a program has it open"}})
+    lx = launcher.Launcher(snaps=s, files=f)
+    undo(lx)
+    lx.clear_undo()
+    s.n = 3
+    held = " Left books.db alone: a program has it open."
+    assert undo(lx) == (True, "Nothing of “prompt 3” was put back; close the program and say undo again." + held)
+    assert undo(lx) == (True, "Nothing of “prompt 3” was put back; say undo again to go further back." + held)
+    assert "Already undone" in undo(lx)[1]
+    undo(lx)
+    assert s.rolled == [2, 1]
+
+
+def test_a_line_that_changed_nothing_offers_no_redo_button(home):
+    lx = launcher.Launcher(snaps=Root(1), files=Files({1: ["a.txt"]}))
+    undo(lx)
+    assert lx.offer_redo
+    assert undo(lx) == (False, "Nothing to undo yet.")
+    assert not lx.offer_redo and lx.can_redo()      # the undo before it is still there to redo
+
+
+def test_a_turn_put_back_already_does_not_cost_an_undo_later(home, monkeypatch):
+    s, f = Root(2), Files({1: ["one.txt"], 2: ["two.txt"], 3: ["three.txt"]})
+    lx = launcher.Launcher(snaps=s, files=f)
+    undo(lx)
+    lx.clear_undo()
+    s.n = 3
+    monkeypatch.setattr(launcher, "_boot_id", lambda: "boot-2")
+    assert undo(lx)[1].startswith("three.txt is as it was")
+    undo(lx)
+    assert s.rolled == [2, 1]
+    assert undo(lx) == (False, "Nothing to undo yet.")
+
+
+def test_undo_asked_in_a_turn_says_when_the_rest_of_it_cannot_be_undone(home, monkeypatch):
+    monkeypatch.setenv("BOMBADIL_TURN_SNAPSHOT", "3")
+
+    class Unmarked(Files):
+        def mark(self, root):
+            return False
+
+    _, text = undo(launcher.Launcher(snaps=Root(3), files=Unmarked({2: ["a.txt"]})))
+    assert text.endswith(" What this turn changes from here on cannot be undone: no restore point could be taken.")
+
+
+def test_a_redo_that_leaves_everything_does_not_say_redone(home, monkeypatch):
+    class Changed(Files):
+        def redo(self, record):
+            return homeundo.Outcome(found=True, left={"u/a.txt": "changed since"})
+
+    lx = launcher.Launcher(snaps=Root(1), files=Changed({1: ["a.txt"]}))
+    undo(lx)
+    monkeypatch.setattr(launcher, "_boot_id", lambda: "boot-2")
+    assert redo(lx) == (False, ("Nothing was redone. The system stays as the undo left it. "
+                                "Left a.txt alone: changed since."))
+
+
+def test_redo_brings_back_the_turns_an_undo_found_covered_already(home):
+    s, f = Root(2), Files({2: ["two.txt"]})
+    lx = launcher.Launcher(snaps=s, files=f)
+    undo(lx)
+    lx.clear_undo()
+    s.n = 3
+    assert "Already undone" in undo(lx)[1]
+    assert redo(lx)[0]
+    assert lx.redone_turns() == [(2, 2000.0), (3, 3000.0)]

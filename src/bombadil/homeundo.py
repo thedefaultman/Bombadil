@@ -12,14 +12,16 @@ docs/architecture/home-undo.md has the whole design.
 import json
 import subprocess
 import sys
+import time
 from dataclasses import dataclass, field
 
-from . import snapshots
+from . import paths, snapshots
 from .brain import client as brain_client
 
 HELPER = "bombadil-home-files"
 HELPER_SECONDS = 900    # a home with a great many files takes a while to compare; nothing waits for it for ever
 WRITTEN_SLACK_S = 5     # the watcher stamps a save when it reads it, and a restore point's time is whole seconds
+RUNS_KEEP = 50          # when putting back last wrote files, remembered so its own writes are not taken for yours
 
 
 @dataclass
@@ -38,7 +40,8 @@ class Outcome:
 
     def add(self, report: dict, want: int, expect: int) -> None:
         self.files += [p for p in report.get("files", []) if p not in self.files]
-        self.left.update(report.get("left", {}))
+        for path, why in report.get("left", {}).items():
+            self.left.setdefault(path, why)     # the newest turn's reason: its pair is put back first
         self.failed.update(report.get("failed", {}))
         self.removed += [p for p in report.get("removed", []) if p not in self.removed]
         self.written += [p for p in report.get("written", []) if p not in self.written]
@@ -78,7 +81,8 @@ class HomeUndo:
     # -- round a turn --
 
     def before(self, turn: int, root: int, description: str) -> int | None:
-        snap = self.snaps.create(description, kind="pre", data={"bombadil_root": root, "turn": turn})
+        data = {"bombadil_root": root, "turn": turn, "bombadil_at": f"{time.time():.3f}"}
+        snap = self.snaps.create(description, kind="pre", data=data)
         return snap.number if snap else None
 
     def after(self, pre: int, description: str) -> None:
@@ -90,7 +94,8 @@ class HomeUndo:
         if not self.available:
             return False
         try:
-            return self.snaps.create("undone inside this turn", data={"bombadil_mid": root}) is not None
+            data = {"bombadil_mid": root, "bombadil_at": f"{time.time():.3f}"}
+            return self.snaps.create("undone inside this turn", data=data) is not None
         except (OSError, ValueError, subprocess.SubprocessError) as e:
             print(f"undo: /home restore point: {type(e).__name__}: {e}", file=sys.stderr)
             return False
@@ -137,6 +142,8 @@ class HomeUndo:
             out.found = bool(pairs)
             # Asked for all of them first: what putting one back writes is not somebody else's save for the next.
             asked = [(pre, post, *self._written(pre, post)) for pre, post in pairs]
+            if asked:
+                self._note_run()
             for pre, post, leave, covered in asked:
                 report = self._helper("put", pre.number, post.number, {"leave": leave, "since": pre.at})
                 out.add(report, want=pre.number, expect=post.number)
@@ -151,7 +158,10 @@ class HomeUndo:
         """Put back what an undo moved, where it is still as the undo left it."""
         out = Outcome(found=bool(record))
         try:
-            for group in record:
+            if record:
+                self._note_run()
+            # The oldest state first, so that the newest turn's version is what ends up there.
+            for group in sorted(record, key=lambda g: int(g["want"])):
                 want, expect = int(group["want"]), int(group["expect"])
                 report = self._helper("put", want, expect, {"paths": list(group["paths"]), "redo": True})
                 out.add(report, want=want, expect=expect)
@@ -176,6 +186,21 @@ class HomeUndo:
         except (OSError, subprocess.SubprocessError) as e:
             print(f"undo: systemd: {type(e).__name__}: {e}", file=sys.stderr)
 
+    def _runs(self) -> list[float]:
+        try:
+            runs = json.loads((paths.state_dir() / "undo-runs.json").read_text())
+            return [float(t) for t in runs]
+        except (OSError, ValueError, TypeError):
+            return []
+
+    def _note_run(self) -> None:
+        record = paths.state_dir() / "undo-runs.json"
+        try:
+            record.parent.mkdir(parents=True, exist_ok=True)
+            record.write_text(json.dumps([*self._runs(), time.time()][-RUNS_KEEP:]))
+        except OSError as e:
+            print(f"undo: {record.name}: {e}", file=sys.stderr)
+
     def _call(self, command: str, a: int, b: int, asked: dict):
         done = self._run(["sudo", "-n", HELPER, command, str(a), str(b)], input=json.dumps(asked), check=True,
                          capture_output=True, text=True, timeout=HELPER_SECONDS)
@@ -193,9 +218,17 @@ class HomeUndo:
         stays) and it is not sure."""
         if pre.at is None or post.at is None:
             return [], False
+        since, until = pre.at, post.at + WRITTEN_SLACK_S
+        try:
+            # snapper's time is whole seconds: the moment the restore point was asked for is closer.
+            since = max(since, float((pre.data or {}).get("bombadil_at")))
+        except (TypeError, ValueError):
+            pass
+        # Not past a putting back that followed the turn: what that wrote is nobody's save.
+        until = min([until, *(t - 0.001 for t in self._runs() if post.at <= t < until)])
         try:
             # A little past the second restore point: a save just before it can be stamped just after.
-            answer = self._brain("written", since=pre.at, until=post.at + WRITTEN_SLACK_S, timeout=10.0)
+            answer = self._brain("written", since=since, until=until, timeout=10.0)
             paths, covered = answer.get("paths", []), answer.get("covered") is True
         except (brain_client.BrainUnavailable, brain_client.BrainError, AttributeError) as e:
             print(f"undo: the brain did not say who wrote what: {type(e).__name__}: {e}", file=sys.stderr)

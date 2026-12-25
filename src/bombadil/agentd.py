@@ -509,6 +509,7 @@ class AgentD:
         self.current: int | None = None
         self.workdir = paths.state_dir()
         self.stopping = False
+        self._stop_task: asyncio.Task | None = None  # ending what the stopped turn started
         self.narrator: narrate.Narrator | None = None
         self.plan_msg: dict | None = None           # the running turn's latest plan event
         self.asked_by: dict[int, str] = {}          # queued turn -> who asked, when not the person typing
@@ -2767,7 +2768,8 @@ class AgentD:
             text += await self._memory_undone(turns)
         if ok and action.kind == "redo":
             text += await self._memory_redone(self.launcher.redone_turns())
-        if action.kind in ("undo", "redo") and await asyncio.to_thread(self.launcher.can_redo):
+        if (action.kind in ("undo", "redo") and self.launcher.offer_redo
+                and await asyncio.to_thread(self.launcher.can_redo)):
             extra["redo"] = True      # the pill puts a Redo button on the line (also after one that went wrong)
         if (ok and action.kind in ("undo", "redo") and self.away.up
                 and self.away.undoes(await asyncio.to_thread(self.launcher.undoes))):
@@ -2997,7 +2999,7 @@ class AgentD:
             self._tips_saw(*local_keys("stop"))   # Esc, or the word, on a turn that runs
         self._stopped_line = self.narrator.stopped_line() if self.narrator else "Stopped."
         if self.proc is not None:
-            self._background(self._stop_proc(self.proc, self._unit))
+            self._stop_task = self._background(self._stop_proc(self.proc, self._unit))
         await self.event("status", text="Stopping", risk=None, command=None, source="step")
         return True
 
@@ -3974,6 +3976,7 @@ class AgentD:
                 await self._wake.wait()
             turn_id, prompt = item
             self.stopping = False
+            self._stop_task = None
             self._stopped_line = ""
             self.proc = None
             self._unit = None
@@ -4217,7 +4220,7 @@ class AgentD:
         self._poke(kind="turn_start", n=n, unit=self._unit, prompt=shown, t=started)
         if self.stopping:
             # Stop came while the CLI was being started.
-            self._background(self._stop_proc(proc, self._unit))
+            self._stop_task = self._background(self._stop_proc(proc, self._unit))
         elif not shell:
             # Replace "Saving a restore point": the CLI is up and the next word is the provider's.
             await self._step_line(f"Waiting for {self.provider.name.capitalize()}")
@@ -4395,6 +4398,11 @@ class AgentD:
         pre, self._home_pre = self._home_pre, None
         if pre is None:
             return
+        if self._stop_task is not None:
+            # What Stop is still ending (a job the CLI left behind) would write past the second restore point, and
+            # "undo", which may come at once, would leave that. Not for ever: the point matters more.
+            await asyncio.wait({self._stop_task}, timeout=60)
+            self._stop_task = None
         try:
             await asyncio.to_thread(self.files.after, pre.number, pre.description)
         except (OSError, ValueError, subprocess.CalledProcessError) as e:
@@ -4432,7 +4440,7 @@ class AgentD:
                 # The CLI is waiting out the account's limit instead of ending the turn: end it for it.
                 await self._refused(found)
                 if self.proc is not None and self.proc.returncode is None:
-                    self._background(self._stop_proc(self.proc, self._unit))
+                    self._stop_task = self._background(self._stop_proc(self.proc, self._unit))
                 return pending_session, True
             return pending_session, reported_error
         if kind == "tool":

@@ -794,6 +794,8 @@ _WHY = {
     "it holds data undo does not move": ("it holds data undo does not move", "they hold data undo does not move"),
     "it is a git repository with newer changes": ("it is a git repository with newer changes",
                                                   "they are git repositories with newer changes"),
+    "it was moved from a place undo does not change": ("it was moved from a place undo does not change",
+                                                       "they were moved from a place undo does not change"),
 }
 
 
@@ -897,6 +899,7 @@ class Launcher:
         self.snaps = snaps or snapshots.Snapshots()
         self.files = files      # undo for the user's own files; None leaves them as they are
         self._redone: list[tuple[int, float | None]] = []
+        self.offer_redo = True      # whether the last "undo" or "redo" changed anything a Redo button could answer
         self.desk_state = desk if desk is not None else Desk().load()
         self.dev = sessions
         self._run = runner
@@ -1326,6 +1329,7 @@ class Launcher:
         return None
 
     def _undo(self, _a: Action) -> tuple[bool, str]:
+        self.offer_redo = False     # until something is changed
         if not self.snaps.available:
             if Path("/run/archiso").exists():
                 return False, "Undo starts once Bombadil is installed. The live system keeps no restore points."
@@ -1374,7 +1378,8 @@ class Launcher:
         marker = {"snapshot": target.number, "what": what, "turns": _turns_of([target]), "boot": _boot_id(),
                   "t": time.time(), "owed": target.number}
         filed.discard(target.number)
-        covered = max(covered, before or 0, current or 0)
+        # Turns whose files are back already are not turns "since" this undo.
+        covered = max([covered, before or 0, current or 0, *filed])
         if covered:
             marker["covered"] = covered
         if filed:
@@ -1388,9 +1393,13 @@ class Launcher:
         if not (_failed(out) or _busy(out)):
             del marker["owed"]
             self._write_marker(marker)
-        self._note_asked(marker, current)
+        elif _busy(out):
+            marker["held"] = target.number      # tried once: the next undo gives it up if it is held still
+            self._write_marker(marker)
+        unsure = self._note_asked(marker, current)
         self._remember_redo(target, m, marker, out, system=True, aside=aside)
-        return True, _undone(what, out) + _again(out) + _not_put_back(*notes)
+        self.offer_redo = True
+        return True, _undone(what, out) + _again(out) + _not_put_back(*notes) + unsure
 
     @staticmethod
     def _since(m: dict, snaps: list) -> list:
@@ -1407,41 +1416,44 @@ class Launcher:
         of theirs to say, so undo goes a step further back; `notes` collects what was left on the way."""
         waits = self._pending(m)
         covered = int(m.get("covered") or 0)
-        owed = int(m.get("owed") or 0)
+        owed, held = int(m.get("owed") or 0), int(m.get("held") or 0)
         for snap in reversed(since):
             if snap.number in filed:
                 continue
             was = dict(m)       # as it is before this step, for "redo"
             out = self._files_of(snap)
             broke = _failed(out)
-            if snap.number == owed:
-                # Again while it goes wrong, or while a program holds some of it and the rest moves.
-                if not (broke or (out is not None and out.files and _busy(out))):
+            busy = out is not None and bool(_busy(out))
+            # The next undo tries it again when it went wrong, and when a program held some of it: while the rest
+            # moves, or the first time (not for ever: a program may hold a database open all day).
+            again = broke or (busy and (bool(out.files) or held != snap.number))
+            if again:
+                if busy:
+                    m["held"] = snap.number
+            else:
+                filed.add(snap.number)
+                if snap.number == owed:
                     m.pop("owed", None)
-            elif not broke:
-                filed.add(snap.number)     # one that went wrong is tried again by the next undo
+                if snap.number == held:
+                    m.pop("held", None)
             if out is None:
                 continue
             what = _snapshot_prompt(snap.description)
             if out.files:
                 m.update(filed=sorted(filed), turns=_turns_of([snap]))
                 self._write_marker(m)
-                self._note_asked(m, current)
+                unsure = self._note_asked(m, current)
                 self._remember_redo(snap, was, m, out, system=False)
+                self.offer_redo = True
                 tail = " Its system changes go when you restart, with the rest." if waits else ""
                 quoted = f"“{what}”"
-                return True, f"{_back(out, quoted)}.{tail}" + _again(out) + _not_put_back(*notes, out)
-            if broke:
+                return True, f"{_back(out, quoted)}.{tail}" + _again(out) + _not_put_back(*notes, out) + unsure
+            if broke or busy:
                 m.update(filed=sorted(filed))
                 self._write_marker(m)
-                return True, (f"Nothing of “{what}” was put back; say undo to try again."
-                              + _not_put_back(*notes, out))
-            if snap.number == owed and _busy(out):
-                # Not for ever: a program may hold a database open all day.
-                m.update(filed=sorted(filed))
-                self._write_marker(m)
-                return True, (f"Nothing of “{what}” was put back; say undo again to go further back."
-                              + _not_put_back(*notes, out))
+                then = ("say undo to try again" if broke
+                        else "close the program and say undo again" if again else "say undo again to go further back")
+                return True, f"Nothing of “{what}” was put back; {then}." + _not_put_back(*notes, out)
             if out.left:
                 notes.append(out)
         m.update(filed=sorted(filed))
@@ -1449,19 +1461,26 @@ class Launcher:
         if waits and any(s.number > covered and s.number not in asked for s in later):
             m.update(covered=max(s.number for s in later), turns=_turns_of(later))
             self._write_marker(m)
+            r = self._read_redo()
+            if r is not None and r.get("system"):
+                # "redo" cancels the rollback that would take these back too, so what they learned comes back then.
+                self._write_redo({**r, "also": [*(r.get("also") or []), *[list(t) for t in _turns_of(later)]]})
             return True, (f"Already undone: when you restart, system files go back to before “{m.get('what', '')}”, "
                           "and that takes back everything since too." + _not_put_back(*notes))
         self._write_marker(m)
         return None
 
-    def _note_asked(self, marker: dict, current: int | None) -> None:
+    def _note_asked(self, marker: dict, current: int | None) -> str:
         """An undo asked for inside a turn: that turn's other changes are still to be taken back by a later undo,
-        and only those, so a restore point of /home is taken now."""
-        if current is None or self.files is None or not self.files.available or not self.files.mark(current):
-            return
+        and only those, so a restore point of /home is taken now. A sentence for the line when none can be."""
+        if current is None or self.files is None or not self.files.available:
+            return ""
+        if not self.files.mark(current):
+            return " What this turn changes from here on cannot be undone: no restore point could be taken."
         marker["asked"] = sorted(set(marker.get("asked") or []) | {current})
         marker["filed"] = sorted(set(marker.get("filed") or []) - {current})
         self._write_marker(marker)
+        return ""
 
     def _files_of(self, snap) -> "homeundo.Outcome | None":
         """Put back the files of the turns that ran on restore point `snap`; None when files are not undone here."""
@@ -1501,8 +1520,9 @@ class Launcher:
             record["files"] = _union(old.get("files") or [], record["files"])
             if old.get("system") and not system:
                 record.update({key: old[key] for key in ("snapshot", "system", "marker", "aside") if key in old})
-            if old.get("gone"):
-                record["gone"] = old["gone"]
+            for key in ("gone", "also"):
+                if old.get(key):
+                    record[key] = old[key]
         self._write_redo(record)
 
     def _forget_redo(self) -> None:
@@ -1525,6 +1545,7 @@ class Launcher:
         return list(self._redone)
 
     def _redo(self, _a: Action) -> tuple[bool, str]:
+        self.offer_redo = True      # one that did not all happen can be tried again
         r = self._read_redo()
         if r is None:
             return False, "Nothing to redo."
@@ -1569,7 +1590,10 @@ class Launcher:
             system += f" Still gone from Autopilot: {', '.join(gone)}. Ask again to set {'it' if len(gone) == 1 else 'them'} up."
         if broke and not out.files:
             return False, f"Could not redo your files; say redo to try again.{system}" + _not_put_back(out)
-        self._redone = [(t[0], t[1]) for t in r.get("turns") or [] if isinstance(t, list) and len(t) == 2]
+        if out is not None and out.left and not out.files and not cancel:
+            return False, f"Nothing was redone.{system}" + _not_put_back(out)
+        turns = [*(r.get("turns") or []), *((r.get("also") or []) if cancel else [])]
+        self._redone = [(t[0], t[1]) for t in turns if isinstance(t, list) and len(t) == 2]
         if out is not None and out.files:
             text = f"Redone: {_are(out.files, 'as', 'as')} “{what}” left {'it' if len(out.files) == 1 else 'them'}."
         else:

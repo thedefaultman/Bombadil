@@ -25,7 +25,7 @@ import time
 from dataclasses import dataclass
 from urllib.parse import urlsplit, urlunsplit
 
-from .. import procs
+from .. import paths, procs
 from . import actors, rules
 from .store import Store
 
@@ -40,6 +40,8 @@ ADOPT_MAX = 2000
 # A shell turn's writer can be gone before the watcher looks, and its nearest live ancestor is
 # agentd, outside the turn's scope: such saves count for the turn until this long after it.
 LATE_TURN_S = 10.0
+# The units "job" starts its work and timers in (jobs.py), which are outside the turn's scope.
+JOB_UNIT = re.compile(r"(?:^|/)bombadil-(?:job|timer)-([0-9a-z]+)\.service(?:/|$)")
 XATTR_MADE_BY = "user.bombadil.made_by"
 XATTR_ORIGIN = "user.bombadil.origin"
 # Special files that feed witnesses rather than being things themselves.
@@ -187,6 +189,19 @@ class Ingest:
         run = self.running
         return run is not None and t >= run["start"] and actor.key != f"unit:{run['unit']}"
 
+    def _turns_job(self, ev: dict) -> bool:
+        """A save by a job or a timer the running turn started: the turn's own work, though it runs in a unit of its
+        own, so "undo" takes it back with the rest."""
+        run = self.running
+        unit = JOB_UNIT.search(str(ev.get("cgroup") or ""))
+        if run is None or unit is None:
+            return False
+        try:
+            record = json.loads((paths.jobs_dir() / f"{unit[1]}.json").read_text(encoding="utf-8"))
+            return float(record["started"]) >= run["start"]
+        except (OSError, ValueError, KeyError, TypeError):
+            return False
+
     # -- who --
 
     def actor_of(self, ev: dict, t: float) -> actors.Actor:
@@ -194,7 +209,11 @@ class Ingest:
         nearest live ancestor is agentd, is the running turn's (see LATE_TURN_S)."""
         actor = actors.from_event(ev, self.sessions)
         run = self.running
-        if run is None or actor.kind in ("turn", "session", "app") or not ev.get("gone"):
+        if run is None or actor.kind in ("turn", "session", "app"):
+            return actor
+        if actor.kind == "you" and self._turns_job(ev):
+            return actors.Actor("turn", f"unit:{run['unit']}", actor.via)
+        if not ev.get("gone"):
             return actor
         chain = ev.get("chain") or []
         if not chain or not is_agentd(chain[0]):

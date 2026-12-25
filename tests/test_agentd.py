@@ -757,6 +757,29 @@ async def test_a_second_restore_point_of_home_that_fails_is_said_on_the_line(hom
 
 
 @pytest.mark.asyncio
+async def test_the_second_restore_point_waits_for_what_stop_is_still_ending(home, monkeypatch):
+    """A job the CLI leaves behind could write after it: the restore point is taken once Stop is done with it."""
+    snaps = RecordingSnaps()
+    d = agentd.AgentD(providers.Fake("x"), snaps, files=RecordingFiles(snaps.log))
+    end = agentd.AgentD._stop_proc
+
+    async def slow(self, proc, unit):
+        await end(self, proc, unit)
+        await asyncio.sleep(0.5)        # something it left behind is still being ended
+        snaps.log.append(("ended",))
+
+    monkeypatch.setattr(agentd.AgentD, "_stop_proc", slow)
+    server, r, w = await _start(d)
+    await _ask(w, "!sleep 30")
+    await _events_until(r, lambda m: m.get("kind") == "tool")
+    await _ask(w, "stop")
+    await _read_until(r, "turn_end")
+    assert snaps.log == [("create", 1), ("pre", 101, 1), ("ended",), ("post", 101)]
+    w.close()
+    server.cancel()
+
+
+@pytest.mark.asyncio
 async def test_redo_waits_for_a_running_turn_and_never_stops_it(home):
     d = agentd.AgentD(providers.Fake("x"), RecordingSnaps())
     server, r, w = await _start(d)

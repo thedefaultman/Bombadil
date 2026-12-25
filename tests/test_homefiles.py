@@ -712,3 +712,143 @@ def test_undo_does_not_take_the_name_of_a_trash_entry_it_brings_back(h):
     assert (trash(h) / "files/report.pdf").read_text() == "old, trashed by the user"
     assert (trash(h) / "files/report 2.pdf").read_text() == "made by the turn"
     assert report["left"] == {} and report["failed"] == {}
+
+
+def test_stashes_and_branches_go_back_whatever_they_are_called(h):
+    """Inside a repository "logs" and "cache" are names like any other, not places a program keeps what it can make
+    again."""
+    repository(h, "repo/.git")
+    kept = ("repo/.git/refs/stash", "repo/.git/logs/refs/stash", "repo/.git/refs/heads/logs/ci",
+            "repo/.git/logs/refs/heads/logs/ci", "repo/.git/refs/heads/cache")
+    for rel in kept:
+        h.write(rel, "1111\n")
+
+    def work():
+        for rel in kept:
+            (h.user / rel).unlink()
+        h.write("repo/.git/index.lock", "of a git still running")
+
+    pre, post = h.turn(work)
+    report = h.put(pre, post)
+    assert all(h.read(rel) == "1111\n" for rel in kept)
+    assert h.has("repo/.git/index.lock") and report["left"] == {} and report["failed"] == {}
+
+
+@pytest.mark.parametrize("private", [".gnupg/private.key", ".local/share/keyrings/login.keyring",
+                                     "Apps/todo/data/items.json"])
+def test_what_undo_never_takes_back_is_not_lost_by_being_moved(numbered, private):
+    h = numbered
+    old(h.write(private, "the only copy"))
+    (h.user / "Documents").mkdir()
+    pre, post = h.turn(lambda: (h.user / private).rename(h.user / "Documents/moved"))
+    report = h.put(pre, post, since=2_000_000)
+    assert h.read("Documents/moved") == "the only copy" and report["removed"] == []
+    assert report["left"] == {"u/Documents/moved": "it was moved from a place undo does not change"}
+
+
+def test_folders_renamed_inside_a_renamed_folder_all_go_back(numbered):
+    h = numbered
+    old(h.write("work/inner/a.txt", "a"))
+
+    def work():
+        (h.user / "work/inner").rename(h.user / "work/renamed")
+        (h.user / "work").rename(h.user / "archive")
+
+    pre, post = h.turn(work)
+    report = h.put(pre, post, since=2_000_000)
+    assert h.read("work/inner/a.txt") == "a" and not h.has("work/renamed") and not h.has("archive")
+    assert report["left"] == {} and report["failed"] == {} and not (trash(h) / "files").exists()
+    h.redo(report, pre, post)
+    assert h.read("archive/renamed/a.txt") == "a" and not h.has("work")
+
+
+def test_a_second_try_knows_a_folder_that_was_already_renamed_back(numbered, monkeypatch):
+    h = numbered
+    old(h.write("Apps/todo/main.qml", "v1"))
+
+    def work():
+        (h.user / "Apps/todo").rename(h.user / "Apps/tasks")
+        h.write("Apps/tasks/main.qml", "v2")
+
+    pre, post = h.turn(work)
+    real = homefiles._Put._write_file
+
+    def full(self, was, fd, name, expected):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(homefiles._Put, "_write_file", full)
+    first = h.put(pre, post, since=2_000_000)
+    assert first["failed"] == {"u/Apps/todo/main.qml": "No space left on device"}
+    assert h.read("Apps/todo/main.qml") == "v2"
+    monkeypatch.setattr(homefiles._Put, "_write_file", real)
+    again = h.put(pre, post, since=2_000_000)
+    assert h.read("Apps/todo/main.qml") == "v1" and not h.has("Apps/tasks")
+    assert again["left"] == {} and again["failed"] == {} and again["removed"] == []
+
+
+def test_a_folder_that_replaced_a_file_stays_when_the_file_cannot_be_copied_back(h, monkeypatch):
+    h.write("thing", "a file")
+
+    def work():
+        (h.user / "thing").unlink()
+        h.write("thing/inside.txt", "now a folder")
+
+    pre, post = h.turn(work)
+
+    def full(src, dst):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(homefiles, "_copy", full)
+    report = h.put(pre, post)
+    assert h.read("thing/inside.txt") == "now a folder" and report["failed"] == {"u/thing": "No space left on device"}
+    assert not list(h.user.glob(homefiles.TMP_PREFIX + "*"))
+
+
+def test_a_run_that_stopped_after_making_room_is_finished_by_the_next(h):
+    h.write("thing", "a file")
+
+    def work():
+        (h.user / "thing").unlink()
+        h.write("thing/inside.txt", "now a folder")
+
+    pre, post = h.turn(work)
+    shutil.rmtree(h.user / "thing")     # as far as a run got before the machine went off
+    report = h.put(pre, post)
+    assert h.read("thing") == "a file" and report["left"] == {} and report["failed"] == {}
+
+
+def test_a_database_the_turn_trashed_comes_back_and_the_trash_is_left_as_it_is(h):
+    h.write("Documents/books.db", "books")
+    h.write("Documents/books.db-wal", "log")
+
+    def work():
+        files = h.user / ".local/share/Trash/files"
+        files.mkdir(parents=True)
+        for name in ("books.db", "books.db-wal"):
+            (h.user / "Documents" / name).rename(files / name)
+
+    pre, post = h.turn(work)
+    report = h.put(pre, post)
+    assert h.read("Documents/books.db") == "books" and h.read("Documents/books.db-wal") == "log"
+    assert sorted(os.listdir(trash(h) / "files")) == ["books.db", "books.db-wal"] and report["failed"] == {}
+
+
+@pytest.mark.parametrize("used_since", [False, True])
+def test_a_worktree_goes_with_its_place_in_the_repository_or_both_stay(h, used_since):
+    repository(h, "repo/.git")
+
+    def work():
+        h.write("repo/.git/worktrees/wt/HEAD", "ref: refs/heads/wt\n")
+        h.write("repo/.git/worktrees/wt/commondir", "../..\n")
+        h.write("repo/.git/worktrees/wt/gitdir", f"{h.user}/wt/.git\n")
+        h.write("wt/.git", f"gitdir: {h.user}/repo/.git/worktrees/wt\n")
+        h.write("wt/f.txt", "checked out")
+
+    pre, post = h.turn(work)
+    if used_since:
+        h.write("repo/.git/worktrees/wt/index", "something staged since")
+    report = h.put(pre, post)
+    assert h.has("wt/.git") is used_since and h.has("repo/.git/worktrees/wt/HEAD") is used_since
+    assert h.has("repo/.git/HEAD") and report["failed"] == {}
+    if used_since:
+        assert report["left"]["u/wt/.git"] == "it is a git repository with newer changes"

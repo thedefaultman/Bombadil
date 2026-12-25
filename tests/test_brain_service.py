@@ -385,6 +385,28 @@ def test_written_names_what_you_save_in_a_window_or_app_a_turn_opened(home, h):
         assert set(answer["paths"]) == {str(f) for f in (typed, added, left_running, h / "Documents" / "last.txt")}
 
 
+def test_written_leaves_out_what_a_job_the_turn_started_writes(home, h):
+    """A job runs in its own unit, outside the turn's scope, yet what it writes is the turn's work; one an earlier turn
+    started is not this turn's."""
+    d = h / "Documents"
+    for f in ("fetched.iso", "older.log", "last.txt"):
+        (d / f).parent.mkdir(parents=True, exist_ok=True)
+        (d / f).write_text("x")
+    paths.jobs_dir().mkdir(parents=True, exist_ok=True)
+    with watched_brain(home) as (_, watcher):
+        since = time.time()
+        (paths.jobs_dir() / "aa11bb.json").write_text(json.dumps({"started": since + 0.5}))
+        (paths.jobs_dir() / "cc22dd.json").write_text(json.dumps({"started": since - 600}))
+        ask("note", kind="turn_start", n=7, unit=TURN_UNIT, prompt="fetch it", t=since)
+        unit = "/user.slice/user-1000.slice/user@1000.service/app.slice/bombadil-job-{}.service"
+        watcher.send(
+            ev("write", d / "fetched.iso", unit.format("aa11bb"), SH),
+            ev("write", d / "older.log", unit.format("cc22dd"), SH),
+            ev("write", d / "last.txt"))
+        answer = named(d / "last.txt", since)
+        assert set(answer["paths"]) == {str(d / "older.log"), str(d / "last.txt")}
+
+
 def test_written_marks_moved_and_removed_folders_and_names_a_database_with_its_sidecars(home, h):
     d = h / "Documents"
     with watched_brain(home) as (_, watcher):

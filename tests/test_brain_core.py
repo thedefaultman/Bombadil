@@ -214,6 +214,19 @@ def test_actors_turn_session_app_you_system():
     assert actors.from_event({"op": "offline"}).kind == "unknown"
 
 
+@pytest.mark.parametrize("chain", [
+    [[9, "python3", "python3 -I /usr/bin/bombadil-home-files put 3 4"]],
+    [[9, "sudo", "sudo -n bombadil-home-files put 3 4"], [8, "python3", "python3 -m bombadil.agentd"]],
+])
+def test_what_undo_puts_back_is_nobodys_save(chain):
+    ran = actors.from_event({"cgroup": YOU_CG, "uid": 0, "comm": chain[0][1], "chain": chain})
+    assert ran.kind == "system"
+    # Looking at the helper's own file, or a helper of yours of that name without root, is still you.
+    look = [[9, "vim", "sudo vim /usr/bin/bombadil-home-files"]]
+    assert actors.from_event({"cgroup": YOU_CG, "uid": 0, "comm": "vim", "chain": look}).kind == "you"
+    assert actors.from_event({"cgroup": YOU_CG, "uid": 1000, "comm": "python3", "chain": chain}).kind == "you"
+
+
 def test_actors_session_names_come_from_the_registry(tmp_path):
     reg = tmp_path / "sessions.json"
     reg.write_text('[{"name": "builder", "unit": "bombadil-dev-bombadil-builder.scope"}]')
