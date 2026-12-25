@@ -1,0 +1,12 @@
+# A look a few minutes after the start and every six hours after that. "hold everything" stops it with the other timers.
+[Unit]
+Description=Bombadil: look for updates
+
+[Timer]
+OnBootSec=5min
+OnCalendar=*-*-* 00/6:00:00
+RandomizedDelaySec=20min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

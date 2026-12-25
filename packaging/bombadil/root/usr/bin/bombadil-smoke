@@ -908,6 +908,7 @@ unsigned_is_refused() { local rc; refusals; rc=$?; rm -rf "$scratch"; return $rc
 ledger=/var/lib/bombadil/enabled-units
 listed_units=("system bombadil-brain-watch.service" "system bombadil-connect.service" "system bombadil-smoke.service"
               "system bluetooth.service" "system power-profiles-daemon.service" "system cups.socket"
+              "system bombadil-updates-check.timer" "system linux-modules-cleanup.service"
               "user bombadil-brain.service" "user bombadil-browserd.service" "user bombadil-mail.service")
 ledger_has_the_listed() { local got want; got=$(sort "$ledger" 2>&1); want=$(printf '%s\n' "${listed_units[@]}" | sort); echo "$got"; [[ "$got" == "$want" ]]; }
 # unit_checks PREFIX [UNIT]: the package's units are as it left them. UNIT is one that was turned off by hand: it still is.
@@ -916,9 +917,10 @@ ledger_has_the_listed() { local got want; got=$(sort "$ledger" 2>&1); want=$(pri
 unit_checks() {
   local p=$1 off=${2:-} u
   for u in bombadil-brain-watch.service bombadil-connect.service bombadil-smoke.service bluetooth.service \
-           power-profiles-daemon.service cups.socket; do
+           power-profiles-daemon.service cups.socket linux-modules-cleanup.service; do
     check "$p-system-unit-${u%.*}-enabled" prints enabled systemctl is-enabled "$u"
   done
+  check "$p-system-timer-updates-check-enabled" prints enabled systemctl is-enabled bombadil-updates-check.timer
   for u in bombadil-brain bombadil-browserd bombadil-mail; do
     if [[ "$u.service" == "$off" ]]; then check "$p-user-unit-$u-stays-off" prints disabled as_user systemctl --user is-enabled "$u.service"
     else check "$p-user-unit-$u-enabled" prints enabled as_user systemctl --user is-enabled "$u.service"; fi

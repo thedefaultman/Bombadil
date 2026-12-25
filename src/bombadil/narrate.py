@@ -26,6 +26,8 @@ from . import desk, jobs, paths
 
 SYSTEM = "system"
 IRREVERSIBLE = "irreversible"
+UPDATED_STEP = "Updated the system"
+_FIRMWARE_WRITES = ("update", "upgrade", "install", "reinstall", "downgrade", "switch-branch", "activate")
 
 
 @dataclass
@@ -450,6 +452,9 @@ def _find_paths(argv: list[str]) -> list[str]:
 def _irreversible(prog: str, argv: list[str], segment: str, cwd: str | None = None) -> bool:
     if prog.startswith("mkfs") or prog in ("blkdiscard", "shred", "mkswap"):
         return True
+    # No restore point takes a firmware write back.
+    if prog == "fwupdmgr" and _args(argv)[:1] and _args(argv)[0] in _FIRMWARE_WRITES:
+        return True
     if prog == "wipefs":
         return any(a in ("--all", "--offset") or a.startswith("--offset=") or _short(a, "a") or _short(a, "o")
                    for a in argv[1:])
@@ -491,6 +496,15 @@ def _command_step(argv: list[str], segment: str, description: str | None) -> Ste
     prog = PurePosixPath(argv[0]).name
     args = _args(argv)
     a0 = args[0] if args else ""
+    if prog == "bombadil-update":
+        name = args[1] if len(args) > 1 else "a program"
+        if a0 == "aur-diff":
+            return Step(f"Reading the AUR recipe for {name}")
+        if a0 == "aur-build":
+            return Step(f"Building {name} from the AUR", f"Built {name} from the AUR", SYSTEM)
+        return Step("Updating the system", UPDATED_STEP, SYSTEM)
+    if prog == "fwupdmgr" and a0 in _FIRMWARE_WRITES:
+        return Step("Updating the firmware", "Updated the firmware", IRREVERSIBLE)
     if prog in _PKG:
         return _pkg_step(prog, argv)
     if prog == "systemctl":
@@ -1577,7 +1591,9 @@ def prompt_reads(prompt: str) -> list[Read]:
         out.append(Read(label or "the screen", "screen", outside))
     for m in _ASKED_RE.finditer(text):
         who = " ".join(m.group(1).split())
-        if who.lower().startswith("app "):
+        if who == "Arch's news":
+            out.append(Read(who, "web", True))
+        elif who.lower().startswith("app "):
             out.append(Read(who[4:] or "an app", "app", True))
         else:
             out.append(Read(who, "session", True))

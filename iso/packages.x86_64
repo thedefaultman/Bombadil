@@ -94,6 +94,12 @@ python-mcp
 python-httpx
 # archiso live
 arch-install-scripts
+# updates: a look that leaves the system as it is (checkupdates, with fakeroot), which of them are security
+# fixes, and keeping the running kernel's modules until the restart
+pacman-contrib
+fakeroot
+arch-audit
+kernel-modules-hook
 archinstall
 mkinitcpio
 mkinitcpio-archiso

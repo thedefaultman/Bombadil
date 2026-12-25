@@ -1,0 +1,19 @@
+#!/usr/bin/env python3
+"""Update this computer, one plain line at a time. The pill's "update" runs this as a turn, so it has Undo.
+
+  bombadil-update                          look, check, download, install and say what changed
+  bombadil-update --news-done KEY,KEY|all  the same, after Arch's note has been dealt with
+  bombadil-update aur-diff NAME            the AUR recipe for NAME, or what changed in it, to read before building
+  bombadil-update aur-build NAME COMMIT    build and install exactly the commit that was read
+"""
+
+import sys
+from pathlib import Path
+
+# The path is set before the package import on purpose: from a checkout `bombadil` is not installed. Installed,
+# /usr/bin/bombadil-update is a link to this file in /usr/share/bombadil/bin, so the path resolves to the tree's src/.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from bombadil.updates.run import main
+
+sys.exit(main())

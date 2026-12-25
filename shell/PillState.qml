@@ -91,6 +91,8 @@ QtObject {
     property var undoMsg: null       // a local receipt's own Undo: the message the button sends, not the machine's undo
     // What the turn kept in Autopilot ({name, title, when}): a chip beside its closing line, for a while.
     property var kept: []
+    property var offers: []          // the buttons under an update's closing line (agentd's turn_end)
+    property var offerTurn: null
     property double keptAt: 0
     readonly property int keptFor: 10000
     property double lineAt: 0        // when the closing or local line appeared
@@ -478,7 +480,7 @@ QtObject {
             optimistic = false
             mode = "working"; turn = ev.turn; busy = true
             line = "On it"; source = "step"; risk = ""; command = ""; because = ""; after = ""
-            changed = false; irreversible = false; stopped = false; sticky = false; undoMsg = null; kept = []
+            changed = false; irreversible = false; stopped = false; sticky = false; undoMsg = null; kept = []; offers = []
             _result = ""; _resultOk = true; _error = ""
             break
         case "status":
@@ -522,12 +524,16 @@ QtObject {
                 // The limit stopped it halfway: no error, no "Done." It waits as a chip and carries on at the reset.
                 line = ev.line || setupLine; source = "step"
             }
+            else if (ev.closing) { line = String(ev.closing); source = "agent" }
             else if (_error && !_resultOk || (_error && !_result)) { line = _firstLines(_error, 2); source = "error" }
             else if (_result) { line = _result.trim(); source = "agent" }
             else if (ev.summary) { line = ev.summary; source = "step" }
             else { line = "Done."; source = "step" }
-            // A turn that changed something keeps its line, with Undo, until the next prompt.
-            sticky = changed && !stopped
+            // A turn that changed something keeps its line, with Undo, until the next prompt. So do buttons.
+            offers = (ev.offers && typeof ev.offers === "object" ? Array.from(ev.offers) : []).filter(o => o && typeof o === "object"
+                        && typeof o.id === "string" && typeof o.label === "string").slice(0, 2)
+            offerTurn = ev.turn
+            sticky = (changed && !stopped) || offers.length > 0
             kept = (Array.isArray(ev.kept) ? ev.kept : []).filter(k => k && typeof k === "object" && typeof k.name === "string"
                                                                   && typeof k.title === "string").slice(0, 2)
             keptAt = _now()
@@ -964,7 +970,22 @@ QtObject {
         // A receipt with its own Undo puts back only what it made; the machine's undo is for turns.
         if (mode === "local" && undoMsg !== null) { outgoing(undoMsg); undoMsg = null }
         else outgoing({ type: "local", action: "undo" })
-        sticky = false; kept = []     // (undo takes those back too)
+        sticky = false; kept = []; offers = []     // (undo takes those back too)
+    }
+
+    // A button under an update's closing line: Restart, Restart and go back, Finish it, Update anyway.
+    function offer(id) {
+        if (_offline()) return
+        outgoing({ type: "offer", turn: offerTurn, id: id })
+        sticky = false; offers = []
+    }
+
+    // A click on the clock: the card about what is waiting to be updated. Again, it goes.
+    function toggleUpdates() {
+        if (card && card.type === "list" && card.id === "updates") { dismissCard(); return }
+        if (_offline()) return
+        _askedAt = _now()
+        outgoing({ type: "updates" })
     }
 
     // Stop on the chip of something the turn kept: the same press as Stop on its row in Autopilot.

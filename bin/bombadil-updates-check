@@ -1,0 +1,15 @@
+#!/usr/bin/env python3
+"""Count what is waiting to be updated, and fetch it ahead of time. It installs nothing. A system timer runs it.
+
+  bombadil-updates-check                look, download into pacman's cache, write /var/lib/bombadil/updates.json
+  bombadil-updates-check --no-download  look and write only
+"""
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from bombadil.updates.check import main
+
+sys.exit(main())

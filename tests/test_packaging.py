@@ -380,7 +380,7 @@ def test_networkmanager_asks_nothing_of_broadcoms_own_driver_that_it_cannot_do()
 
 
 FOREIGN_UNITS = {"bluetooth.service": "bluez", "power-profiles-daemon.service": "power-profiles-daemon",
-                 "cups.socket": "cups"}
+                 "cups.socket": "cups", "linux-modules-cleanup.service": "kernel-modules-hook"}
 
 
 def test_the_enable_lists_name_units_that_exist_have_an_install_section_and_leave_out_the_ones_started_elsewhere():
@@ -388,7 +388,7 @@ def test_the_enable_lists_name_units_that_exist_have_an_install_section_and_leav
         names = enable_list(kind)
         assert names and len(names) == len(set(names)), kind
         for name in names:
-            assert re.fullmatch(r"[\w@.-]+\.(service|socket)", name), name
+            assert re.fullmatch(r"[\w@.-]+\.(service|socket|timer)", name), name
             if kind == "system" and name in FOREIGN_UNITS:
                 # Another package's: that package is always there, or enabling the unit would fail.
                 assert FOREIGN_UNITS[name] in pkgbuild_depends(), f"{name} needs {FOREIGN_UNITS[name]}"
@@ -403,7 +403,8 @@ def test_the_enable_lists_name_units_that_exist_have_an_install_section_and_leav
     assert not [n for n in ("bombadil-agentd", "bombadil-shell") if has_install_section(UNITS / "user" / f"{n}.service")]
     # And the other way round: a unit with an [Install] section that nobody lists would never be turned on.
     for kind in ("system", "user"):
-        wanted = sorted(p.name for p in (UNITS / kind).glob("*.service") if has_install_section(p))
+        wanted = sorted(p.name for unit in ("*.service", "*.timer") for p in (UNITS / kind).glob(unit)
+                        if has_install_section(p))
         assert wanted == sorted(set(enable_list(kind)) - set(FOREIGN_UNITS)), kind
     assert set(FOREIGN_UNITS) <= set(enable_list("system"))
     # The image keeps only the stick's own units and their links; none of the package's.

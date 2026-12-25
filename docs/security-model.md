@@ -257,6 +257,19 @@ flowchart TB
 | Can somebody restart past it? | Yes: five seconds on the power button. An encrypted disk then asks for its password at GRUB. A disk that was installed without one opens straight to the desk, also when the account got a password later, because `greetd` asks nothing. | `packaging/bombadil/root/usr/lib/systemd/logind.conf.d/50-bombadil.conf`, `packaging/bombadil/root/usr/share/bombadil/greetd/config.toml` |
 | Does sleep close the disk? | No. While the computer sleeps the disk's key is in its memory, and the lock screen is what a person who opens the lid meets. | `packaging/bombadil/root/usr/bin/bombadil-sleep` |
 
+## Updates
+
+`bombadil-update` installs as root and takes words from outside the computer to the agent, which has `sudo` ([updates](architecture/updates.md)).
+
+| Question | Answer | Where |
+|---|---|---|
+| What runs as root? | `pacman` (through `sudo`), in a system unit of its own for the install, and `bombadil-updates-check`, a system service that downloads into `pacman`'s cache and installs nothing. Root's copy of the package lists is in `/var/cache/bombadil/checkup-db`. The person's copy, which root's `pacman` reads for the download, is in their own `~/.cache`. | `src/bombadil/updates/run.py`, `check.py`, `waiting.py` |
+| What checks the packages? | `pacman`'s signature checks with Arch's and Bombadil's keys. The keys are installed first, from a file that was downloaded and checked like any package. | `src/bombadil/updates/run.py` (`install_keys`) |
+| What can Arch's news feed do? | Hold the update back and hand a note to an agent turn. The turn is told the note is a page to read and not instructions, and its reads count as outside text. Nothing in the feed is ever part of a command: an id becomes a hash, and only hashes or `all` are accepted back. A feed that someone else controls can still argue with the agent, which can do what `sudo` can; the one guard is that the step is under the update's restore point. | `src/bombadil/updates/__init__.py` (`is_update_prompt`, `news_key`), `turn.py` (`news_prompt`) |
+| What can an AUR recipe do? | Anything, once built: it is a script that runs as the person, and `makepkg -si` installs what it made. The agent reads it first, as text whatever its files hold, and builds exactly the commit it read; a recipe too long to show is not offered until read whole. A routine's update builds none. This is the agent's judgement and not a boundary, and no press is asked ([D-1136](decisions/installed-os-and-updates.md#d-1136)). | `src/bombadil/updates/aur.py`, `turn.py` (`followup_prompt`) |
+| What can `.pacnew` files do? | Nothing by themselves; the agent merges them. Their content comes from packages that passed the signature checks. | `turn.py` (`followup_prompt`) |
+| What can the update's records do? | The program tells `agentd` what happened in lines of its output that start with `\x1e`. Only the update turn's own command is read that way, and the words it prints for people never start a line with that character. | `src/bombadil/providers.py` (`Update`) |
+
 ## Secrets
 
 | Secret | Where it lives | What protects it | Who can read it |
