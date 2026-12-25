@@ -35,6 +35,7 @@ WORDS = {
     "shadow.timer": "Check the list of users",
     "man-db.timer": "Sort the manual pages",
     "logrotate.timer": "Put old logs away",
+    "bombadil-updates-check.timer": "Look for updates",
 }
 ALWAYS = ("smartd.service",)       # care that is a service and not a timer
 _UNIT = re.compile(r"[A-Za-z0-9:_.@\\][A-Za-z0-9:_.@\\-]{0,180}\.(?:timer|service)")

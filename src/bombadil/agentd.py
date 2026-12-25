@@ -13,6 +13,10 @@ Client -> daemon:  {"type": "prompt", "text": "..."}   a turn, or a launcher wor
                    {"type": "cancel"}                   the same as stop
                    {"type": "unqueue", "turn": n}       drop a prompt still waiting its turn
                    {"type": "local", "action": "undo"}  a launcher action by name (the Undo button)
+                   {"type": "offer", "turn": n, "id": "restart"|"back"|"finish"|"anyway"}
+                                                        a button under an update's closing line, from the
+                                                        person only (turn_end said which with "offers")
+                   {"type": "updates"}                  show the card about what is waiting (a click on the clock)
                    {"type": "details", "turn": n}       show a turn's commands and output (drawer);
                                                         again while it shows closes it
                    {"type": "close_details"}            put the drawer away (Esc in the pill)
@@ -306,6 +310,7 @@ from pathlib import Path
 
 from . import (autopilot, browser, cards, config, dev, finder, homefix, hypr, launcher, narrate, notifications, outbox,
                paths, procs, providers, recovery_card, rest, routines, signin, snapshots, sysmap, version, voice, watch)
+from . import updates
 from .autopilot import Autopilot
 from .awake import Awake, jobs_work, sessions_work
 from .away import Away
@@ -324,6 +329,9 @@ from .notices import Notices, one_line
 from .proposals import ProposalError, is_empty
 from .standing import Item, Run, Standing
 from .tips import BANG, Tips, job_keys, local_keys, read_facts, tool_keys
+from .updates import card as update_card
+from .updates import run as update_run
+from .updates import turn as update_turn
 from .vitals import Vitals
 
 # Provider events that only feed the live line; clients get the "status" events made from them.
@@ -474,6 +482,12 @@ class AgentD:
         self._unit: str | None = None               # the running turn's systemd scope
         self._hold = 0                              # undo/restart/shutdown running: start no turn
         self._exclusive = asyncio.Lock()
+        self._update: update_turn.UpdateTurn | None = None   # the running turn, when it is the update
+        self._quiet_until = 0.0                              # the line keeps what it says until then
+        self._chain: dict[int, update_turn.Chain] = {}       # the turns that go with an update, on its restore point
+        self._chain_kind: dict[int, str] = {}                # "news" (before it), "update" or "followup" (after)
+        self._after: dict[int, int] = {}                     # queued turn -> the turn that has to finish first
+        self._offers: dict[int, dict] = {}                   # turn -> what the buttons under its closing line do
         self.voice = voice.Voice(self)
         # The disk's recovery key card, and the line after a start that went back (recovery_card.py).
         self.keycard = recovery_card.KeyCard(self)
@@ -818,6 +832,14 @@ class AgentD:
                                                       "agent's turn."})
                     return
                 action = launcher.Action("app", launcher.NOTICED, "open", "Noticed")
+            if action is not None and action.kind == "update":
+                # "update" is a turn like any "!command", so it has the live line and Undo.
+                if self._update_queued():
+                    await self._send(writer, {"type": "local", "action": "update"})
+                    await self.event("local", turn=None, action="update", phase="done", ok=True,
+                                     text=self._already_line())
+                    return
+                text, action = f"!{updates.COMMAND}", None
             if action is None and self.access == "choose":
                 # First boot asks which AI: typing its name answers too.
                 name = launcher._lookup(launcher.normalize(text), launcher.PROVIDER_WORDS)
@@ -861,6 +883,11 @@ class AgentD:
             await self._unqueue(msg.get("turn"))
         elif t == "found_open":
             self._background(self._open_found(msg.get("turn"), msg.get("id")))
+        elif t == "offer":
+            if await self._persons(writer):
+                self._background(self._offer(msg.get("turn"), str(msg.get("id"))))
+        elif t == "updates":
+            self._background(self._updates_card())
         elif t == "local":
             action = _action(msg)
             # No button makes or shows a recovery key: only words the person typed do, checked above.
@@ -1706,7 +1733,14 @@ class AgentD:
     def _shown(self, turn: int | None, prompt: str) -> str:
         """A turn's words where a person sees them."""
         routine = self._routines.get(turn) if turn is not None else None
-        return routines.shown(routine) if routine is not None else prompt
+        if routine is not None:
+            return routines.shown(routine)
+        kind = self._chain_kind.get(turn) if turn is not None else None
+        if kind == "news":
+            return "Update: the step Arch asks for"
+        if kind == "followup":
+            return "Update: what is left to do"
+        return "Update" if updates.is_update_prompt(prompt) else prompt
 
     def _is_away(self) -> bool:
         """Nobody has touched anything for five minutes, on any screen. No bar: nobody can say, so they are there."""
@@ -2143,6 +2177,9 @@ class AgentD:
                 await self._connect_say("The app that sent that is not holding it any more.", False)
         elif card == autopilot.CARD_ID:
             await self.autopilot.card_action(row, action)
+        elif card == update_card.CARD_ID:
+            if action == update_card.UPDATE:
+                await self._queue_update()
         else:
             await self.connect_says.card_action(card, row if isinstance(row, str) and row else None, action)
 
@@ -2244,6 +2281,14 @@ class AgentD:
         if action.kind in ("messages", "connect"):
             await self._connect_word(action, typed, via)
             return
+        if action.kind in ("update", "updates"):
+            if action.kind == "update":
+                await self._queue_update()
+            else:
+                await self._updates_card(said=True)
+            self._log_line({"t": time.time(), "kind": "local", "prompt": typed, "action": action.kind,
+                            "result": "", "ok": True, **_local_keys(action, action.kind, via)})
+            return
         if action.kind in ("autopilot", "kept", "hold"):
             await self._autopilot_word(action, typed)
             return
@@ -2260,11 +2305,18 @@ class AgentD:
             stopping = await self.stop(by_person=True)
             setting_up = self.connect_says.stop_setup()   # "cancel" ends a Slack setup that is walking through its pages
             text = "Stopping." if stopping or setting_up else "Nothing is running."
+            if not stopping and self._installing():
+                text = update_turn.FINISHING
             await self.event("local", turn=None, action="stop", phase="done", ok=True, text=text)
             self._log_stop(typed, via, of if stopping else None, text)
             return
         if action.kind == "voice":
             await self.voice.word(typed)
+            return
+        if action.kind in ("undo", "restart", "shutdown") and self._installing():
+            # Neither undo nor the power can wait behind an install that Stop cannot end: say so, and do nothing.
+            await self.event("local", turn=None, action=action.kind, phase="done", ok=False,
+                             text=update_turn.INSTALLING)
             return
         if action.kind in ("undo", "restart", "shutdown"):
             # Undo takes back the turn that is running too, so end it first, and start no
@@ -2276,7 +2328,11 @@ class AgentD:
                         await self.stop()
                         while self.current is not None:
                             await asyncio.sleep(0.05)
-                    await self._local(action, typed, via)
+                    if await asyncio.to_thread(_pacman_installing):
+                        await self.event("local", turn=None, action=action.kind, phase="done", ok=False,
+                                         text=update_turn.BUSY)
+                    else:
+                        await self._local(action, typed, via)
             finally:
                 self._hold -= 1
                 self._wake.set()
@@ -2519,6 +2575,15 @@ class AgentD:
             return False
         if self.stopping:
             return True
+        if self._installing():
+            # pacman stopped during an install can leave a computer that does not start: it goes on, and the closing
+            # line offers to go back to before it.
+            self._update.refused_stop = True
+            self._quiet_until = time.monotonic() + 4
+            if by_person:
+                self._tips_saw(*local_keys("stop"))
+            await self.event("status", text=update_turn.FINISHING, risk=None, command=None, source="step")
+            return False
         self.stopping = True
         if by_person:
             self._tips_saw(*local_keys("stop"))   # Esc, or the word, on a turn that runs
@@ -2536,6 +2601,9 @@ class AgentD:
             loop.call_soon_threadsafe(lambda: self._background(
                 self.event("status", turn=turn, text=text, risk=None, command=None, source="step")))
         try:
+            if self._update is None and await asyncio.to_thread(update_run.unit_active):
+                # A turn's own "bombadil-update" installs in a system unit, which Stop does not reach.
+                self._stopped_line = "Stopped, but the update it started is still installing and will finish."
             await asyncio.to_thread(self.stopper.stop, proc.pid, unit, notify)
         except Exception as e:  # noqa: BLE001 - never leave a turn running because stop broke
             await self.event("error", turn=turn, text=f"stop: {e}")
@@ -2760,6 +2828,9 @@ class AgentD:
         for i, prompt in dropped:
             self._forget_origin(i, prompt)
             await self.broadcast({"type": "event", "kind": "unqueued", "turn": i})
+            await self._drop_after(i)
+            self._chain.pop(i, None)
+            self._chain_kind.pop(i, None)
 
     async def _end_signin(self):
         """Call off a sign-in in progress and wait until its page is put away."""
@@ -2890,7 +2961,8 @@ class AgentD:
             self._keep_asker(turn_id)
             # The rerun starts from the prompt as typed: tell the model what happened without it.
             self.notes = (self._turn_notes + self.notes)[-10:]
-            await self.broadcast({"type": "event", "kind": "queued", "turn": turn_id, "prompt": prompt})
+            await self.broadcast({"type": "event", "kind": "queued", "turn": turn_id,
+                                  "prompt": self._shown(turn_id, prompt)})
         await self._set_access("signed_out", f"{self._title()} signed you out.", "error")
         await self.start_signin()
 
@@ -3028,6 +3100,11 @@ class AgentD:
         """Drop a prompt still waiting its turn. False when it was not waiting (it ran, or was dropped)."""
         dropped = [p for i, p in self.pending if i == turn]
         self.pending = [(i, p) for i, p in self.pending if i != turn]
+        if dropped:
+            await self._drop_after(turn)
+            self._after.pop(turn, None)
+            self._chain.pop(turn, None)
+            self._chain_kind.pop(turn, None)
         self._found.pop(turn, None)
         self._found_said.pop(turn, None)
         if not dropped:
@@ -3231,6 +3308,236 @@ class AgentD:
             self._log_line({"t": time.time(), "kind": "local", "prompt": f"{op} {title}", "action": "rest",
                             "target": name, "result": text, "ok": True})
 
+    # -- the update: a turn, and what goes beside it (docs/architecture/updates.md) --
+
+    def _installing(self) -> bool:
+        """Is pacman installing the update now? Nothing may cut that."""
+        return self.current is not None and self._update is not None and self._update.phase == "install"
+
+    def _update_queued(self) -> bool:
+        return self._update is not None or any(updates.is_update_prompt(p) for _, p in self.pending)
+
+    def _until_ready(self) -> str:
+        """What a turn that needs the AI is waiting for, after "until"."""
+        t, r = self._title(), self._rest_cur
+        if self.access == "resting" and r is not None:
+            if r.why == "hand":
+                return f"you resume {t}"
+            return f"{rest.when(r.until)}, when {t} is back" if r.until is not None else f"{t} is back"
+        if self.access in ("signed_out", "signing_in"):
+            return f"{t} is signed in"
+        return {"offline": "there is a connection", "choose": "you choose an AI"}.get(self.access, f"{t} is ready")
+
+    def _already_line(self) -> str:
+        """Why "update" queues nothing: one runs, or one waits for Arch's step and so for the AI."""
+        held = any(self._chain_kind.get(t) == "news" and not self._runnable(p) for t, p in self.pending)
+        return f"The update waits until {self._until_ready()}." if held else update_turn.ALREADY
+
+    def _alone(self, turn: int | None) -> bool:
+        """A turn that is no part of the person's conversation: a routine's, and what goes with its update."""
+        chain = self._chain.get(turn)
+        return turn in self._routines or (chain is not None and chain.unattended)
+
+    async def _drop_steps(self):
+        """The person chose to update without Arch's step: what waited for it goes."""
+        for turn, _ in list(self.pending):
+            if self._chain_kind.get(turn) == "news":
+                await self._unqueue(turn)      # and the update behind it
+
+    def _keep_offers(self, offers: list[dict], snapshot):
+        """The buttons under this turn's closing line, and what a press on one needs."""
+        self._offers[self.current] = {"ids": [o["id"] for o in offers],
+                                      "snapshot": snapshot.number if snapshot is not None else None}
+        for old in sorted(self._offers)[:-5]:
+            self._offers.pop(old, None)
+
+    async def _queue_update(self, prompt: str = ""):
+        """A press or a word asked for the update. Only one runs or waits at a time."""
+        if self._update_queued():
+            await self.event("local", turn=None, action="update", phase="done", ok=True, text=self._already_line())
+            return
+        self.next_id += 1
+        turn_id, text = self.next_id, prompt or f"!{updates.COMMAND}"
+        self.pending.append((turn_id, text))
+        self._wake.set()
+        if self.current is not None or len(self.pending) > 1:
+            await self.broadcast({"type": "event", "kind": "queued", "turn": turn_id,
+                                  "prompt": self._shown(turn_id, text)})
+        await self.broadcast(self._status())
+
+    async def _chain_turn(self, prompt: str, chain: update_turn.Chain, part: str, at: int,
+                          asked_by: str | None = None) -> int:
+        """Queue a turn that goes with the update, at place `at` in the queue."""
+        self.next_id += 1
+        turn_id = self.next_id
+        self._chain[turn_id], self._chain_kind[turn_id] = chain, part
+        if asked_by:
+            self.asked_by[turn_id] = asked_by   # nothing in it counts as the person's word
+        self.pending.insert(at, (turn_id, prompt))
+        self._wake.set()
+        await self.broadcast({"type": "event", "kind": "queued", "turn": turn_id,
+                              "prompt": self._shown(turn_id, prompt)})
+        return turn_id
+
+    async def _drop_after(self, turn):
+        """What waited for `turn` does not run: it failed, or it was taken back."""
+        gone = [t for t, first in self._after.items() if first == turn]
+        for t in gone:
+            self._after.pop(t, None)
+            if any(i == t for i, _ in self.pending):
+                self.pending = [(i, p) for i, p in self.pending if i != t]
+                self._chain.pop(t, None)
+                self._chain_kind.pop(t, None)
+                await self.broadcast({"type": "event", "kind": "unqueued", "turn": t})
+
+    async def _update_over(self, up, chain, part, stopped, line, result, narrator, snap, undo_before):
+        """How an update's turn, or one that goes with it, ended: what runs next on the same restore point, what the
+        line says and which buttons go under it. Returns (line, summary, extra fields of turn_end)."""
+        ok = result["ok"] is True
+        ends: dict = {}
+        offers: list[dict] = []
+        if up is not None:
+            changed = up.changed or bool(chain and chain.changed)
+            if stopped and up.phase in ("look", "download"):
+                line = update_turn.STOPPED_AFTER_KEYS if up.changed else update_turn.STOPPED_EARLY
+            elif stopped and up.phase == "apps":
+                line = update_turn.STOPPED_IN_APPS
+        else:
+            changed = bool(narrator.done) or chain.changed
+        # "Updated the system" is what the command promises; it is only true if something changed.
+        if not changed:
+            narrator.done.clear()
+            narrator.system = False
+        elif part != "news" and narrate.UPDATED_STEP not in narrator.done:
+            narrator.done.insert(0, narrate.UPDATED_STEP)
+        follows = False          # a turn that shares this restore point is queued to run right after
+        unattended = self._alone(self.current)
+        ready = self.access == "ready"
+        if up is not None and up.news and not stopped and ok:
+            if chain is not None and chain.asked:
+                ends["closing"] = (f"Arch still says a step is needed: {update_turn.step_of(up.news)}. "
+                                   "The update did not run.")
+                offers = [update_turn.ANYWAY]
+            else:
+                chain = chain or update_turn.Chain(snapshot=snap, unattended=unattended)
+                chain.changed, chain.asked, chain.done = changed, True, False
+                step = update_turn.step_of(up.news)
+                chain.opening = f"Arch says a step is needed first: {step}. Doing it."
+                first = await self._chain_turn(update_turn.news_prompt(up.news), chain, "news", 0,
+                                               update_turn.WHO_NEWS)
+                args = up.args if updates.is_update_prompt(up.args) else updates.news_args(["all"])
+                then = await self._chain_turn(args, chain, "update", 1,
+                                              routines.WHO if chain.unattended else None)
+                self._after[then] = first
+                if ready:
+                    follows = True
+                    ends["closing"] = f"{result['text']}. Doing it."
+                else:
+                    chain.snapshot = None      # what runs much later takes a restore point of its own
+                    ends["closing"] = update_turn.waits_line(up.news, self._until_ready())
+                    offers = [update_turn.ANYWAY]
+        elif part == "news":
+            chain.changed = changed
+            if stopped or not ok or chain.wait:
+                await self._drop_after(self.current)
+                offers = [update_turn.ANYWAY]
+                if stopped:
+                    line = "Stopped. The update did not run."
+            else:
+                chain.done = follows = True
+        elif up is not None:
+            offers = update_turn.offers(up, stopped, ok, waiting=False, undoable=snap is not None and changed)
+            left = up.receipt or {}
+            said = str(result["text"])
+            if ok and not stopped and chain is not None and chain.done:
+                said = ends["closing"] = f"{said} Arch's step was done first."
+            follow = update_turn.followup_prompt(left.get("pacnew") or [], left.get("aur") or up.aur,
+                                                 left.get("broken") or [], unattended) if not stopped and ok else ""
+            if follow:
+                if ready:
+                    chain = chain or update_turn.Chain(snapshot=snap, unattended=unattended)
+                    chain.changed, chain.line, chain.offers = changed, said, offers
+                    chain.opening = f"{said} Now the rest."
+                    follows = True
+                    await self._chain_turn(follow, chain, "followup", 0, "the update")
+                else:
+                    ends["closing"] = f"{said} The rest waits until {self._until_ready()}."
+                    await self._chain_turn(follow, update_turn.Chain(unattended=unattended), "followup",
+                                           len(self.pending), "the update")
+        else:   # the follow-up
+            offers = chain.offers
+            if stopped:
+                line = f"{chain.line} Stopped before what was left.".strip()
+            elif not ok and chain.line:
+                ends["closing"] = f"{chain.line} What was left did not finish: see Details."
+        if not changed and not follows and snap is not None:
+            await asyncio.to_thread(self.launcher.skip_restore_point, snap.number, undo_before)
+        if offers:
+            ends["offers"] = offers
+            self._keep_offers(offers, snap)
+        # (The line was taken before what the turn did was settled here: say it as it is now.)
+        return (line if stopped else narrator.summary()), narrator.summary(), ends
+
+    async def _offer(self, turn, offer: str):
+        """A button under an update's closing line, pressed by the person."""
+        kept = self._offers.get(turn) if isinstance(turn, int) else None
+        if kept is None or offer not in kept["ids"]:
+            return
+        self._offers.pop(turn, None)
+        if offer == "restart":
+            await self.local(launcher.Action("restart"), "restart", via="button")
+        elif offer == "back" and kept["snapshot"] is not None:
+            await self._go_back(kept["snapshot"])
+        elif offer == "finish":
+            await self._queue_update()
+        elif offer == "anyway":
+            await self._drop_steps()
+            await self._queue_update(updates.news_args(["all"]))
+
+    async def _go_back(self, snapshot: int):
+        """"Restart and go back": the files as they were before the update, whatever has run since, then a restart."""
+        if self._installing():
+            await self.event("local", turn=None, action="undo", phase="done", ok=False, teaches=False,
+                             text=update_turn.INSTALLING)
+            return
+        ok = False
+        self._hold += 1
+        try:
+            async with self._exclusive:
+                if self.current is not None:
+                    await self.stop()
+                    while self.current is not None:
+                        await asyncio.sleep(0.05)
+                try:
+                    if await asyncio.to_thread(_pacman_installing):
+                        text = update_turn.BUSY
+                    else:
+                        ok, text = await asyncio.to_thread(self.launcher.go_back, snapshot, "Update")
+                except (OSError, subprocess.CalledProcessError) as e:
+                    ok, text = False, f"Could not go back: {e}"
+                await self.event("local", turn=None, action="undo", phase="done", ok=ok, text=text, teaches=False)
+                self._log_line({"t": time.time(), "kind": "local", "prompt": "restart and go back", "action": "undo",
+                                "result": text, "ok": ok})
+        finally:
+            self._hold -= 1
+            self._wake.set()
+            self._routines_soon()
+        if ok:
+            await self.local(launcher.Action("restart"), "restart", via="button")
+
+    async def _updates_card(self, said: bool = False):
+        """The card behind the clock: what is waiting, from the last quiet look (no model)."""
+        waiting = await asyncio.to_thread(updates.read_waiting)
+        if said and not self._update_queued() and update_card.stale(waiting, time.time()):
+            await self.event("local", turn=None, action="updates", phase="start", text="Looking for updates")
+            await asyncio.to_thread(updates.capture, ["sudo", "-n", "bombadil-updates-check", "--no-download"], 180)
+            waiting = await asyncio.to_thread(updates.read_waiting)
+        card = update_card.build(waiting, time.time(), running=self._update_queued())
+        await self._connect_card(card)
+        if said:
+            await self.event("local", turn=None, action="updates", phase="done", ok=True,
+                             text=update_card.answer(waiting, time.time()))
+
     # -- turns --
 
     def _runnable(self, prompt: str) -> bool:
@@ -3240,9 +3547,15 @@ class AgentD:
     def _next(self) -> tuple[int, str] | None:
         if self._hold:
             return None
-        for i, (_, p) in enumerate(self.pending):
-            if self._runnable(p):
-                return self.pending.pop(i)
+        waiting = {i for i, _ in self.pending}
+        for i, (turn_id, p) in enumerate(self.pending):
+            first = self._after.get(turn_id)
+            if not self._runnable(p) or first in waiting:
+                continue
+            chain = self._chain.get(turn_id)
+            if first is not None and chain is not None and self._chain_kind.get(turn_id) == "update" and not chain.done:
+                continue       # its step did not happen, and _drop_after takes it out: it never runs as if it had
+            return self.pending.pop(i)
         return None
 
     async def _worker(self):
@@ -3269,10 +3582,13 @@ class AgentD:
                 continue
             routine = self._routines.get(turn_id)
             self._outcome, self._overran, self._kept, self._followed = (None, "", ""), False, [], False
-            talk = None if routine is not None else self.session_id      # a routine starts a conversation of its own
+            alone = self._alone(turn_id)
+            talk = None if alone else self.session_id      # a routine starts a conversation of its own
+            self._quiet_until = 0.0
             self.mail.begin(turn_id, talk)      # a conversation that has read mail still holds it
             self.connect.begin(turn_id, talk)   # ... or messages (one ledger, so a second say changes nothing)
-            limit = asyncio.get_running_loop().call_later(routines.LONGEST, self._routine_overran, turn_id) \
+            longest = routines.LONGEST * (4 if updates.is_update_prompt(prompt) else 1)   # a slow link, a big update
+            limit = asyncio.get_running_loop().call_later(longest, self._routine_overran, turn_id) \
                 if routine is not None else None
             self._open_card = None   # the bar puts its card away when a turn starts (unless a box is being written in)
             self._limit = self._limit_rest = None
@@ -3290,7 +3606,7 @@ class AgentD:
                 self.awake.look()
                 if limit is not None:
                     limit.cancel()
-                if routine is not None:
+                if alone:
                     self.mail.forget(turn_id)
                     self.connect.forget(turn_id)
                 else:
@@ -3301,6 +3617,7 @@ class AgentD:
                 self.plan_msg = None
                 self.proc = None
                 self.stopping = False
+                self._update = None
                 await self.broadcast(self._status())
                 self._tips_arm()    # a turn that tried a tip turns the card a while after it ends
                 self._tips_soon()   # and it may have made an app or a project
@@ -3310,6 +3627,12 @@ class AgentD:
                 # (Not when "use codex" came mid-turn: that login was not the one that failed.)
                 await self._signed_out_turn(turn_id, prompt, stopped)
             await self._routine_over(turn_id)
+            if not any(i == turn_id for i, _ in self.pending):     # not one that runs again, in the same place
+                if self._chain_kind.get(turn_id) == "news" and not self._chain[turn_id].done:
+                    await self._drop_after(turn_id)     # however it ended, short of doing the step
+                self._chain.pop(turn_id, None)
+                self._chain_kind.pop(turn_id, None)
+                self._after.pop(turn_id, None)
             self._routines_soon()
 
     async def event(self, kind: str, *, teaches: bool = True, **fields):
@@ -3330,6 +3653,10 @@ class AgentD:
 
     async def turn(self, prompt: str):
         shell = prompt.startswith("!")
+        update = updates.is_update_prompt(prompt)
+        self._update = up = update_turn.UpdateTurn() if update else None
+        # A turn that goes with an update: it takes no restore point of its own.
+        chain, part = self._chain.get(self.current), self._chain_kind.get(self.current)
         routine = self._routines.get(self.current)
         asked_by = self.asked_by.pop(self.current, None)
         # That nobody typed a routine is known by its being one, and by nothing that could get lost on the way.
@@ -3359,7 +3686,7 @@ class AgentD:
         # Something true on screen before snapper, which can take a second.
         await self.event("turn_start", prompt=shown, snapshot=None, asked_by=asked_by)
         await self.broadcast(self._status())
-        if shell and not asked_by:
+        if shell and not asked_by and not update:
             self._tips_saw(*BANG)   # the person typed it; a helper's "!" teaches nobody
         if not shell and not self.provider.installed:
             missing = f"{self.provider.binary} is not installed yet: press Super+Return and run bombadil-setup"
@@ -3384,7 +3711,10 @@ class AgentD:
         undo_before = await asyncio.to_thread(self.launcher.undo_marker)
         await asyncio.to_thread(self.launcher.clear_undo)
         snap = None
-        if self.snaps.available:
+        if chain is not None and chain.snapshot is not None:
+            snap = chain.snapshot      # one restore point for the update and what goes with it
+            await self.event("snapshot", number=snap.number)
+        elif self.snaps.available:
             await self.event("status", text="Saving a restore point", risk=None, command=None, source="step")
             try:
                 snap = await asyncio.to_thread(self.snaps.create, f"turn:{n}: {shown[:60]}")
@@ -3393,9 +3723,17 @@ class AgentD:
             if snap:
                 self._remember_snapshot(snap.number)
                 await self.event("snapshot", number=snap.number)
+                if chain is not None:
+                    chain.snapshot = snap      # one that waited for the AI takes it now, for those after it too
+        if chain is not None and chain.opening:
+            await self.event("status", text=chain.opening, risk=None, command=None, source="step")
+            chain.opening, self._quiet_until = "", time.monotonic() + 4
         if self.stopping:
             # Stopped while the restore point was saved: the CLI never starts.
             line = self._stopped_line or "Stopped."
+            if update:
+                line = update_turn.STOPPED_EARLY
+            await self._drop_after(self.current)
             await self.event("turn_end", seconds=round(time.time() - started, 1), summary="", changed=False,
                              irreversible=False, stopped=True, line=line, read=narrator.read_list())
             self._outcome = (None, "", str(log))
@@ -3403,10 +3741,14 @@ class AgentD:
                       started=started, files=files)
             self._poke(kind="turn_end", n=n)
             return
-        turn = providers.Turn(prompt=prompt, session_id=None if routine is not None else self.session_id)
+        turn = providers.Turn(prompt=prompt, session_id=None if self._alone(self.current) else self.session_id)
         files.cwd = str(turn.cwd)
         self.workdir.mkdir(parents=True, exist_ok=True)
-        if shell:
+        if update:
+            words = prompt[1:].split()
+            cmd = [paths.own_command(words[0]), *words[1:]]
+            source = providers.Update()
+        elif shell:
             cmd = ["sh", "-c", prompt[1:]]
             source = providers.Shell()
         else:
@@ -3435,6 +3777,8 @@ class AgentD:
             env["BOMBADIL_TURN_SNAPSHOT"] = str(snap.number)
         # The os-mcp `desk` tool says which turn it speaks for, and where agentd listens.
         env["BOMBADIL_TURN"] = str(self.current)
+        if update:
+            env["BOMBADIL_UPDATE_RECORDS"] = "1"   # it tells agentd what it is doing in lines of its own
         env["BOMBADIL_SOCKET"] = str(self.socket_path)
         unit = f"bombadil-turn-{os.getpid()}-{self.current}-{int(started)}"
         self._unit = unit if procs.scope_supported() else None
@@ -3564,6 +3908,10 @@ class AgentD:
                 line = self._stopped_line or narrator.stopped_line()
             else:
                 line = summary
+            if (up is not None or chain is not None) and self._limit is None and not self._signed_out:
+                # (A turn the limit or a lost sign-in cut off runs again: what goes with it waits for that.)
+                line, summary, ends = await self._update_over(up, chain, part, stopped, line, result, narrator, snap,
+                                                              undo_before)
             if self._limit is not None:
                 # The account said no (providers.limit): not a failure of this ask. It waits for the limit
                 # to lift and runs again, and what it changed before that stays (Undo and Details too).
@@ -3575,6 +3923,10 @@ class AgentD:
                     self._cut = list(narrator.done)
                 if not narrator.done and snap is not None:
                     await asyncio.to_thread(self.launcher.skip_restore_point, snap.number, undo_before)
+            if part == "followup" and chain.line and (self._limit is not None or self._signed_out):
+                line = f"{chain.line} {line}".strip()
+                ends = {**ends, "offers": chain.offers, **({} if "requeued" in ends else {"closing": line})}
+                self._keep_offers(chain.offers, snap)
             # The login was gone and the ask runs again after the sign-in (_signed_out_turn): its row is not how it
             # ended either, though the turn itself closes as one that failed.
             rerun = (self._signed_out and not stopped and self._turn_provider is self.provider
@@ -3604,6 +3956,13 @@ class AgentD:
             # The turn was ended for the account's limit (a CLI that waits it out was put away): what the
             # CLI says on its way out ("cancelled") is not how the turn ended.
             return pending_session, True
+        if kind == "update":
+            if self._update is not None:
+                record = ev.get("record") or {}
+                self._update.take(record)
+                if self._update.stop_is_due(record):
+                    await self.stop()
+            return pending_session, reported_error
         if kind == "session":
             return ev.get("session_id") or pending_session, reported_error
         if kind in ("meta", "limit", "retry"):
@@ -3642,7 +4001,7 @@ class AgentD:
         except Exception as e:  # noqa: BLE001 - odd input costs a line, never the turn
             print(f"agentd: narrate {kind}: {type(e).__name__}: {e}", file=sys.stderr)
             line = None
-        if line is not None and not self.stopping:
+        if line is not None and not self.stopping and time.monotonic() >= self._quiet_until:
             if line.get("source") == "step":
                 # What the turn has changed so far, for the desk's "1 package and 2 files so far".
                 line = {**line, "touched": self.narrator.touched_counts(),
@@ -3674,11 +4033,17 @@ class AgentD:
             await self.event("plan", steps=plan)
         if kind in LINE_ONLY:
             return pending_session, reported_error
+        if kind == "result" and (part := self._chain_kind.get(self.current)) in ("news", "followup"):
+            text, chain = str(ev.get("text") or ""), self._chain[self.current]
+            if part == "news" and update_turn.wants_to_wait(text):
+                chain.wait, ev = True, {**ev, "text": update_turn.without_wait(text)}
+            elif part == "followup" and ev.get("ok", True) and chain.line:
+                ev = {**ev, "text": f"{chain.line} {text}".strip()}
         if kind == "result":
             result.update(text=ev.get("text", ""), ok=ev.get("ok", True))
             if ev.get("ok", True):
                 # Adopt a session id only from a turn that worked, so a dead one is not kept.
-                if self._turn_provider in (None, self.provider) and self.current not in self._routines:
+                if self._turn_provider in (None, self.provider) and not self._alone(self.current):
                     # (Not after "use codex" mid-turn, and a routine's conversation ends with its run.)
                     self.session_id = ev.get("session_id") or pending_session or self.session_id
                 self._save_state()
@@ -4124,6 +4489,11 @@ def _append(path: Path, entry: dict):
             f.write(json.dumps(entry) + "\n")
     except OSError:
         pass
+
+
+def _pacman_installing() -> bool:
+    """Is any pacman, the update's or not, changing the system now? Undo and the power wait for it."""
+    return procs.installing([p for p in procs.all_procs().values() if p.comm == "pacman"])
 
 
 async def _exited(proc: asyncio.subprocess.Process) -> int | None:

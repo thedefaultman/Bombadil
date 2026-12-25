@@ -756,6 +756,28 @@ def test_a_rails_window_is_up_while_a_card_is_full_and_while_it_folds_away(desk)
     assert desk.shown("deskCard-now")
 
 
+def test_the_ring_on_a_card_nobody_sees_does_not_breathe(desk):
+    # A card folds away with what it last said, a step still going included, and a card that never came up has such a
+    # step too. Their rings ran on until the next turn, and the bar with them, sixty times a second.
+    def rings(what):       # (every step has a ring, and the one under way shows its own)
+        return any(r.property(what) for r in desk.items("nowRing", visible_only=False))
+    desk.set("foldMs", 60)
+    desk.set("unfoldDelayMs", 60)
+    desk.turn(1, steps=[("Only step", None, "in_progress")])  # one step, nothing touched: the line says it, no card
+    desk.pump(0.3)
+    assert not desk.prop("nowVisible") and not desk.shown("deskCard-now")
+    assert rings("live") and not rings("breathing")
+    desk.turn(2, steps=TWO)                                   # a card with a step under way: it breathes
+    desk.pump(0.3)
+    assert desk.shown("deskCard-now") and rings("breathing")
+    desk.cover((0, 0, 1920, 1080))                            # a window over it: the card folds and the ring rests
+    desk.pump(0.3)
+    assert not desk.shown("deskCard-now") and rings("live") and not rings("breathing")
+    desk.cover()
+    desk.pump(0.4)
+    assert desk.shown("deskCard-now") and rings("breathing")
+
+
 def test_cards_stand_at_their_slots(desk):
     desk.turn(1, steps=FOUR)
     desk.set("needsModel", rows(2))

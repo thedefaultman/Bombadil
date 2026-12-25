@@ -154,6 +154,10 @@ UTILITY_COMMANDS = {
     # Which Bombadil this is, read from two small files with no model (version.py). It is typed, not completed.
     "version": ["version", "what version is this", "what version", "which version"],
 }
+# "update" runs the update as a turn, so it has the live line and Undo; "updates" shows what is waiting, with no
+# model and nothing changed. Words, not sentences: "update the system" and "update?" are for the agent.
+UPDATE_WORDS = {"update": ["update", "update now", "update everything", "update all"],
+                "updates": ["updates", "check for updates", "check updates", "show updates", "any updates"]}
 # The Mail window (a kit app that ships with Bombadil), and what people call it.
 MAIL_APP = "mail"
 MAIL_WORDS = {"mail": ["mail", "email", "e-mail", "inbox", "my mail", "my email", "my inbox"]}
@@ -553,6 +557,9 @@ def match(text: str, app_list: list | None = None, dev_names=None, busy: bool = 
         found = _dev_match(t, dev_names)
         if found is not None:
             return found
+    update = _lookup(t, UPDATE_WORDS) if plain else None
+    if update and not (update == "update" and raw.endswith("?")) and _find_app(t, app_list) is None:
+        return Action(update, title="Updates")
     model = _lookup(t, MODEL_WORDS) if plain else None
     if model:
         return Action("model", model, title=MODEL_TITLES[model])
@@ -711,7 +718,7 @@ def entries(app_list: list | None = None, dev_names=None) -> list[dict]:
         if w in APP_WIDGETS and match(f"show {words[0]}", []) is None:
             entry["open"] = False
         out.append(entry)
-    for table in (CORE_COMMANDS, BRAIN_COMMANDS, TIPS_COMMANDS, AUTOPILOT_COMMANDS, UTILITY_COMMANDS):
+    for table in (CORE_COMMANDS, UPDATE_WORDS, BRAIN_COMMANDS, TIPS_COMMANDS, AUTOPILOT_COMMANDS, UTILITY_COMMANDS):
         out += [{"name": c, "title": words[0].capitalize(), "kind": "command", "words": words[:1]}
                 for c, words in table.items() if c not in NO_COMPLETE]
     out.append({"name": "signin", "title": "Sign in", "kind": "command", "words": ["sign in"]})
@@ -806,6 +813,7 @@ class Launcher:
                 "tips": "Opening Tips",
                 "newkey": "Making a new recovery key", "showkey": "Looking for your recovery key",
                 "desk": "Changing the desk", "widgets": "Opening the widgets",
+                "update": "Updating", "updates": "Looking at what is waiting",
                 "send": "Sending is yours"}.get(action.kind, "On it")
 
     @staticmethod
@@ -847,7 +855,8 @@ class Launcher:
                 "version": "Could not look it up",
                 "tips": "Could not open Tips",
                 "newkey": "Could not make a new recovery key", "showkey": "Could not show your recovery key",
-                "desk": "Could not change the desk", "widgets": "Could not open the widgets"}.get(
+                "desk": "Could not change the desk", "widgets": "Could not open the widgets",
+                "update": "Could not update", "updates": "Could not look at what is waiting"}.get(
                     action.kind, "That did not work")
 
     def run(self, action: Action) -> tuple[bool, str]:
@@ -1201,8 +1210,23 @@ class Launcher:
         what = _snapshot_prompt(target.description)
         self._write_marker({"snapshot": target.number, "what": what, "turns": _turns_of([target]),
                             "boot": _boot_id(), "t": time.time()})
+        if what == "Update":      # what an update moved to new versions, programs too, is in the restore point
+            return True, "The update is undone when you restart, programs included. Your own files stay as they are."
         return True, (f"Undone. System files go back to before “{what}” when you restart. "
                       "Your home folder and apps stay as they are.")
+
+    def go_back(self, snapshot: int, what: str) -> tuple[bool, str]:
+        """Roll back to the restore point taken before one turn (the update's "Restart and go back"), whatever has run
+        since. The files change at the next restart, as with undo. Blocking."""
+        if not self.snaps.available:
+            return False, "Undo is off here: this system keeps no restore points."
+        target = next((s for s in self.snaps.list(limit=200) if s.number == snapshot), None)
+        if target is None:
+            return False, "That restore point is gone, so there is nothing to go back to."
+        self.snaps.rollback(target.number)
+        self._write_marker({"snapshot": target.number, "what": what, "turns": _turns_of([target]),
+                            "boot": _boot_id(), "t": time.time()})
+        return True, f"Going back to before “{what}” when this computer restarts."
 
     # -- things that open in the details drawer --
 

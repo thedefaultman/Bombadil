@@ -48,8 +48,8 @@ QtObject {
     }
 
     // Runs only while a level is up.
-    property Timer _end: Timer {
-        interval: level.stays
-        onTriggered: level.on = false
+    property Wait _end: Wait {
+        wait: level.stays
+        onOver: level.on = false
     }
 }

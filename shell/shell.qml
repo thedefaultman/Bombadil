@@ -576,16 +576,17 @@ ShellRoot {
                 onCleared: root.release()
             }
 
-            Timer {
+            Wait {
                 // Summoned and left alone: give the keyboard back to the windows. Typing starts
-                // the wait again; text already typed stays in the pill.
+                // the wait again; text already typed stays in the pill. In real time (Wait.qml): given back too
+                // early, the words typed next go to the window underneath.
                 id: idle
                 // (a person writing a reply in a card is not idle, and a longer pause is a person thinking)
-                interval: pillState.composing ? 120000 : (input.text === "" ? 20000 : 60000)
+                wait: pillState.composing ? 120000 : (input.text === "" ? 20000 : 60000)
                 // Not while a card is up: the Widgets card and the Noticed card are read at the person's pace, and
                 // the persona card is waiting for an answer that is slow to type; the keyboard stays.
                 running: win.summoned && !widgetsCard.shown && !personaCard.shown && !noticedCard.shown
-                onTriggered: root.release()
+                onOver: root.release()
             }
 
             // The cards that folded, beside the pill. A drag from them reports the screen's coordinates,
@@ -959,8 +960,11 @@ ShellRoot {
                             font.pixelSize: Kit.Theme.captionSize
                         }
 
+                        // A click: what is waiting to be updated, on a card. Nothing pops up by itself.
                         Text {
                             id: clock
+                            HoverHandler { cursorShape: Qt.PointingHandCursor }
+                            TapHandler { onTapped: pillState.toggleUpdates() }
                             font.family: Kit.Theme.fontFamily
                             text: Qt.formatTime(new Date(), "HH:mm"); color: Kit.Theme.muted; font.pixelSize: Kit.Theme.smallSize
                             Timer { interval: 30000; running: true; repeat: true; onTriggered: clock.text = Qt.formatTime(new Date(), "HH:mm") }
