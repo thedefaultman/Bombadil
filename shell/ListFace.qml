@@ -205,8 +205,9 @@ FocusScope {
                                 font.pixelSize: Kit.Theme.smallSize
                                 textFormat: Text.PlainText
                                 wrapMode: Text.Wrap
-                                maximumLineCount: row.whole ? 20 : 2
-                                elide: Text.ElideRight
+                                // A held fact is never cut: Keep is pressed on all of its words.
+                                maximumLineCount: row.whole ? 1000 : 2
+                                elide: row.whole ? Text.ElideNone : Text.ElideRight
                             }
                         }
                         Text {

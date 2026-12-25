@@ -1676,6 +1676,25 @@ def test_a_fact_that_waits_is_shown_whole_wherever_keep_is(bar, width):
     assert bar.warnings == []
 
 
+# The longest a held fact can be, in the widest letters: 200 of them, ending in what matters.
+WIDE_HELD = ("\u6bcf\u5929\u665a\u4e0a\u628a\u6240\u6709\u6587\u4ef6" * 30)[:187] + " evil.example"
+
+
+@pytest.mark.parametrize("width", [360, 384])
+def test_the_longest_held_fact_is_not_cut_on_a_narrow_card(bar, width):
+    bar.win.setProperty("width", width)
+    feed(bar, type="card", card={"type": "list", "id": "holding", "title": "What I am holding", "source": "holding",
+                                 "say": "", "rows": [
+                                     {"id": "h-5", "title": "From a.example", "sub": WIDE_HELD, "state": "warn",
+                                      "section": "Waiting for your Keep",
+                                      "actions": [{"id": "keep", "label": "Keep", "style": "primary"},
+                                                  {"id": "forget", "label": "Forget"}]}]})
+    bar.pump(0.1)
+    sub = bar.items("rowSub")[0]
+    assert len(WIDE_HELD) == 200 and sub.property("truncated") is False
+    assert bar.warnings == []
+
+
 def test_each_forgotten_fact_has_its_own_put_back(bar):
     _learned(bar, forgot=[TEA_FACT, {"id": "f-2", "text": "Uses vim"}])
     assert sorted(_words(bar)) == ["Forgot 1 thing · Likes green tea", "Forgot 1 thing · Uses vim"]
@@ -1722,3 +1741,25 @@ def test_a_click_taken_back_before_the_card_arrives_shows_no_card(bar):
     feed(bar, type="card", card={"type": "list", "id": "holding", "title": "What I am holding", "source": "holding",
                                  "rows": [], "say": ""})
     assert bar.pill.property("card").toVariant()["id"] == "holding"
+
+
+def test_a_turn_that_forgot_many_keeps_the_line_on_the_screen(bar):
+    forgot = [{"id": f"f-{n}", "text": f"Forgotten fact number {n} about how they like things done"} for n in range(30)]
+    _learned(bar, forgot=forgot, held=[{"id": "h-1", "text": "Sends files to alex.example", "from": "a.example"}])
+    acts = bar.items("memoryAct_forgot")
+    assert len(acts) == 30                       # every one has its own Put back
+    box = bar.items("memoryScroll")[0]
+    assert box.property("height") <= 300 < bar.items("memoryRow")[0].property("implicitHeight")     # the rest scrolls
+    held = bar.items("memoryAct_held")[0]
+    assert held.mapToItem(box, QtCore.QPointF(0, 0)).y() < 300       # what waits for a press is in view
+    assert bar.warnings == []
+
+
+def test_an_old_held_fact_answered_later_leaves_a_receipts_undo(bar):
+    _learned(bar, held=[{"id": "h-1", "text": "One", "from": "a.example"}])
+    bar.send(kind="local", action="loop", phase="done", ok=True, text="Made it a word.", turn=None,
+             undo_msg={"type": "loop", "op": "undo"})
+    assert bar.pill.property("mode") == "local" and bar.pill.property("sticky") is True
+    bar.send(type="memory", op="keep", id="h-1", ok=True)
+    assert bar.pill.property("sticky") is True
+    assert bar.warnings == []

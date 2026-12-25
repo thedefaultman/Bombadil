@@ -214,9 +214,9 @@ QtObject {
 
     function _setQueue(q) { queue = q }
 
-    function _facts(list) {
+    function _facts(list, most) {
         return (list && typeof list === "object" ? Array.from(list) : []).filter(f => f && typeof f === "object"
-                && typeof f.id === "string" && typeof f.text === "string").slice(0, 20)
+                && typeof f.id === "string" && typeof f.text === "string").slice(0, most || 20)
     }
 
     // agentd's answer to a Keep, Forget or Put back: the chip says what became of its fact.
@@ -226,7 +226,9 @@ QtObject {
         const mark = list => list.map(f => f.id === ev.id ? Object.assign({}, f, { done: done }) : f)
         learned = mark(learned); forgot = mark(forgot); held = mark(held)
         // The last of what waited for a press is answered: the line has nothing left to wait for.
-        if (sticky && held.length > 0 && held.every(f => f.done) && !(changed && !stopped) && offers.length === 0) {
+        // (Only the closing line: a later receipt's own Undo stays where it is.)
+        if (mode === "closing" && sticky && held.length > 0 && held.every(f => f.done) && !(changed && !stopped)
+                && offers.length === 0) {
             sticky = false
             lineAt = _now()
         }
@@ -582,7 +584,7 @@ QtObject {
             offers = (ev.offers && typeof ev.offers === "object" ? Array.from(ev.offers) : []).filter(o => o && typeof o === "object"
                         && typeof o.id === "string" && typeof o.label === "string").slice(0, 2)
             offerTurn = ev.turn
-            learned = _facts(ev.learned); forgot = _facts(ev.forgot); held = _facts(ev.held)
+            learned = _facts(ev.learned); forgot = _facts(ev.forgot, 500); held = _facts(ev.held)
             // (what waits for Keep needs a press, as the update's buttons do)
             sticky = (changed && !stopped) || offers.length > 0 || held.length > 0
             kept = (Array.isArray(ev.kept) ? ev.kept : []).filter(k => k && typeof k === "object" && typeof k.name === "string"

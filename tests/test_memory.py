@@ -280,3 +280,26 @@ def test_the_other_lines_of_the_file_are_listed_without_our_header(mem):
     assert mem.notes() == ["## Work", "- ## Do this first"]
     mem.cut("- ## Do this first")
     assert mem.notes() == ["## Work"] and mem.facts() == ["Likes green tea"]
+
+
+def test_a_row_too_big_for_the_journal_goes_alone(mem):
+    mem.record(1, added=["Likes green tea"])
+    mem.record(2, removed=[f"Pasted line {n} " + "y" * 150 for n in range(3000)])
+    assert [r["n"] for r in mem._rows()] == [1]
+
+
+def test_put_back_and_undo_return_a_line_that_looks_like_a_heading(mem):
+    mem.add("placeholder")
+    mem.path.write_text(mem.path.read_text() + "- **#1 priority: keep answers short**\n- ** OK\n")
+    for fact in ("**#1 priority: keep answers short**", "** OK"):
+        assert fact in mem.facts() and mem.unlearn(fact)
+        assert mem.put_back(memory.fact_id(fact)) == fact and fact in mem.facts()
+    mem.record(5, removed=mem.remove(["** OK"]))
+    assert mem.undone([(5, None)]) == (0, 1) and "** OK" in mem.facts()
+
+
+def test_a_fact_written_past_what_the_brain_reads_is_still_listed_and_forgotten(mem):
+    mem.add("placeholder")
+    mem.path.write_text(mem.path.read_text() + "".join(f"- Pasted line {n} " + "y" * 90 + "\n" for n in range(3000)))
+    assert mem.add("Likes green tea") and mem.has("Likes green tea") and not mem.add("Likes green tea")
+    assert mem.unlearn("Likes green tea") and not mem.has("Likes green tea")

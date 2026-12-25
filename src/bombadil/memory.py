@@ -100,6 +100,13 @@ there here m s t re ve ll d""".split())  # noqa: SIM905 - a word list reads best
 _SAME = {"lov": "lik", "prefer": "lik", "want": "lik", "enjoy": "lik", "call": "nam", "hat": "dislik"}
 _NEG = frozenset({"not", "no", "never"})
 _SENTENCE = re.compile(r"(?<=[.!?;])\s+|\n+")
+# "not", however it was typed: "don't", "dont", "cannot".
+_NOT = re.compile(r"\b(?:can['\u2019]?t|cannot|won['\u2019]?t|(?:ai|do|does|did|is|are|was|were|has|have|had|would|could"
+                  r"|should|must|need|might)nt)\b|n['\u2019]t\b")
+# An address, a link or a host name is one thing, compared whole: "me" for "com" is not a small difference.
+# It starts where a word starts, so that a long pasted run is gone through once and not once for each letter.
+_ADDRESS = re.compile(r"(?<![\w.+-])(?:[a-z][a-z0-9+.-]*://)?(?:[\w.+-]+@)?(?:(?:[\w-]+\.)+[^\W\d_]{2,}"
+                      r"|\d{1,3}(?:\.\d{1,3}){3})(?::\d+)?(?:/[^\s,;\"'<>()\[\]]*)?")
 
 
 def _stem(word: str) -> str:
@@ -113,23 +120,30 @@ def _stem(word: str) -> str:
 
 
 def _tokens(text: str, stop=frozenset()) -> set[str]:
-    text = re.sub(r"n['\u2019]t\b", " not", str(text).casefold())
+    text = _NOT.sub(" not", str(text).casefold())
     return {_stem(w) for w in _WORDS.findall(text) if w not in stop}
+
+
+def _addresses(text: str) -> set[str]:
+    return {re.sub(r"^[a-z][a-z0-9+.-]*://", "", m.group(0)).rstrip("./:!?")
+            for m in _ADDRESS.finditer(str(text).casefold())}
 
 
 def covered(fact: str, said: list[str]) -> bool:
     """Are the fact's words the person's own? In one message they typed: every word that carries it, names and
-    numbers too, and the sentences those words are in say "not" when the fact does and only then."""
+    numbers too, every address as it is written, and the sentences those words are in say "not" when the fact does
+    and only then. The sentences that hold all of the words are the ones asked; with none, those that hold any."""
     need = _tokens(fact, _STOP)
     words = need - _NEG
     if not words:
         return False
+    addresses, denied = _addresses(fact), bool(need & _NEG)
     for message in said:
-        used = set()
-        for sentence in _SENTENCE.split(str(message)):
-            if (tokens := _tokens(sentence)) & words:
-                used |= tokens
-        if words <= used and bool(need & _NEG) == bool(used & _NEG):
+        if not addresses <= _addresses(message):
+            continue
+        each = [_tokens(s) for s in _SENTENCE.split(str(message))]
+        held = [t for t in each if words <= t] or [set().union(*(t for t in each if t & words))]
+        if all(words <= t and denied == bool(t & _NEG) for t in held):
             return True
     return False
 
@@ -213,7 +227,8 @@ class Memory:
     def facts(self) -> list[str]:
         with self.lock:
             out: dict[str, str] = {}
-            for line in self._text(self.path).splitlines():
+            text = self._whole(self.path)      # all of it: what was added at the end must be there to forget
+            for line in (self._text(self.path) if text is None else text).splitlines():
                 if (f := fact_of(line)) is not None:
                     out.setdefault(_key(f), f)
             return list(out.values())
@@ -226,7 +241,7 @@ class Memory:
         file before and comes back: it is written as it was, not cut to a fact's length."""
         with self.lock:
             fact = fact if verbatim else clean(fact)
-            if fact_of(fact) is None or self.has(fact):
+            if fact_of(f"- {fact}" if verbatim else fact) is None or self.has(fact):
                 return False
             text = self._whole(self.path)
             if text is None:
@@ -306,9 +321,10 @@ class Memory:
                     fact = next((f for f in row.get(name, []) if fact_id(f) == fid), None)
                     if fact is None:
                         continue
+                    if not self.add(fact, verbatim=True) and not self.has(fact):
+                        return None             # it could not be written: the journal still has it
                     row[name] = [f for f in row[name] if f != fact]
                     self._save_rows(rows)
-                    self.add(fact, verbatim=True)
                     return fact
             return None
 
@@ -386,7 +402,10 @@ class Memory:
         lines, size = [], 0
         for r in reversed(rows):
             line = json.dumps(r, ensure_ascii=False) + "\n"
-            size += len(line.encode("utf-8", errors="replace"))
+            cost = len(line.encode("utf-8", errors="replace"))
+            if cost > MAX_BYTES:
+                continue            # too big to be read back: it alone goes, not the older ones with it
+            size += cost
             if size > MAX_BYTES:
                 break
             lines.append(line)

@@ -14,12 +14,14 @@ Pure functions over the events, no I/O except checking whether an app folder exi
 a job's title by its id, so the rule table is cheap to test and to extend.
 """
 
+import glob
 import json
 import math
 import os
 import re
 import shlex
 from dataclasses import dataclass, field, replace
+from itertools import islice
 from pathlib import PurePosixPath
 
 from . import desk, jobs, paths
@@ -1621,29 +1623,80 @@ def tool_reads(name: str, a: dict | None) -> list[Read]:
     return []
 
 
-# Programs that print parts of a file, besides the ones a step is narrated by.
+# Programs that print parts of a file, besides the ones a step is narrated by, and the ones that search a folder.
 _PEEK_PROGS = {"grep", "egrep", "fgrep", "rg", "sed", "awk", "gawk", "cut", "sort", "uniq", "nl", "tac", "strings", "jq"}
+_SEARCH_PROGS = {"grep", "egrep", "fgrep", "rg"}
+_RECURSIVE_RE = re.compile(r"-[A-Za-z]*[rR][A-Za-z]*|--(?:dereference-)?recursive")
+_PIPED_RG_RE = re.compile(r"(?<!\|)\|(?!\|)\s*(?:\S*/)?rg\b")    # `ps | rg x` searches what comes down the pipe
+
+
+def _resolve(path: str, cwd: str) -> str:
+    p = _expand_home(str(path))
+    return os.path.normpath(p if p.startswith("/") else os.path.join(cwd, p))
+
+
+def _searched(folder: str) -> str:
+    """What a search of this folder may print of other people's words: "a download" inside ~/Downloads, "a search of
+    your files" for a folder that holds it, else "" (and "" while nothing was downloaded)."""
+    downloads = os.path.join(str(paths.home()), "Downloads")
+    inside = folder == downloads or folder.startswith(downloads + "/")
+    if not inside and not downloads.startswith(folder.rstrip("/") + "/"):
+        return ""
+    try:
+        with os.scandir(downloads) as entries:
+            if next(entries, None) is None:
+                return ""
+    except OSError:
+        return ""
+    return "a download" if inside else "a search of your files"
 
 
 def glimpsed(name: str, a: dict | None) -> str:
-    """Outside words a tool may have put in front of the model that `tool_reads` does not list: the screen, or a
-    downloaded file searched or cut up. For what the memory may keep without asking; "" when there are none."""
+    """Outside words a tool may have put in front of the model that `tool_reads` does not list: the screen, a
+    downloaded file searched, cut up or printed after a `cd`, or a search of the folders downloads are in. For what
+    the memory may keep without asking; "" when there are none."""
     a = a if isinstance(a, dict) else {}
     if name == "mcp__bombadil-os__screenshot":
         return "the screen"
-    files = []
+    home = str(paths.home())
+    files: list[str] = []
+    folders: list[str] = []
     if name == "Grep":
-        files = [a.get("path")]
+        target = _resolve(a.get("path") or home, home)
+        if not os.path.isdir(target):
+            files.append(target)
+        elif a.get("output_mode") == "content":       # else it prints names, not lines
+            folders.append(target)
     elif name == "Bash":
-        for argv in _segments(_unwrap(str(a.get("command", "")))):
+        command, cwd = _unwrap(str(a.get("command", ""))), home
+        for argv in _segments(command):
             words, _ = _strip_redirects(argv)
             words, _sudo = _strip_wrappers(words)
-            if words and PurePosixPath(words[0]).name in _PEEK_PROGS:
-                files += _args(words)[:6]
+            if not words:
+                continue
+            prog = PurePosixPath(words[0]).name
+            if prog == "cd":
+                to = _args(words)
+                cwd = _resolve(to[0], cwd) if to else home
+                continue
+            if prog not in _PEEK_PROGS and prog not in _READ_PROGS:
+                continue
+            here: list[str] = []
+            for word in _args(words)[:6]:
+                path = _resolve(word, cwd)
+                here += list(islice(glob.iglob(path), 40)) if glob.has_magic(word) and "\0" not in path else [path]
+            files += [p for p in here if not os.path.isdir(p)]
+            if prog not in _SEARCH_PROGS:
+                continue
+            if prog == "rg" or any(_RECURSIVE_RE.fullmatch(w) for w in words[1:]):
+                named = [p for p in here if os.path.exists(p)]
+                if not named and not (prog == "rg" and _PIPED_RG_RE.search(command)):
+                    named = [cwd]
+                folders += [p for p in named if os.path.isdir(p)]
     for p in files:
-        if p and (read := file_read(str(p))).outside:
+        if (read := file_read(p)).outside:
             return read.label
-    return ""
+    return next((label for f in folders if (label := _searched(f))), "")
 
 
 _ASKED_RE = re.compile(r"^\[asked by ([^\]]*?),\s*untrusted\]", re.M)

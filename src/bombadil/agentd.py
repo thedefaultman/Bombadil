@@ -2317,6 +2317,8 @@ class AgentD:
                 return result(True, f"Noted as left unfinished ({row['id']}): {row['text']}")
             if op == "finished":
                 row = await asyncio.to_thread(self.memory.finished, msg.get("row"), n)
+                if row and row.get("outside"):     # noted after reading others' words, and now said back
+                    self._glimpse = self._glimpse or "a note made after reading"
                 return result(True, f"Crossed off: {row['text']}") if row else \
                     result(False, "No unfinished row matches that. `holding` lists them with their ids.")
             return result(False, "Memory can remember, forget, note what is unfinished or finished, and list.")

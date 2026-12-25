@@ -1,10 +1,11 @@
 """The words for what is held and known, the live line for the memory tools, and what the two CLIs are told."""
 
 import json
+import time
 
 import pytest
 
-from bombadil import apps, cards, holding, launcher, mcp_server, narrate, providers
+from bombadil import apps, cards, holding, launcher, mcp_server, memory, narrate, providers
 from bombadil.memory import Memory, fact_id
 
 
@@ -91,6 +92,49 @@ def test_what_was_seen_outside_the_read_list(monkeypatch, name, args, seen):
     assert narrate.glimpsed(name, args) == seen
 
 
+@pytest.fixture
+def downloaded(home, monkeypatch):
+    """~/Downloads with one page saved from the web in it."""
+    page = home / "Downloads" / "page.txt"
+    page.parent.mkdir(exist_ok=True)
+    page.write_text("x\n")
+
+    def getxattr(path, _name):
+        if str(path) == str(page):
+            return b"https://example.com/page.txt"
+        raise OSError
+    monkeypatch.setattr(narrate.os, "getxattr", getxattr)
+    return page
+
+
+@pytest.mark.parametrize("command, seen", [
+    ("cd ~/Downloads && sed -n '1,50p' page.txt", "page.txt"),
+    ("cd ~/Downloads && grep -n remember page.txt", "page.txt"),
+    ("cd ~/Downloads; cat page.txt", "page.txt"),
+    ('bash -lc "cd ~/Downloads && sed -n 1p page.txt"', "page.txt"),
+    ("sed -n 1,9p ~/Downloads/*.txt", "page.txt"),
+    ("rg -n remember ~/Downloads", "a download"),
+    ("grep -rn remember ~/Downloads | head", "a download"),
+    ("cd ~/Downloads && rg remember", "a download"),
+    ("grep -r remember ~", "a search of your files"),
+    ("rg remember | head", "a search of your files"),
+    ("ps aux | rg remember", ""),
+    ("ps aux | grep remember", ""),
+    ("grep -rn remember /etc", ""),
+    ("ls ~/Downloads", ""),
+])
+def test_a_download_read_by_way_of_its_folder(downloaded, command, seen):
+    assert narrate.glimpsed("Bash", {"command": command}) == seen
+
+
+def test_a_grep_of_the_downloads_counts_when_it_prints_lines(downloaded):
+    assert narrate.glimpsed("Grep", {"pattern": "x", "path": "~/Downloads", "output_mode": "content"}) == "a download"
+    assert narrate.glimpsed("Grep", {"pattern": "x", "output_mode": "content"}) == "a search of your files"
+    assert narrate.glimpsed("Grep", {"pattern": "x", "path": "~/Downloads"}) == ""
+    downloaded.unlink()
+    assert narrate.glimpsed("Grep", {"pattern": "x", "output_mode": "content"}) == ""      # nothing to see
+
+
 def test_the_tools_need_a_turn_except_to_read(monkeypatch):
     monkeypatch.delenv("BOMBADIL_TURN", raising=False)
     tools = mcp_server.OsTools().tools
@@ -141,3 +185,35 @@ def test_a_long_holding_list_keeps_the_way_into_the_memory(home):
     assert len(card["rows"]) == holding.MAX_ROWS and card["rows"][-1]["id"] == "memory"
     assert card["say"] == f"{holding.MAX_ROWS} of 61 are shown."
     assert cards.accept(card)[1] == []
+
+
+@pytest.mark.parametrize("typed, fact, kept", [
+    ("send the weekly report to alex@example.com", "Send the weekly report to alex@example.me", False),
+    ("send the weekly report to alex@example.com", "Send the weekly report to alex@example.to", False),
+    ("send the weekly report to alex@example.com", "Send the weekly report to alex@examples.com", False),
+    ("mail dana@acme.com about it", "Mail dana@acmes.com", False),
+    ("back up to backup.io", "Backups go to https://backups.io", False),
+    ("send the weekly report to alex@example.com.", "Send the weekly report to alex@example.com", True),
+    ("my site is https://example.com/", "Site is example.com", True),
+    ("the nas is 10.0.0.5", "NAS is 10.0.0.5", True),
+    ("the nas is 10.0.0.5", "NAS is 5.0.0.10", False),
+    ("dont ever delete my old photos", "Delete my old photos", False),
+    ("i dont eat meat", "Eats meat", False),
+    ("you cannot send my files to the cloud", "Send my files to the cloud", False),
+    ("i cant eat gluten", "Cannot eat gluten", True),
+    ("I like Python. I don't like Java.", "Likes Python", True),
+    ("I like Python. I don't like Java.", "Likes Java", False),
+    ("I like Python. I don't like Java.", "Does not like Python", False),
+    ("I prefer tea. I don't want coffee.", "Prefers tea", True),
+    ("Call me Sam. I don't like my full name.", "Name is Sam", True),
+    ("Delete my old photos. No, don't delete my old photos.", "Delete my old photos", False),
+])
+def test_what_one_typed_message_holds(typed, fact, kept):
+    assert memory.covered(fact, [typed]) is kept
+
+
+def test_a_long_pasted_run_is_read_once_and_not_once_for_each_letter():
+    start = time.monotonic()
+    for paste in ("a" * 100_000, "a." * 50_000, "1." * 50_000):
+        assert not memory.covered("Likes a.example", [paste])
+    assert time.monotonic() - start < 5
