@@ -27,6 +27,8 @@ defaults:
 
 jobs:
   promote:
+    # Only main promotes: a run by hand from another branch would judge reverts by that branch's history.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -42,21 +44,21 @@ jobs:
         id: choose
         run: |
           mkdir -p "$RUNNER_TEMP/channels"
-          for tag in testing stable; do
-            gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern builds.json --dir "$RUNNER_TEMP/channels/$tag" 2>/dev/null || true
-            [[ -f "$RUNNER_TEMP/channels/$tag/builds.json" ]] || echo '{"builds": []}' > "$RUNNER_TEMP/channels/$tag/builds.json"
-          done
+          # A read that fails ends the run: only a channel that has no builds.json reads as empty (scripts/release/publish.sh).
+          for tag in testing stable; do scripts/release/publish.sh builds "$tag" "$RUNNER_TEMP/channels/$tag.json"; done
           args=()
           case "$BUILD" in
             '') ;;
             newest) args=(--newest) ;;
             *) args=(--id "$BUILD") ;;
           esac
-          id="$(python3 scripts/release/channels.py choose --testing "$RUNNER_TEMP/channels/testing/builds.json" \
-                  --stable "$RUNNER_TEMP/channels/stable/builds.json" --git-dir . --branch HEAD \
+          id="$(python3 scripts/release/channels.py choose --testing "$RUNNER_TEMP/channels/testing.json" \
+                  --stable "$RUNNER_TEMP/channels/stable.json" --git-dir . --branch origin/main \
                   --now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${args[@]}" 2> "$RUNNER_TEMP/why")" || { cat "$RUNNER_TEMP/why"; exit 1; }
           cat "$RUNNER_TEMP/why"
           { echo "### Promote to stable"; echo; sed 's/^/- /' "$RUNNER_TEMP/why"; } >> "$GITHUB_STEP_SUMMARY"
+          # A build that was asked for and is not promoted is an error the owner sees; the rule's "nothing to promote" is not.
+          if [[ -n "$BUILD" && -z "$id" ]]; then echo "::error::The build $BUILD was not promoted: $(tail -n 1 "$RUNNER_TEMP/why")"; exit 1; fi
           echo "id=$id" >> "$GITHUB_OUTPUT"
       - name: Put it in the stable channel
         if: steps.choose.outputs.id != ''

@@ -138,10 +138,14 @@ signing_setup() {  # signing_setup EPOCH
     keyring_asc="$root/packaging/bombadil-keyring/signing-key.asc"
     [[ -s "$keyring_asc" ]] || { echo "Error: a release is trusted through packaging/bombadil-keyring/signing-key.asc, and there is none: make the key with scripts/release/make-signing-key.sh" >&2; return 1; }
     # The keyring's version moves with its content: a computer takes a keyring only when its version is higher.
-    want="$(sed -n 's/^sha256=//p' "$root/packaging/bombadil-keyring/VERSION")"
+    local vfile="$root/packaging/bombadil-keyring/VERSION"
+    [[ -s "$vfile" ]] || { echo "Error: packaging/bombadil-keyring/VERSION is missing or empty. It has two lines: version=YYYYMMDD and sha256=, the digest of signing-key.asc followed by revoked" >&2; return 1; }
+    keyring_ver="$(sed -n 's/^version=//p' "$vfile")"
+    want="$(sed -n 's/^sha256=//p' "$vfile")"
+    [[ "$keyring_ver" =~ ^[0-9]{8}$ ]] || { echo "Error: packaging/bombadil-keyring/VERSION has no line version=YYYYMMDD (it has '${keyring_ver}')" >&2; return 1; }
+    [[ "$want" =~ ^[0-9a-f]{64}$ ]] || { echo "Error: packaging/bombadil-keyring/VERSION has no line sha256= with 64 hexadecimal digits" >&2; return 1; }
     digest="$(cat "$keyring_asc" "$root/packaging/bombadil-keyring/revoked" | sha256sum | cut -d' ' -f1)"
     [[ "$want" == "$digest" ]] || { echo "Error: signing-key.asc or revoked changed and packaging/bombadil-keyring/VERSION did not: set its version to today and its sha256 to $digest" >&2; return 1; }
-    keyring_ver="$(sed -n 's/^version=//p' "$root/packaging/bombadil-keyring/VERSION")"
     sign_key="$BOMBADIL_SIGN_KEY"
     sign_home="${BOMBADIL_GNUPGHOME:-${GNUPGHOME:-}}"
   else
@@ -180,6 +184,18 @@ run_makepkg() {  # run_makepkg DIR ENV=VALUE...
   else
     (cd "$dir" && "${build[@]}" makepkg --nodeps --noconfirm --force --nocolor)
   fi
+}
+
+# What a keyring package holds, as one text that two packages made from the same key file and revoked list share: the two
+# lists as they are, and the keys of bombadil.gpg as GnuPG reads them (the export itself is not compared byte for byte, as its
+# layout is GnuPG's to change). Used to find a keyring that is published under a version but is not the one in the tree.
+keyring_summary() {  # keyring_summary DIR_WITH_THE_THREE_FILES
+  local d="$1" home
+  home="$(mktemp -d)"; chmod 700 "$home"
+  sha256sum < "$d/bombadil-trusted"; sha256sum < "$d/bombadil-revoked"
+  GNUPGHOME="$home" gpg --batch --with-colons --show-keys "$d/bombadil.gpg" 2>/dev/null \
+    | awk -F: '$1 == "pub" || $1 == "sub" || $1 == "fpr" { print $1, $3, $4, $5, $6, $7, $12 }'
+  rm -rf "$home"
 }
 
 build_package() {
@@ -240,8 +256,22 @@ build_package() {
   # name, because the database of a channel holds its checksum, and a build that made the same file again with other
   # bytes (the keyring is rebuilt by every build of main) would break the computers that read the older database.
   if [[ -n "${BOMBADIL_REUSE_DIR:-}" ]]; then
+    local pub
     for f in "$built" "$kbuilt"; do
       if [[ -f "$BOMBADIL_REUSE_DIR/${f##*/}" && -f "$BOMBADIL_REUSE_DIR/${f##*/}.sig" ]]; then
+        # A keyring of this version that is published has to be the keyring of the tree. Otherwise a key or a revocation
+        # that was changed under the same version would be swallowed here, quietly, and never reach a computer (which
+        # takes a keyring only when its version is higher).
+        if [[ "$f" == "$kbuilt" ]]; then
+          pub="$(mktemp -d)"
+          bsdtar -xf "$BOMBADIL_REUSE_DIR/${f##*/}" -C "$pub" usr/share/pacman/keyrings
+          [[ "$(keyring_summary "$pub/usr/share/pacman/keyrings")" == "$(keyring_summary "$kstage")" ]] || {
+            rm -rf "$pub"
+            echo "Error: bombadil-keyring $keyring_ver is published already, with another key or another revoked list than the ones in this tree. A computer takes a keyring only when its version is higher: give packaging/bombadil-keyring/VERSION a later version" >&2
+            return 1
+          }
+          rm -rf "$pub"
+        fi
         cp "$BOMBADIL_REUSE_DIR/${f##*/}" "$f"; cp "$BOMBADIL_REUSE_DIR/${f##*/}.sig" "$f.sig"
         echo "${f##*/} is already published, and stays as it is"
       fi

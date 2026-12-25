@@ -37,7 +37,22 @@ fi
 # (BOMBADIL_COMMIT and BOMBADIL_PKGREL come from scripts/build-in-container.sh, which can read the checkout where the
 # container cannot.)
 rm -rf "$work/repo"
-WORK="$work" "$root/scripts/build-package.sh" "$work/repo"
+if [[ -n "${BOMBADIL_PREBUILT_REPO:-}" ]]; then
+  # The packages were built and signed by an earlier run (scripts/build-in-container.sh package), and this one has no key:
+  # the image build installs npm packages from the internet as root, and nothing that can sign is to be there while it does.
+  # What is taken is checked as a computer would check it, against the key of the repository.
+  [[ -n "${BOMBADIL_RELEASE:-}" ]] || { echo "Error: BOMBADIL_PREBUILT_REPO is for a release build (BOMBADIL_RELEASE)" >&2; exit 1; }
+  [[ -z "${BOMBADIL_GNUPGHOME:-}" ]] || { echo "Error: BOMBADIL_PREBUILT_REPO and BOMBADIL_GNUPGHOME are both set: an image built from signed packages is built with no key" >&2; exit 1; }
+  [[ "${BOMBADIL_SIGN_KEY:-}" =~ ^[0-9A-F]{40}$ ]] || { echo "Error: BOMBADIL_SIGN_KEY is the full fingerprint of the key that signed the packages" >&2; exit 1; }
+  [[ -d "$BOMBADIL_PREBUILT_REPO" ]] || { echo "Error: BOMBADIL_PREBUILT_REPO ($BOMBADIL_PREBUILT_REPO) is not a folder" >&2; exit 1; }
+  mkdir -p "$work"
+  printf 'sign_key=%q\nkeyring_asc=%q\n' "$BOMBADIL_SIGN_KEY" "$root/packaging/bombadil-keyring/signing-key.asc" > "$work/signing.env"
+  "$root/scripts/release/verify-repo.sh" "$BOMBADIL_PREBUILT_REPO" "$root/packaging/bombadil-keyring/signing-key.asc" >/dev/null \
+    || { echo "Error: the packages in $BOMBADIL_PREBUILT_REPO do not verify against packaging/bombadil-keyring/signing-key.asc" >&2; exit 1; }
+  cp -a "$BOMBADIL_PREBUILT_REPO" "$work/repo"
+else
+  WORK="$work" "$root/scripts/build-package.sh" "$work/repo"
+fi
 "$root/scripts/pacman-conf-with-repo.sh" "$root/iso/pacman.conf" "$profile/pacman.conf" "$work/repo"
 for pkg in bombadil bombadil-keyring; do
   grep -qx "$pkg" "$profile/packages.x86_64" || echo "$pkg" >> "$profile/packages.x86_64"

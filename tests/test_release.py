@@ -1894,3 +1894,171 @@ def test_the_release_scripts_and_the_keyring_scriptlet_pass_shellcheck():
     scripts = [s for s in RELEASE_SCRIPTS if s.name != "e2e.sh"]
     r = run([SHELLCHECK, "-x", *scripts, KEYRING_INSTALL])
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+# -- scripts/release/ci-signing-key.sh: the secret a workflow was given is the key the repository trusts -----------------
+
+CI_KEY = RELEASE_DIR / "ci-signing-key.sh"
+
+
+def secret_of(key: Key, *, master: bool = False) -> str:
+    """What make-signing-key.sh writes for the GitHub secret: the secret subkey (or, wrongly, the master), exported, in base64."""
+    import base64
+    exported = gpg(key.home, "--armor", "--export-secret-keys" if master else "--export-secret-subkeys", key.fpr).stdout
+    return base64.b64encode(exported.encode()).decode()
+
+
+def ci_key(work: Path, secret: str | None, asc: Path, *, now: str | None = None) -> subprocess.CompletedProcess:
+    env = {"BOMBADIL_KEYRING_ASC": str(asc), "GITHUB_ACTIONS": "", "GITHUB_STEP_SUMMARY": ""}
+    if secret is not None:
+        env["SIGNING_KEY"] = secret
+    if now:
+        env["NOW"] = now
+    home = work / "ci-home"
+    if home.exists():      # a workflow's home is new for every job
+        stop_agents(work)
+        shutil.rmtree(home)
+    r = run([CI_KEY, home], env=env)
+    stop_agents(work)
+    return r
+
+
+def split_key(work: Path, name: str, **kw) -> Key:
+    return new_key(work, name, usage="cert", subkey="sign", **kw)
+
+
+def test_the_secret_that_is_the_signing_subkey_of_the_trusted_key_is_accepted_and_its_fingerprint_is_the_only_output(work):
+    k = split_key(work, "owner")
+    r = ci_key(work, secret_of(k), k.asc)
+    assert r.returncode == 0, r.stderr
+    assert r.stdout == f"BOMBADIL_SIGN_KEY={k.fpr}\n"
+    assert stat.S_IMODE((work / "ci-home").stat().st_mode) == 0o700
+    assert "signs, and the repository's key verifies it" in r.stderr
+
+
+@pytest.mark.parametrize("secret, message", [
+    (None, "empty or not set"),
+    ("", "empty or not set"),
+    ("bm90IGEga2V5", "is not a key"),
+    ("this is not base64 at all!", "is not a key"),
+])
+def test_an_empty_or_unreadable_secret_stops_and_says_so(work, secret, message):
+    k = split_key(work, "owner")
+    r = ci_key(work, secret, k.asc)
+    assert r.returncode == 1 and message in r.stderr, r.stderr
+    assert r.stdout == ""
+
+
+def test_a_secret_that_holds_the_master_key_is_refused(work):
+    k = split_key(work, "owner")
+    r = ci_key(work, secret_of(k, master=True), k.asc)
+    assert r.returncode == 1 and "holds the master key" in r.stderr
+
+
+def test_a_secret_of_a_key_the_repository_does_not_trust_is_refused(work):
+    owner, other = split_key(work, "owner"), split_key(work, "other")
+    r = ci_key(work, secret_of(other), owner.asc)
+    assert r.returncode == 1 and f"a key of {other.fpr}" in r.stderr and "none of the keys" in r.stderr
+
+
+def test_a_key_that_is_one_of_two_in_the_file_is_accepted_whichever_comes_first(work):
+    old, new = split_key(work, "old"), split_key(work, "new")
+    both = work / "both.asc"
+    both.write_text(old.asc.read_text() + new.asc.read_text())
+    assert ci_key(work, secret_of(new), both).stdout == f"BOMBADIL_SIGN_KEY={new.fpr}\n"
+    assert ci_key(work, secret_of(old), both).stdout == f"BOMBADIL_SIGN_KEY={old.fpr}\n"
+
+
+def test_a_secret_made_before_the_subkey_was_extended_is_refused_and_says_to_replace_it(work):
+    k = split_key(work, "owner", subkey_expire="1y")
+    secret = secret_of(k)
+    subs = [r for r in colons(gpg(k.home, "--with-colons", "--list-keys", "--with-subkey-fingerprint", k.fpr).stdout) if r[0] == "fpr"]
+    gpg(k.home, "--quick-set-expire", k.fpr, "3y", subs[1][9])        # the owner extends the subkey, and exports the public key
+    k.asc.write_text(gpg(k.home, "--armor", "--export", k.fpr).stdout)
+    r = ci_key(work, secret, k.asc)
+    assert r.returncode == 1, r.stdout
+    assert "ends before the end the public key file says" in r.stderr and "replace the secret" in r.stderr
+
+
+def test_a_signing_subkey_that_has_ended_is_refused(work):
+    k = split_key(work, "owner", subkey_expire="30d")
+    later = str(int(datetime.now(UTC).timestamp()) + 40 * 86400)
+    r = ci_key(work, secret_of(k), k.asc, now=later)
+    assert r.returncode == 1 and "ended on" in r.stderr and "Extending the key" in r.stderr
+
+
+def test_a_key_that_ends_within_thirty_days_stops_the_release_and_one_that_ends_within_four_months_only_warns(work):
+    near = split_key(work, "near", subkey_expire="20d")
+    r = ci_key(work, secret_of(near), near.asc)
+    assert r.returncode == 1 and "ends on" in r.stderr
+    soon = split_key(work, "soon", subkey_expire="60d")
+    r = ci_key(work, secret_of(soon), soon.asc)
+    assert r.returncode == 0 and "Extend it with the master key soon" in r.stderr
+    assert r.stdout == f"BOMBADIL_SIGN_KEY={soon.fpr}\n"
+
+
+# -- scripts/build-iso.sh with packages that were built and signed before: it asks for no key, and checks what it is given ------
+
+def build_iso(work: Path, **env) -> subprocess.CompletedProcess:
+    return run(["bash", BUILD_ISO], env={"WORK": str(work / "w"), "OUT": str(work / "o"), **env})
+
+
+def test_an_image_built_from_signed_packages_is_a_release_and_has_no_key(work):
+    repo = work / "repo"
+    repo.mkdir()
+    fpr = "A" * 40
+    r = build_iso(work, BOMBADIL_PREBUILT_REPO=str(repo))
+    assert r.returncode == 1 and "is for a release build" in r.stderr
+    release = {"BOMBADIL_RELEASE": "1", "BOMBADIL_PREBUILT_REPO": str(repo), "BOMBADIL_SIGN_KEY": fpr}
+    r = build_iso(work, **release, BOMBADIL_GNUPGHOME=str(work))
+    assert r.returncode == 1 and "built with no key" in r.stderr
+    r = build_iso(work, **{**release, "BOMBADIL_SIGN_KEY": "nothex"})
+    assert r.returncode == 1 and "full fingerprint" in r.stderr
+    r = build_iso(work, **{**release, "BOMBADIL_PREBUILT_REPO": str(work / "missing")})
+    assert r.returncode == 1 and "is not a folder" in r.stderr
+    r = build_iso(work, **release)       # an empty folder: nothing in it verifies
+    assert r.returncode == 1 and "do not verify" in r.stderr
+
+
+# -- replacing a leaked signing subkey, in the two steps docs/architecture/releases.md gives ----------------------------------
+
+def subkey_fprs(home: Path, fpr: str) -> list[str]:
+    rows = colons(gpg(home, "--with-colons", "--list-keys", "--with-subkey-fingerprint", fpr).stdout)
+    return [r[9] for r in rows if r[0] == "fpr"][1:]       # the first fpr row is the primary key's
+
+
+def only_subkey(master: Key, sub: str, name: str, work: Path) -> Key:
+    """A home that holds the secret of one subkey and no master key, as CI's does."""
+    home = make_home(work, name)
+    gpg(home, "--import", input=gpg(master.home, "--armor", "--export-secret-subkeys", f"{sub}!").stdout)
+    return Key(master.fpr, home, master.asc)
+
+
+def test_a_leaked_signing_subkey_is_replaced_in_two_releases_and_a_release_signed_by_a_subkey_the_file_revokes_is_refused(work):
+    master = new_key(work, "master", usage="cert", subkey="sign")
+    old_sub = subkey_fprs(master.home, master.fpr)[0]
+    old_signer = only_subkey(master, old_sub, "old-signer", work)
+
+    # Step one: a second subkey is added and the old one is not yet revoked. The release the old subkey signs carries this file.
+    gpg(master.home, "--quick-add-key", master.fpr, "ed25519", "sign", "2y")
+    new_sub = next(f for f in subkey_fprs(master.home, master.fpr) if f != old_sub)
+    both = work / "both.asc"
+    both.write_text(gpg(master.home, "--armor", "--export", master.fpr).stdout)
+    new_signer = only_subkey(master, new_sub, "new-signer", work)
+    step_one = sign_repo(make_repo(work / "one"), old_signer)
+    assert verify(step_one, both).returncode == 0, verify(step_one, both).stderr
+
+    # Step two: the old subkey is revoked with the master key. The release the new subkey signs carries this file.
+    gpg(master.home, "--command-fd", "0", "--edit-key", master.fpr, input="key 1\nrevkey\ny\n0\n\ny\nsave\n", batch=False)
+    revoked = work / "revoked.asc"
+    revoked.write_text(gpg(master.home, "--armor", "--export", master.fpr).stdout)
+    step_two = sign_repo(make_repo(work / "two"), new_signer)
+    assert verify(step_two, revoked).returncode == 0, verify(step_two, revoked).stderr
+    # A computer that has the file of step one believes both subkeys and takes the release of step two.
+    assert verify(step_two, both).returncode == 0
+    # What the revoking file does not accept is a release the old subkey signed: the reason there are two steps.
+    r = verify(step_one, revoked)
+    assert r.returncode == 1 and "KEY EXPIRED OR REVOKED" in (r.stdout + r.stderr)
+    # And a computer that never saw step one does not know the new subkey: step two is a release signed by a key it has not heard of.
+    r = verify(step_two, master.asc)
+    assert r.returncode == 1

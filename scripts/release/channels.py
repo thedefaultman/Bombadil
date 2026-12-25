@@ -6,7 +6,7 @@ which builds of main the channel has had, newest first:
 
     {"channel": "testing",
      "builds": [{"id": "2026.12.25-131", "commit": "<40 hex>", "built_at": "2026-12-25T05:31:00Z",
-                 "package": "bombadil-2026.12.25-131-x86_64.pkg.tar.zst",
+                 "package": "bombadil-2026.12.25-131-any.pkg.tar.zst",
                  "keyring": "bombadil-keyring-20261225-1-any.pkg.tar.zst"}, ...]}
 
 A build's id is the package's version and release (pkgver-pkgrel), and the release number counts the commits of main, so
@@ -17,14 +17,21 @@ promoted to stable after a newer one has replaced it as the channel's current bo
     channels.py record FILE --channel C --id ID --commit SHA --built-at T --package P --keyring K [--promoted-at T]
     channels.py files FILE ID                  the asset names of build ID, one a line
     channels.py copy FROM ID TO --channel C --promoted-at T      put build ID of FROM, as it was recorded, into TO
-    channels.py newer FILE ID                  exit 1 when FILE already holds a build later than ID
-    channels.py prune FILE --keep N            keep the newest N builds; print the assets no kept build uses
+    channels.py has FILE ID                    exit 0 when FILE records the build ID, 1 when it does not
+    channels.py newer FILE ID                  exit 1 when FILE already holds a build later than ID (and 2 when FILE cannot be read)
+    channels.py newest FILE                    print the id of the newest build in FILE, or nothing when it holds none
+    channels.py prune FILE --keep N [--now T --soak-days D]
+                                               keep the newest N builds, and with --now and --soak-days also the newest build that
+                                               is old enough to be promoted; print the assets no kept build uses
     channels.py choose --testing T --stable S --git-dir D --branch B --now T [--soak-days 3] [--id ID | --newest]
 
 choose prints the id of the build to promote to stable, or nothing, and says on stderr what it decided and why. By the
 owner's rule a build reaches stable when it has been in testing for three days and nothing on main has reverted any of
 the commits it carries since the build before it in stable. The first build in stable, and a build that is not the
 rule's choice, are the owner's call: pass --id or --newest.
+
+An error (a file that is not JSON, a build id that is not VERSION-RELEASE) is an exit status of 2 and a line on stderr, never
+a traceback with the status of an answer: the scripts that call this read 1 as an answer ("a later build is already there").
 """
 from __future__ import annotations
 
@@ -82,8 +89,17 @@ def record(data: dict, channel: str, entry: dict) -> dict:
     return {"channel": channel, "builds": builds}
 
 
-def prune(data: dict, keep: int) -> tuple[dict, list[str]]:
-    kept, dropped = data["builds"][:keep], data["builds"][keep:]
+def prune(data: dict, keep: int, now: datetime | None = None, soak_days: int | None = None) -> tuple[dict, list[str]]:
+    """Keeps the newest `keep` builds. With `now` and `soak_days` it also keeps the newest build that has been there long
+    enough to be promoted: a channel that takes builds faster than keep / soak_days a day would otherwise have pruned every
+    build that could still be chosen, and the three-day rule could never pick one."""
+    builds = data["builds"]
+    kept, dropped = builds[:keep], builds[keep:]
+    if now is not None and soak_days is not None and not any(now - parse_time(b["built_at"]) >= timedelta(days=soak_days) for b in kept):
+        old_enough = next((b for b in dropped if now - parse_time(b["built_at"]) >= timedelta(days=soak_days)), None)
+        if old_enough is not None:
+            kept.append(old_enough)
+            dropped = [b for b in dropped if b is not old_enough]
     still_used = {n for b in kept for n in files_of(b)}
     gone: list[str] = []
     for b in dropped:
@@ -179,9 +195,18 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("file")
     p.add_argument("id")
 
+    p = sub.add_parser("has")
+    p.add_argument("file")
+    p.add_argument("id")
+
+    p = sub.add_parser("newest")
+    p.add_argument("file")
+
     p = sub.add_parser("prune")
     p.add_argument("file")
     p.add_argument("--keep", type=int, required=True)
+    p.add_argument("--now")
+    p.add_argument("--soak-days", type=int)
 
     p = sub.add_parser("choose")
     p.add_argument("--testing", required=True)
@@ -224,8 +249,16 @@ def main(argv: list[str] | None = None) -> int:
         if later:
             print(f"{later[0]} is already published, and is later than {a.id}", file=sys.stderr)
             return 1
+    elif a.cmd == "has":
+        return 0 if any(b["id"] == a.id for b in load(a.file)["builds"]) else 1
+    elif a.cmd == "newest":
+        found = load(a.file)["builds"]
+        if found:
+            print(found[0]["id"])
     elif a.cmd == "prune":
-        data, gone = prune(load(a.file), a.keep)
+        if (a.now is None) != (a.soak_days is None):
+            ap.error("--now and --soak-days go together")
+        data, gone = prune(load(a.file), a.keep, parse_time(a.now) if a.now else None, a.soak_days)
         save(a.file, data)
         print("\n".join(gone))
     elif a.cmd == "choose":
@@ -236,5 +269,13 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
+def run(argv: list[str] | None = None) -> int:
+    try:
+        return main(argv)
+    except (ValueError, KeyError, OSError) as error:   # json.JSONDecodeError is a ValueError
+        print(f"Error: {type(error).__name__}: {error}", file=sys.stderr)
+        return 2
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(run())

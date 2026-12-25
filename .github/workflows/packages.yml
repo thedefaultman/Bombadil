@@ -30,9 +30,7 @@ jobs:
         # unreadable to anyone else.
         run: |
           sudo python3 -m pip install --quiet --break-system-packages pytest
-          tests=(tests/test_packaging.py tests/test_iso_profile.py tests/test_channels.py tests/test_publish.py)
-          if [[ -f tests/test_release.py ]]; then tests+=(tests/test_release.py); fi
-          sudo python3 -m pytest -q -p no:cacheprovider "${tests[@]}"
+          sudo python3 -m pytest -q -p no:cacheprovider tests/test_packaging.py tests/test_iso_profile.py tests/test_channels.py tests/test_publish.py tests/test_release.py
       - name: Real pacman, a real signed repository, and an update that is refused when it should be
         run: tests/repo/run.sh
       - name: Documents
@@ -49,16 +47,20 @@ jobs:
       # The two connect tests that import httpx2, which the dev extra does not install, cannot even be collected here.
       - run: python3 -m pytest -q -p no:cacheprovider tests --ignore=tests/repo --ignore=tests/test_connect_mcp.py --ignore=tests/test_connect_slack.py
 
-  # Builds and signs the two packages. The key is here and nowhere else: the job that publishes can write to releases and
-  # has no key, and this one has the key and cannot write.
+  # Builds and signs the two packages. The key is in this job and in the release job of the image workflow, and nowhere
+  # else: the job that publishes can write to releases and has no key, and this one has the key and cannot write.
+  # Only a run of main is a release. The job takes the environment "release" then, which is where the owner can keep the
+  # secret so that no other branch can read it (docs/architecture/releases.md, "Who can sign"); a pull request and every
+  # other branch is built with a development key, and the secret is read by no step of theirs.
   build:
     needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # TEMPORARY: the second branch is the one this is being made on, and is removed before merge.
+    environment: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/claude/project-thread-krgu2l') && github.event_name != 'pull_request' && 'release' || '' }}
     outputs:
       publish: ${{ steps.plan.outputs.publish }}
     env:
-      SIGNING_KEY: ${{ secrets.BOMBADIL_SIGNING_KEY }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
@@ -66,42 +68,28 @@ jobs:
           fetch-depth: 0   # the release number counts the commits
       - name: Plan
         id: plan
+        env:
+          HAS_KEY: ${{ secrets.BOMBADIL_SIGNING_KEY != '' }}
+          # TEMPORARY: as above.
+          ON_RELEASE_BRANCH: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/claude/project-thread-krgu2l' }}
         run: |
-          # A release is signed with the owner's key, and only a push or a run by hand gets that far: a pull request is built
-          # with a development key, to show it builds. Only main publishes.
+          # A release is signed with the owner's key, and only a push or a run by hand of main gets that far: every other
+          # run is built with a development key, to show it builds. Only main publishes.
           release=false; publish=false
-          if [[ "$GITHUB_EVENT_NAME" != pull_request && -n "$SIGNING_KEY" && -s packaging/bombadil-keyring/signing-key.asc ]]; then release=true; fi
+          if [[ "$GITHUB_EVENT_NAME" != pull_request && "$ON_RELEASE_BRANCH" == true && "$HAS_KEY" == true && -s packaging/bombadil-keyring/signing-key.asc ]]; then release=true; fi
           if [[ "$release" == true && "$GITHUB_REF" == refs/heads/main ]]; then publish=true; fi
           echo "release=$release" >> "$GITHUB_OUTPUT"; echo "publish=$publish" >> "$GITHUB_OUTPUT"
           if [[ "$release" == false ]]; then
-            echo "::notice::Built with a development key and published nowhere: there is no signing key for this run (a pull request, or the secret BOMBADIL_SIGNING_KEY is not set)."
+            echo "::notice::Built with a development key and published nowhere: there is no signing key for this run (not a run of main, or the secret BOMBADIL_SIGNING_KEY is not set)."
           fi
       - name: The signing key works, and is the one the repository trusts
         if: steps.plan.outputs.release == 'true'
-        run: |
-          export GNUPGHOME="$RUNNER_TEMP/gnupg"; mkdir -m 700 "$GNUPGHOME"
-          printf '%s' "$SIGNING_KEY" | base64 -d | gpg --batch --quiet --import 2>/dev/null
-          fpr="$(gpg --batch --with-colons --list-secret-keys | awk -F: '/^fpr:/ { print $10; exit }')"
-          want="$(gpg --batch --show-keys --with-colons packaging/bombadil-keyring/signing-key.asc | awk -F: '/^fpr:/ { print $10; exit }')"
-          [[ -n "$fpr" && "$fpr" == "$want" ]] || { echo "::error::The secret BOMBADIL_SIGNING_KEY is not a key of $want, the one in packaging/bombadil-keyring/signing-key.asc"; exit 1; }
-          # The master key is not in the secret, and what is in it has to sign.
-          [[ "$(gpg --batch --with-colons --list-secret-keys | awk -F: '/^sec:/ { print $15 }')" == "#" ]] \
-            || { echo "::error::The secret holds the master key. It is to hold the signing subkey only (scripts/release/make-signing-key.sh makes it so)."; exit 1; }
-          echo ok > "$RUNNER_TEMP/probe"; gpg --batch --quiet --local-user "$fpr" --detach-sign --output "$RUNNER_TEMP/probe.sig" "$RUNNER_TEMP/probe"
-          check="$(mktemp -d)"; chmod 700 "$check"
-          GNUPGHOME="$check" gpg --batch --quiet --import packaging/bombadil-keyring/signing-key.asc 2>/dev/null
-          GNUPGHOME="$check" gpg --batch --quiet --verify "$RUNNER_TEMP/probe.sig" "$RUNNER_TEMP/probe" 2>/dev/null \
-            || { echo "::error::A signature made with the secret does not verify against packaging/bombadil-keyring/signing-key.asc"; exit 1; }
-          echo "BOMBADIL_SIGN_KEY=$fpr" >> "$GITHUB_ENV"
-          echo "The signing key $fpr signs, and the repository's key verifies it." >> "$GITHUB_STEP_SUMMARY"
-          status=0; msg="$(scripts/release/key-status.sh)" || status=$?
-          echo "$msg"; echo "$msg" >> "$GITHUB_STEP_SUMMARY"
-          if [[ $status == 3 ]]; then echo "::warning::$msg"; elif [[ $status != 0 ]]; then echo "::error::$msg"; exit 1; fi
+        env:
+          SIGNING_KEY: ${{ secrets.BOMBADIL_SIGNING_KEY }}
+        run: scripts/release/ci-signing-key.sh "$RUNNER_TEMP/gnupg" >> "$GITHUB_ENV"
       - name: What is already published stays as it is
         if: steps.plan.outputs.release == 'true'
-        run: |
-          mkdir -p out/published
-          gh release download testing --repo "$GITHUB_REPOSITORY" --pattern 'bombadil-*.pkg.tar.*' --dir out/published 2>/dev/null || echo "Nothing is published yet."
+        run: scripts/release/fetch-published.sh out/published testing
       - name: Build and sign the packages
         run: |
           if [[ "${{ steps.plan.outputs.release }}" == true ]]; then

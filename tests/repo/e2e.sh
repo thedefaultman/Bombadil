@@ -67,6 +67,11 @@ check "a package that is already published is taken as it was, with its signatur
   cd $T && k=\$(cd v1 && ls bombadil-keyring-*.pkg.tar.zst) &&
   [[ \"\$(sha256sum < v1/\$k)\" == \"\$(sha256sum < v1b/\$k)\" && \"\$(sha256sum < v1/\$k.sig)\" == \"\$(sha256sum < v1b/\$k.sig)\" ]]"
 check "and the build that reused it still verifies" "$root/scripts/release/verify-repo.sh" "$T/v1b" "$T/key1/public.asc"
+# A keyring that is published under a version is not swallowed by a tree that holds another key or another revoked list under
+# the same version: a computer takes a keyring only when its version is higher, so the change would never arrive.
+printf '%s\n' "$K2" > "$T/revoked-extra"
+refused "a keyring of the same version with another revoked list is refused, not quietly replaced by the published one" \
+  "published already|later version" build v1c 3 BOMBADIL_REUSE_DIR="$T/v1" BOMBADIL_KEYRING_REVOKED="$T/revoked-extra"
 check "every package, and the database, has a signature" bash -c "cd $T/v1 && for f in bombadil-*.pkg.tar.zst bombadil.db.tar.zst bombadil.files.tar.zst; do test -s \$f.sig || exit 1; done"
 check "the keyring package holds the key and trusts it" bash -c "
   cd $T && mkdir k && bsdtar -xf v1/bombadil-keyring-*.pkg.tar.zst -C k && test -s k/usr/share/pacman/keyrings/bombadil.gpg &&
@@ -139,6 +144,11 @@ mkdir -p /var/lib/bombadil; rm -rf /var/lib/bombadil/repo; cp -a "$T/v1" /var/li
 rm -f "$T/web/current"
 copy_answers() { pac -Syy >/dev/null 2>&1 && [[ "$(pac -Si bombadil 2>/dev/null)" == *2026* ]]; }
 check "with no server the signed copy on the image answers" copy_answers
+# What the copy does not cover, written down as it happens (docs/architecture/releases.md, "Known gaps"): the second Server
+# answers when the first cannot be reached; when the first answers with an HTTP error and the local database is not older
+# than the copy, pacman reports the error of both and stops. Nothing is asserted: this is a note for the next reader.
+pac -Syy >/dev/null 2>&1; pac -Syu --noconfirm -dd >/dev/null 2>&1; note_rc=$?
+echo "# note: with the server answering 404 and the database already synced, a plain pacman -Syu exits $note_rc"
 check "and an older copy does not replace a newer installed package" bash -c "[[ \"\$(pacman -Q bombadil | awk '{ print \$2 }')\" == '$v3_version' ]]"
 
 # -- 6. replacing the key --------------------------------------------------------------------------------------------------

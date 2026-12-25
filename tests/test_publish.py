@@ -69,6 +69,14 @@ FAKE_GH = textwrap.dedent('''\
         pattern = take("--pattern")
         out = Path(take("--dir"))
         has("--clobber")
+        failing = os.environ.get("FAIL_DOWNLOAD", "")
+        if failing and fnmatch.fnmatch(pattern, failing):
+            n = Path(os.environ["STORE"] + "-failed")
+            tries = int(n.read_text()) if n.exists() else 0
+            if tries < int(os.environ.get("FAIL_TIMES", "99")):
+                n.write_text(str(tries + 1))
+                note("download-failed", tag, pattern)
+                sys.exit("HTTP 502: bad gateway")
         got = [p for p in sorted((store / tag).iterdir()) if fnmatch.fnmatch(p.name, pattern)] if (store / tag).is_dir() else []
         if not got:
             sys.exit("no assets match the file pattern")
@@ -85,7 +93,7 @@ FAKE_GH = textwrap.dedent('''\
         if "/releases/tags/" in path:
             tag = path.rsplit("/", 1)[1]
             if not (store / tag).is_dir():
-                sys.exit(1)
+                sys.exit("gh: Not Found (HTTP 404)")
             print(tag)
             sys.exit(0)
         if "/assets" in path:
@@ -117,23 +125,26 @@ def sign(world, path):
                    check=True, env=world["env"])
 
 
-def make_repo(world, name, release, keyring="bombadil-keyring-20261225-1-any.pkg.tar.zst", salt="a"):
+def make_repo(world, name, release, keyring="bombadil-keyring-20261225-1-any.pkg.tar.zst", salt="a", db_salt=None):
     """A repository directory the way scripts/build-package.sh leaves it, with files that are not real packages."""
     d = world["tmp"] / name
     d.mkdir()
     ver = f"2026.12.25-{release}"
-    files = {f"bombadil-{ver}-x86_64.pkg.tar.zst": f"package {ver} {salt}", keyring: f"keyring {salt}",
-             "bombadil.db.tar.zst": f"db of {ver} {salt}", "bombadil.files.tar.zst": f"files of {ver} {salt}"}
-    shared = world.setdefault("shared", {})   # the build reuses what is published, signature too (BOMBADIL_REUSE_DIR)
+    files = {f"bombadil-{ver}-any.pkg.tar.zst": f"package {ver} {salt}", keyring: f"keyring {salt}",
+             "bombadil.db.tar.zst": f"db of {ver} {db_salt or salt}", "bombadil.files.tar.zst": f"files of {ver} {db_salt or salt}"}
+    # The build reuses the packages that are published, signature too (BOMBADIL_REUSE_DIR); repo-add makes the databases
+    # again every time, so a database of the same text is a new file only when db_salt says so.
+    shared = world.setdefault("shared", {})
     for n, text in files.items():
-        if n == keyring and (keyring, salt) in shared:
-            shutil.copyfile(shared[(keyring, salt)], d / n)
-            shutil.copyfile(f"{shared[(keyring, salt)]}.sig", f"{d / n}.sig")
+        reuse = n.endswith(".pkg.tar.zst")
+        if reuse and (n, text) in shared:
+            shutil.copyfile(shared[(n, text)], d / n)
+            shutil.copyfile(f"{shared[(n, text)]}.sig", f"{d / n}.sig")
             continue
         (d / n).write_text(text)
         sign(world, d / n)
-        if n == keyring:
-            shared[(keyring, salt)] = d / n
+        if reuse:
+            shared[(n, text)] = d / n
     (d / "bombadil.db").symlink_to("bombadil.db.tar.zst")
     (d / "bombadil.db.sig").symlink_to("bombadil.db.tar.zst.sig")
     (d / "bombadil.files").symlink_to("bombadil.files.tar.zst")
@@ -158,7 +169,7 @@ def test_a_build_makes_the_testing_release_and_puts_the_packages_and_real_copies
     r = run(world, "build", str(make_repo(world, "r1", 131)))
     assert r.returncode == 0, r.stderr
     names = assets(world, "testing")
-    assert "bombadil-2026.12.25-131-x86_64.pkg.tar.zst" in names and "bombadil-2026.12.25-131-x86_64.pkg.tar.zst.sig" in names
+    assert "bombadil-2026.12.25-131-any.pkg.tar.zst" in names and "bombadil-2026.12.25-131-any.pkg.tar.zst.sig" in names
     assert "bombadil-keyring-20261225-1-any.pkg.tar.zst.sig" in names
     for n in ("bombadil.db", "bombadil.db.sig", "bombadil.files", "bombadil.files.sig", "builds.json",
               "repo-2026.12.25-131.db.tar.zst", "repo-2026.12.25-131.files.tar.zst.sig"):
@@ -168,7 +179,7 @@ def test_a_build_makes_the_testing_release_and_puts_the_packages_and_real_copies
     assert (world["store"] / "testing" / "bombadil.db.sig").read_bytes() == (world["tmp"] / "r1" / "bombadil.db.tar.zst.sig").read_bytes()
     entry = builds(world, "testing")[0]
     assert entry["id"] == "2026.12.25-131" and entry["commit"] == "d" * 40
-    assert entry["package"] == "bombadil-2026.12.25-131-x86_64.pkg.tar.zst"
+    assert entry["package"] == "bombadil-2026.12.25-131-any.pkg.tar.zst"
     assert "create testing --prerelease --latest=false" in (world["store"] / "log").read_text()
 
 
@@ -177,7 +188,7 @@ def test_the_next_build_adds_its_files_keeps_the_last_ones_and_moves_the_databas
     r = run(world, "build", str(make_repo(world, "r2", 132)))
     assert r.returncode == 0, r.stderr
     names = assets(world, "testing")
-    assert "bombadil-2026.12.25-131-x86_64.pkg.tar.zst" in names and "bombadil-2026.12.25-132-x86_64.pkg.tar.zst" in names
+    assert "bombadil-2026.12.25-131-any.pkg.tar.zst" in names and "bombadil-2026.12.25-132-any.pkg.tar.zst" in names
     assert (world["store"] / "testing" / "bombadil.db").read_text() == "db of 2026.12.25-132 a"
     assert [b["id"] for b in builds(world, "testing")] == ["2026.12.25-132", "2026.12.25-131"]
 
@@ -186,7 +197,7 @@ def test_the_package_files_go_up_before_the_database_that_names_them(world):
     run(world, "build", str(make_repo(world, "r1", 131)))
     lines = [ln.split() for ln in (world["store"] / "log").read_text().splitlines() if ln.startswith("upload")]
     order = [ln[2] for ln in lines]
-    assert order.index("bombadil-2026.12.25-131-x86_64.pkg.tar.zst") < order.index("bombadil.db")
+    assert order.index("bombadil-2026.12.25-131-any.pkg.tar.zst") < order.index("bombadil.db")
     assert order.index("bombadil.db") < order.index("builds.json")
     assert [ln[3] for ln in lines if ln[2] == "bombadil.db"] == ["clobber"]
     assert [ln[3:] for ln in lines if ln[2].startswith("bombadil-2026")] == [[]] * 2
@@ -221,7 +232,7 @@ def test_the_same_build_again_is_a_repeat_and_changes_nothing(world):
 
 def test_a_file_changed_after_it_was_signed_is_not_published(world):
     repo = make_repo(world, "r1", 131)
-    (repo / "bombadil-2026.12.25-131-x86_64.pkg.tar.zst").write_text("not what was signed")
+    (repo / "bombadil-2026.12.25-131-any.pkg.tar.zst").write_text("not what was signed")
     r = run(world, "build", str(repo))
     assert r.returncode != 0
     assert not (world["store"] / "testing").exists() or "bombadil.db" not in assets(world, "testing")
@@ -234,7 +245,7 @@ def test_a_repository_signed_by_a_key_the_keyring_does_not_hold_is_not_published
     for f in repo.glob("*.sig"):
         if not f.is_symlink():
             f.unlink()
-    for n in ("bombadil-2026.12.25-131-x86_64.pkg.tar.zst", "bombadil-keyring-20261225-1-any.pkg.tar.zst", "bombadil.db.tar.zst", "bombadil.files.tar.zst"):
+    for n in ("bombadil-2026.12.25-131-any.pkg.tar.zst", "bombadil-keyring-20261225-1-any.pkg.tar.zst", "bombadil.db.tar.zst", "bombadil.files.tar.zst"):
         subprocess.run(["gpg", "--batch", "--quiet", "--detach-sign", "--local-user", fpr, "--output", f"{repo / n}.sig", str(repo / n)],
                        check=True, env={**world["env"], "GNUPGHOME": str(other / "gnupg")})
     r = run(world, "build", str(repo))
@@ -245,9 +256,9 @@ def test_a_channel_keeps_its_newest_builds_and_deletes_the_files_of_older_ones(w
     for rel in (131, 132, 133):
         assert run(world, "build", str(make_repo(world, f"r{rel}", rel)), BOMBADIL_KEEP_BUILDS="2").returncode == 0
     names = assets(world, "testing")
-    assert "bombadil-2026.12.25-131-x86_64.pkg.tar.zst" not in names
+    assert "bombadil-2026.12.25-131-any.pkg.tar.zst" not in names
     assert "repo-2026.12.25-131.db.tar.zst" not in names
-    assert "bombadil-2026.12.25-132-x86_64.pkg.tar.zst" in names and "bombadil-2026.12.25-133-x86_64.pkg.tar.zst" in names
+    assert "bombadil-2026.12.25-132-any.pkg.tar.zst" in names and "bombadil-2026.12.25-133-any.pkg.tar.zst" in names
     assert "bombadil-keyring-20261225-1-any.pkg.tar.zst" in names
     assert [b["id"] for b in builds(world, "testing")] == ["2026.12.25-133", "2026.12.25-132"]
 
@@ -260,13 +271,13 @@ def test_promoting_a_build_gives_stable_that_builds_own_database_even_when_testi
     store = world["store"]
     assert (store / "stable" / "bombadil.db").read_text() == "db of 2026.12.25-131 a"
     assert (store / "stable" / "bombadil.db.sig").read_bytes() == (store / "testing" / "repo-2026.12.25-131.db.tar.zst.sig").read_bytes()
-    assert "bombadil-2026.12.25-132-x86_64.pkg.tar.zst" not in assets(world, "stable")
+    assert "bombadil-2026.12.25-132-any.pkg.tar.zst" not in assets(world, "stable")
     entry = builds(world, "stable")[0]
     assert entry["id"] == "2026.12.25-131" and entry["commit"] == "d" * 40 and entry["promoted_at"].endswith("Z")
     log = (store / "log").read_text()
     assert "create stable --latest=false" in log and "--prerelease" not in log.split("create stable")[1].splitlines()[0]
     # The packages in stable are the very files of testing.
-    n = "bombadil-2026.12.25-131-x86_64.pkg.tar.zst"
+    n = "bombadil-2026.12.25-131-any.pkg.tar.zst"
     assert (store / "stable" / n).read_bytes() == (store / "testing" / n).read_bytes()
 
 
@@ -288,7 +299,145 @@ def test_a_build_that_testing_does_not_hold_cannot_be_promoted(world):
 
 def test_a_promoted_build_that_was_tampered_with_in_testing_is_not_published(world):
     run(world, "build", str(make_repo(world, "r1", 131)))
-    (world["store"] / "testing" / "bombadil-2026.12.25-131-x86_64.pkg.tar.zst").write_text("swapped")
+    (world["store"] / "testing" / "bombadil-2026.12.25-131-any.pkg.tar.zst").write_text("swapped")
     r = run(world, "promote", "2026.12.25-131")
     assert r.returncode != 0
     assert "bombadil.db" not in (assets(world, "stable") if (world["store"] / "stable").exists() else [])
+
+
+def fail_downloads(of, times=99, **env):
+    return {"FAIL_DOWNLOAD": of, "FAIL_TIMES": str(times), "BOMBADIL_RETRY_SLEEP": "0", **env}
+
+
+def snapshot(world, tag):
+    return {n: (world["store"] / tag / n).read_bytes() for n in assets(world, tag)}
+
+
+def test_a_run_that_is_made_again_for_a_build_that_testing_names_changes_nothing_even_though_repo_add_made_other_databases(world):
+    run(world, "build", str(make_repo(world, "r1", 131)))
+    before = snapshot(world, "testing")
+    r = run(world, "build", str(make_repo(world, "r1-again", 131, db_salt="other")))   # the same packages, new databases
+    assert r.returncode == 0, r.stderr
+    assert "holds the build 2026.12.25-131 already" in r.stdout
+    assert snapshot(world, "testing") == before
+
+
+def test_a_run_that_is_made_again_with_another_package_under_the_same_name_is_refused(world):
+    run(world, "build", str(make_repo(world, "r1", 131)))
+    r = run(world, "build", str(make_repo(world, "r1-again", 131, salt="b")))
+    assert r.returncode != 0
+    assert "never changes under its name" in r.stderr
+
+
+def test_a_run_that_stopped_after_the_databases_went_up_and_before_builds_json_goes_on_where_it_stopped(world):
+    repo = make_repo(world, "r1", 131)
+    run(world, "build", str(repo))
+    # Make it look as if builds.json was never written, and the databases of the build are from an earlier try.
+    (world["store"] / "testing" / "builds.json").unlink()
+    (world["store"] / "testing" / "repo-2026.12.25-131.db.tar.zst").write_text("an earlier try")
+    r = run(world, "build", str(make_repo(world, "r1-again", 131, db_salt="other")))
+    assert r.returncode == 0, r.stderr
+    assert [b["id"] for b in builds(world, "testing")] == ["2026.12.25-131"]
+    assert (world["store"] / "testing" / "repo-2026.12.25-131.db.tar.zst").read_text() == "db of 2026.12.25-131 other"
+
+
+def test_a_failed_download_of_builds_json_is_an_error_and_the_channel_is_left_as_it_was(world):
+    run(world, "build", str(make_repo(world, "r1", 131)))
+    run(world, "build", str(make_repo(world, "r2", 132)))
+    before = snapshot(world, "testing")
+    r = run(world, "build", str(make_repo(world, "r3", 133)), **fail_downloads("builds.json"))
+    assert r.returncode != 0
+    assert "cannot download builds.json" in r.stderr
+    assert snapshot(world, "testing") == before
+    assert [b["id"] for b in builds(world, "testing")] == ["2026.12.25-132", "2026.12.25-131"]
+
+
+def test_a_download_that_fails_once_is_tried_again(world):
+    run(world, "build", str(make_repo(world, "r1", 131)))
+    r = run(world, "build", str(make_repo(world, "r2", 132)), **fail_downloads("builds.json", times=1))
+    assert r.returncode == 0, r.stderr
+    assert [b["id"] for b in builds(world, "testing")] == ["2026.12.25-132", "2026.12.25-131"]
+
+
+def test_a_builds_json_that_cannot_be_read_is_an_error_and_not_a_later_build(world):
+    run(world, "build", str(make_repo(world, "r1", 131)))
+    (world["store"] / "testing" / "builds.json").write_text("{not json")
+    before = snapshot(world, "testing")
+    r = run(world, "build", str(make_repo(world, "r2", 132)))
+    assert r.returncode != 0
+    assert "does not go back" not in r.stdout
+    assert "nothing is changed" in r.stderr
+    assert snapshot(world, "testing") == before
+
+
+def test_stable_is_not_moved_back_when_its_builds_json_cannot_be_downloaded(world):
+    for rel in (131, 132):
+        run(world, "build", str(make_repo(world, f"r{rel}", rel)))
+    assert run(world, "promote", "2026.12.25-132").returncode == 0
+    before = snapshot(world, "stable")
+    r = run(world, "promote", "2026.12.25-131", **fail_downloads("builds.json", times=99))
+    assert r.returncode != 0
+    assert snapshot(world, "stable") == before
+    assert (world["store"] / "stable" / "bombadil.db").read_text() == "db of 2026.12.25-132 a"
+
+
+def test_promoting_again_a_build_that_stable_holds_changes_nothing(world):
+    run(world, "build", str(make_repo(world, "r1", 131)))
+    assert run(world, "promote", "2026.12.25-131").returncode == 0
+    before = snapshot(world, "stable")
+    r = run(world, "promote", "2026.12.25-131")
+    assert r.returncode == 0, r.stderr
+    assert "holds the build 2026.12.25-131 already" in r.stdout
+    assert snapshot(world, "stable") == before
+
+
+def test_testing_keeps_the_newest_build_that_is_old_enough_to_promote_however_many_came_after(world):
+    run(world, "build", str(make_repo(world, "r131", 131)), BOMBADIL_NOW="2026-12-20T06:00:00Z", BOMBADIL_KEEP_BUILDS="2")
+    for rel in (132, 133, 134):
+        r = run(world, "build", str(make_repo(world, f"r{rel}", rel)), BOMBADIL_NOW="2026-12-24T06:00:00Z", BOMBADIL_KEEP_BUILDS="2")
+        assert r.returncode == 0, r.stderr
+    assert [b["id"] for b in builds(world, "testing")] == ["2026.12.25-134", "2026.12.25-133", "2026.12.25-131"]
+    names = assets(world, "testing")
+    assert "bombadil-2026.12.25-131-any.pkg.tar.zst" in names and "bombadil-2026.12.25-132-any.pkg.tar.zst" not in names
+
+
+def test_stable_keeps_only_the_newest_builds_by_count(world):
+    for rel in (131, 132, 133):
+        run(world, "build", str(make_repo(world, f"r{rel}", rel)), BOMBADIL_NOW="2026-12-20T06:00:00Z")
+        assert run(world, "promote", f"2026.12.25-{rel}", BOMBADIL_KEEP_BUILDS="2", BOMBADIL_NOW="2026-12-24T06:00:00Z").returncode == 0
+    assert [b["id"] for b in builds(world, "stable")] == ["2026.12.25-133", "2026.12.25-132"]
+
+
+def test_a_build_without_the_package_the_workflow_names_is_refused_with_a_message(world):
+    d = make_repo(world, "r1", 131)
+    (d / "bombadil-2026.12.25-131-any.pkg.tar.zst").rename(d / "bombadil-2026.12.25-131-x86_64.pkg.tar.zst")
+    r = run(world, "build", str(d))
+    assert r.returncode != 0 and "holds no bombadil package" in r.stderr
+
+
+FETCH = ROOT / "scripts" / "release" / "fetch-published.sh"
+
+
+def fetch(world, dest, *args, **env):
+    return subprocess.run([str(FETCH), str(dest), *args], capture_output=True, text=True, env={**world["env"], **env})
+
+
+def test_the_published_packages_of_a_channel_are_fetched_with_their_signatures_and_nothing_else(world):
+    run(world, "build", str(make_repo(world, "r1", 131)))
+    r = fetch(world, world["tmp"] / "pub")
+    assert r.returncode == 0, r.stderr
+    got = sorted(p.name for p in (world["tmp"] / "pub").iterdir())
+    assert got == ["bombadil-2026.12.25-131-any.pkg.tar.zst", "bombadil-2026.12.25-131-any.pkg.tar.zst.sig",
+                   "bombadil-keyring-20261225-1-any.pkg.tar.zst", "bombadil-keyring-20261225-1-any.pkg.tar.zst.sig"]
+
+
+def test_a_channel_that_does_not_exist_yet_has_nothing_and_that_is_not_an_error(world):
+    r = fetch(world, world["tmp"] / "pub")
+    assert r.returncode == 0 and "Nothing is published yet" in r.stdout
+    assert list((world["tmp"] / "pub").iterdir()) == []
+
+
+def test_a_download_that_fails_is_an_error_and_not_an_empty_folder(world):
+    run(world, "build", str(make_repo(world, "r1", 131)))
+    r = fetch(world, world["tmp"] / "pub", **fail_downloads("bombadil-*"))
+    assert r.returncode != 0 and "cannot download" in r.stderr

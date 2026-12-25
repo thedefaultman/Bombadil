@@ -1393,6 +1393,46 @@ def test_build_in_container_gives_the_dev_server_switch_to_a_package_build_and_t
     assert "BOMBADIL_TEST_ENTRIES=1" in args and not [a for a in args if a.startswith("BOMBADIL_DEV_SERVER")]
 
 
+def test_build_in_container_builds_a_release_image_from_signed_packages_with_no_key_in_the_container(tmp_path):
+    # The key is in the container that builds and signs the packages, and never in the one that installs npm packages as root.
+    host = Host(tmp_path)
+    env = {
+        "PATH": f"{host.stub / 'bin'}:{os.environ['PATH']}",
+        "STUB": str(host.stub),
+        "HOME": str(host.stub),
+        "CONTAINER_RUNTIME": str(host.stub / "bin/docker"),
+        "BOMBADIL_RELEASE": "1",
+        "BOMBADIL_SIGN_KEY": "A" * 40,
+        "BOMBADIL_RELEASES_URL": "https://example.com/releases/download",
+    }
+    script = host.tree / "scripts/build-in-container.sh"
+    repo = host.tree / "out/repo"
+    repo.mkdir(parents=True)
+
+    def call(*argv: str, **extra: str) -> subprocess.CompletedProcess:
+        (host.stub / "docker.args").unlink(missing_ok=True)
+        return subprocess.run(["bash", str(script), *argv], env={**env, **extra}, capture_output=True, text=True, check=False)
+
+    r = call(BOMBADIL_PREBUILT_REPO=str(repo))
+    assert r.returncode == 0, r.stderr
+    args = host.calls("docker.args")
+    assert "BOMBADIL_PREBUILT_REPO=/src/out/repo" in args and "build-iso.sh" in "\n".join(args)
+    assert not [a for a in args if "bombadil-gnupg" in a or a.startswith("BOMBADIL_GNUPGHOME")]
+
+    keyring = tmp_path / "gnupg"
+    keyring.mkdir()
+    r = call(BOMBADIL_PREBUILT_REPO=str(repo), BOMBADIL_GNUPGHOME=str(keyring))
+    assert r.returncode == 2 and "built with no key" in r.stderr
+    r = call("package", BOMBADIL_PREBUILT_REPO=str(repo))
+    assert r.returncode == 2 and "for the image build" in r.stderr
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    r = call(BOMBADIL_PREBUILT_REPO=str(elsewhere))
+    assert r.returncode == 2 and "out/" in r.stderr
+    r = call(BOMBADIL_PREBUILT_REPO=str(tmp_path / "missing"))
+    assert r.returncode == 2 and "is not a folder" in r.stderr
+
+
 def test_the_host_script_names_the_new_mode_and_the_reuse_switch_in_its_header():
     header = TEST_VM.read_text().split("set -euo pipefail")[0]
     assert (

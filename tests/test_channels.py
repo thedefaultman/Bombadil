@@ -22,7 +22,7 @@ def build(ident, commit="a" * 40, age_days=0.0, **extra):
         "id": ident,
         "commit": commit,
         "built_at": (NOW - timedelta(days=age_days)).strftime(channels.TIME),
-        "package": f"bombadil-{ident}-x86_64.pkg.tar.zst",
+        "package": f"bombadil-{ident}-any.pkg.tar.zst",
         "keyring": "bombadil-keyring-20261201-1-any.pkg.tar.zst",
         **extra,
     }
@@ -67,7 +67,7 @@ def test_recording_a_build_puts_it_first_and_a_second_record_of_the_same_build_r
 def test_a_builds_files_are_its_packages_and_the_databases_under_its_own_name_each_with_a_signature():
     names = channels.files_of(build("2026.12.25-11"))
     assert names == [
-        "bombadil-2026.12.25-11-x86_64.pkg.tar.zst", "bombadil-2026.12.25-11-x86_64.pkg.tar.zst.sig",
+        "bombadil-2026.12.25-11-any.pkg.tar.zst", "bombadil-2026.12.25-11-any.pkg.tar.zst.sig",
         "bombadil-keyring-20261201-1-any.pkg.tar.zst", "bombadil-keyring-20261201-1-any.pkg.tar.zst.sig",
         "repo-2026.12.25-11.db.tar.zst", "repo-2026.12.25-11.db.tar.zst.sig",
         "repo-2026.12.25-11.files.tar.zst", "repo-2026.12.25-11.files.tar.zst.sig",
@@ -78,7 +78,7 @@ def test_pruning_keeps_the_newest_builds_and_names_only_files_no_kept_build_uses
     data = {"builds": [build("2026.12.25-12"), build("2026.12.25-11"), build("2026.12.24-10")]}
     kept, gone = channels.prune(data, 2)
     assert [b["id"] for b in kept["builds"]] == ["2026.12.25-12", "2026.12.25-11"]
-    assert "bombadil-2026.12.24-10-x86_64.pkg.tar.zst" in gone
+    assert "bombadil-2026.12.24-10-any.pkg.tar.zst" in gone
     assert "repo-2026.12.24-10.db.tar.zst.sig" in gone
     # The keyring is shared by every build, and the kept ones still use it.
     assert not [n for n in gone if "keyring" in n]
@@ -102,7 +102,7 @@ def test_a_build_is_refused_when_a_later_one_is_already_published_but_a_repeat_o
 def test_the_record_command_writes_the_file_and_rejects_a_short_commit(tmp_path):
     f = tmp_path / "builds.json"
     args = [str(SCRIPT), "record", str(f), "--channel", "testing", "--id", "2026.12.25-11", "--built-at",
-            "2026-12-25T05:31:00Z", "--package", "bombadil-2026.12.25-11-x86_64.pkg.tar.zst", "--keyring",
+            "2026-12-25T05:31:00Z", "--package", "bombadil-2026.12.25-11-any.pkg.tar.zst", "--keyring",
             "bombadil-keyring-20261201-1-any.pkg.tar.zst"]
     assert subprocess.run([*args, "--commit", "abc123"], capture_output=True).returncode != 0
     assert not f.exists()

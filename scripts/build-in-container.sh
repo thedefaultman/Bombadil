@@ -18,6 +18,10 @@
 # sets BOMBADIL_RELEASE, BOMBADIL_RELEASES_URL, BOMBADIL_SIGN_KEY and BOMBADIL_GNUPGHOME (the host folder that holds the key's secret,
 # which the container sees as /bombadil-gnupg). BOMBADIL_REUSE_DIR names a folder of packages that are already published: one this
 # build would make again under the same name is taken from there as it is (scripts/build-package.sh says why).
+# A release image is built in two runs, so that the key is never in the container that installs npm packages as root:
+#   BOMBADIL_RELEASE=1 ... BOMBADIL_GNUPGHOME=... scripts/build-in-container.sh package      builds and signs, in out/repo
+#   BOMBADIL_RELEASE=1 ... BOMBADIL_SIGN_KEY=FPR BOMBADIL_PREBUILT_REPO=out/repo scripts/build-in-container.sh
+#                                                              builds the image from them, with no key (build-iso.sh checks them)
 #
 # Behind an HTTP(S) proxy, export HTTPS_PROXY (and SSL_CERT_FILE for a private CA) and set
 # BOMBADIL_HOST_NET=1 if the proxy listens on localhost; both are passed through to pacman.
@@ -48,6 +52,14 @@ fi
 if [[ "${BOMBADIL_REUSE_DIR:-}" ]]; then
   [[ -d "$BOMBADIL_REUSE_DIR" ]] || { echo "BOMBADIL_REUSE_DIR ($BOMBADIL_REUSE_DIR) is not a folder" >&2; exit 2; }
   args+=(-v "$BOMBADIL_REUSE_DIR:/bombadil-published:ro" -e BOMBADIL_REUSE_DIR=/bombadil-published)
+fi
+if [[ "${BOMBADIL_PREBUILT_REPO:-}" ]]; then
+  [[ "${1:-iso}" == iso ]] || { echo "BOMBADIL_PREBUILT_REPO is for the image build" >&2; exit 2; }
+  [[ -z "${BOMBADIL_GNUPGHOME:-}" ]] || { echo "BOMBADIL_PREBUILT_REPO and BOMBADIL_GNUPGHOME are both set: an image built from signed packages is built with no key" >&2; exit 2; }
+  [[ -d "$BOMBADIL_PREBUILT_REPO" ]] || { echo "BOMBADIL_PREBUILT_REPO ($BOMBADIL_PREBUILT_REPO) is not a folder" >&2; exit 2; }
+  prebuilt="$(cd "$BOMBADIL_PREBUILT_REPO" && pwd)"
+  [[ "$prebuilt" == "$root/out/"* ]] || { echo "BOMBADIL_PREBUILT_REPO has to be a folder of the checkout's out/ (the container sees the checkout)" >&2; exit 2; }
+  args+=(-e BOMBADIL_PREBUILT_REPO="/src/${prebuilt#"$root/"}")
 fi
 [[ -z "${BOMBADIL_DEV_KEY_DIR:-}" ]] || { echo "BOMBADIL_DEV_KEY_DIR is not passed into the container: the development key lives in out/dev-signing" >&2; exit 2; }
 for v in HTTP_PROXY HTTPS_PROXY http_proxy https_proxy NO_PROXY no_proxy; do
