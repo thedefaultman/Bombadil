@@ -25,6 +25,7 @@ Everything about how Bombadil is designed, how it is built and how to build on i
 | Diagrams and reasons above the pill | Partly shipped | [cards and pictures](architecture/cards-and-pictures.md) |
 | Undo | Partly shipped | [restore points](architecture/restore-points.md) |
 | The image, the installer, boot | Shipped | [ISO and install](architecture/iso-and-install.md) |
+| How Bombadil's updates are signed and reach an installed computer: the key, the testing and stable channels, and the install image's release | Partly shipped | [releases](architecture/releases.md) |
 | What keeps the session alive | Partly shipped | [session services](architecture/session-services.md) |
 | The index that writes itself | Partly shipped | [brain](architecture/brain.md), contract [BRAIN.md](BRAIN.md) |
 | Named coding sessions and the dots above the pill | Partly shipped | [coding sessions](architecture/coding-sessions.md) |

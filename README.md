@@ -129,8 +129,9 @@ says what the smoke test covers.
 
 The image holds Bombadil as a package, so a machine that is installed gets a newer Bombadil by an
 update, not by a new image: `scripts/build-package.sh REPO_DIR` builds the package into a pacman
-repository directory, and `pacman -Syu` on the machine takes it. [Installed OS](docs/architecture/installed-os.md#building-a-package-and-serving-an-update)
-says how to serve it and what an update changes.
+repository directory, and `pacman -Syu` on the machine takes it. Every build is signed and a computer requires the signature: a merge to `main` is
+built, signed and published to a `testing` channel, and reaches `stable`, which computers follow, after three quiet days ([Releases](docs/architecture/releases.md)).
+[Installed OS](docs/architecture/installed-os.md#building-a-package-and-serving-an-update) says how to serve a build by hand and what an update changes.
 An installed disk also takes a newer image without losing its home folder: boot the stick and run
 `sudo bombadil-install --refresh /dev/vda` for a disk with no password, or `sudo bombadil-install` with
 no arguments for any disk (it asks which disk and, for an encrypted one, its password, and offers to replace
