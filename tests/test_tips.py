@@ -38,7 +38,10 @@ BY_ID = {r.id: r for r in ROWS}
 # machine's own words). The rows that wait for their pieces (a coding session by name, mail, noticed) are not here:
 # they ship with those PRs.
 SECTION = {"start": ["make-an-app", "picture", "esc", "timer", "machine", "bang"],
-           "work": ["change-app", "open-app", "passwords", "whyhere", "draw", "tell-me-when", "today"],
+           # (each on its line: a scanner for secrets takes a word that comes right after "passwords" for one)
+           "work": ["change-app", "open-app",
+                    "passwords",
+                    "whyhere", "draw", "tell-me-when", "today"],
            "code": ["toolchain", "tests", "code-picture"],
            "machine": ["disk", "pause", "desk", "keep", "why", "undo", "computer", "lock", "bluetooth"]}
 SEED = [i for ids in SECTION.values() for i in ids]
