@@ -16,7 +16,12 @@ Why it is shaped this way:
   is refused as old, because Chromium's own numbers start again in the next page and would mean something else
   there.
 - What a person typed into a password, card or code box is not in a look, nor how long it is: only whether the
-  box holds something. A box that was one of those stays one, also while "show password" makes it a plain one.
+  box holds something. Which boxes those are is the guard's word (`Table.typing`), because few pages mark them
+  as they should. A box that was one of those stays one, also while "show password" makes it a plain one.
+- Words are left out only where the button, link, box or heading they stand in has said them already. A table
+  or a dialog called "5 of 10" says nothing about a 5 inside it.
+- Words that are apart on the page are apart in a look: a line for each block, a line for a table's row with
+  its cells between bars and a word for an empty one, so that no value passes for that of the next column.
 - A page can hold thousands of things and a model should not be handed them all: a look is cut at `LOOK_MAX`
   characters, and what is kept is what is nearest to the part of the page the person sees.
 - The words are the page's. They are made plain (no control or direction-changing characters) and are data to
@@ -27,16 +32,20 @@ import asyncio
 import contextlib
 import re
 from dataclasses import dataclass, field
+from urllib.parse import urlsplit
 
 from ..connect.protocol import MAX_URL, one_line
 from . import cdp
-from .handtab import El, HandTab
+from .handtab import El, HandTab, called, words_in
 
 LOOK_MAX = 16_000           # characters of one look
 FIND_MAX = 6_000            # and of one that was asked for some words
 LINKS_MAX = 400
 TOO_BIG = 40_000            # elements: past this the whole tree is a hundred megabytes: only some roles
 OPTIONS_SHOWN = 30
+ROW_MAX = 1200              # characters of a table's row on one line
+ROWS_DEEP = 6               # tables in the cells of tables
+TEXT_MAX = 300              # of one stretch of the page's words
 
 # What can be pressed or filled, and what it is called in a look.
 CONTROLS = {"button": "button", "link": "link", "textbox": "textbox", "searchbox": "searchbox",
@@ -59,10 +68,19 @@ _NAMED = {"heading", "image", "img", "status", "navigation", "main", "form", "ta
 # it.
 _BLOCKS = {"paragraph", "LabelText", "listitem", "cell", "gridcell", "rowheader", "columnheader", "row",
            "term", "definition", "blockquote", "caption", "figcaption", "Legend", "Pre", "Section"}
+_CELLS = {"cell", "gridcell", "rowheader", "columnheader", "LayoutTableCell"}
+_ROWS = {"row", "LayoutTableRow"}           # (Chromium calls a small table with no headings a layout)
+_TABLES = {"table", "grid", "treegrid", "LayoutTable"}
+_TITLES = {"caption", "figcaption", "Legend"}       # what these say is the name of what they are in
 _CALLED = {"Iframe": "frame", "img": "image"}
 _HIDDEN = {"ariaHiddenElement", "ariaHiddenSubtree", "notRendered", "notVisible", "inertElement",
            "inertSubtree"}
 _SECRET = re.compile(r"(^|\s)(current-password|new-password|one-time-code|cc-\S+)(\s|$)")
+# A code asked for a digit at a time: this many boxes for one character each.
+_CODE_BOXES = range(4, 11)
+_KEPT = {"INPUT", "TEXTAREA", "SELECT", "TD", "TH"}          # elements whose attributes are looked at
+_PICTURES = {"IMG", "svg", "SVG", "CANVAS", "VIDEO"}
+_CLOSE = tuple(".,;:!?)")
 # On a page that is too big these are asked for one role at a time.
 _BIG_ROLES = ("dialog", "alertdialog", "heading", "button", "link", "textbox", "searchbox", "combobox",
               "checkbox", "radio", "switch", "tab", "menuitem")
@@ -84,8 +102,16 @@ class Refs:
             self._count += 1
             name = f"e{self._count}"
             self._by_element[key] = name
-        self._by_name[name] = el            # with the role and the words it has now
+            self._by_name[name] = el
         return name
+
+    def shown(self, lines: "list[Line]") -> None:
+        """These lines were given to the model: from now on their names mean the elements as they are called
+        there. One that was left out of a look means what an earlier look said, and `HandTab.is_other` finds
+        out when that is not so any more."""
+        for line in lines:
+            if line.shown:
+                self._by_name |= {name: el for name, el in line.els.items() if name in self._by_name}
 
     def get(self, name: str) -> El | None:
         return self._by_name.get(name)
@@ -105,7 +131,19 @@ class Line:
     text: str
     y: float
     parent: "Line | None" = None
-    block: object = None        # the paragraph, label or cell a text stands in
+    name: str = ""              # what the thing is called
+    holds: bool = False         # it is something round other things, like a dialog or a list
+    els: dict = field(default_factory=dict)     # the short names in it -> their elements
+    shown: bool = False         # it is in the text that was given out
+    # Of the page's plain words only: the pieces that stand beside each other, the block the last of them is
+    # in, and where that is.
+    words: list = field(default_factory=list)
+    block: object = None
+    middle: float = 0.0
+    tall: float = 0.0
+
+    def write(self) -> None:
+        self.text = " | ".join(f'"{w}"' for w in self.words)
 
 
 @dataclass
@@ -119,6 +157,10 @@ class _Frame:
     at: dict = field(default_factory=dict)          # element -> (its top in the frame's window, its height)
     secret: set = field(default_factory=set)
     order: dict = field(default_factory=dict)       # element -> its place in the document
+    attributes: dict = field(default_factory=dict)  # of boxes and cells: element -> {name: value}
+    block: dict = field(default_factory=dict)       # words -> the block of the page they stand in
+    pictured: set = field(default_factory=set)      # cells with a picture in them
+    host: str = ""
     kids: dict = field(default_factory=dict)        # the element that holds a frame -> _Frame
 
 
@@ -151,10 +193,29 @@ def _states(role: str, props: dict) -> list[str]:
     return out
 
 
+def _apart(words: str, said: str) -> bool:
+    """Are these words not in what was said, or only as a piece of a number ("5" of "15 messages")?"""
+    at = said.find(words)
+    while at >= 0:
+        before, after = said[max(0, at - 2):at], said[at + len(words):at + len(words) + 2]
+        if not (words[0].isdigit() and re.search(r"\d[.,:]?$", before)
+                or words[-1].isdigit() and re.match(r"[.,:]?\d", after)):
+            return False
+        at = said.find(words, at + 1)
+    return True
+
+
 class Look:
-    def __init__(self, tab: HandTab, refs: Refs):
-        self.tab, self.refs = tab, refs
+    """One look. `secret(about)` says whether what a box holds is for nobody to read, from what is known of
+    the box (as leaving.Target names it)."""
+
+    def __init__(self, tab: HandTab, refs: Refs, secret=lambda about: False):
+        self.tab, self.refs, self.secret = tab, refs, secret
         self.lines: list[Line] = []
+        self._breaks = 0                    # line breaks so far: words after one begin anew
+        self._numbers: list[str] = []       # long numbers from boxes nobody is to read
+        self._spans: dict[int, int] = {}    # column -> how many more rows a cell above reaches into
+        self._deep = 0
 
     # -- reading the page --
 
@@ -165,6 +226,10 @@ class Look:
         else:
             root = await self._gather()
             self._write(root, 0, None, 0.0)
+        for number in self._numbers:            # a card number is often drawn a second time, on a card
+            digits = re.compile(r"[\s-]*".join(map(re.escape, number)))
+            for line in self.lines:
+                line.text = digits.sub("(not shown)", line.text)
         return self.lines
 
     async def links(self) -> list[str]:
@@ -194,10 +259,10 @@ class Look:
         return got.get(self.tab.main) or _Frame(None, self.tab.main)
 
     async def _layout(self, frames: list[_Frame], sid: str | None) -> None:
-        """Where each element is, which a script listens on, and which boxes hold something nobody is to
-        read."""
+        """Where each element is, which a script listens on, which block of the page words stand in, and which
+        boxes hold something nobody is to read."""
         try:
-            got = await self.tab.ask("DOMSnapshot.captureSnapshot", {"computedStyles": []}, sid)
+            got = await self.tab.ask("DOMSnapshot.captureSnapshot", {"computedStyles": ["display"]}, sid)
         except (cdp.Failed, cdp.Timeout):
             return
         said = got.get("strings") or []
@@ -213,18 +278,47 @@ class Look:
             ids, attributes = nodes["backendNodeId"], nodes.get("attributes") or []
             f.order = {b: i for i, b in enumerate(ids)}
             f.clickable = {ids[i] for i in (nodes.get("isClickable") or {}).get("index") or []}
+            with contextlib.suppress(ValueError):
+                f.host = (urlsplit(word(doc.get("documentURL"))).hostname or "").lower()
             top = float(doc.get("scrollOffsetY") or 0)
-            for i, bounds in zip(layout["nodeIndex"], layout["bounds"], strict=False):
+            blocks = set()
+            styles = layout.get("styles") or [()] * len(layout["nodeIndex"])
+            for i, bounds, style in zip(layout["nodeIndex"], layout["bounds"], styles, strict=False):
                 f.at.setdefault(ids[i], (bounds[1] - top, bounds[3]))
+                if style and not word(style[0]).startswith(("inline", "contents", "ruby")):
+                    blocks.add(i)
+            above = nodes.get("parentIndex") or [-1] * len(ids)
+            kinds = nodes.get("nodeType") or [1] * len(ids)
+            inside, ones = [-1] * len(ids), []      # (a parent comes before what is in it)
             for i, name in enumerate(nodes["nodeName"]):
-                if word(name) != "INPUT" or i >= len(attributes):
+                up = above[i] if 0 <= above[i] < i else -1
+                inside[i] = i if i in blocks and kinds[i] == 1 else inside[up] if up >= 0 else -1
+                if kinds[i] == 3:
+                    f.block[ids[i]] = inside[i]
+                    continue
+                name = word(name)
+                if name in _PICTURES and f.at.get(ids[i], (0, 0))[1] > 1:
+                    while up >= 0 and word(nodes["nodeName"][up]) not in ("TD", "TH"):
+                        up = above[up]
+                    if up >= 0:
+                        f.pictured.add(ids[up])
+                if name not in _KEPT or i >= len(attributes):
                     continue
                 flat = [word(a) for a in attributes[i]]
-                attr = {k.lower(): v.lower() for k, v in zip(flat[0::2], flat[1::2], strict=False)}
-                if attr.get("type") == "password" or _SECRET.search(attr.get("autocomplete", "")):
-                    f.secret.add(ids[i])
-                    self.refs.secret.add((f.sid, f.frame, ids[i]))
+                attr = {k.lower(): v for k, v in zip(flat[0::2], flat[1::2], strict=False)}
+                f.attributes[ids[i]] = attr = {**attr, "tag": name.lower()}
+                if name == "INPUT" and attr.get("maxlength") == "1":
+                    ones.append(ids[i])
+                if attr.get("type", "").lower() == "password" or (
+                        _SECRET.search(attr.get("autocomplete", "").lower())):
+                    self._hide(f, ids[i])
+            for b in ones if len(ones) in _CODE_BOXES else ():
+                self._hide(f, b)
             f.secret |= {b for s, fr, b in self.refs.secret if (s, fr) == (f.sid, f.frame)}
+
+    def _hide(self, f: _Frame, b: int) -> None:
+        f.secret.add(b)
+        self.refs.secret.add((f.sid, f.frame, b))
 
     async def _tree(self, f: _Frame) -> None:
         with contextlib.suppress(cdp.Failed, cdp.Timeout):
@@ -250,8 +344,9 @@ class Look:
 
     # -- writing it down --
 
-    def _add(self, depth: int, text: str, y: float, parent: Line | None) -> Line:
-        line = Line(depth, text, y, parent)
+    def _add(self, depth: int, text: str, y: float, parent: Line | None, name: str = "",
+             holds: bool = False) -> Line:
+        line = Line(depth, text, y, parent, name, holds)
         self.lines.append(line)
         return line
 
@@ -269,17 +364,25 @@ class Look:
             place = f.at.get(n.get("backendDOMNodeId"))
             at = top + place[0] if place else at
             role = str(_value(n, "role") or "")
+            if role == "LineBreak":
+                self._breaks += 1
             if role in ("InlineTextBox", "LineBreak"):
                 continue
             if role == "StaticText" and not n.get("ignored"):
-                self._text(n, d, at, up, said, block)
+                self._text(f, n, d, at, up, said, block)
+                continue
+            if role in _ROWS and not n.get("ignored") and self._row(f, n, by, d, up, at, top, said):
                 continue
             if role in _BLOCKS:
                 block = n.get("nodeId")
+            if role in _TABLES:
+                self._spans = {}
+            if role in _TITLES and up is not None:
+                said = f"{said} {up.name}"
             line, down = self._say(f, n, by, d, up, at), True
             if line is not None:
                 down = line[1]
-                up, said, d = line[0], line[2], d + 1
+                up, said, d = line[0], said if line[2] is None else line[2], d + 1
             b = n.get("backendDOMNodeId")
             if b in f.kids:
                 self._write(f.kids[b], d, up, at)
@@ -287,23 +390,139 @@ class Look:
                 stack.extend((by[k], d, up, said, at, block)
                              for k in reversed(n.get("childIds") or []) if k in by)
 
-    def _text(self, n: dict, depth: int, y: float, parent: Line | None, inside: str,
+    def _text(self, f: _Frame, n: dict, depth: int, y: float, parent: Line | None, inside: str,
               block) -> None:
-        words = _words(n, "name", 300)
-        if not words or words in inside:        # a button's words are its name already
-            return
+        b = n.get("backendDOMNodeId")
+        whole, tall = str(_value(n, "name") or ""), f.at.get(b, (0.0, 0.0))[1]
+        # A line break is only there where the page draws it, in a message or in code.
+        lines = whole.split("\n") if tall else [whole]
+        tall /= len(lines)
+        for i, line in enumerate(lines):
+            self._breaks += i > 0
+            words = one_line(line, TEXT_MAX + 1)
+            if len(words) > TEXT_MAX:
+                words = words[:TEXT_MAX - 1].rstrip() + "…"
+            if words and _apart(words, inside):         # a button's words are its name already
+                self._put(words, depth, y + tall * (i + 0.5), tall, parent,
+                          (block, f.block.get(b), self._breaks))
+
+    def _put(self, words: str, depth: int, middle: float, tall: float, parent: Line | None, block) -> None:
+        """Words go on with the ones before them in the same block, stand beside them when the page draws them
+        side by side, or begin a line."""
         last = self.lines[-1] if self.lines else None
-        if last is not None and last.parent is parent and last.block == block and last.text.startswith('"') \
-                and len(last.text) + len(words) < 400:
-            last.text = f'{last.text[:-1]} {words}"'       # cut up by its bold words, it is one sentence
-            return
-        self._add(depth, f'"{words}"', y, parent).block = block
+        if last is None or not last.words or last.parent is not parent or len(last.text) + len(words) > 400:
+            last = self._add(depth, "", middle - tall / 2, parent)
+            last.words.append(words)
+        elif last.block == block:               # cut up by its bold words, it is one sentence
+            last.words[-1] += words if words.startswith(_CLOSE) else f" {words}"
+        elif abs(middle - last.middle) * 2 < min(tall, last.tall):
+            last.words.append(words)            # beside each other: a name and its price
+        else:
+            last = self._add(depth, "", middle - tall / 2, parent)
+            last.words.append(words)
+        last.block, last.middle, last.tall = block, middle, tall
+        last.write()
+
+    def _unsay(self, name: str) -> None:
+        """The words right before a box or a button are its label when they are its name: once is enough."""
+        whole, end = "".join(name.split()), ""
+        for k in range(1, 7):
+            line = self.lines[-k] if k <= len(self.lines) else None
+            if line is None or not line.words:
+                return
+            for i in reversed(range(len(line.words))):
+                end = "".join(line.words[i].split()) + end
+                if end == whole:
+                    del line.words[i:], self.lines[len(self.lines) - k + 1:]
+                    line.write()
+                    if not line.words:
+                        self.lines.pop()
+                    return
+                if not whole.endswith(end):
+                    return
+
+    def _row(self, f: _Frame, n: dict, by: dict, depth: int, parent: Line | None, y: float, top: float,
+             said: str) -> bool:
+        """A table's row on one line, its cells between bars. A row a script listens on can be pressed, also
+        when there are buttons in it: that is how a list of mails or files opens one. False when it is not
+        made of cells: then what is in it is read as anywhere else."""
+        cells, todo = [], [by[k] for k in reversed(n.get("childIds") or []) if k in by]
+        while todo:
+            at = todo.pop()
+            role = str(_value(at, "role") or "")
+            if role in _CELLS and not at.get("ignored"):
+                cells.append(at)
+            elif role in ("generic", "none", "") and at.get("backendDOMNodeId") not in f.kids:
+                todo.extend(by[k] for k in reversed(at.get("childIds") or []) if k in by)
+            else:
+                return False
+        b = n.get("backendDOMNodeId")
+        pressed = b in f.clickable and b in f.at
+        loose = _value(n, "role") != "row" and not pressed          # it may only be how the page is laid out
+        if not cells or self._deep >= ROWS_DEEP or (loose and len(cells) < 2):
+            return False
+        line, before, spans = Line(depth, "row", y, parent, holds=True), self.lines, self._spans
+        got: list[tuple[str, list[Line]]] = []          # (what is said of the cell itself, what is in it)
+        self._deep += 1
+        try:
+            for cell in cells:
+                while spans.get(len(got), 0) > 0:
+                    got.append(("(as above)", []))
+                at = cell.get("backendDOMNodeId")
+                self.lines, self._spans = [], {}
+                self._walk(f, cell, by, depth + 1, line, said, y, top)
+                attr = f.attributes.get(at) or {}
+                wide, high = (_count(attr.get(k)) for k in ("colspan", "rowspan"))
+                note = "" if self.lines else "(picture)" if at in f.pictured else "(empty)"
+                if wide > 1:
+                    note = f"{note} (over {wide} columns)".strip()
+                for column in range(len(got), len(got) + wide):
+                    spans[column] = high
+                got.append((note, self.lines))
+                got.extend([("", [])] * (wide - 1))
+            while spans.get(len(got), 0) > 0:
+                got.append(("(as above)", []))
+        finally:
+            self.lines, self._spans = before, {c: left - 1 for c, left in spans.items() if left > 1}
+            self._deep -= 1
+        if not any(lines or note.startswith("(p") for note, lines in got):
+            return True                                 # nothing in it at all
+        said_of = []
+        for note, lines in got:
+            whole = " ".join([*(at.text for at in lines), note]).strip()
+            if whole in ("(empty)", "(as above)") and said_of and said_of[-1][0] == whole:
+                said_of[-1][1] += 1
+            elif whole:
+                said_of.append([whole, 1])
+        if pressed:
+            line.name = called(n, by)
+            line.text = f"[{self._ref(line, El(f.sid, f.frame, b, 'generic', line.name))}] clickable row"
+        text = line.text + ": " + " | ".join(w if n == 1 else f"({n} {w[1:]}" for w, n in said_of)
+        if len(text) <= ROW_MAX and not any(at.holds for _, lines in got for at in lines):
+            line.text = text
+            for at in (at for _, lines in got for at in lines):
+                line.els |= at.els
+            self.lines.append(line)
+            return True
+        if loose:                                       # a page in columns: they are read one by one
+            for at in (at for _, lines in got for at in lines):
+                at.depth, at.parent = at.depth - 1, parent if at.parent is line else at.parent
+                self.lines.append(at)
+            return True
+        self.lines.append(line)
+        for note, lines in got:                         # too much for one line
+            self.lines += lines
+            if note:
+                self._add(depth + 1, note, y, line)
+        return True
 
     def _say(self, f: _Frame, n: dict, by: dict, depth: int, parent: Line | None, y: float):
-        """(the line, whether what is in it is worth reading too, its words), or None when it says nothing
-        itself."""
+        """(the line, whether what is in it is worth reading too, what has been said of it by that: None when
+        it is only round it), or None when it says nothing itself."""
         role, props, b = str(_value(n, "role") or ""), _props(n), n.get("backendDOMNodeId")
-        editable = props.get("editable") == "richtext" and props.get("focusable") and not n.get("ignored")
+        # (where the whole document is an editor it is the body that is written in)
+        editable = (props.get("editable") == "richtext" and props.get("focusable") and not n.get("ignored")
+                    and role != "RootWebArea")
         plain = not editable and role in ("generic", "none", "", "paragraph", "listitem", "cell", "row",
                                           "LabelText")
         if n.get("ignored") or plain:
@@ -313,12 +532,19 @@ class Look:
             if role in _NAMED_ONLY and not name:
                 return None
             box = role in _BOXES or editable
-            called = "textbox" if editable and role not in _BOXES else CONTROLS.get(role, role)
-            text = f"{called}" + (f' "{name}"' if name else "")
+            kind = "textbox" if editable and role not in _BOXES else CONTROLS.get(role, role)
+            text = f"{kind}" + (f' "{name}"' if name else "")
+            value = _value(n, "value")
+            if editable and value is None:          # (a document in design mode has no value)
+                value = words_in(n, by)
+            if b not in f.secret and box and value not in (None, "") and self.secret(
+                    self._known(f, b, role, name, props, editable)):
+                self._hide(f, b)
             if b in f.secret:
-                text += " (filled in, not shown)" if _value(n, "value") else " (empty)"
-            elif box and _value(n, "value") not in (None, ""):
-                text += f" holding {one_line(_value(n, 'value'), 200)!r}"
+                text += " (filled in, not shown)" if value else " (empty)"
+                self._forget(str(value or ""), parent)
+            elif box and one_line(value):
+                text += f" holding {one_line(value, 200)!r}"
             states = _states(role, props)
             if states:
                 text += " (" + ", ".join(states) + ")"
@@ -328,19 +554,42 @@ class Look:
                     left = len(choices) - OPTIONS_SHOWN
                     more = f", and {left} more" if left > 0 else ""
                     text += " choices: " + ", ".join(f'"{c}"' for c in choices[:OPTIONS_SHOWN]) + more
-            if name and self.lines and self.lines[-1].text == f'"{name}"':
-                self.lines.pop()            # its label stood in the line before
-            ref = self.refs.name(El(f.sid, f.frame, b, "textbox" if editable else role, name)) if b else "-"
-            return self._add(depth, f"[{ref}] {text}", y, parent), not box, name
+            if name:
+                self._unsay(name)
+            line = self._add(depth, "", y, parent, name)
+            ref = self._ref(line, El(f.sid, f.frame, b, "textbox" if editable else role, name)) if b else "-"
+            line.text = f"[{ref}] {text}"
+            return line, not box, name
         if role in _ALWAYS or (role in _NAMED and name):
             level = f" {props['level']}" if role == "heading" and props.get("level") else ""
             text = _CALLED.get(role, role) + level + (f' "{name}"' if name else "")
-            return self._add(depth, text, y, parent), True, name
+            alone = role in ("heading", "image", "img")
+            return self._add(depth, text, y, parent, name, not alone), True, name if alone else None
         return None
+
+    def _known(self, f: _Frame, b, role: str, name: str, props: dict, editable) -> dict:
+        """What the guard goes by to say what a box asks for, as far as a look knows it."""
+        attr = f.attributes.get(b) or {}
+        return {"host": f.host, "role": role, "name": name, "tag": attr.get("tag", ""),
+                "input_type": attr.get("type", "").lower() if attr.get("tag") == "input" else "",
+                "autocomplete": attr.get("autocomplete", "").lower(), "editable": True,
+                "ident": one_line(" ".join(filter(None, map(attr.get, ("name", "id", "placeholder")))), 200),
+                "multiline": bool(editable or attr.get("tag") == "textarea" or props.get("multiline"))}
+
+    def _forget(self, value: str, parent: Line | None) -> None:
+        """What a box holds that nobody is to read is not in the name of what is round it either."""
+        bare = "".join(value.split())
+        if not bare or not bare.strip("\u2022*"):
+            return
+        while parent is not None:
+            parent.text, parent = parent.text.replace(one_line(value), "(not shown)"), parent.parent
+        number = re.sub(r"[\s-]", "", value)
+        if sum(ch.isdigit() for ch in number) >= 12:
+            self._numbers.append(number)
 
     def _pressable(self, f: _Frame, n: dict, by: dict, depth: int, parent: Line | None, y: float):
         """A thing with no role that a script listens on. A box round other controls is not one: a page often
-        listens on its outermost box for everything in it."""
+        listens on its outermost box for everything in it. (A table's row is: see `_row`.)"""
         b = n.get("backendDOMNodeId")
         if b not in f.clickable or str(_value(n, "role") or "") == "LabelText" \
                 or any(r.get("name") in _HIDDEN | {"labelFor", "labelContainer"}
@@ -349,7 +598,7 @@ class Look:
         place = f.at.get(b)
         if place is None:
             return None
-        words, stack, seen = [], [n], 0
+        stack, seen = [n], 0
         while stack:
             at = stack.pop()
             seen += 1
@@ -358,13 +607,18 @@ class Look:
             another = at is not n and (role in CONTROLS or (number in f.clickable and role != "StaticText"))
             if seen > 60 or another or number in f.kids:
                 return None
-            if role in ("StaticText", "image", "img") and not at.get("ignored"):
-                words.append(_words(at, "name", 160))
-                continue
-            stack.extend(by[k] for k in reversed(at.get("childIds") or []) if k in by)
-        name = one_line(_words(n, "name", 160) or " ".join(w for w in words if w), 160)
-        ref = self.refs.name(El(f.sid, f.frame, b, "generic", name))
-        return self._add(depth, f"[{ref}] clickable" + (f' "{name}"' if name else ""), y, parent), False, name
+            if role not in ("StaticText", "image", "img") or at.get("ignored"):
+                stack.extend(by[k] for k in reversed(at.get("childIds") or []) if k in by)
+        name = called(n, by)
+        line = self._add(depth, "", y, parent, name)
+        ref = self._ref(line, El(f.sid, f.frame, b, "generic", name))
+        line.text = f"[{ref}] clickable" + (f' "{name}"' if name else "")
+        return line, False, name
+
+    def _ref(self, line: Line, el: El) -> str:
+        name = self.refs.name(el)
+        line.els[name] = el
+        return name
 
     @staticmethod
     def _choices(n: dict, by: dict) -> list[str]:
@@ -378,11 +632,18 @@ class Look:
         return out
 
 
+def _count(value) -> int:
+    """How many rows or columns a cell takes, as the page's attribute says it."""
+    return min(int(value), 100) if value and re.fullmatch(r"[1-9][0-9]{0,3}", value) else 1
+
+
 def write(lines: list[Line], height: float, limit: int = LOOK_MAX) -> str:
     """The lines as text of at most about `limit` characters: when there are more, those nearest to what the
     person sees, in the page's order, with a word for what was left out."""
     said = [("  " * min(line.depth, 12)) + line.text for line in lines]
     if sum(len(s) + 1 for s in said) <= limit:
+        for line in lines:
+            line.shown = True
         return "\n".join(said)
 
     def away(i):
@@ -400,6 +661,7 @@ def write(lines: list[Line], height: float, limit: int = LOOK_MAX) -> str:
             if skipped:
                 out.append(f"... {skipped} more left out ...")
             out.append(s)
+            lines[i].shown = True
             skipped = 0
         else:
             skipped += 1
@@ -410,7 +672,8 @@ def write(lines: list[Line], height: float, limit: int = LOOK_MAX) -> str:
 
 
 def find(lines: list[Line], words: str) -> list[Line]:
-    """The lines with all of the words, else those with any, and what each of them is in."""
+    """The lines with all of the words, else those with any, what each of them is in, and the words right
+    before and after words (who said it, what the number is of)."""
     wanted = [w for w in re.split(r"\W+", words.casefold()) if w]
     if not wanted:
         return []
@@ -420,6 +683,8 @@ def find(lines: list[Line], words: str) -> list[Line]:
     keep: set[int] = set()
     for i in hits:
         keep.add(id(lines[i]))
+        if lines[i].words:
+            keep |= {id(at) for at in lines[max(0, i - 1):i + 2] if at.words and at.parent is lines[i].parent}
         up = lines[i].parent
         while up is not None:
             keep.add(id(up))

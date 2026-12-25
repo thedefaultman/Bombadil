@@ -106,6 +106,7 @@ IS_TAKEN = "The person has the browser."
 IS_GONE = "Those hands are not on the browser any more."
 IS_HIDDEN = "The browser panel was put away."
 IS_STALE = "That is from an earlier look at the page. Look again."
+IS_OTHER = "That is something else now. Look again."
 IS_COVERED = "Something else on the page covers that."
 IS_NOT_FIELD = "That is not a box to type in."
 IS_SHUT = "That box takes no typing just now."
@@ -522,10 +523,11 @@ class Hand:
 
     async def _wait_there(self, spot: Spot, label: str) -> None:
         """The pointer goes along with what it is on when the page scrolls."""
-        self._at = {"x": spot.x, "y": spot.y}
+        at = spot.drawn
+        self._at = {"x": at["x"], "y": at["y"]}
         with contextlib.suppress(Stale):
             await self.tab.on(await self.tab.outermost(spot.el), "wait",
-                              {"x": spot.x, "y": spot.y, "box": spot.box, "label": label,
+                              {**at, "label": label,
                                "whole": spot.el.frame == self.tab.main})
 
     # -- one act at a time --
@@ -753,9 +755,10 @@ class Hand:
         if start is None:                   # it comes in from below, where the pill is
             size = await tab.page()
             start = {"x": float(size.get("w") or 800) / 2, "y": float(size.get("h") or 600) - 12}
-        self._at = {"x": spot.x, "y": spot.y}
-        await tab.run("glide", {"x": spot.x, "y": spot.y, "box": spot.box, "label": label,
-                                "ms": ms, "from": start}, wait=True, timeout=ms / 1000 + 3.0)
+        at = spot.drawn
+        self._at = {"x": at["x"], "y": at["y"]}
+        await tab.run("glide", {**at, "label": label, "ms": ms, "from": start}, wait=True,
+                      timeout=ms / 1000 + 3.0)
         dwell = (STILL_DWELL_S if self.still else DWELL_S) if dwell is None else dwell
         if dwell:
             await asyncio.sleep(dwell)
@@ -772,8 +775,9 @@ class Hand:
             now = await self.tab.locate(el)
             if abs(now.x - spot.x) <= 2 and abs(now.y - spot.y) <= 2:
                 break
-            await self.tab.run("nudge", {"x": now.x, "y": now.y, "box": now.box})
-            self._at = {"x": now.x, "y": now.y}
+            at = now.drawn
+            await self.tab.run("nudge", at)
+            self._at = {"x": at["x"], "y": at["y"]}
             spot = now
             await asyncio.sleep(0.12)
         else:
@@ -935,7 +939,7 @@ class Hand:
         how = "settled"
         if tab.loading:
             how, _ = await tab.settled(most=4.0)
-        at = look.Look(tab, self.refs)
+        at = look.Look(tab, self.refs, self._is_secret)
         lines = await at.take()
         height = float((await tab.page()).get("h") or 800)
         if find:
@@ -943,15 +947,24 @@ class Hand:
                     or "(Nothing on the page has those words.)")
         else:
             text = look.write(lines, height) or "(There is nothing on the page.)"
+        self.refs.shown(lines)
         return await self._answer(True, ["still_loading"] if how == "busy" else [],
                                   text=self.hands.clean(text),
                                   links=[self.hands.clean(u) for u in await at.links()])
+
+    def _is_secret(self, about: dict) -> bool:
+        """Is what this box holds for nobody to read: a password, a code, a card? The guard says so as it does
+        when the hands are to type in it. One that breaks says yes."""
+        stop = self._judge("typing", about)
+        return stop is not None and stop.why in ("signin", "code", "pay", "unreadable")
 
     async def click(self, ref: str) -> dict:
         el = self._el(ref)
         await self._ready()
         tab = self.tab
         spot, name = await self._aim(el)
+        if spot.other:
+            raise Refusal(STALE, IS_OTHER)
         if spot.about.get("tag") in ("select", "option"):
             raise Refusal(BAD_REQUEST,
                           "That is a list of choices. Type the words of the choice into it instead.")
@@ -965,6 +978,8 @@ class Hand:
             stop = self._judge("click", spot.about)
         if stop is not None:
             return await self._stopped(stop, spot, name)
+        if spot.other:
+            raise Refusal(STALE, IS_OTHER)
         return await self._press(spot)
 
     async def _press(self, spot: Spot) -> dict:
@@ -989,6 +1004,8 @@ class Hand:
             stop = self._judge("click", now.about)
             if stop is not None:
                 return await self._stopped(stop, now, self._name(now.about.get("name") or ""))
+            if now.other:
+                raise Refusal(STALE, IS_OTHER)
             await tab.press(now.x, now.y)
             return await self._after(frames, differs)
         finally:
@@ -999,6 +1016,8 @@ class Hand:
         el = self._el(ref)
         await self._ready()
         tab = self.tab
+        if await tab.is_other(el):
+            raise Refusal(STALE, IS_OTHER)
         handle = await tab.on(await tab.handle(el), "field", None, el.sid, value=False)
         if handle is None:
             raise Refusal(NOT_FIELD, IS_NOT_FIELD)
@@ -1047,6 +1066,8 @@ class Hand:
         spot, name = await self._aim(el)
         self._do("type", name)
         await self._glide(spot, self._label(verb, said or name))
+        if await tab.is_other(el):
+            raise Refusal(STALE, IS_OTHER)
         await tab.watch([(el.sid, el.frame)])
         if kind["kind"] == "select":
             got = await tab.on(handle, "choose", {"text": words}, el.sid)
@@ -1073,8 +1094,10 @@ class Hand:
                 or self._judge("typing", await tab.about(handle, el.sid, el.frame)))
         if stop is not None:
             raise Refusal(PAGE, MOVED_ON)
+        if spot.other:
+            raise Refusal(STALE, IS_OTHER)
         await tab.watch([(el.sid, el.frame)])
-        if not await tab.on(handle, "focused", None, el.sid):
+        if not await tab.focused(handle, el):
             await tab.press(spot.x, spot.y)
             await asyncio.sleep(0.05)
         handle, el = await self._keyboard_on(handle, el)
@@ -1084,7 +1107,7 @@ class Hand:
         if not text and not add and not await tab.on(handle, "empty", None, el.sid):
             await tab.key(*KEYS["Backspace"])
         for piece in self._pieces(text):
-            if not await self._past_alerts(lambda: tab.on(handle, "focused", None, el.sid)):
+            if not await self._past_alerts(lambda: tab.focused(handle, el)):
                 raise Refusal(PAGE, MOVED_ON)
             try:
                 await tab.insert(piece)
@@ -1114,7 +1137,7 @@ class Hand:
         search that unfolds): then that one is written in, once the guard has seen it."""
         tab = self.tab
         for attempt in range(3):
-            if await tab.on(handle, "focused", None, el.sid):
+            if await tab.focused(handle, el):
                 return handle, el
             other = await tab.active()
             if other is not None and attempt:
@@ -1175,7 +1198,8 @@ class Hand:
                 return True
             if on is None:
                 return False
-            return await tab.element(*on) != el or await tab.on(handle, "state", None, el.sid) != before
+            return ((await tab.element(*on)).place != el.place
+                    or await tab.on(handle, "state", None, el.sid) != before)
         tab.begin()
         await tab.watch(frames)
         if judged and self._judge("enter", await tab.about(handle, el.sid, el.frame)) is not None:

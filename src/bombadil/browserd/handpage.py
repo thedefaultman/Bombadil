@@ -536,11 +536,22 @@ _UP = "function up(n) { return n.assignedSlot || n.parentNode || n.host || null;
 
 ON = {}
 # Is the other element this one or inside it, across shadow roots, or its label (a box drawn by its own
-# label)?
-ON["holds"] = "function (other) {\n  " + _UP + """
+# label)? "root": it is the component round this one, and at the point `at` nothing in its shadow root lies
+# over this one.
+ON["holds"] = "function (other, at) {\n  " + _UP + """
   for (var n = other; n; n = up(n)) if (n === this) return true;
   if (this.labels) for (var i = 0; i < this.labels.length; i++) {
     for (n = other; n; n = up(n)) if (n === this.labels[i]) return true;
+  }
+  var inner = this;
+  for (var r = inner.getRootNode(); r && r.host; inner = r.host, r = inner.getRootNode()) {
+    var all = r.elementsFromPoint(at.x, at.y), on = false;
+    for (i = 0; i < all.length && !on; i++) {
+      if (r.contains(all[i])) for (n = all[i]; n && !on; n = up(n)) on = n === inner;
+      if (r.contains(all[i]) && !on) return false;
+    }
+    if (!on) return false;
+    if (r.host === other) return 'root';
   }
   return false;
 }"""
@@ -548,18 +559,39 @@ ON["here"] = "function () { return this.isConnected; }"
 ON["label"] = "function () { return (this.labels && this.labels[0]) || null; }"
 # The button, link or box that a press at this node presses: itself or the nearest one round it, and through a
 # label the thing the label is for.
-ON["control"] = "function () {\n  " + _UP + """
+_PRESS = """
   var PRESS = 'button, a[href], area[href], input, select, textarea, summary, option, [role~=button], ' +
     '[role~=link], [role~=menuitem], [role~=menuitemcheckbox], [role~=menuitemradio], [role~=tab], ' +
     '[role~=checkbox], [role~=radio], [role~=switch], [role~=option], [role~=treeitem], [role~=combobox], ' +
     '[role~=textbox], [role~=searchbox], ' +
     '[contenteditable=""], [contenteditable=true], [contenteditable=plaintext-only]';
+"""
+ON["control"] = "function () {\n  " + _UP + _PRESS + """
   for (var n = this; n; n = up(n)) {
     if (n.nodeType !== 1) continue;
     if (n.localName === 'label' && n.control) return n.control;
     if (n.matches(PRESS)) return n;
   }
   return null;
+}"""
+# Does a press at `hit` press this, and not a button or a link that is in it?
+ON["bare"] = "function (hit) {\n  " + _UP + _PRESS + """
+  for (var n = hit; n && n !== this; n = up(n)) if (n.nodeType === 1 && n.matches(PRESS)) return false;
+  return true;
+}"""
+# Is there another one of its kind that is called the same but for the numbers? Then the number is what tells
+# the two apart.
+ON["twin"] = r"""function () {
+  function words(el) {
+    return ((el.getAttribute('aria-label') || (el.labels && el.labels[0] ? el.labels[0].textContent : '') ||
+      el.textContent || el.getAttribute('placeholder') || el.title || '').slice(0, 400)
+      .replace(/\(?\d[\d.,:]*\)?/g, ' ').replace(/\s+/g, ' ').trim());
+  }
+  var mine = words(this), all = this.getRootNode().querySelectorAll(this.localName);
+  for (var i = 0; i < all.length && i < 5000; i++) {
+    if (all[i] !== this && words(all[i]) === mine) return true;
+  }
+  return false;
 }"""
 # What the guard is told about a control (leaving.Target), read off the page round it.
 ON["about"] = "function () {\n  " + _UP + r"""
@@ -607,7 +639,8 @@ ON["about"] = "function () {\n  " + _UP + r"""
     autocomplete: plain(el.getAttribute('autocomplete'), 80).toLowerCase(),
     ident: plain([el.getAttribute('name'), el.id, el.getAttribute('placeholder')].filter(Boolean)
       .join(' '), 200),
-    href: link ? link.href.slice(0, 2000) : '',
+    href: link ? (link.href.slice ? link :      // (in a drawing it is an object, as the page wrote it)
+      Object.assign(document.createElement('a'), {href: link.href.baseVal})).href.slice(0, 2000) : '',
     submit: (tag === 'button' && type === 'submit' && !!form) ||
       (tag === 'input' && /^(submit|image)$/.test(type)),
     form: !!form, form_method: form ? String(form.method || '').toLowerCase() : '',
@@ -623,9 +656,10 @@ ON["field"] = """function () {
   var el = this.nodeType === 1 ? this : this.parentElement;
   if (!el) return null;
   if (el.localName === 'label' && el.control) el = el.control;
-  if (el.isContentEditable) {
-    while (el.parentElement && el.parentElement.isContentEditable) el = el.parentElement;
-    return el;
+  if (el.isContentEditable) {       // (in a document that is all an editor the root is editable too)
+    while (el.parentElement && el.parentElement.isContentEditable && el !== document.body)
+      el = el.parentElement;
+    return el === document.documentElement ? document.body : el;
   }
   if (el.matches(BOX)) return el;
   var all = el.querySelectorAll(BOX);
@@ -673,9 +707,10 @@ ON["caret"] = """function (a) {
 ON["empty"] = """function () {
   return this.isContentEditable ? !this.innerText.trim() : !this.value;
 }"""
-ON["focused"] = """function () {
-  var at = this.getRootNode().activeElement;
-  return !!at && (at === this || this.contains(at) || (this.isContentEditable && at.contains(this)));
+# `at` is what has the keyboard (HandTab.active): is it this box, or something in it?
+ON["focused"] = "function (at) {\n  " + _UP + """
+  for (var n = at; n; n = up(n)) if (n === this) return true;
+  return this.isContentEditable && at.contains(this);
 }"""
 ON["focus"] = "function () { this.focus({preventScroll: true}); return true; }"
 _TELL = """

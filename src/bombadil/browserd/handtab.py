@@ -23,9 +23,11 @@ Why it is shaped this way (measured on Chromium 159):
 import asyncio
 import contextlib
 import json
+import re
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
+from ..connect.protocol import one_line
 from . import cdp, handpage
 
 LIMIT = 96 << 20            # the accessibility tree of a page of 2,500 elements is 3.3 MB
@@ -41,6 +43,13 @@ GROUP = "bombadil-hands"
 # Requests that say nothing about whether the page has finished what a press began.
 _NOT_WAITED_FOR = {"EventSource", "WebSocket", "Media", "Ping", "Image", "Font", "Prefetch", "Preflight",
                    "Manifest", "CSPViolationReport", "TextTrack"}
+NAMED = 160                 # characters of a thing's name in a look
+# A number in a name: "12", "(3)", "1,204", "0:28".
+_NUMBER = re.compile(r"\(?\d[\d.,:]*\)?")
+# What there are many of on a page, told apart by what is in them.
+_MANY = {"row", "cell", "gridcell", "listitem", "option", "treeitem", "article"}
+# What is called by the words in it, some of which may come and go as the mouse does.
+_OPEN = {"generic", "link", "option", "gridcell", "treeitem"}
 
 
 class Asked(Exception):
@@ -62,14 +71,21 @@ class El:
     sid: str | None
     frame: str
     backend: int
-    role: str = ""
+    role: str = ""                  # "" when no look has named it
     name: str = ""
+    of: "El | None" = None          # a label that is pressed in the place of this
+
+    @property
+    def place(self) -> tuple:
+        """Which element it is, whatever it was called."""
+        return self.sid, self.frame, self.backend
 
 
 @dataclass
 class Spot:
     """Where a press on an element lands: a point and the element's box in the window, and what is under the
-    point."""
+    point. The point is where the machine's input goes, counted from what the screen shows; `drawn` is the
+    same for what is drawn on the page, which is somewhere else when the page is zoomed with two fingers."""
     el: El
     x: float
     y: float
@@ -78,6 +94,14 @@ class Spot:
     hit: str                        # what is under the point: the element or something inside it
     control: str = ""               # the button, link or box that a press there presses
     about: dict = field(default_factory=dict)
+    off: tuple[float, float] = (0.0, 0.0)       # from the page's window to the part of it the screen shows
+    other: bool = False             # it is called something else than in the look that named it
+
+    @property
+    def drawn(self) -> dict:
+        dx, dy = self.off
+        return {"x": round(self.x + dx, 2), "y": round(self.y + dy, 2),
+                "box": {**self.box, "x": self.box["x"] + dx, "y": self.box["y"] + dy}}
 
 
 def _centre(q) -> tuple[float, float]:
@@ -86,6 +110,32 @@ def _centre(q) -> tuple[float, float]:
 
 def _area(q) -> float:
     return abs(sum(q[i] * q[(i + 3) % 8] - q[(i + 2) % 8] * q[i + 1] for i in range(0, 8, 2))) / 2
+
+
+def _word(node: dict, key: str) -> str:
+    return one_line((node.get(key) or {}).get("value"), NAMED)
+
+
+def words_in(node: dict, by: dict) -> str:
+    """The words in a thing of the accessibility tree."""
+    words, todo = [], [node]
+    while todo and len(words) < 60:
+        at = todo.pop()
+        if (at.get("role") or {}).get("value") in ("StaticText", "image", "img") and not at.get("ignored"):
+            words.append(_word(at, "name"))
+            continue
+        todo.extend(by[k] for k in reversed(at.get("childIds") or []) if k in by)
+    return one_line(" ".join(w for w in words if w), NAMED)
+
+
+def called(node: dict, by: dict) -> str:
+    """What a look calls a thing that has no role: its name, else the words in it."""
+    return _word(node, "name") or words_in(node, by)
+
+
+def _in_order(some: list[str], all_: list[str]) -> bool:
+    rest = iter(all_)
+    return bool(some) and all(word in rest for word in some)
 
 
 def _mapper(content, w: float, h: float):
@@ -399,11 +449,12 @@ class HandTab:
                 await asyncio.sleep(0.12)
 
     async def on(self, handle: str, name: str, arg=None, sid: str | None = None, value: bool = True):
-        """One of handpage's ON functions on an element. `arg` is plain data, or `Handle` for another element.
-        `value=False` gives the handle of the element it answers, or None."""
-        argument = {"objectId": arg.id} if isinstance(arg, Handle) else {"value": arg}
+        """One of handpage's ON functions on an element. `arg` is plain data, or `Handle` for another element,
+        or a tuple of them. `value=False` gives the handle of the element it answers, or None."""
+        given = [{"objectId": a.id} if isinstance(a, Handle) else {"value": a}
+                 for a in (arg if isinstance(arg, tuple) else (arg,))]
         out = await self.ask("Runtime.callFunctionOn", {
-            "functionDeclaration": handpage.ON[name], "objectId": handle, "arguments": [argument],
+            "functionDeclaration": handpage.ON[name], "objectId": handle, "arguments": given,
             "returnByValue": value, "silent": True, "userGesture": False, "awaitPromise": False,
             "objectGroup": GROUP}, sid)
         if "exceptionDetails" in out:
@@ -491,7 +542,9 @@ class HandTab:
 
     async def _hit(self, el: El, handle: str, x: float, y: float, view: dict) -> str:
         """The handle of what is under a point of the element's window when it is the element, something in it
-        or its label; Covered when it is anything else."""
+        or its label; Covered when it is anything else. The words on a web component's button belong to the
+        component, not to the button in its shadow root, and are named as what is under the point: there the
+        shadow root is asked what is on top."""
         under = await self._under(x, y, view, el.sid)
         if under.get("backendNodeId") == el.backend:
             return handle
@@ -501,13 +554,20 @@ class HandTab:
             other = await self.handle(El(el.sid, el.frame, under["backendNodeId"]))
         except Stale:
             raise Covered from None
-        if not await self.on(handle, "holds", Handle(other), el.sid):
+        at = {"x": x + view.get("offsetX", 0), "y": y + view.get("offsetY", 0)}
+        held = await self.on(handle, "holds", (Handle(other), at), el.sid)
+        if not held:
             raise Covered
+        if held == "root":
+            return handle
+        if el.role == "generic" and not await self.on(handle, "bare", Handle(other), el.sid):
+            raise Covered               # a row that opens a mail is pressed beside the buttons in it
         return other
 
-    async def _outward(self, sid: str | None, points: list[tuple[float, float]]) -> list[tuple[float, float]]:
-        """Points of a frame's window as points of the page's, one session at a time. The first of them has to
-        land on the frame at every step: something may lie over the frame and not over anything inside it."""
+    async def _outward(self, sid: str | None, points: list, view: dict) -> tuple[list, dict]:
+        """Points of a frame's window as points of the page's, one session at a time, and the page's window.
+        The first of them has to land on the frame at every step: something may lie over the frame and not
+        over anything inside it."""
         while sid is not None:
             parent, frame = self.parents.get(sid, (None, None))
             if frame is None:
@@ -528,7 +588,7 @@ class HandTab:
             if (await self._under(x, y, view, parent)).get("backendNodeId") != owner:
                 raise Covered
             sid = parent
-        return points
+        return points, view
 
     async def _spot(self, el: El, handle: str) -> Spot:
         shown = await self._shown(el, handle)
@@ -548,10 +608,11 @@ class HandTab:
         else:
             raise Covered
         corners = [(q[i], q[i + 1]) for i in range(0, 8, 2)]
-        (px, py), *ends = await self._outward(el.sid, [(x, y), *corners])
+        ((px, py), *ends), view = await self._outward(el.sid, [(x, y), *corners], view)
         xs, ys = [e[0] for e in ends], [e[1] for e in ends]
         return Spot(el, round(px, 2), round(py, 2),
-                    {"x": min(xs), "y": min(ys), "w": max(xs) - min(xs), "h": max(ys) - min(ys)}, handle, hit)
+                    {"x": min(xs), "y": min(ys), "w": max(xs) - min(xs), "h": max(ys) - min(ys)}, handle, hit,
+                    off=(view.get("offsetX", 0), view.get("offsetY", 0)))
 
     async def locate(self, el: El, scroll: bool = True) -> Spot:
         """Where a press on the element lands, scrolling it into the window first. Raises Stale or Covered."""
@@ -562,7 +623,7 @@ class HandTab:
             label = await self.on(handle, "label", None, el.sid, value=False)
             if not label:
                 raise
-        return await self._brought(await self.element(label, el.sid, el.frame), label, scroll)
+        return await self._brought(replace(await self.element(label, el.sid, el.frame), of=el), label, scroll)
 
     async def _brought(self, el: El, handle: str, scroll: bool) -> Spot:
         try:
@@ -576,9 +637,42 @@ class HandTab:
             await self.ask("DOM.scrollIntoViewIfNeeded", {"objectId": handle}, el.sid)
         return await self._spot(el, handle)
 
+    async def is_other(self, el: El) -> bool:
+        """Is the element called something else now than in the look that named it? A page that fills the same
+        rows with other mails or files keeps the element and changes what it is about. A number alone may have
+        gone on by itself ("Like 12", "Resend in 28 s"), unless it is what tells this one from the others. And
+        a row or a card that says the same and more is the same one: its buttons come up under the mouse, and
+        may lie over its date."""
+        if not el.role:
+            return False
+        try:
+            which = {"backendNodeId": el.backend}
+            node = (await self.ask("Accessibility.getPartialAXTree", {**which, "fetchRelatives": False},
+                                   el.sid))["nodes"][0]
+            now = _word(node, "name")
+            if el.role == "generic" and not now:        # named by the words in it
+                nodes = (await self.ask("Accessibility.queryAXTree", which, el.sid))["nodes"]
+                now = called(nodes[0], {n["nodeId"]: n for n in nodes})
+        except (cdp.Failed, KeyError, IndexError):
+            return False                                # nobody can say; the guard still looks at it
+        if now == el.name:
+            return False
+        if el.role in _OPEN:
+            has, had = now.split(), el.name.split()
+            if _in_order(had, has) or (_in_order(has, had) and 2 * len(has) >= len(had)):
+                return False
+        bare = [" ".join(_NUMBER.sub(" ", name).split()) for name in (now, el.name)]
+        if bare[0] != bare[1] or not any(ch.isalpha() for ch in bare[0]):
+            return True
+        role, _name, above = await self._accessible(which, el.sid)
+        return (role in _MANY or any(role in _MANY for role, _ in above)
+                or bool(await self.on(await self.handle(el), "twin", None, el.sid)))
+
     async def look_round(self, spot: Spot) -> None:
-        """Fills in what a press at the spot would press, as the guard is told it (leaving.Target)."""
+        """Fills in whether it is still what the look said, and what a press at the spot would press, as the
+        guard is told it (leaving.Target)."""
         sid = spot.el.sid
+        spot.other = await self.is_other(spot.el.of or spot.el)
         spot.control = await self.on(spot.hit, "control", None, sid, value=False) or spot.object
         spot.about = await self.about(spot.control, sid, spot.el.frame)
 
@@ -674,6 +768,14 @@ class HandTab:
                 return found
             root = await self.handle(El(sid, frame, shadow["backendNodeId"]))
         return found
+
+    async def focused(self, handle: str, el: El) -> bool:
+        """Does what is typed go into this box? Its own document cannot say: the editable body of a frame is
+        what has the keyboard there also while the keys go to another box of the page. So it is looked for
+        from the top."""
+        on = await self.active()
+        return (on is not None and on[1:] == (el.sid, el.frame)
+                and bool(await self.on(handle, "focused", Handle(on[0]), el.sid)))
 
     async def _document(self, frame: str, sid: str | None) -> str:
         out = await self.ask("Runtime.evaluate", {"expression": "document", "objectGroup": GROUP,
