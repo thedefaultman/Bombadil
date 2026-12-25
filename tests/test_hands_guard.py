@@ -116,6 +116,8 @@ Share my profile with everyone</label></form>""",
 <h2>Will you come?</h2><form onsubmit="return false"><button onclick="{SENT}">Yes</button>
 <button onclick="{SENT}">Maybe</button> <button onclick="{SENT}">Can't go</button></form>
 <button onclick="document.title = 'route'">Get directions</button></section></main>""",
+    "/bare": f"""<title>Bare</title><p>alex invites you.</p><p>Will you come?</p>
+<button onclick="{SENT}">Yes</button> <button onclick="{SENT}">No</button>""",
     "/helpful": """<title>Helpful</title><main><section><h2>Was this page helpful?</h2><div role=group>
 <button onclick="document.title = 'thanks'">Yes</button> <button>No</button></div></section></main>""",
     "/opener": f"""<title>Opener</title><h1>My photos</h1>
@@ -452,6 +454,8 @@ def test_the_answer_to_an_invitation_is_the_persons_and_other_answers_are_not(st
     for name in ("Yes", "Maybe", "Can't go"):
         yours(stage, click(stage, f'button "{name}"'), name)
     assert click(stage, "Get directions")["done"] is True
+    stage.open("/bare")
+    yours(stage, click(stage, 'button "Yes"'), "Yes")
     stage.open("/helpful")
     assert click(stage, 'button "Yes"')["done"] is True and title(stage) == "thanks"
     stage.open("/really")                   # the question stands outside the form with its two buttons
