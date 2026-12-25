@@ -148,6 +148,7 @@ The current state is in [the roadmap](roadmap.md) and the plan is in the design 
 - Notes, piece 5 of Bombadil at work: a line that starts with `note:` is written to a plain file in `~/Notes`, the meeting's or today's, with no model and with its own Undo (`note` alone shows it). See [notes](architecture/notes.md).
 - PR #71: `undo` puts your files back too, and `redo` takes it back. Every turn gets a restore point of `/home` before and after it, and a root helper puts back each file that is still exactly as the turn left it. What changed since stays and the line names it, and what the turn made goes into the Trash. Checked by the tests and on a real btrfs home with snapper; no VM was booted. See [undo for your own files](architecture/home-undo.md).
 - Documents, piece 7: the metric twins of Calibri and Cambria and the Word, Excel and PDF libraries on the image, LibreOffice and pandoc on first need, and a skill that keeps the agent from writing over a file the person has. See [documents](architecture/documents.md).
+- Printing and scanning, piece 8: jobs on the desk that count pages, searchable scans, and tools installed the first time they are needed. See [printing](architecture/printing.md).
 
 ## In flight
 
