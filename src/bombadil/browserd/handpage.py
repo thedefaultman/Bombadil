@@ -842,14 +842,24 @@ ON["about"] = "function () {\n  " + _ROUND + r"""
       dialog = plain(n.innerText, 600) || ' ';
     }
   }
-  var mine = plain(el.innerText || el.value, 600).length;
+  // Does it say anything besides what is on its buttons? Where it does not, the question they answer is further out.
+  function talks(n, words) {
+    var all = n.querySelectorAll('button, [role~=button], input[type=submit], input[type=button], a'), left = words.length;
+    for (var i = 0; i < all.length && i < 60; i++) left -= plain(all[i].innerText, 600).length + 1;
+    return left > 3;
+  }
+  var mine = plain(el.innerText || el.value, 600).length, first = '';
   for (n = up(el); n && !near; n = up(n)) {
     if (n.nodeType !== 1 || n === document.body || n === document.documentElement) continue;
     var words = plain(n.innerText, 600), fixed = /^(fixed|sticky)$/.test(getComputedStyle(n).position);
     if (fixed || words.length > mine + 60 ||
         n.matches('section, article, aside, form, header, footer, nav, dialog, fieldset, [role~=region], ' +
-          '[role~=dialog], [role~=alertdialog], [role~=banner], [role~=group]')) near = words;
+          '[role~=dialog], [role~=alertdialog], [role~=banner], [role~=group]')) {
+      if (talks(n, words)) near = words;
+      first = first || words;
+    }
   }
+  near = near || first;
   // -- the boxes to write in, of its form and of the page --
   var WRITE = 'textarea, input, [contenteditable=""], [contenteditable=true], [contenteditable=plaintext-only]';
   function lines(n) { return n.localName !== 'input'; }

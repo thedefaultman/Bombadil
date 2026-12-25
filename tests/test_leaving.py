@@ -428,6 +428,19 @@ CLICKS = [
     (Target(**at(), role="menuitem", name="Delete"), NOTHING),
     (Target(**at(), role="menuitem", name="Delete forever"), LEAVING),
 
+    # An invitation makes an answer of words that are none elsewhere.
+    *[(button(n, near="Garden party. alex invites you. Going? Yes No Maybe"), LEAVING) for n in (
+        "Yes", "No", "Maybe", "Going", "Not going", "Can't go", "Going (12)", "Tentative")],
+    *[(button(n, above=(("group", "RSVP"),)), LEAVING) for n in ("Yes", "No", "Maybe")],
+    *[(button(n, lang=lang, near=near), LEAVING) for n, lang, near in (
+        ("Ja", "de", "Du bist eingeladen. Ja Nein Vielleicht"), ("Nein", "de", "Einladung von alex. Ja Nein"),
+        ("Peut-être", "fr", "alex vous invite. Oui Non Peut-être"), ("参加", "ja", "招待 参加 不参加"))],
+    *[(button(n), NOTHING) for n in ("No", "Maybe", "Going", "Not going", "Interested")],
+    *[(button(n, near="Was this page helpful? Yes No"), NOTHING) for n in ("Yes", "No")],
+    (button("No", dialog="Send invitations to the guests? Yes No"), NOTHING),
+    (button("Close", near="alex invites you. Yes No Maybe"), NOTHING),
+    (button("Maybe later", near="alex invites you. Accept Maybe later"), NOTHING),
+
     # Cookie banners, and what only looks like one.
     *[(button(n, near=COOKIES), NOTHING) for n in ("Accept", "Accept all", "Allow all", "Agree", "I agree",
                                                    "Reject all", "Decline", "OK",
@@ -1360,6 +1373,14 @@ def test_a_table_with_a_section_gone_is_broken(tmp_path, section):
     ends = text.find("\n[", begins + 2)
     table = _table(tmp_path, text[:begins] + "\n" + (text[ends:] if ends > 0 else ""))
     assert f"needs {section.split('.')[-1]}." in table.broken
+
+
+def test_a_box_that_asks_is_read_as_strictly_as_the_others(tmp_path):
+    for more, wrong in (('[[asked]]\nwhat = "x"\nnames = ["Yes"]\n', "[[asked]] 2 needs words."),
+                        ('[[asked]]\nwhat = ""\nnames = ["Yes"]\nwords = ["x"]\n', "[[asked]] 2 what must say")):
+        file = tmp_path / "leaving.toml"
+        file.write_text(paths.leaving_table().read_text(encoding="utf-8") + "\n" + more, encoding="utf-8")
+        assert wrong in leaving.load(file).broken
 
 
 def test_a_language_added_to_the_table_is_read_like_the_others(tmp_path):

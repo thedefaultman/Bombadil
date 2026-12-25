@@ -591,10 +591,11 @@ class _Names:
 
 
 class _Fine:
-    """A kind of box in which some words are not acts (a cookie banner's Accept)."""
+    """A kind of box in which some words are not acts (a cookie banner's Accept), or in which they are though they are
+    none elsewhere (the Yes, No and Maybe of an invitation)."""
 
-    def __init__(self, spec: dict):
-        self.names = frozenset(_phrase(n) for n in spec["names"])
+    def __init__(self, spec: dict, same: dict[Phrase, list[str]] | None = None):
+        self.names = frozenset(_phrase(one) for n in spec["names"] for one in (n, *(same or {}).get(_phrase(n), ())))
         self.words, self.ignore = _Said(spec["words"]), _Said(spec.get("ignore", ()))
         self.also, self.without = _Said(spec.get("also", ())), _Said(spec.get("without", ()))
         self._needs_more = "also" in spec
@@ -750,6 +751,7 @@ class Table:
         same = {_phrase(n): group["names"] for group in raw.get("same", ()) for n in group["names"]}
         self._sites = [_Site(s, english, same) for s in raw.get("site", ())]
         self._fine = [_Fine(f) for f in raw.get("fine", ())]
+        self._asked = [_Fine(f, same) for f in raw.get("asked", ())]
         self._langs: list[_Words | _JoinedWords] = []
         codes: set[str] = set()
         for code, spec in raw["words"].items():
@@ -905,6 +907,9 @@ class Table:
             return True
         if look.kind == "choice":
             return self._is_chosen(look, parts, langs)
+        answer = tuple(w for w in name if not w.isdigit())      # "Going (12)"
+        if any(answer in a.names and a.is_here(look.around) for a in self._asked):
+            return True
         if look.searches and self._is_search_button(parts):
             return False
         for lang in langs:
@@ -1131,7 +1136,7 @@ def _checked(raw: dict, where: str) -> dict:
             if phrases and not _phrase(word):
                 bad(f"{at} {key} has {word!r}, which has no letter or number in it.")
 
-    keys(raw, "the file", ("site", "same", "words", "sums", "boxes", "puzzle", "links", "signs", "fine"),
+    keys(raw, "the file", ("site", "same", "words", "sums", "boxes", "puzzle", "links", "signs", "fine", "asked"),
          ("words", "sums", "boxes", "puzzle", "links", "signs"))
 
     sites = raw.get("site", [])
@@ -1230,16 +1235,17 @@ def _checked(raw: dict, where: str) -> dict:
         keys(raw[section], f"[{section}]", listed, listed)
         for key in listed:
             words(raw[section], f"[{section}]", key, phrases=key == "nameless")
-    fine = raw.get("fine", [])
-    if not isinstance(fine, list):
-        bad("a harmless box begins with [[fine]], in two pairs of brackets.")
-    for i, spec in enumerate(fine, 1):
-        at = f"[[fine]] {i}"
-        keys(spec, at, ("what", "names", "words", "also", "ignore", "without"), ("what", "names", "words"))
-        if not isinstance(spec["what"], str) or not spec["what"].strip():
-            bad(f"{at} what must say in a few words what the box is.")
-        for key in ("names", "words", "also", "ignore", "without"):
-            words(spec, at, key)
+    for section, what in (("fine", "a harmless box"), ("asked", "a box that asks for an answer")):
+        listed = raw.get(section, [])
+        if not isinstance(listed, list):
+            bad(f"{what} begins with [[{section}]], in two pairs of brackets.")
+        for i, spec in enumerate(listed, 1):
+            at = f"[[{section}]] {i}"
+            keys(spec, at, ("what", "names", "words", "also", "ignore", "without"), ("what", "names", "words"))
+            if not isinstance(spec["what"], str) or not spec["what"].strip():
+                bad(f"{at} what must say in a few words what the box is.")
+            for key in ("names", "words", "also", "ignore", "without"):
+                words(spec, at, key)
     return raw
 
 

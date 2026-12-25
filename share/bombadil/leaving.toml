@@ -58,6 +58,15 @@ names = ["Maybe", "Vielleicht", "Peut-être", "Quizás", "Forse", "Talvez", "Mis
          "Ehkä", "Może", "Možná", "Belki", "Возможно", "Можливо", "Ίσως", "未定", "可能", "미정"]
 
 [[same]]
+names = ["Going", "Ich nehme teil", "Je participe", "Asistiré", "Parteciperò", "Vou", "Ik ga", "Jag kommer", "Jeg kommer",
+         "Osallistun", "Wezmę udział", "Zúčastním se", "Katılıyorum", "Пойду", "Піду", "Θα πάω", "参加", "參加", "참석"]
+
+[[same]]
+names = ["Not going", "Ich nehme nicht teil", "Je ne participe pas", "No asistiré", "Non parteciperò", "Não vou",
+         "Ik ga niet", "Jag kommer inte", "Jeg kommer ikke", "En osallistu", "Nie wezmę udziału", "Nezúčastním se",
+         "Katılmıyorum", "Не пойду", "Не піду", "Δεν θα πάω", "不参加", "不參加", "불참"]
+
+[[same]]
 names = ["Reply", "Antworten", "Répondre", "Responder", "Rispondi", "Beantwoorden", "Svara", "Svar", "Vastaa",
          "Odpowiedz", "Odpovědět", "Yanıtla", "Ответить", "Відповісти", "Απάντηση", "返信", "回复", "回覆", "답장"]
 
@@ -1319,6 +1328,36 @@ plain = ["×", "✕", "✖", "✗", "✘", "+", "-", "−", "–", "—", "<", "
          "\\", "|", "(", ")", "[", "]", "÷", "±", "√", "⚙", "🔍", "🔎"]
 # A name that is only these is no name: somebody wrote what the thing is and not what it does.
 nameless = ["button", "btn", "icon", "svg", "undefined", "null"]
+
+
+# -- boxes in which ordinary words are an answer to somebody --
+#
+# The keys are those of [[fine]] below. What stands under [[same]] counts here too.
+
+[[asked]]
+what = "an invitation"
+names = ["Yes", "No", "Maybe", "Going", "Not going", "Attending", "Not attending", "I can go", "Can't go",
+         "I can't go", "Can't make it", "I can't make it", "I can make it", "Interested", "Not interested",
+         "Tentative", "Not sure", "Unsure", "Perhaps", "I'm out", "Count me out", "Mit Vorbehalt",
+         "Présent", "Absent", "Intéressé", "Interessiert", "Onder voorbehoud", "Preliminärt", "Foreløbig",
+         "Под вопросом", "仮承諾", "暂定", "暫定"]
+words = ["invited", "invites you", "invitation", "rsvp", "are you going", "are you coming", "are you attending",
+         "will you be there", "will you attend", "will you be attending", "will you come", "can you make it",
+         "can you come", "going yes", "going no", "going maybe", "maybe can t go", "maybe not going",
+         "interested going", "going interested", "going not going", "attending not attending", "needs a response",
+         "needs response", "awaiting response", "awaiting your response", "respond by", "please respond", "hosted by",
+         "attendees",
+         "eingeladen", "einladung", "lädt dich ein", "lädt sie ein", "nimmst du teil", "nehmen sie teil",
+         "kommst du", "invité", "invitée", "vous invite", "t invite", "participez vous", "invitado", "invitada",
+         "invitación", "te invita", "asistirás", "invitato", "invitata", "invito", "ti invita", "parteciperai",
+         "convidado", "convidada", "convite", "você vai", "uitgenodigd", "uitnodiging", "nodigt je uit", "ga je",
+         "inbjuden", "inbjudan", "bjuder in", "kommer du", "inviteret", "invitert", "invitasjon", "deltager du",
+         "kutsuttu", "kutsu", "osallistutko", "zaproszenie", "zaprasza", "weźmiesz udział", "pozvánka", "pozvání",
+         "zúčastníte se", "davet", "davetlisiniz", "katılacak mısınız", "приглашение", "приглашает", "приглашены",
+         "запрошення", "запрошує", "πρόσκληση", "招待", "出欠", "邀请", "邀請", "초대"]
+# Whether to send one is another question.
+without = ["send invitation", "send invitations", "send an invitation", "send the invitation", "send invites",
+           "send an invite", "send updated invitations"]
 
 
 # -- boxes in which some acts are none --

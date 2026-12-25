@@ -112,6 +112,15 @@ Share my profile with everyone</label></form>""",
 <div role=option tabindex=0 onclick="{SENT}">Publish now</div>
 <div role=option tabindex=0 onclick="document.title = 'orders'">Orders</div></div>""",
 
+    "/invited": f"""<title>Invited</title><main><section><h1>Garden party</h1><p>alex invites you, 9 May at 15:00</p>
+<h2>Will you come?</h2><form onsubmit="return false"><button onclick="{SENT}">Yes</button>
+<button onclick="{SENT}">Maybe</button> <button onclick="{SENT}">Can't go</button></form>
+<button onclick="document.title = 'route'">Get directions</button></section></main>""",
+    "/helpful": """<title>Helpful</title><main><section><h2>Was this page helpful?</h2><div role=group>
+<button onclick="document.title = 'thanks'">Yes</button> <button>No</button></div></section></main>""",
+    "/really": f"""<title>Really</title><main><section><h2>Post this to everybody?</h2>
+<form onsubmit="return false"><button onclick="{SENT}">Yes</button> <button>No</button></form></section></main>""",
+
     # -- links --
     "/sheet": f"""<title>Timesheets</title><p>Week 12, 38 hours</p>
 <a href="/two" data-method=post onclick="{SENT}; return false">Approve alex's timesheet</a>
@@ -409,6 +418,17 @@ def test_a_line_in_a_list_of_commands_is_the_persons_when_it_sends(stage):
     for name in ("Send invoice to customer", "Publish now"):
         yours(stage, click(stage, name), name)
     assert click(stage, "Orders")["done"] is True and title(stage) == "orders"
+
+
+def test_the_answer_to_an_invitation_is_the_persons_and_other_answers_are_not(stage):
+    stage.open("/invited")
+    for name in ("Yes", "Maybe", "Can't go"):
+        yours(stage, click(stage, f'button "{name}"'), name)
+    assert click(stage, "Get directions")["done"] is True
+    stage.open("/helpful")
+    assert click(stage, 'button "Yes"')["done"] is True and title(stage) == "thanks"
+    stage.open("/really")                   # the question stands outside the form with its two buttons
+    yours(stage, click(stage, 'button "Yes"'), "Yes")
 
 
 # -- links --
