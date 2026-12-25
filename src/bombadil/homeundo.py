@@ -202,8 +202,9 @@ class HomeUndo:
             for pre, post, leave, covered in asked:
                 try:
                     report = self._helper("put", pre.number, post.number, {"leave": leave, "since": pre.at})
-                except (OSError, ValueError, TypeError, subprocess.SubprocessError):
-                    if self._moved_some(pre.number, post.number):
+                except (OSError, ValueError, TypeError, subprocess.SubprocessError) as e:
+                    # A helper that took too long goes on without us: what it moves cannot be told yet.
+                    if isinstance(e, subprocess.TimeoutExpired) or self._moved_some(pre.number, post.number):
                         out.cut.append([pre.number, post.number])
                     raise
                 out.add(report, want=pre.number, expect=post.number)
@@ -251,7 +252,7 @@ class HomeUndo:
         known = {s.number: s for s in self.snaps.list(limit=100_000)}
         leave = set(self._written(known[pre], known[post])[0]) if pre in known and post in known else set()
         trees = tuple(path for path in leave if path.endswith("/"))
-        paths_ = [row["path"] for row in self._call("changes", pre, post, {})]
+        paths_ = [row["path"] for row in self._call("changes", pre, post, {}, "--whole")]
         return {"want": post, "expect": pre,
                 "paths": [p for p in paths_ if p not in leave and not (p + "/").startswith(trees)]}
 
@@ -285,9 +286,9 @@ class HomeUndo:
         except OSError as e:
             print(f"undo: {record.name}: {e}", file=sys.stderr)
 
-    def _call(self, command: str, a: int, b: int, asked: dict):
-        done = self._run(["sudo", "-n", HELPER, command, str(a), str(b)], input=json.dumps(asked), check=True,
-                         capture_output=True, text=True, timeout=HELPER_SECONDS)
+    def _call(self, command: str, a: int, b: int, asked: dict, *flags: str):
+        done = self._run(["sudo", "-n", HELPER, command, str(a), str(b), *flags], input=json.dumps(asked),
+                         check=True, capture_output=True, text=True, timeout=HELPER_SECONDS)
         return json.loads(done.stdout)
 
     def _helper(self, command: str, a: int, b: int, asked: dict) -> dict:

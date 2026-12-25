@@ -334,9 +334,10 @@ def _snapshot_tree(snapshots: Path, number: int) -> Tree:
     return Tree(snapshots / str(int(number)) / "snapshot")
 
 
-def changes(pre: int, post: int, home: Path = HOME, snapshots: Path = SNAPSHOTS) -> list[dict]:
+def changes(pre: int, post: int, home: Path = HOME, snapshots: Path = SNAPSHOTS, whole: bool = False) -> list[dict]:
     """What changed between two restore points, and what became of it since: "restorable" (still as it was left),
-    "back" (already as it was before) or "changed" (changed again since)."""
+    "back" (already as it was before) or "changed" (changed again since). `whole`: also everything in a folder made
+    between them that is not there now, what is not compared too: an undo takes such a folder away in one piece."""
     trees = [_snapshot_tree(snapshots, pre)]
     try:
         trees.append(_snapshot_tree(snapshots, post))
@@ -349,10 +350,51 @@ def changes(pre: int, post: int, home: Path = HOME, snapshots: Path = SNAPSHOTS)
             out.append({"path": rel, "state": state, "dir": _is_dir(w) or _is_dir(e)})
             for tree in trees:
                 tree.release()
+        if whole:
+            known = {row["path"] for row in out}
+            for folder in [row["path"] for row in out if row["dir"]]:
+                if before.entry(folder) is None and _is_dir(after.entry(folder)):
+                    for rel, is_dir in _inside(after, folder):
+                        if rel not in known and live.entry(rel) is None:
+                            known.add(rel)
+                            out.append({"path": rel, "state": "back", "dir": is_dir})
+                        live.release()
+                for tree in trees:
+                    tree.release()
         return out
     finally:
         for tree in trees:
             tree.close()
+
+
+def _inside(tree: Tree, rel: str) -> list[tuple[str, bool]]:
+    """(path, is it a folder) of everything under the folder `rel` of a restore point, no link followed."""
+    out: list[tuple[str, bool]] = []
+
+    def walk(fd: int, prefix: str) -> None:
+        for name in sorted(os.listdir(fd)):
+            st = _lstat(fd, name)
+            if st is None or name.startswith(TMP_PREFIX):
+                continue
+            entry = Entry(st, fd, name)
+            if not _plain(entry):
+                continue
+            out.append((prefix + name, _is_dir(entry)))
+            if _is_dir(entry):
+                inner = _open_dir(name, fd)
+                try:
+                    walk(inner, prefix + name + "/")
+                finally:
+                    os.close(inner)
+
+    parent, name = tree.parent(rel)
+    if parent is not None:
+        top = _open_dir(name, parent)
+        try:
+            walk(top, rel + "/")
+        finally:
+            os.close(top)
+    return out
 
 
 def _valid(rel) -> bool:
@@ -1196,6 +1238,7 @@ def main(argv: list[str] | None = None) -> int:
     one = sub.add_parser("changes", help="what changed between restore points PRE and POST")
     one.add_argument("pre", type=int)
     one.add_argument("post", type=int)
+    one.add_argument("--whole", action="store_true", help="also what is in a folder made between them and gone now")
     two = sub.add_parser("put", help="put back what is still as EXPECT left it, as WANT has it")
     two.add_argument("want", type=int)
     two.add_argument("expect", type=int)
@@ -1203,7 +1246,7 @@ def main(argv: list[str] | None = None) -> int:
     snapshots = args.snapshots or args.home / ".snapshots"
     try:
         if args.command == "changes":
-            out = changes(args.pre, args.post, args.home, snapshots)
+            out = changes(args.pre, args.post, args.home, snapshots, whole=args.whole)
         else:
             asked = json.loads(sys.stdin.read() or "{}")
             since = asked.get("since")

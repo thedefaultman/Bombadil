@@ -442,7 +442,9 @@ class Recovery:
                     done = []
                 if done:
                     marker["filed"] = done
-                path.write_text(json.dumps(marker))
+                beside = path.with_name(f".{path.name}.way-back")     # whole or not at all, as launcher.py does
+                beside.write_text(json.dumps(marker))
+                os.replace(beside, path)
             finally:
                 os.seteuid(before[0])
                 os.setegid(before[1])

@@ -80,7 +80,7 @@ class Machine:
         command, a, b = cmd[3], int(cmd[4]), int(cmd[5])
         asked = json.loads(kw.get("input") or "{}")
         if command == "changes":
-            out = homefiles.changes(a, b, self.home, self.kept)
+            out = homefiles.changes(a, b, self.home, self.kept, whole="--whole" in cmd)
         else:
             out = homefiles.put(a, b, asked.get("paths"), asked.get("leave") or (), self.home, self.kept,
                                 since=asked.get("since"), redo=asked.get("redo") is True)
@@ -294,7 +294,7 @@ def test_a_later_step_back_that_stops_part_way_can_be_redone_too(pc, monkeypatch
 
     helper_stops_part_way(pc, monkeypatch, after=1)
     text = pc.say("undo")
-    assert text.startswith("Putting back the files of “second” stopped part way; say undo to try again."), text
+    assert text.startswith("Putting back the files of “second” did not finish; say undo to try again."), text
     assert sorted((pc.read("b.txt"), pc.read("c.txt"))) == ["b before", "c after"]
     pc.say("redo")
     assert (pc.read("a.txt"), pc.read("b.txt"), pc.read("c.txt")) == ("a before", "b after", "c after")
@@ -436,3 +436,165 @@ def test_only_one_putting_back_runs_at_a_time(pc):
         os.close(lock)
     other.join(10)
     assert done.is_set() and the_turns(pc) == BEFORE
+
+
+def cut_off_before_a_file_is_written(pc, monkeypatch, word: str) -> None:
+    write = homefiles._Put.write
+
+    def die(run, rel, removed):
+        raise Died
+
+    monkeypatch.setattr(homefiles._Put, "write", die)
+    with pytest.raises(Died):
+        pc.say(word)
+    monkeypatch.setattr(homefiles._Put, "write", write)
+
+
+def test_undo_again_after_a_cut_off_one_goes_no_further_even_when_a_file_stays(pc):
+    pc.write("good.txt", "old")
+    pc.turn(1, "a good change", lambda: pc.write("good.txt", "good"))
+    pc.write("Documents/report.txt", "before")
+
+    def work():
+        pc.write("Documents/report.txt", "rewritten")
+        pc.write("mine.txt", "written by me meanwhile")
+
+    pc.files._brain = lambda op, **args: {"paths": ["/home/u/mine.txt"], "covered": True}
+    pc.turn(2, "rewrite my report", work)
+    pc.cut_off("undo")
+    text = pc.say("undo")
+    assert text.startswith("The undo of “rewrite my report” that was cut off had got as far as it could."), text
+    assert "Left mine.txt alone: you or an app wrote it meanwhile." in text and pc.root.rolled == [2]
+    pc.say("redo")
+    assert pc.read("Documents/report.txt") == "rewritten" and pc.read("good.txt") == "good"
+
+
+def test_a_helper_that_took_too_long_is_still_reached_by_redo(pc):
+    rewrite_report(pc)
+    run, late = pc._run, []
+
+    def too_long(cmd, **kw):
+        if cmd[3:4] == ["put"] and not late:
+            late.append((cmd, kw))
+            raise subprocess.TimeoutExpired(cmd, 1)
+        return run(cmd, **kw)
+
+    pc.files._run = too_long
+    text = pc.say("undo")
+    assert "Not all of your files were put back: it took too long." in text, text
+    assert json.loads((paths.state_dir() / "redo.json").read_text())["cut"]
+    pc.files._run = run
+    run(late[0][0], **late[0][1])       # the helper, which went on, finishes
+    assert the_turns(pc) == BEFORE
+    pc.say("redo")
+    assert the_turns(pc) == AFTER
+
+
+def test_redo_after_a_cut_off_undo_brings_back_what_a_new_folder_held(pc):
+    def work():
+        pc.write("Apps/tasks/main.qml", "app")
+        pc.write("Apps/tasks/data/tasks.db", "made by the turn")
+        pc.write("project/index.js", "code")
+        pc.write("project/node_modules/dep/index.js", "dependency")
+
+    pc.turn(1, "make me an app", work)
+    pc.cut_off("undo")
+    assert pc.read("Apps/tasks/data/tasks.db") is None and pc.read("project/node_modules/dep/index.js") is None
+    pc.say("redo")
+    assert pc.read("Apps/tasks/data/tasks.db") == "made by the turn"
+    assert pc.read("project/node_modules/dep/index.js") == "dependency" and pc.read("Apps/tasks/main.qml") == "app"
+
+
+def test_undo_takes_back_what_a_cut_off_redo_brought_back_after_the_restart(pc):
+    pc.write("a.txt", "a0")
+    pc.turn(1, "first", lambda: pc.write("a.txt", "a1"))
+    pc.turn(2, "second", lambda: pc.write("a.txt", "a2"))
+    pc.say("undo")
+    pc.boot = "boot-2"
+    pc.cut_off("redo")
+    assert pc.read("a.txt") == "a2"
+    pc.say("redo")
+    text = pc.say("undo")
+    assert pc.read("a.txt") == "a1" and "changed since" not in text, text
+
+
+def test_after_a_way_back_what_redo_brings_back_can_be_undone(pc):
+    pc.write("z.txt", "z0")
+    pc.write("a.txt", "v0")
+    pc.turn(1, "one", lambda: pc.write("z.txt", "z1"))
+    pc.turn(2, "two", lambda: pc.write("a.txt", "v1"))
+    pc.say("undo")
+    pc.way_back(1, "one")
+    pc.say("redo")
+    assert pc.read("a.txt") == "v1" and pc.marker().get("filed", []) == []
+    pc.say("undo")
+    assert pc.read("a.txt") == "v0"
+
+
+def test_a_cut_off_undo_that_left_a_program_holding_a_file_is_said_to_be_unfinished(pc, monkeypatch):
+    pc.write("a.txt", "a before")
+    pc.write("b.txt", "b before")
+    pc.turn(1, "rewrite both", lambda: (pc.write("a.txt", "a after"), pc.write("b.txt", "b after")))
+    write = homefiles._Put.write
+
+    def only_one(run, rel, removed):
+        pc.writes += 1
+        if pc.writes == 2:
+            raise Died
+        write(run, rel, removed)
+
+    monkeypatch.setattr(homefiles._Put, "write", only_one)
+    with pytest.raises(Died):
+        pc.say("undo")
+    monkeypatch.setattr(homefiles._Put, "write", write)
+    held = next(name for name in ("a.txt", "b.txt") if pc.read(name).endswith("after"))
+    there = (pc.home / "u" / held).stat()
+    monkeypatch.setattr(homefiles, "_being_written", lambda: {(there.st_dev, there.st_ino)})
+    text = pc.say("undo")
+    assert text.startswith("Putting back the files of “rewrite both” is not finished; close the program and say "
+                           "undo again."), text
+
+
+def test_a_later_step_back_cut_off_before_a_file_moved_leaves_redo_about_the_one_before(pc, monkeypatch):
+    pc.write("a.txt", "a before")
+    pc.write("b.txt", "b before")
+    pc.turn(1, "first", lambda: pc.write("a.txt", "a after"))
+    pc.say("undo")
+    pc.turn(2, "second", lambda: pc.write("b.txt", "b after"))
+    cut_off_before_a_file_is_written(pc, monkeypatch, "undo")
+    text = pc.say("redo")
+    assert (pc.read("a.txt"), pc.read("b.txt")) == ("a after", "b after"), text
+    assert "“first”" in text and "Nothing changes at restart now." in text
+
+
+def test_an_undo_asked_of_the_agent_that_stops_part_way_is_not_undone_by_the_next(pc, monkeypatch):
+    pc.write("a.txt", "a before")
+    pc.write("b.txt", "b before")
+    pc.write("c.txt", "c before")
+    pc.turn(1, "first", lambda: pc.write("a.txt", "a after"))
+    pc.say("undo")
+    pc.turn(2, "second", lambda: (pc.write("b.txt", "b after"), pc.write("c.txt", "c after")))
+    pc.root.rows.append(snapshots.Snapshot(3, "turn:3: undo that", time.time() - 1))
+    pre = pc.files.before(3, 3, "turn:3: undo that")
+    monkeypatch.setenv("BOMBADIL_TURN_SNAPSHOT", "3")
+    helper_stops_part_way(pc, monkeypatch, after=1)
+    pc.say("undo")
+    pc.files.after(pre, "turn:3: undo that")
+    monkeypatch.delenv("BOMBADIL_TURN_SNAPSHOT")
+    pc.say("undo")
+    assert (pc.read("b.txt"), pc.read("c.txt")) == ("b before", "c before")
+
+
+def test_undo_of_a_turn_that_never_ended_says_so(pc):
+    pc.write("a.txt", "before")
+    pc.turn(1, "tidy my notes", lambda: pc.write("a.txt", "half done"), ends=False)
+    text = pc.say("undo")
+    assert "What “tidy my notes” changed in your files stays: no restore point was taken when it ended." in text
+    assert "stay as they are" not in text and pc.read("a.txt") == "half done"
+
+
+def test_the_line_says_part_when_part_of_it_did_go_back():
+    some = homeundo.Outcome(files=["u/a.txt"], error="no space left", unended=True, turn="Update")
+    text = launcher._not_put_back(some)
+    assert "Not all of your files were put back: no space left." in text
+    assert "Part of what “Update” changed in your files stays" in text
