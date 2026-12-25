@@ -15,6 +15,7 @@ import argparse
 import http.client
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -22,7 +23,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from .. import paths, procs
+from .. import awake, paths, procs
 from . import (
     INSTALL_UNIT,
     RECORD,
@@ -48,15 +49,20 @@ RESTARTS = (
 )
 # Named first in the closing line when they changed.
 FIRST = ("bombadil", "chromium", "thunderbird", "hyprland")
+# dkms builds a driver for the new kernel in a hook that ends well also when the build failed: these lines are all it says.
+DKMS_FAILED = re.compile(r"==> WARNING: `dkms install .* -k (\S+)' exited \d+|==> ERROR: Missing (\S+) kernel headers for module")
+# An install that loses its power halfway can leave no kernel to start: below this much battery it does not begin.
+LOW_BATTERY = 20
 # Runs as root in the install unit, or as a plain child where there is no systemd. It writes down how pacman ended,
-# for the update that follows the log, and keeps the computer awake while pacman works.
+# for the update that follows the log, and keeps the computer awake while pacman works: `handle-suspend-key` is what
+# bombadil-sleep and logind look for before they put it to sleep at a person's word or key.
 INSTALL_SCRIPT = """\
 status=$1
 shift
 rm -f "$status"
 inhibit() {
-    systemd-inhibit --what=shutdown:sleep:handle-power-key:handle-lid-switch --who=Bombadil \\
-        --why="Installing an update" --mode=block "$@"
+    systemd-inhibit --what=shutdown:sleep:handle-power-key:handle-suspend-key:handle-lid-switch \\
+        --who=Bombadil --why="Installing an update" --mode=block "$@"
 }
 if inhibit true 2>/dev/null; then
     inhibit stdbuf -oL "$@"
@@ -91,12 +97,22 @@ def detail(line: str) -> None:
         say(line)
 
 
+LIVE = "This is the live system. Install Bombadil to disk to get updates."
+
+
 class Failed(Exception):
     """The update cannot go on; the text is what the person is told."""
 
 
 def live() -> bool:
     return Path(os.environ.get("BOMBADIL_LIVE_MARKER") or "/run/archiso").exists()
+
+
+def enough_power() -> None:
+    """Nothing is installed on a battery that may not last. A computer with no battery, or one that says nothing, goes on."""
+    left = awake.battery_left()
+    if left is not None and left < LOW_BATTERY and not awake.external_power():
+        raise Failed(f"The battery is at {left}%. Plug this computer in, then update.")
 
 
 def undo_waiting() -> bool:
@@ -299,6 +315,11 @@ class Update:
             self.errors.append(line.strip()[:300])
         if "error: command failed to execute correctly" in line:
             self.broken.append(self.progress.doing or "a setup step")
+        # (The old kernel's folder may be there too, brought back by kernel-modules-hook. Nothing has to build for it.)
+        if (m := DKMS_FAILED.match(line)) and not kernel_replaced(m[1] or m[2]):
+            self.broken.append(self.progress.doing or "a setup step")
+            if m[1]:
+                self.errors.append(line.strip()[:300])
         if self.progress.steps and not self.changed:
             self.changed = True
             emit({"changed": True})
@@ -382,7 +403,7 @@ class Update:
 
     def run(self) -> int:
         if live():
-            say("This is the live system. Install Bombadil to disk to get updates.")
+            say(LIVE)
             emit({"nothing": True})
             return 0
         if undo_waiting():
@@ -442,8 +463,11 @@ class Update:
         if free_bytes() < need:
             raise Failed(f"The disk is too full to update: it needs about {gigabytes(need)} free and has "
                          f"{gigabytes(free_bytes())}. Nothing was changed.")
+        if not self.news_done:  # (a step that is done is written down first, or it would be asked for again)
+            enough_power()
         if code := self.news():
             return code
+        enough_power()
         self.security = waiting.security(set(names))
         self.files = package_files(names)
         self.names = app_names(self.files)
@@ -452,6 +476,7 @@ class Update:
         if keys and (code := self.install_keys(keys)):
             return code
         self.download()
+        enough_power()          # (a long download on battery)
         emit({"phase": "install"})
         code, output = self.install(["-Syu"])
         emit({"phase": "done"})

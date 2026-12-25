@@ -960,11 +960,12 @@ ShellRoot {
                             font.pixelSize: Kit.Theme.captionSize
                         }
 
-                        // A click: what is waiting to be updated, on a card. Nothing pops up by itself.
+                        // A click: what is waiting to be updated, on a card. Nothing pops up by itself. (Not beside a
+                        // full-screen window: cards wait there, and this one would appear long after its click.)
                         Text {
                             id: clock
-                            HoverHandler { cursorShape: Qt.PointingHandCursor }
-                            TapHandler { onTapped: pillState.toggleUpdates() }
+                            HoverHandler { enabled: !win.capsule; cursorShape: Qt.PointingHandCursor }
+                            TapHandler { enabled: !win.capsule; onTapped: pillState.toggleUpdates() }
                             font.family: Kit.Theme.fontFamily
                             text: Qt.formatTime(new Date(), "HH:mm"); color: Kit.Theme.muted; font.pixelSize: Kit.Theme.smallSize
                             Timer { interval: 30000; running: true; repeat: true; onTriggered: clock.text = Qt.formatTime(new Date(), "HH:mm") }

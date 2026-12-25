@@ -668,6 +668,8 @@ def test_the_touchpad_scrolls_with_the_fingers_and_taps_and_a_crashed_lock_can_c
         config.update(part)
     assert config["input"]["touchpad"] == {"natural_scroll": True, "tap_to_click": True, "disable_while_typing": True}
     assert config["misc"]["allow_session_lock_restore"] is True and config["misc"]["key_press_enables_dpms"] is True
+    # Hyprland opens no window of its own: no news after an update of it, and no request for a donation.
+    assert config["ecosystem"] == {"no_update_news": True, "no_donation_nag": True}
 
 
 def key_binds(seen):

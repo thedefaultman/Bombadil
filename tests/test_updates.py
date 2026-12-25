@@ -95,6 +95,9 @@ elif a[0] == "-Syu":
             (W / "installing").write_text("x")
             while not (W / "go").exists(): time.sleep(0.05)
     say(":: Running post-transaction hooks...")
+    if (W / "dkms").exists():
+        say("(1/2) Install DKMS modules...")
+        for line in lines("dkms"): say(line)
     if (W / "hook_fails").exists():
         say("(1/1) Updating linux initcpios...")
         say("==> ERROR: module not found: 'acme'")
@@ -175,6 +178,7 @@ def world(tmp_path, monkeypatch):
         "BOMBADIL_FREE_BYTES": str(10**11), "BOMBADIL_MODULES": str(root / "modules"),
         "BOMBADIL_PROC": str(root / "proc"), "BOMBADIL_UPDATES": str(root / "updates.json"),
         "BOMBADIL_AUR_RPC": "file:///nowhere", "XDG_CACHE_HOME": str(tmp_path / "cache"),
+        "BOMBADIL_SYS": str(root / "sys"),
         "BOMBADIL_UPDATED": str(root / "updated.json"), "CHECKUPDATES_DB": str(root / "checkup-db"),
     }
     (root / "proc").mkdir()
@@ -491,6 +495,77 @@ def test_a_failed_setup_step_is_named_and_the_restart_is_not_urged(world):
     assert receipt["broken"] == ["Updating linux initcpios"]
 
 
+# What Arch's dkms hook (3.5.1) prints for a driver it cannot build. The hook itself ends well, so pacman says nothing.
+NOT_BUILT = "==> WARNING: `dkms install --no-depmod broadcom-wl/6.30.223.271 -k 7.0.1-arch1-1' exited 10"
+NO_HEADERS = "==> ERROR: Missing 7.0.1-arch1-1 kernel headers for module broadcom-wl/6.30.223.271."
+
+
+@pytest.mark.parametrize("line", [NOT_BUILT, NO_HEADERS])
+def test_a_driver_that_does_not_build_for_the_new_kernel_is_a_failed_setup_step(world, line):
+    world.write("dkms", line + "\n")
+    r = update(records=True)
+    assert r.returncode == 0
+    said = plain(r.stdout)[-1]
+    assert "1 setup step failed (Install DKMS modules): see Details before you restart." in said
+    assert "Restart to finish" not in said
+    receipt = next(x["receipt"] for x in records_of(r.stdout) if "receipt" in x)
+    assert receipt["broken"] == ["Install DKMS modules"]
+    details = [x["detail"] for x in records_of(r.stdout) if "detail" in x]
+    assert [d for d in details if "broadcom-wl/6.30.223.271" in d] == [f"  {line}"]
+
+
+def test_a_driver_that_does_not_build_for_the_kernel_that_goes_is_no_failure(world):
+    # kernel-modules-hook has put the old kernel's folder back, and dkms tries it too when the driver itself is updated.
+    image = world.root / "modules/7.0.1-arch1-1/vmlinuz"
+    image.parent.mkdir(parents=True)
+    image.write_text("x")
+    world.write("kernel_owned", "1")
+    world.write("dkms", NOT_BUILT + "\n")
+    r = update(records=True)
+    assert "setup step" not in plain(r.stdout)[-1]
+    assert next(x["receipt"] for x in records_of(r.stdout) if "receipt" in x)["broken"] == []
+
+
+def supply(world, name: str, **values):
+    at = world.root / "sys/class/power_supply" / name
+    at.mkdir(parents=True, exist_ok=True)
+    for key, value in values.items():
+        (at / key).write_text(f"{value}\n")
+
+
+def test_nothing_is_installed_on_a_battery_that_may_not_last(world):
+    supply(world, "BAT0", type="Battery", status="Discharging", capacity=6)
+    supply(world, "AC", type="Mains", online=0)
+    r = update()
+    assert r.returncode == 1 and plain(r.stdout)[-1] == "The battery is at 6%. Plug this computer in, then update."
+    assert world.ran() == []                       # nothing fetched, and no step of Arch's asked for either
+    supply(world, "AC", online=1)
+    assert update().returncode == 0 and world.ran()[-1].startswith("install -Syu")
+
+
+@pytest.mark.parametrize("supplies", [
+    {"BAT0": {"type": "Battery", "status": "Discharging", "capacity": 20}},                         # enough
+    {"BAT0": {"type": "Battery", "status": "Discharging"}},                                         # it does not say
+    {"mouse": {"type": "Battery", "scope": "Device", "status": "Discharging", "capacity": 3}},      # not the computer's
+])
+def test_an_update_goes_on_when_the_battery_is_no_reason_to_wait(world, supplies):
+    for name, values in supplies.items():
+        supply(world, name, **values)
+    assert update().returncode == 0 and world.ran()[-1].startswith("install -Syu")
+
+
+def test_a_battery_that_ran_down_during_the_download_stops_it_before_the_install(world):
+    supply(world, "BAT0", type="Battery", status="Discharging", capacity=40)
+    fakes = Path(os.environ["PATH"].split(":")[0])
+    pacman_ = fakes / "pacman"
+    pacman_.write_text(pacman_.read_text().replace(
+        'note("download " + " ".join(a))',
+        'note("download " + " ".join(a)); (W / "sys/class/power_supply/BAT0/capacity").write_text("9\\n")'))
+    r = update()
+    assert r.returncode == 1 and plain(r.stdout)[-1].startswith("The battery is at 9%.")
+    assert [line.split()[0] for line in world.ran()] == ["download"]
+
+
 def test_an_app_from_flatpak_that_did_not_update_is_not_counted(world, monkeypatch, tmp_path):
     fakes = Path(os.environ["PATH"].split(":")[0])
     (fakes / "flatpak").write_text('#!/bin/sh\n[ "$1" = remote-ls ] && echo Acme && exit 0\necho "no space" >&2; exit 1\n')
@@ -549,6 +624,16 @@ def test_news_that_asks_a_step_stops_it_before_anything_is_fetched(world):
     again = update("--news-done", key, records=True)
     assert again.returncode == 0 and len(world.ran()) == 2
     assert update(records=True).returncode == 0       # remembered: not asked twice
+
+
+def test_a_step_that_is_done_is_remembered_when_the_battery_stops_the_update(world):
+    world.news(item("bash requires manual intervention", guid="https://example.com/news/bash"))
+    assert update().returncode == 3
+    supply(world, "BAT0", type="Battery", status="Discharging", capacity=19)      # it ran down while the step was done
+    r = update("--news-done", updates.news_key("https://example.com/news/bash"))
+    assert r.returncode == 1 and plain(r.stdout)[-1].startswith("The battery is at 19%.") and world.ran() == []
+    supply(world, "BAT0", status="Charging")
+    assert update().returncode == 0                   # not asked for a second time
 
 
 def test_news_done_all_skips_the_check(world):
@@ -989,6 +1074,30 @@ async def test_the_clock_shows_the_card_with_no_model(home, world):
     assert world.ran()
     w.close()
     server.cancel()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ask", [b'{"type": "updates"}\n', b'{"type": "prompt", "text": "updates"}\n'])
+async def test_on_the_stick_the_clock_and_the_word_say_so_and_show_no_card(home, world, ask):
+    world.write("live")
+    _, server, r, w = await _daemon()
+    w.write(ask)
+    await w.drain()
+    seen = []
+    while not (seen and seen[-1].get("phase") == "done"):
+        seen.append(json.loads(await asyncio.wait_for(r.readline(), 5)))
+    assert seen[-1]["action"] == "updates" and seen[-1]["text"] == run.LIVE
+    assert not any(m.get("type") == "card" for m in seen)
+    w.close()
+    server.cancel()
+
+
+def test_a_program_of_roots_that_takes_too_long_is_said_to_and_never_raised(monkeypatch):
+    # subprocess.run ends a child that is late, and the person may not signal root's: it waits, and then raises this.
+    def late(*_a, **_k):
+        raise PermissionError(1, "Operation not permitted")
+    monkeypatch.setattr(updates.subprocess, "run", late)
+    assert updates.capture(["sudo", "-n", "x"], timeout=1).returncode == 124
 
 
 @pytest.mark.asyncio

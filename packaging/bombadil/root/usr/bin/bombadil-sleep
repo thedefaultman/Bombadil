@@ -2,7 +2,7 @@
 # Sleep (suspend to memory). The screen locks first, if the account has a password.
 #
 #   bombadil-sleep          sleep now, also while something works: the person asked. Only not while Bombadil is being
-#                           installed: that would stop halfway
+#                           installed or an update installs: that would stop halfway
 #   bombadil-sleep --idle   hypridle, when nobody has been there for a while: sleep if it is time to
 #   bombadil-sleep --due    is it? 1 not yet, ask again; 0 it is, or on this machine it never will be; says nothing
 #
@@ -73,7 +73,8 @@ due() {
 read_power
 case ${1:-} in
     "")
-        # The installer holds the sleep key itself (stay_awake), so the word for it does not sleep either.
+        # The installer (stay_awake) and an update that installs (updates/run.py) hold the sleep key themselves, so the
+        # word for it does not sleep either.
         if held handle-suspend-key; then
             echo "This computer stays awake: something is at work that must not stop halfway."
             exit 1

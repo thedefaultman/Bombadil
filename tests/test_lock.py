@@ -713,10 +713,14 @@ def test_the_live_stick_and_a_machine_without_a_battery_never_sleep_by_themselve
     assert len(slept(machine)) == 1
 
 
-def test_nobody_puts_the_computer_to_sleep_while_bombadil_is_being_installed(machine):
-    """The installer holds the sleep key itself; the word and the button say so, and nothing locks."""
-    installer = (ROOT / "packaging/bombadil/root/usr/bin/bombadil-install").read_text()
-    what = re.search(r"local what=(\S+)", installer).group(1)
+@pytest.mark.parametrize("source, held", [
+    ("packaging/bombadil/root/usr/bin/bombadil-install", r"local what=(\S+)"),
+    ("src/bombadil/updates/run.py", r"systemd-inhibit --what=(\S+)"),
+])
+def test_nobody_puts_the_computer_to_sleep_while_bombadil_or_an_update_is_being_installed(machine, source, held):
+    """What installs holds the sleep key itself; the word and the button say so, and nothing locks."""
+    what = re.search(held, (ROOT / source).read_text()).group(1)
+    assert {"sleep", "handle-power-key", "handle-lid-switch"} <= set(what.split(":"))
     assert "handle-suspend-key" in what.split(":")
     machine.set("held", what)
     assert "stays awake" in machine.run(SLEEP, rc=1).stdout

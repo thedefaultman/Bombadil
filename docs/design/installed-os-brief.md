@@ -371,7 +371,7 @@ On real hardware:
 
 > **Note, 2026-11-13:** piece 2 is built since this list was read (see the note at the top of this page); its row and the rows that say `homefix` or the package is not built are as they were on 2026-11-12.
 >
-> **Note, 2026-12-25:** piece 5, and the lock, idle and sleep of piece 4, are built since this list was read ([as built](#hardware-on-the-stick-as-built)); rows 4 and 5 are as they were on 2026-11-12.
+> **Note, 2026-12-25:** piece 5, and the lock, idle and sleep of piece 4, are built since this list was read ([as built](#hardware-on-the-stick-as-built)); rows 4 and 5 are as they were on 2026-11-12. So is row 7: piece 7 is built too ([updates](../architecture/updates.md)).
 
 > **Note, 2026-12-25:** piece 6 is built since this list was read, except its download page (see the note at the top of this page); its row, which says that there is no code, no CI workflow and no `bombadil-keyring`, is as it was on 2026-11-12. [Releases](../architecture/releases.md) says what is built: the key in two parts, the keyring, signed packages and databases, the `testing` and `stable` channels, the workflows and the install image's release. Not built: the download page, a check of the image's signature by the installer, and a guard against a repository that serves an older signed build.
 

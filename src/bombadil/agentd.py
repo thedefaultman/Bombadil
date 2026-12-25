@@ -3911,6 +3911,9 @@ class AgentD:
 
     async def _updates_card(self, said: bool = False):
         """The card behind the clock: what is waiting, from the last quiet look (no model)."""
+        if update_run.live():       # the stick never looks: a card would promise what does not come
+            await self.event("local", turn=None, action="updates", phase="done", ok=True, text=update_run.LIVE)
+            return
         waiting = await asyncio.to_thread(updates.read_waiting)
         if said and not self._update_queued() and update_card.stale(waiting, time.time()):
             await self.event("local", turn=None, action="updates", phase="start", text="Looking for updates")
