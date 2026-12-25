@@ -492,7 +492,7 @@ def test_nothing_on_the_image_starts_or_configures_a_notification_daemon():
     # notifications from the line above the pill (mako, which this replaced, would have won the race at login).
     lua = HYPR_LUA.read_text()
     started = re.findall(r'^\s*hl\.exec_cmd\("([^"]+)"', lua, re.MULTILINE)
-    # The session restarts the daemon and the bar as user services (docs/SESSION-SERVICES.md): the bar is the only
+    # The session restarts the daemon and the bar as user services (docs/architecture/session-services.md): the bar is the only
     # thing that owns the notification name, and it starts there.
     assert any(c.startswith("systemctl --user") and "restart" in c.split() and "bombadil-shell" in c.split()
                for c in started)
