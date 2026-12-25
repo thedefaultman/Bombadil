@@ -640,6 +640,18 @@ ShellRoot {
                     }
                 }
 
+                // The disk's recovery key, once, after the first installed start (recovery_card.py in agentd). Above
+                // the line, so a question the line asks (which AI, at the very first start) keeps its choices under it.
+                RecoveryCard {
+                    id: recoveryCard
+                    pill: pillState
+                    here: win.keyHere
+                    suppressed: win.capsule || widgetsCard.shown || (noticedCard.shown && loopState.kept)
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: 560
+                    Layout.alignment: Qt.AlignHCenter
+                }
+
                 StatusLine {
                     id: statusLine
                     pill: pillState
@@ -669,17 +681,6 @@ ShellRoot {
                         root.release()
                         input.forceActiveFocus()
                     }
-                }
-
-                // The disk's recovery key, once, after the first installed start (recovery_card.py in agentd).
-                RecoveryCard {
-                    id: recoveryCard
-                    pill: pillState
-                    here: win.keyHere
-                    suppressed: win.capsule || widgetsCard.shown || (noticedCard.shown && loopState.kept)
-                    Layout.fillWidth: true
-                    Layout.maximumWidth: 560
-                    Layout.alignment: Qt.AlignHCenter
                 }
 
                 // While the AI rests: what the sentence you typed nearly names on this computer (an app, a

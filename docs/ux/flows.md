@@ -1812,7 +1812,7 @@ sequenceDiagram
 ```
 
 1. An install with a password shows the key at its end ([flow 13](#13-install-to-disk)) and keeps a copy inside the encrypted disk until the person says it is saved.
-2. On a start of the installed system, five seconds after the bar connects (so that the welcome line comes first), a card opens above the pill: `Your recovery key`, what it is for, a QR code of it, the key in eight groups of eight letters on four lines, joined by hyphens exactly as it is typed, `I saved it` and `Later`, and under them `Say “new recovery key” to make a fresh one.` A photo of the card with a phone counts. The card takes no keyboard: the pill keeps it.
+2. On a start of the installed system, five seconds after the bar connects (so that the welcome line comes first), a card opens above the line, so a question the line asks keeps its answers under it: `Your recovery key`, what it is for, a QR code of it, the key in eight groups of eight letters on four lines, joined by hyphens exactly as it is typed, `I saved it` and `Later`, and under them `Say “new recovery key” to make a fresh one.` A photo of the card with a phone counts. The card takes no keyboard: the pill keeps it.
 3. The card is not on screen while a turn runs (so no screenshot catches it), during a sign-in, while the name card is up, under a full-screen window, or while the Widgets card or a Noticed card kept up is showing. It comes back when those end.
 4. `I saved it` deletes the copy, folds the card and says `Saved. Say “new recovery key” to make a fresh one later.` The card does not come back by itself.
 5. `Later` folds the card and says `Your recovery key stays on this computer until you say you saved it. Say “recovery key” to see it.` It comes back at the next start.
