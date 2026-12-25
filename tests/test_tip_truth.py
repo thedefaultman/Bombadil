@@ -89,6 +89,7 @@ def said(home, monkeypatch, brain, desk, bar, widgets_card):  # noqa: F811
     s = tt.Said()
     tt.narrated(s, home)
     tt.launched(s, home, monkeypatch)
+    tt.kept(s)
     tt.rested(s)
     tt.vital(s)
     tt.drawn(s)
@@ -178,14 +179,14 @@ def test_a_typed_command_changes_nothing_so_the_pill_gives_its_output_no_buttons
 
 def test_a_line_has_buttons_only_after_a_step_that_changed_something(said):
     """Undo and Details close a turn that changed something. So a scene that draws them has shown, before, a step
-    the narrator counts as a change (it gives that step a `done`)."""
+    the narrator counts as a change (it gives that step a `done`). Open stands beside a promise's line instead."""
     seen = 0
     for row in ROWS:
         steps = []
         for b in row.beats:
             if b.get("line"):
                 steps.append(b["line"])
-            if b.get("buttons"):
+            if set(b.get("buttons") or []) - {"Open"}:
                 seen += 1
                 assert any(line in said.changes for line in steps), f"{row.id}: buttons after no step that changed anything"
     assert seen >= 5

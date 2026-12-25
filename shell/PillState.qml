@@ -59,10 +59,15 @@ QtObject {
     // A warning also takes the line from a finished turn, an answer and the setup line, which can last
     // for good (a sticky Undo, a signed-out AI) and so would keep a warning from ever being read; only a
     // turn that is running keeps the line from it, and the warning is there when it ends. News waits.
-    property var notices: []         // [{id, source, line, tone, actions: [{id, label, style, notice}], ttl, at, ended}]
+    // What the person asked to be told (`keep`: a promise's line) cannot wait for what may last for good either: it
+    // takes the line from the setup line, and from a line that stays only for its picture once that line has had its
+    // time. While a turn runs it shows for a moment over the turn's line, and is there when the turn ends.
+    property var notices: []         // [{id, source, line, tone, actions: [{id, label, style, notice}], ttl, at, keep, ended}]
     readonly property var notice: notices.length > 0 ? notices[0] : null
     readonly property bool noticeShown: notice !== null && flash === ""
-                                        && (mode === "idle" || (notice.tone === "error" && mode !== "working"))
+                                        && (mode === "idle" || (notice.tone === "error" && mode !== "working")
+                                            || (notice.keep && (mode === "setup"
+                                                || (mode !== "working" && pictureStays && lineRead))))
     readonly property int maxNotices: 8   // agentd keeps four; a number here only guards against a runaway
 
     // The line: "working" while a turn runs, "closing" for how it ended, "local" for an
@@ -85,6 +90,8 @@ QtObject {
     property bool sticky: false      // a closing line that stays until the next prompt
     property double lineAt: 0        // when the closing or local line appeared
     property int fadeAfter: 12000    // how long a closing or local line stays (ms)
+    property bool lineRead: false    // a line kept by its picture has been there that long (StatusLine keeps the time)
+    onLineAtChanged: lineRead = false
     property string flash: ""        // a local answer shown over a running turn for a moment
     property double flashAt: 0
     property int flashFor: 3500      // how long it stays (ms); the reason for "why" stays longer
@@ -190,8 +197,10 @@ QtObject {
     function _setQueue(q) { queue = q }
 
     // A picture from agentd: a whole card, a half-drawn one ("partial") or {id, gone} taking one back.
-    function _takeCard(c) {
+    // `refresh`: agentd drew the open card's rows again, for whoever still has it. One put away stays away.
+    function _takeCard(c, refresh) {
         if (!c || typeof c !== "object") return
+        if (refresh === true && (!card || card.id !== c.id)) return
         if (c.gone) {
             if (card && card.id === c.id) card = null
             return
@@ -201,7 +210,7 @@ QtObject {
         // Another card: what the last press said, and a press still out, were about that one.
         if (!card || card.id !== c.id) { pressLine = ""; pressLineFor = "" }
         card = c
-        cardAt = _now()
+        if (refresh !== true) cardAt = _now()
         cardEpoch += 1
         // A receipt comes just after the closing line: read the two together, so both start their time now.
         if (c.receipt && mode === "closing") { lineAt = cardAt; fadeAfter = Math.max(fadeAfter, 15000) }
@@ -290,7 +299,10 @@ QtObject {
     function cardAction(cardId, action, row, text) {
         if (_offline()) return
         // (a card's own "Open in Slack" leaves for another window, and a card that comes after it was not asked for)
-        if (action === "open" && row !== undefined && row !== null && row !== "") _askedAt = _now()
+        if (action === "open" && row !== undefined && row !== null && row !== "") {
+            _askedAt = _now()
+            clickedAt = _askedAt      // the window that opens is what the click asked for: the card stays beside it
+        }
         const m = { type: "card_action", card: cardId, action: action }
         if (row !== undefined && row !== null && row !== "") m.row = row
         if (typeof text === "string") m.text = text
@@ -415,7 +427,7 @@ QtObject {
         if (ev.type === "ai") { aiRows = ev.rows && typeof ev.rows === "object" ? Array.from(ev.rows) : []; return }
         if (ev.type === "found") { _takeFound(ev); return }
         // A card for the bar (as the event below, from agentd itself), a draft that changed, an answer to a press.
-        if (ev.type === "card") { _takeCard(ev.card); return }
+        if (ev.type === "card") { _takeCard(ev.card, ev.refresh === true); return }
         if (ev.type === "proposal") { _takeProposal(ev.proposal); return }
         if (ev.type === "press_result") { _pressResult(ev); return }
         if (ev.type === "summon") { summon(typeof ev.text === "string" ? ev.text : "", ev.tip === true); return }
@@ -721,11 +733,11 @@ QtObject {
     property int _seq: 0
     property var _acted: ({})        // ids the person pressed a chip of: agentd's end of them is not to be read
 
-    // Errors first, then the newest. (`at` is agentd's clock, and a replaced notice carries a new one;
+    // Errors first, then what the person asked to be told, then the newest. (`at` is agentd's clock, and a replaced notice carries a new one;
     // `seq` settles a tie by arrival.)
     function _newer(a, b) {
-        const e = (b.tone === "error" ? 1 : 0) - (a.tone === "error" ? 1 : 0)
-        return e !== 0 ? e : (b.at - a.at) || (b.seq - a.seq)
+        const rank = n => n.tone === "error" ? 2 : n.keep ? 1 : 0
+        return (rank(b) - rank(a)) || (b.at - a.at) || (b.seq - a.seq)
     }
 
     // An ended notice goes at once, unless it is the line being read.
@@ -747,7 +759,9 @@ QtObject {
         const n = { id: id, source: _plain(ev.source, 40), line: words,
                     tone: ["step", "ask", "done", "error"].indexOf(ev.tone) >= 0 ? ev.tone : "step",
                     actions: actions, ttl: Number(ev.ttl) || 0, at: Number(ev.at) || _now() / 1000,
-                    seq: ++_seq, ended: false }
+                    keep: ev.keep === true, seq: ++_seq, ended: false }
+        // (Only one that has just come true: a bar that connects during a turn is sent the old ones too.)
+        if (n.keep && mode === "working" && _now() / 1000 - n.at < 60) { flash = words; flashAt = _now(); flashFor = 8000 }
         notices = _settled(notices.filter(x => x.id !== id).concat([n]).sort(_newer)).slice(0, maxNotices)
     }
 

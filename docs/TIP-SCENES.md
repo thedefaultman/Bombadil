@@ -13,9 +13,9 @@ that works and the exact vocabulary a beat is written in. Why a tip moves at all
 | `share/qml/Bombadil/TipScene.qml` | `Kit.TipScene`: draws the frame at the card's measures (a poster) or the app's (plays). Pure QtQuick: `Theme`, `QtQuick.Shapes` and `Kit.Stone`, with `font.family` set on every Text. Internal: not in the apps skill, and `bombadil-app check` refuses it in an app the agent writes. |
 | `share/qml/Bombadil/TipScene.js` | A `.pragma library` that says what is on the mini screen at any time `t`: `compile(beats)` lays the beats end to end, `frameAt(compiled, t)` returns the frame. It draws nothing and runs nothing. |
 | `share/qml/Bombadil/Stone.qml` | `Kit.Stone`, the mark: the pill's stone and the scenes' stone. See [The stone in the kit](#the-stone-in-the-kit). |
-| `share/tips/tips.toml` | The twenty tips, each with its scene in `beats`: see [The twenty scenes](#the-twenty-scenes). |
+| `share/tips/tips.toml` | The twenty-one tips, each with its scene in `beats`: see [The twenty-one scenes](#the-twenty-one-scenes). |
 | `src/bombadil/tip_scene.py` | The same vocabulary and timing for Python, standard library only, and the validator. `tests/test_tips.py` calls `validate(row, strict=True)` on every row of `share/tips/tips.toml`, so a bad scene in the table fails there. |
-| `tests/tip_fixtures.py` | Seventeen tips written for the renderer's tests, which between them use every beat, key and modifier. The renderer is tested against these, not against the twenty tips, so a tip's wording can change without a renderer test failing. |
+| `tests/tip_fixtures.py` | Seventeen tips written for the renderer's tests, which between them use every beat, key and modifier. The renderer is tested against these, not against the shipped tips, so a tip's wording can change without a renderer test failing. |
 | `tests/test_tip_scene_qml.py`, `tests/test_tip_scene.py` | The renderer's frames, sizes and "nothing runs" tests, and the validator's. |
 | `tests/tip_truth.py`, `tests/test_tip_truth.py` | The truth test: the sentences the real code says, made by calling it, and every `template` string of every scene held to them. See [The truth test](#the-truth-test). |
 
@@ -336,7 +336,7 @@ word "widgets" is the launcher's (it said "model" while no launcher word matched
 To see the test do its work, change one real sentence, or one word of a scene's string: the test fails for that
 scene alone and passes again when they agree.
 
-## The twenty scenes
+## The twenty-one scenes
 
 One scene for each row of `share/tips/tips.toml`, each 6 to 8 s, each tagged on every string, each ending on what
 the tip gives you (its last frame is its poster and its reduced-motion still). They are written against the real
@@ -356,6 +356,7 @@ tip's words, and what it draws is what the desk draws.
 | `passwords` | the ask; the build lines; the window on its lock screen, which says it locks after 5 minutes idle; the reply | `narrate.tool_step`; the lock words and the reply are the agent's |
 | `whyhere` | a file open; "where did this come from?"; the Brain's own sentence about it; the word "brain"; the Brain window | the Brain's `focus` and `launcher._whyhere`, `_brain` |
 | `draw` | the ask; "Drawing “How a VPN works”"; four boxes; the agent's explanation | `agentd.picture`; the explanation is the agent's |
+| `tell-me-when` | the ask; "Making a note to tell you: New file in Downloads"; the reply; another window, some other work; "lease.pdf is in Downloads." with Open | `narrate.tool_step`, `standing.Firing.line` through `autopilot.Autopilot`; the reply is the agent's |
 | `toolchain` | the Now card with the route and its why; an amber step with its command, the counter near 40 s; the next step; the card goes done in the same moment as "Installed rust. cargo is ready." and its Undo and Details | the Now card's own words, `narrate.shell_step`; the plan's steps and the reply are the agent's |
 | `tests` | the ask; "Watching Shop tests"; the Watching card counting; the reply; the card reads "done in 3 min" and "finished" as the line says "Shop tests is done in 3 min." | `jobs.ending`, the Watching card |
 | `code-picture` | the ask; "Drawing “How the shop modules fit”"; cli, server and store with one lit; the explanation | `agentd.picture`; the boxes and the explanation are the agent's |
@@ -400,7 +401,7 @@ Where a scene is less than the whole tip, it says so here, so the next person do
   renderer's JS keeps the timing and vocabulary the validator keeps.
 - `tests/test_tip_truth.py` is the truth test above. It needs PySide6 (the shell's own QML makes some of the
   sentences) and is skipped as a whole where QtQml is not installed.
-- `tests/test_tips.py` holds the twenty scenes as a table: every row has beats and `validate(tip, strict=True)`
+- `tests/test_tips.py` holds the twenty-one scenes as a table: every row has beats and `validate(tip, strict=True)`
   passes, each runs 6 to 10 s and ends on its payoff, not a clearing. It draws them: every row with `card = true`
   renders its poster with no text under 12 px, none cut short and nothing off the poster, no poster shows a name (a
   Now card's task included), a number or a value of the machine or a label on a button, and none uses orange beyond
@@ -410,7 +411,7 @@ Where a scene is less than the whole tip, it says so here, so the next person do
   three stage frames of each Start-here tip (the ask, the work, the result) differ from one another, and reduced
   motion draws three stills. Replaying any tip (a seek back to the start) raises no QML error: the harness collects
   what QML says at run time, because a binding that throws is a message on stderr and not an exception.
-  It saves the contact sheet of the twenty posters and the one of the twenty stage payoffs on every run, and
+  It saves the contact sheet of the twenty-one posters and the one of the twenty-one stage payoffs on every run, and
   keeps them in `BOMBADIL_SCREENS` when that is set, with a picture of each tip and the three stage frames of each
   Start-here tip.
 - `tests/test_stone_qml.py` holds the stone: its faces, its pose, `animate`, `ink`, the 16 px drawing.

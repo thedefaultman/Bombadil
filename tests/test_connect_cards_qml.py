@@ -133,8 +133,8 @@ class Bar:
         QtCore.QMetaObject.invokeMethod(self.pill, "handle", QtCore.Q_ARG("QVariant", ev))
         self.pump()
 
-    def card(self, card):
-        self.feed(type="card", card=card)
+    def card(self, card, **more):
+        self.feed(type="card", card=card, **more)
 
     def proposal(self, **p):
         self.feed(type="proposal", proposal=p)
@@ -1153,6 +1153,115 @@ def test_twelve_rows_scroll_inside_the_card_and_the_card_keeps_its_limit(bar):
     assert bar.host.property("height") <= 560 + 28
     flick = flickable(bar.item("listFace"))
     assert flick.property("contentHeight") > flick.property("height")
+
+
+def autopilot_card(paused=False):
+    """The card autopilot.py makes, with two groups."""
+    row = {"sub": "Looks when Downloads changes, no AI", "when": "", "state": "active"}
+    both = [{"id": "pause", "label": "Pause"}, {"id": "stop", "label": "Stop"}]
+    rows = [{**row, "id": "promise-iso", "title": "The ISO is done", "section": "Promises", "actions": both, "when": "17:00",
+             "opens": {"kind": "card", "value": "promise-iso"}},
+            {**row, "id": "watch-pdfs", "title": "New PDFs", "section": "Watching", "actions": both,
+             "opens": {"kind": "card", "value": "watch-pdfs"}},
+            {**row, "id": "watch-site", "title": "The site", "section": "Watching",
+             "opens": {"kind": "card", "value": "watch-site"}, "state": "gone" if paused else "warn",
+             "when": "paused" if paused else "",
+             "actions": [{"id": "resume", "label": "Resume", "style": "primary"} if paused else both[0], both[1]]}]
+    return list_card(id="autopilot", title="Autopilot", source="autopilot", rows=rows, say="This runs on its own.")
+
+
+def test_a_list_in_groups_says_each_group_once(bar):
+    bar.card(autopilot_card())
+    assert bar.texts("rowSection") == ["Promises", "Watching"]
+    assert bar.texts("rowTitle") == ["The ISO is done", "New PDFs", "The site"]
+    heads = {i.property("text"): bar.where(i)[1] for i in bar.items("rowSection")}
+    at = {i.property("text"): bar.where(i)[1] for i in bar.items("rowTitle")}
+    assert heads["Promises"] < at["The ISO is done"] < heads["Watching"] < at["New PDFs"] < at["The site"]
+    bar.snap("list-autopilot")
+    bar.card(list_card())
+    assert bar.texts("rowSection") == []          # the other lists have no groups
+    assert not bar.warnings
+
+
+def test_pausing_with_the_keyboard_leaves_the_keyboard_there(bar):
+    bar.card(autopilot_card())
+    pause = sorted((b for b in bar.items("rowAction") if b.property("label") == "Pause"), key=lambda b: bar.where(b)[1])[-1]
+    pause.forceActiveFocus()
+    bar.forget()
+    bar.key(QtCore.Qt.Key_Return)
+    assert bar.sent == [{"type": "card_action", "card": "autopilot", "row": "watch-site", "action": "pause"}]
+    bar.card(autopilot_card(paused=True))
+    bar.forget()
+    bar.key(QtCore.Qt.Key_Return)
+    assert bar.sent == [{"type": "card_action", "card": "autopilot", "row": "watch-site", "action": "resume"}]
+    row = sorted(bar.items("listRow"), key=lambda r: bar.where(r)[1])[1]
+    row.forceActiveFocus()
+    bar.card(autopilot_card())
+    bar.forget()
+    bar.key(QtCore.Qt.Key_Return)
+    assert bar.sent == [{"type": "card_action", "card": "autopilot", "row": "watch-pdfs", "action": "open"}]
+    assert not bar.warnings
+
+
+def long_list(n=20):
+    row = autopilot_card()["rows"][1]
+    return list_card(id="autopilot", title="Autopilot", source="autopilot",
+                     rows=[{**row, "id": f"watch-w{i}", "title": f"Watcher {i}"} for i in range(n)], say="x")
+
+
+def test_a_list_drawn_again_does_not_come_back_once_it_is_put_away(bar):
+    bar.card(autopilot_card())
+    bar.card(autopilot_card(paused=True), refresh=True)
+    assert "Resume" in [b.property("label") for b in bar.items("rowAction")]
+    bar.call("dismissCard")
+    bar.card(autopilot_card(), refresh=True)
+    assert bar.pill.property("card") is None
+    bar.card(list_card())
+    bar.card(autopilot_card(), refresh=True)              # nor does it take another card's place
+    assert dict(bar.pill.property("card").toVariant())["id"] == list_card()["id"]
+
+
+def test_the_window_a_row_opens_leaves_the_list_beside_it(bar):
+    bar.card(autopilot_card())
+    bar.pill.setProperty("cardAt", 0)
+    row = sorted(bar.items("listRow"), key=lambda r: bar.where(r)[1])[0]
+    bar.click(row)
+    assert bar.sent_of("card_action")[-1]["action"] == "open"
+    bar.call("windowOpened")
+    assert bar.pill.property("card") is not None
+    bar.pill.setProperty("clickedAt", 0)
+    bar.call("windowOpened")                                # any other window still takes the place
+    assert bar.pill.property("card") is None
+
+
+def test_the_keyboard_walks_a_long_list_and_the_list_follows(bar):
+    bar.card(long_list())
+    host = bar.item("cardHost")
+    assert QtCore.QMetaObject.invokeMethod(host, "focusBox", QtCore.Qt.DirectConnection, QtCore.Q_RETURN_ARG("QVariant"))
+    assert bar.win.activeFocusItem().objectName() == "listRow"
+    face = bar.item("listFace")
+
+    def in_view():
+        it = bar.win.activeFocusItem()
+        top = it.mapToItem(face, QtCore.QPointF(0, 0)).y()
+        return top >= -1 and top + it.height() <= face.height() + 1
+    for _ in range(45):
+        bar.key(QtCore.Qt.Key_Tab)
+        bar.pump(0.02)
+        assert in_view(), bar.win.activeFocusItem().objectName()
+    for _ in range(45):
+        bar.key(QtCore.Qt.Key_Backtab)
+        bar.pump(0.02)
+        assert in_view()
+    bar.key(QtCore.Qt.Key_Escape)
+    assert bar.pill.property("card") is None and bar.win.property("handOffs") >= 1
+    assert not bar.warnings
+
+
+def test_a_list_with_nothing_to_press_does_not_take_the_keyboard(bar):
+    bar.card(list_card(id="autopilot", title="Autopilot", source="autopilot", rows=[], say="Nothing runs on its own."))
+    assert not QtCore.QMetaObject.invokeMethod(bar.item("cardHost"), "focusBox", QtCore.Qt.DirectConnection,
+                                               QtCore.Q_RETURN_ARG("QVariant"))
 
 
 def owner(bar):

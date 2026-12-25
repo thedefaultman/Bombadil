@@ -254,6 +254,28 @@ beats = [
 ]
 
 [[tip]]
+id = "tell-me-when"
+section = "work"
+order = 6
+line = "Ask to be told when something happens."
+words = "Tell me when a file lands in Downloads"
+marks = []
+needs = ["model"]
+card = false
+tried_when = ["words", "tool:promise", "tool:set_watcher"]
+captions = ["You ask", "It works", "You have it"]
+beats = [
+  { type = "Tell me when a file lands in Downloads" },
+  { key = "enter", phase = 1 },
+  { stone = "working", line = "On it", tag = "template", counter = true },
+  { line = "Making a note to tell you: New file in Downloads", tag = "template" },
+  { stone = "done", line = "I am watching Downloads for you.", tag = "model" },
+  { window = "Notes", tag = "model", doc = true, from = "left" },
+  { stone = "rest", line = "lease.pdf is in Downloads.", tag = "template", buttons = ["Open"], phase = 2 },
+  { hold = 500 },
+]
+
+[[tip]]
 id = "toolchain"
 section = "code"
 order = 1

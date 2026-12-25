@@ -354,9 +354,11 @@ they are (`ensure_ascii` off, and an escaped fallback for a lone surrogate), so 
 emoji is a third of that.
 
 - `{"type": "notice", "id", "source": "mail", "line", "tone": "step"|"ask"|"done"|"error", "actions":
-  [{"id", "label", "style": "primary"|"quiet"}], "ttl", "at"}`: a line above the pill, sent to every client
+  [{"id", "label", "style": "primary"|"quiet"}], "ttl", "at", "keep"?}`: a line above the pill, sent to every client
   and to one that joins later, and again with the same `id` when it changes. At most four are live
-  (the oldest that is not an error goes, so news cannot push off a warning); `ttl` 0 waits, else it ends by itself. `{"type": "notice_end", "id"}` says it is gone.
+  (the oldest that is not an error goes, so news cannot push off a warning, and one with `keep`, a line the person
+  asked to be told, goes after the ordinary ones); `ttl` 0 waits, else it ends by itself. `{"type": "notice_end",
+  "id"}` says it is gone, with `"room": true` when it only made room for another.
 - Client to agentd: `{"type": "notice_action", "id", "action"}` (a chip; the notice ends unless the action
   failed or changed it, and a failure is said on the notice itself) and `{"type": "notice_dismiss", "id"}`.
   Both are refused, like a press, to a process inside an agent's turn, one that has gone or one agentd cannot name
@@ -570,7 +572,9 @@ lives in `shell/`, `packaging/`, `iso/`, `scripts/` and `share/skills/`.
   view; the warning is there the moment that turn ends. The line it covered ages under it as it would have.
   News that waits behind a sticky line ends the stickiness when the line's own time is up (`fadeAfter`), so
   the line gives way and the news is seen; typing "undo" still undoes. News behind the setup line waits for
-  the machine to be ready, and agentd's `ttl` may end it first (its Mail view has the mail).
+  the machine to be ready, and agentd's `ttl` may end it first (its Mail view has the mail). A notice with `keep`
+  (a promise that came true) does not wait for the setup line, nor for a line that stays for its card once that
+  has been read, and shows for 8 seconds over a running turn ([the shell](architecture/shell.md#notices)).
 - A `notice_end` for the line being hovered keeps it, without its chips, until the pointer leaves (a notice
   behind it goes at once), except that agentd ends a notice as it answers a chip: one the person pressed a
   chip of goes at once, though the pointer is still on it. The count of hovers is the stage's, so the
