@@ -446,6 +446,12 @@ CLICKS = [
     (button("Apply", near="Language English Apply"), NOTHING),
     (button("Save and exit", form=True, submit=True, form_writes=True, typed=True), NOTHING),
     (button("Pay someone new"), NOTHING), (button("Pay someone new", form=True, submit=True), LEAVING),
+    # The page says what the press does.
+    *[(button(n, near="Check your details. By submitting this form you declare that they are true.", form=True,
+              submit=True), LEAVING) for n in ("Continue", "OK", "Confirm")],
+    (button("Continue", near="Your payment. Your card will be charged on 3 May."), LEAVING),
+    (button("Continue", near="Your card will not be charged yet."), NOTHING),
+    (button("Next", near="By submitting this form you declare that they are true."), NOTHING),
     # A dot in a sum or an address ends no question, and the act is before it.
     (button("Yes", near="Send £12.50 to alex? Yes No"), LEAVING),
     (button("Yes", near="Forward or send this to alex@example.com? Yes No"), LEAVING),

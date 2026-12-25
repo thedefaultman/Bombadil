@@ -453,6 +453,7 @@ typing = "signin"
 #   makes     acts that are none when what they make or change is one of `own`, the person's own things that nobody
 #             else hears of ("Create a new token", "Update my address"), or in a box that is called so: "New folder", and
 #             in it "Create". `new` is what may stand before the thing in the name of such a box.
+#   tells     beside a "Continue" or an "OK", that its press does what the sentence says ("By submitting this form")
 #   after     words that make a thing of the act before them when the name ends there ("Publish history")
 #   things    acts that are things too, and `about` what is said of a thing ("Order details", "Post title")
 #   turns     turn the act right before them round ("Dela inte")
@@ -586,6 +587,8 @@ own = ["token", "tokens", "access token", "personal access token", "api token", 
        "signature", "shortcut", "bookmark", "collection", "view", "backup", "reminder", "alarm", "alert", "price alert",
        "job alert", "search alert"]
 new = ["create", "new", "add", "make", "generate", "edit", "change", "update", "rename", "save"]
+tells = ["by submitting", "by sending", "by placing", "by paying", "by signing", "by publishing", "will be charged",
+         "we will charge", "will be sent to", "will be submitted", "payment will be made", "payment will be taken"]
 after = ["settings", "setting", "preferences", "history", "date", "options", "count", "counts", "stats", "statistics",
          "menu", "tracking", "tracker", "guidelines", "policy", "faq", "logo", "logos"]
 things = ["post", "order", "purchase", "book", "transfer", "call", "bid", "vote", "reserve", "comment", "message",
@@ -676,6 +679,7 @@ own = ["token", "zugriffstoken", "api-token", "schlüssel", "api-schlüssel", "s
        "merkliste", "einkaufsliste", "playlist", "ordner", "unterordner", "datei", "dokument", "notiz", "entwurf",
        "kopie", "label", "tag", "filter", "regel", "vorlage", "signatur", "lesezeichen", "sammlung", "erinnerung"]
 new = ["neu", "neue", "neuer", "neues", "neuen", "erstellen", "anlegen", "bearbeiten"]
+tells = ["mit dem absenden", "mit absenden", "durch das absenden", "durch absenden", "wird belastet"]
 final = ["absenden", "abschicken", "einreichen", "übermitteln", "veröffentlichen", "jetzt senden", "jetzt bezahlen",
          "jetzt zahlen", "jetzt kaufen", "jetzt bestellen", "jetzt überweisen", "löschen", "wirklich", "sicher"]
 quiet = ["teilen durch", "folgen #", "senden rückgängig", "ordnen nach", "speicherplatz freigeben",
@@ -729,6 +733,7 @@ own = ["jeton", "jeton d'accès", "clé", "clé api", "clé ssh", "mot de passe"
        "sous-dossier", "fichier", "document", "note", "brouillon", "copie", "libellé", "étiquette", "filtre", "règle",
        "modèle", "signature", "favori", "collection", "rappel", "alerte"]
 new = ["nouveau", "nouvelle", "créer", "ajouter", "modifier"]
+tells = ["en envoyant", "en soumettant", "en validant", "sera débité", "sera débitée"]
 final = ["soumettre", "publier", "envoyer maintenant", "envoyer votre", "envoyer la", "envoyer le", "envoyer ce",
          "envoyer cette", "l'envoyer", "payer maintenant", "supprimer", "sûr", "sûre", "vraiment"]
 quiet = ["suivre ma commande", "suivre mon colis", "suivre la commande", "suivre le colis", "suivre un colis",
@@ -780,6 +785,7 @@ own = ["token", "token de acceso", "clave", "clave api", "clave de api", "clave 
        "lista de reproducción", "carpeta", "subcarpeta", "archivo", "documento", "nota", "borrador", "copia", "etiqueta",
        "filtro", "regla", "plantilla", "firma", "marcador", "colección", "recordatorio", "alerta"]
 new = ["nuevo", "nueva", "crear", "añadir", "editar"]
+tells = ["al enviar", "al confirmar", "se le cobrará", "se enviará a"]
 final = ["publicar", "entregar", "enviar ahora", "enviarlo", "enviarla", "enviar su", "enviar tu", "enviar la",
          "enviar el", "enviar este", "enviar esta", "pagar ahora", "eliminar", "borrar", "seguro", "segura"]
 quiet = ["seguir comprando", "seguir leyendo", "seguir viendo", "seguir sin", "seguir editando", "seguir navegando",

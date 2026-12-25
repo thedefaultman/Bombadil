@@ -824,6 +824,7 @@ class Table:
         spaced = [w for w in self._langs if isinstance(w, _Words)]
         self._english = [w for w in spaced if "en" in w.codes]
         self._confirms = frozenset(p for w in spaced for p in w.yes.all & w.inside.all)
+        self._tells = _Said(p for spec in raw["words"].values() for p in spec.get("tells", ()))
         self._onward = frozenset(_phrase(p) for spec in raw["words"].values() for p in spec.get("onward", ()))
         speak: dict[Phrase, list[_Words]] = {}
         for w in spaced:
@@ -1043,6 +1044,8 @@ class Table:
         if look.in_dialog and self._names_act(look.dialog, look):
             return True
         near = _ends(look.t.near)
+        if self._tells.anywhere(_parts(near)):
+            return True
         if said & self._confirms:       # "Confirm" beside "Transfer 50 to alex" needs no question
             return self._names_act(_parts(near), look)
         # A question over something to choose from or to fill in is answered there, and "Continue" only goes on: "Do you
@@ -1167,9 +1170,9 @@ class _Wrong(Exception):
     """What is wrong with the table: one plain sentence."""
 
 
-_LISTS = ("acts", "inside", "dialog", "yes", "onward", "final", "makes", "own", "new", "opens", "opened", "pages", "menus", "money", "wares", "chosen", "quiet", "after",
+_LISTS = ("acts", "inside", "dialog", "yes", "onward", "final", "tells", "makes", "own", "new", "opens", "opened", "pages", "menus", "money", "wares", "chosen", "quiet", "after",
           "turns", "things", "about", "leads", "joins", "nots", "local", "objects", "tails", "codes")
-_ONLY_SPACED = ("onward", "final", "makes", "own", "new", "opens", "opened", "menus", "objects", "things", "about", "turns", "leads", "nots", "local", "last")
+_ONLY_SPACED = ("onward", "final", "tells", "makes", "own", "new", "opens", "opened", "menus", "objects", "things", "about", "turns", "leads", "nots", "local", "last")
 _HOST = re.compile(r"(?:\*\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*(?:\.\*)?")
 _CODE = re.compile(r"[a-z]{2,3}")
 _BOX_LISTS = ("signin", "signin_paths", "code", "code_alone", "pay", "search", "search_buttons", "search_submits",
