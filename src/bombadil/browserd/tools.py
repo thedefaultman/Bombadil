@@ -125,9 +125,13 @@ SLOW = "The browser did not answer in time. It may have done that, so look at th
 RULE_5 = ("This turn has read other people's words, so the hands go only to addresses the user typed, links "
           "on the pages you looked at, and a web search. Search for it, or ask the user for the address.")
 IN_THE_BOX = "Your text is in the box."
-LINK_WAITS = ("The user has the browser{at}, so that link was not opened over their page. Leave the browser "
-              "alone, and give them the address in your closing line if they need it.")
+HAS_IT = "The user has the browser{at}"
+WAITS_FOR_THEM = "The browser waits for the user to press a button there{at}"
+LINK_WAITS = (", so that link was not opened over it. Leave the browser alone, and give them the address in your "
+              "closing line if they need it.")
 YOURS = "You have the browser"
+THEIRS_TO_PRESS = "That button is yours to press"
+WORKED = "clicking or typing on a page in the browser"      # what a turn that runs again had done there
 THIS_BUTTON = "this button"
 OFF = {"on": False, "line": "", "host": ""}
 
@@ -167,14 +171,15 @@ LEFT = {
     "asked": "Say continue when you are done.",
     "pressed": GO_ON,
 }
-NOT_YOURS = ("The user has the browser{at}. Leave it alone for the rest of this turn: finish anything else, "
-             "then end with one short line saying what is left.")
-WAITED_ON = NOT_YOURS.replace("The user has the browser{at}.",
-                              "The browser waits for the user to press a button there{at}.")
+NOT_YOURS = (HAS_IT + ". Leave it alone for the rest of this turn: finish anything else, then end with one "
+             "short line saying what is left.")
+WAITED_ON = NOT_YOURS.replace(HAS_IT, WAITS_FOR_THEM)
 THEIRS = "it is the user's to "             # (the service says it too, of a link that answers somebody)
 THEIR_PRESS = THEIRS + "press."
-WAITS = ("Do what else is left on the page first, then end with one short line saying it is ready; never say "
-         "it was sent.")
+WAITS = ("Do what else is left on this page first, without leaving it (the button would wait no more), then end "
+         "with one short line saying it is ready; never say it was sent.")
+NO_MORE = ("{button} does not wait for the user any more (its page changed, you left it, or they are done with it): "
+           "never say it is ready.")
 HANDED = ("signin", "code", "puzzle", "pay", "file", "shared", "dialog")   # the stops that hand it over
 HAPPENED = {
     "navigated": "The page changed, so look again before you use a ref.",
@@ -524,6 +529,8 @@ class Broker:
         self._persons = True                    # the running turn is one the person asked for, and since
         self._watched = True                    # ... and one with somebody there to watch the hands
         self._taken = ""                        # why the person has the browser for the rest of this turn
+        self._said_waits = ""                   # the button that this turn was last told waits for them
+        self.acted = False                      # the running turn has pressed or written something on a page
         self._hiding: set[str] = set()          # calls under way that put something of ours before the panel
         self._hid_until = 0.0                   # ... and until when the panel's going is still their doing
         self._hand: Hand | None = None
@@ -547,6 +554,7 @@ class Broker:
             return
         self._turn, self._persons, self._watched = turn, persons, watched
         self._taken, self._hid_until = "", 0.0
+        self._said_waits, self.acted = "", False
         self._hiding.clear()
         if session is None or session != self._talk.session:
             self._talk = Talk(session)
@@ -667,6 +675,11 @@ class Broker:
     def out(self) -> bool:
         """Is there a hand on the browser, or has the running turn lost it to the person?"""
         return self._hand is not None or bool(self._taken)
+
+    @property
+    def refuses(self) -> bool:
+        """Does every browser call of the running turn get a no, whatever it asks for?"""
+        return bool(self._taken) or not self._watched or (self._hand is not None and self._hand.kept)
 
     @property
     def wants(self) -> str:
@@ -797,19 +810,24 @@ class Broker:
     async def make_way(self) -> str:
         """The machine is about to put its own panel away, or to open a link of its own in it. Its hand goes
         first, or the service takes what happens to the page for the person's doing; the next look begins a
-        new one. A browser the person has is left as it is: then this is the sentence that says so, else
-        ""."""
+        new one. A browser the person has is left as it is, and so is one where a button waits for them, also
+        in the turn that left it there: then this is the sentence that says so, else ""."""
         try:
             self._may()
         except Refused as e:
             return str(e)
+        if self.wants:
+            return WAITED_ON.format(at=_at(self._hand.host))
         await self._put_away()
         return ""
 
     def link_waits(self) -> str:
-        """What a program is told whose link was not opened, because the person has the browser. (Not
-        `make_way`'s sentence: that one can name a button, and what a command prints is in the turn's log.)"""
-        return LINK_WAITS.format(at=_at(self._hand.host if self._hand is not None else ""))
+        """What a program is told whose link was not opened, because the browser is the person's or waits for them.
+        (Not `make_way`'s sentence: that one can name a button, and what a command prints is in the turn's
+        log.)"""
+        hand = self._hand
+        waits = hand is not None and hand.wants and hand.holder != "person"
+        return (WAITS_FOR_THEM if waits else HAS_IT).format(at=_at(hand.host if hand is not None else "")) + LINK_WAITS
 
     async def _put_away(self) -> None:
         hand = self._hand
@@ -835,6 +853,7 @@ class Broker:
                 if e.code in ("taken", "hidden"):
                     went = getattr(e, "went", None)
                     hand.went = went if isinstance(went, dict) else {}
+                    self.acted = self.acted or bool(hand.went)
                     await self._hear(hand)
                     if self._hand is not hand and not self._taken:   # it was the machine's own panel (`_learn`)
                         if fresh and not again:
@@ -867,6 +886,9 @@ class Broker:
         if got.get("done") is not True:
             raise Refused("The browser did not do that. Look at the page again.")
         hand.looked = True
+        self.acted = self.acted or op in ("hands_click", "hands_type", "hands_key")
+        if self._said_waits:
+            await self._hear(hand)      # is that still so? (the watch may be a moment behind this answer)
         return got
 
     async def _out(self, call: Call, fresh: bool) -> Hand:
@@ -900,6 +922,7 @@ class Broker:
             if not hand.wants:             # (the watch has said so by now, unless it is between two calls)
                 hand.wants = hand.wanted = label
                 self._refresh()
+            self._said_waits = label
             if why == "unreadable" or not button:
                 first = f"That button has no name I can read, so {THEIR_PRESS}"
             elif button == "Enter":
@@ -928,6 +951,10 @@ class Broker:
                                           "shown. Look with `find` for the part you want.]")
             lines += ["", text or "(nothing to read on it)"]
         taken = [self._theirs()] if self._taken else []      # it was done, and then they took the browser
+        if self._said_waits and not taken and not self.wants:
+            # Told that it waits, the model ends by saying that it is ready, and there would be nothing to press.
+            button = "That button" if self._said_waits == THIS_BUTTON else f"“{self._said_waits}”"
+            more, self._said_waits = _also(more, NO_MORE.format(button=button)), ""
         word = secrets.token_hex(6)   # 48 bits: more than a page can guess by listing
         first = " ".join(s for s in (DID[op], *happened, more, *taken) if s)
         return "\n".join([first, mail_tools._begin(word), *lines, mail_tools._end(word)])

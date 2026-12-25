@@ -434,8 +434,9 @@ async def test_a_button_that_reaches_people_waits_and_the_machine_may_go_on_else
     ok, text = await told("click", ref="e1")
     assert not ok
     assert text == ("“Send invitation” reaches other people, so it is the user's to press. The pointer is on it, and "
-                    "its label says that it is theirs. Do what else is left on the page first, then end with one short "
-                    "line saying it is ready; never say it was sent.")
+                    "its label says that it is theirs. Do what else is left on this page first, without leaving it (the "
+                    "button would wait no more), then end with one short line saying it is ready; never say it was "
+                    "sent.")
     assert told.broker.wants == "Send invitation" and not told.broker.taken_over
     assert told.rows[-1] == {"on": True, "line": "Yours: Send invitation", "host": "example.com"}
     assert (await told("type", ref="e2", text="alex"))[0]        # the hand is still the machine's
@@ -444,6 +445,40 @@ async def test_a_button_that_reaches_people_waits_and_the_machine_may_go_on_else
     await until(lambda: told.row() == "You have the browser")
     ok, text = await told("click", ref="e1")
     assert not ok and text.startswith("The user pressed the button themselves at example.com")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("button, named", [("Send", "“Send”"), ("", "That button")])
+async def test_a_button_that_waits_no_more_is_said_once_with_the_next_answer(browserd, told, button, named):
+    """The turn was told that it waits, and would end by saying that it is ready."""
+    said = f"{named} does not wait for the user any more"
+    browserd.links = ["https://example.com/other"]
+    await told("look")
+    browserd.stop_at("hands_click", "leaving" if button else "unreadable", button)
+    await told("click", ref="e1")
+    ok, text = await told("look")
+    assert ok and said not in text and told.row() == f"Yours: {button or 'this button'}"
+
+    def another_page(given):
+        browserd.hand.wants = None              # (the watch is told of it no sooner than the answer is there)
+        browserd.hand.seq += 1
+        return {"happened": ["navigated"]}
+    browserd.results["hands_open"] = another_page
+    ok, text = await told("open", url="https://example.com/other")
+    assert ok and text.partition("\n")[0].endswith(f"{said} (its page changed, you left it, or they are done with it): "
+                                                   "never say it is ready.")
+    assert told.row() == "" and said not in (await told("look"))[1]
+
+
+@pytest.mark.asyncio
+async def test_a_button_they_pressed_is_not_said_to_wait_no_more(browserd, told):
+    await told("look")
+    browserd.stop_at("hands_click", "leaving", "Send")
+    await told("click", ref="e1")
+    browserd.presses()
+    await until(lambda: told.row() == "You have the browser")
+    ok, text = await told("look")
+    assert not ok and text.startswith("The user pressed the button themselves") and "any more" not in text
 
 
 @pytest.mark.asyncio
@@ -861,6 +896,19 @@ async def test_the_panel_is_not_put_away_from_under_a_person_who_has_it(browserd
     told.broker.begin(2, "s1", persons=False)
     ok, text = await told("put_away", turn=2)
     assert not ok and text.startswith("The user has the browser at example.com.") and browserd.hand is not None
+
+
+@pytest.mark.asyncio
+async def test_a_button_that_waits_is_not_put_away_by_the_turn_that_left_it_there_either(browserd, told):
+    await told("look")
+    browserd.stop_at("hands_click", "leaving", "Send")
+    await told("click", ref="e1")
+    first = browserd.hand
+    ok, text = await told("put_away")
+    assert not ok and text.startswith("The browser waits for the user to press a button there at example.com.")
+    assert "Send" not in text and tools.kept_error(text) == tools.LEFT_FOR_YOU
+    assert browserd.hand is first and told.row() == "Yours: Send"
+    assert (await told("look"))[0]                  # and the hands may still work on that page
 
 
 @pytest.mark.asyncio

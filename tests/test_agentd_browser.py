@@ -763,8 +763,8 @@ async def test_whoever_ran_the_link_is_told_why_it_was_not_opened(browserd, scop
         got = await runs(bar)
         assert got.returncode == 0 and got.stdout == "" and bar.d.panel.urls == []
         assert got.stderr == ("bombadil-browser: The user has the browser at example.com, so that link was not opened "
-                              "over their page. Leave the browser alone, and give them the address in your closing "
-                              "line if they need it.\n")
+                              "over it. Leave the browser alone, and give them the address in your closing line if "
+                              "they need it.\n")
         scope(None)
         got = await runs(bar)
         assert (got.returncode, got.stderr) == (0, "")
@@ -778,6 +778,24 @@ async def test_a_button_they_pressed_during_the_turn_leaves_no_row_after_it(brow
         await bar.ask("write to alex")
         await bar.tool("look")
         browserd.stop_at("hands_click", "leaving", "Send")
+@pytest.mark.asyncio
+async def test_a_link_the_turn_opens_does_not_cover_a_button_that_waits_for_them(browserd, scope):
+    """It would take the row with it, and the turn ends by saying that the button is ready."""
+    async with Bar() as bar:
+        await bar.ask("write to alex")
+        await bar.tool("look")
+        browserd.stop_at("hands_click", "leaving", "Send")
+        await bar.tool("click", ref="e1")
+        scope(TURNS)
+        await _say(bar.tool_w, {"type": "open_url", "url": "https://example.org/x"})
+        got = (await _events_until(bar.tool_r, lambda m: m.get("type") == "open-result"))[-1]
+        assert got["ok"] is False and "Send" not in got["text"] and got["text"].startswith(
+            "The browser waits for the user to press a button there at example.com, so that link was not opened over it.")
+        scope(None)
+        await bar.end()
+        assert bar.d.panel.urls == [] and bar.said(type="wheel") == [{**ROW, "line": "Yours: Send"}]
+
+
         await bar.tool("click", ref="e1")
         await bar.hears(lambda m: m.get("line") == "Yours: Send")
         browserd.presses()
