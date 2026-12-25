@@ -169,7 +169,7 @@ Three pieces, in this order: mail, then messages and connections, then the day. 
    **Where it stands.** Partly shipped on 2026-12-25. The fonts and libraries are on the image and in the package's dependencies ([D-1870](../decisions/everyday-work.md#d-1870)), LibreOffice and pandoc come on first need, and a skill the agent reads keeps the rule that a changed copy lands beside the original ([D-1871](../decisions/everyday-work.md#d-1871)). No agent turn has used it, and nothing was tried on an installed computer. The help log for coursework (choice 2b) is not built. See [documents](../architecture/documents.md).
 8. **Print and scan** as jobs with a chip that counts pages: cups, nss-mdns and avahi, sane-airscan, and tesseract for searchable scans, each installed on first need as an amber step [documents]. Effort S to M.
 9. **Fill and sign.** A PDF form filled into a copy beside the original; "sign it" shows the page on a card with your signature, and the card's Sign is your press. Effort S to M.
-10. **Home restore points**, decided in the first brief and not built, which turn "beside the original" into a real Undo. On 2026-11-12 the installer on `main` creates both the `root` and the `home` snapper config at install time (`snapper_setup` in `bombadil-install`), and no turn takes a restore point of home: `Snapshots` in `src/bombadil/snapshots.py` is built for `root`.
+10. **Home restore points**, decided in the first brief, which turn "beside the original" into a real Undo. Built: a restore point of `/home` goes round every turn, and `undo` puts back the files the turn changed, leaving what was edited since ([undo for your own files](../architecture/home-undo.md)).
 
 ### Build order, and what it stands on
 

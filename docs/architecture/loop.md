@@ -134,7 +134,7 @@ The wire formats are in [LOOP.md](../LOOP.md#agentd--clients).
 
 ## Where state lives
 
-The loop's files sit in `paths.loop_dir()`, in the state directory, and `words.toml` in the config directory: both are in the home folder, which a restore point does not cover ([restore points](restore-points.md)). An install or a refresh carries the config directory to the new system (`install/carry.list`), so the words made come along; the counts and the findings stay behind and start again. The loop has no socket of its own: its messages travel over agentd's.
+The loop's files sit in `paths.loop_dir()`, in the state directory, and `words.toml` in the config directory: both are in the home folder. `undo` never puts the state directory back, and puts `words.toml` back only when a turn changed it and nothing has since ([undo for your own files](home-undo.md)). An install or a refresh carries the config directory to the new system (`install/carry.list`), so the words made come along; the counts and the findings stay behind and start again. The loop has no socket of its own: its messages travel over agentd's.
 
 | Path | Holds | Written by |
 |---|---|---|

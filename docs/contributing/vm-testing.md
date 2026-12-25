@@ -78,7 +78,7 @@ the installer into that disk's GRUB defaults.
 | ISO entry `06-bombadil-install-update-test.conf` | `bombadil.smoke=install-update` | `install-update`: the same as `install`, the live checks, then `bombadil-install /dev/vda --yes`, then power off, except that the system it installs starts as `update` where entry 03's starts as `undo` (`test_entry_06_is_entry_03_with_another_mode_word` keeps the two entries equal in all but that word). |
 | ISO entry `07-bombadil-install-recover-test.conf` | `bombadil.smoke=install-recover` | `install-recover`: the live checks, then `bombadil-install /dev/vda --yes` with GRUB shown on the serial line (`BOMBADIL_INSTALL_GRUB_SERIAL=1`), then power off. It runs no sign-in, driver or lock checks, and the system it installs starts as `recover`. |
 | ISO entry `10-bombadil-safe-graphics.conf`, in every build | none | The plain boot without a graphics driver (`nomodeset`). The service does not run, and no mode boots this entry: the installed disk's own copy of it is read, not started (`layout-safe-graphics-entry`). [Hardware](../architecture/hardware.md#the-way-to-a-picture-on-the-screen) has what it is for. |
-| the installed disk, after entry 03 or 04 | `bombadil.smoke=undo` | `undo`: the common checks, then the brain checks, the layout checks, a restore point, a change, `bombadil undo` and a reboot; after the reboot the common checks run again and `undo-applied` checks that the change is gone, with two checks of the kernel and the root. The install check writes the argument into the installed disk's GRUB defaults through `BOMBADIL_INSTALL_CMDLINE`. |
+| the installed disk, after entry 03 or 04 | `bombadil.smoke=undo` | `undo`: the common checks, then the brain checks, the layout checks, a turn that changes files and the system, a change of the person's own after it, `bombadil undo`, `redo` and `undo` again, and a reboot; after the reboot the common checks run again, `undo-applied` checks that the system change is gone and `undo-files-stay-after-the-restart` that the files are still as before the turn, with two checks of the kernel and the root. The install check writes the argument into the installed disk's GRUB defaults through `BOMBADIL_INSTALL_CMDLINE`. |
 | the installed disk, after entry 06 | `bombadil.smoke=update` | `update`: the common checks and the package checks, then a restore point, the update, its checks, `bombadil undo` and a reboot; after the reboot the common checks run again and the second pass checks that the old build is back ([What `update` does](#what-update-does)). The install check writes the argument the same way. |
 | the refreshed disk, after entry 05 | `bombadil.smoke=refreshed` | `refreshed`: the common checks, the layout checks and the refresh checks, then `bombadil-rollback refresh` and a reboot, which starts the old system from the same GRUB. The refresh check writes the argument the same way. |
 | the installed disk, after entry 07 | `bombadil.smoke=recover` | `recover`: a script of its own that breaks the desktop and restarts until GRUB goes back ([What `recover` does](#what-recover-does)). It runs none of the common checks. The install check writes the argument the same way. |
@@ -603,8 +603,14 @@ Every mode runs the common checks. The catalogue, with every check name, is in
   named as the machine's and one the person writes as theirs, a rename keeps the thing, the Brain window opens),
   the hidden GRUB menu, snapper available, a restore point created that holds a kernel of its own
   (`restore-point-has-a-kernel`) and is filed under snapper's `number` cleanup class so it may be pruned, the
-  installed snapper config keeping 30 and taking no hourly ones with `snapper-cleanup.timer` enabled, an undo
-  across a reboot, and after it `undo-applied`, `undo-kernel-matches-modules` (the kernel that started has a
+  installed snapper config keeping 30 and taking no hourly ones with `snapper-cleanup.timer` enabled, and undo
+  of a person's files ([undo for your own files](../architecture/home-undo.md)): a `!` turn edits, removes, makes
+  and renames files and writes `/etc/bombadil-smoke-marker`, then the person changes one of them and adds another.
+  `undo` puts the files back (`undo-put-the-home-file-back`: the renamed folder by the same inode number), keeps what
+  was changed since (`undo-keeps-what-changed-since`), puts what the turn made in the Trash, and leaves another root
+  for the next start (`undo-takes-the-system-back-at-the-next-start`); `redo` puts the turn's files back and the
+  running root again (`redo-keeps-this-system`); a second `undo` undoes it once more, across the reboot. After it
+  `undo-files-stay-after-the-restart`, `undo-applied`, `undo-kernel-matches-modules` (the kernel that started has a
   module folder, and `modinfo` finds btrfs in it) and `undo-layout-kept` (the root is still `subvol=/@` and `/boot`
   still has the kernel). It never runs a cleanup or sees a restore point removed, so pruning itself is not exercised.
 - **Updating the package**, in the `update` mode: the checks in [What `update` does](#what-update-does).
@@ -679,8 +685,8 @@ Every mode runs the common checks. The catalogue, with every check name, is in
   removes the stand-in's marker and `config.toml` but not `~/.config/bombadil/persona.toml`, which holds the
   name the smoke typed. A sign-in that turns ready with no `persona.toml` puts the first-run card up and writes
   the file, and the mail and notification blocks sign in on the stand-in before the voice block does. So the
-  smoke removes the file itself: `forget_persona` (`bombadil-smoke:429`) runs in every mode but `undo` and `update`, after
-  the notification checks and before the sign-in block (`bombadil-smoke:722`), and `no-persona-before-voice`
+  smoke removes the file itself: `forget_persona` (`bombadil-smoke:470`) runs in every mode but `undo` and `update`, after
+  the notification checks and before the sign-in block (`bombadil-smoke:763`), and `no-persona-before-voice`
   does not fail on a second run in a VM that stays up (`vmsmoke`). What stays: in `install` the installer
   carries `~/.config/bombadil` to the disk (it is on `install/carry.list`, and on the encrypted plan's own
   list), so the installed system starts with the name the smoke typed and the voice card does not ask again

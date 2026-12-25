@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from bombadil import providers
+from bombadil import homeundo, providers
 
 
 def test_claude_command_and_events(tmp_path):
@@ -57,7 +57,7 @@ def test_codex_command_and_events(tmp_path):
     assert any("mcp_servers.bombadil-os.command=" in c for c in resumed)
     # A click can take 40 seconds: the CLI must not give up on it before os-mcp does.
     for one in (cmd, resumed):
-        assert one[one.index("mcp_servers.bombadil-os.tool_timeout_sec=120") - 1] == "-c"
+        assert one[one.index("mcp_servers.bombadil-os.tool_timeout_sec=1200") - 1] == "-c"
     env = next(c for c in resumed if "env_vars=" in c)
     assert "HYPRLAND_INSTANCE_SIGNATURE" in env and "WAYLAND_DISPLAY" in env
     lines = [
@@ -641,3 +641,8 @@ def test_the_shell_and_the_fake_provider_say_nothing_about_themselves():
     fake = providers.Fake("x")
     fake.command(providers.Turn("hi"), Path("/tmp"))
     assert not _metas(list(fake.events(["hi"])))
+
+
+def test_codex_waits_longer_for_a_tool_than_an_undo_may_take():
+    """A slow "undo" read as failed would be tried again, and take back one turn more."""
+    assert providers.TOOL_TIMEOUT_SEC > homeundo.HELPER_SECONDS

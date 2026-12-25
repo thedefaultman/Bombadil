@@ -269,7 +269,7 @@ Rectangle {
                 // Working: one line. The agent's own words show their newest end.
                 wrapMode: bar.pill.mode === "working" && bar.pill.flash === "" ? Text.NoWrap : Text.Wrap
                 // A flash (the answer to "why") may take two lines; the working line is one.
-                maximumLineCount: bar.pill.flash !== "" ? 2 : bar.pill.mode === "working" ? 1 : 4
+                maximumLineCount: bar.pill.flash !== "" ? 2 : bar.pill.mode === "working" ? 1 : bar.pill.isAccount ? 14 : 4
                 elide: bar.pill.mode === "working" && bar.pill.source === "agent" ? Text.ElideLeft : Text.ElideRight
             }
 
@@ -372,7 +372,7 @@ Rectangle {
             readonly property bool flashed: bar.pill.mode === "working" && bar.pill.flashUndo !== null
             visible: bar.notice === null
                      && ((bar.pill.mode === "closing" && (buttons || keptChips.count > 0 || bar.pill.offers.length > 0))
-                         || (bar.pill.mode === "local" && bar.pill.undoMsg !== null) || flashed)
+                         || (bar.pill.mode === "local" && (bar.pill.undoMsg !== null || bar.pill.canRedo)) || flashed)
             columns: apart ? 1 : 2
             columnSpacing: 8
             rowSpacing: 6
@@ -397,7 +397,7 @@ Rectangle {
                 spacing: 8
                 Text {
                     font.family: Kit.Theme.fontFamily
-                    visible: bar.pill.irreversible && !closingRow.flashed
+                    visible: bar.pill.mode === "closing" && bar.pill.irreversible
                     text: "can’t be undone"
                     color: Kit.Theme.badInk
                     font.pixelSize: Kit.Theme.captionSize
@@ -419,6 +419,12 @@ Rectangle {
                              || (bar.pill.sticky && (bar.pill.mode === "local" || (bar.pill.changed && !bar.pill.stopped)))
                     label: "Undo"
                     onClicked: closingRow.flashed ? bar.pill.undoFlash() : bar.pill.undo()
+                }
+                LineButton {
+                    objectName: "redoButton"
+                    visible: bar.pill.canRedo
+                    label: "Redo"
+                    onClicked: bar.pill.redo()
                 }
                 LineButton {
                     objectName: "detailsButton"

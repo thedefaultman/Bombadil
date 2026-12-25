@@ -48,6 +48,12 @@ class FakeSnaps(snapshots.Snapshots):
         return True
 
 
+@pytest.fixture(autouse=True)
+def own_state(tmp_path, monkeypatch):
+    """The rollback tool keeps the undo and redo records in the state folder: never the real one."""
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+
+
 def rpc(server, method, params=None, mid=1):
     return server.handle({"jsonrpc": "2.0", "id": mid, "method": method, "params": params or {}})
 
@@ -118,6 +124,19 @@ def test_undo_inside_a_turn_skips_that_turns_snapshot(monkeypatch):
     monkeypatch.setenv("BOMBADIL_TURN_SNAPSHOT", "2")
     r = call(s, "rollback")
     assert "snapshot 1" in r["content"][0]["text"] and s.snaps.rolled == 1
+
+
+def test_rolling_back_to_a_named_restore_point_is_remembered_and_ends_redo(monkeypatch):
+    monkeypatch.delenv("BOMBADIL_TURN_SNAPSHOT", raising=False)
+    s = make()
+    call(s, "snapshot", description="turn:1: install htop")
+    call(s, "snapshot", description="turn:2: more")
+    call(s, "rollback")
+    assert (paths.state_dir() / "redo.json").exists()
+    text = call(s, "rollback", number=1)["content"][0]["text"]
+    assert text == "Going back to before “x” when this computer restarts. (your files stay as they are)"
+    assert s.snaps.rolled == 1 and not (paths.state_dir() / "redo.json").exists()
+    assert json.loads((paths.state_dir() / "undo.json").read_text())["snapshot"] == 1
 
 
 def test_serve_over_stdio():
