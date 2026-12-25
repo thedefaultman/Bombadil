@@ -384,9 +384,11 @@ BRAIN_NOTES = {"brain": "opened the Brain", "whyhere": "the brain answered in th
 # for this long, the line says so instead of staying on its last words; the watchdog looks every tick.
 NO_PROGRESS_SECS = 30.0
 WATCHDOG_TICK = 5.0
-# A CLI that waits for the network says so again at least about once a minute (Codex) and says nothing when it is back:
-# a longer silence than this between two notices means it got through in between.
-OFFLINE_GAP = 90.0
+# A CLI that waits for the network says so again after each attempt and says nothing when it is back: a silence longer
+# than this between two notices means it got through in between. It has to outlast the longest wait between two real
+# notices, on a network that drops packets: Linux gives up a connection after about 127 s, and Codex waits up to about
+# a minute before the next one.
+OFFLINE_GAP = 240.0
 # How long what homefix says (a file moved aside, lines it could not keep) stays above the pill.
 HOMEFIX_NOTICE_SECS = 120.0
 # What a failed result says when the account, not the request, is the problem (then the provider's

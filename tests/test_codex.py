@@ -388,5 +388,9 @@ async def test_no_sign_in_starts_by_itself_over_a_login_that_is_still_stored(hom
     assert started == []
 
 
+def test_the_gap_that_means_it_got_through_outlasts_the_longest_wait_between_two_notices():
+    assert agentd.OFFLINE_GAP > 127 + 63        # a connection attempt into dropped packets, then the longest pause
+
+
 def test_the_offline_wait_is_only_codexs(codex):
     assert codex.offline_limit == 180.0 and providers.Claude("x").offline_limit is None
