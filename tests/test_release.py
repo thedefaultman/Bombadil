@@ -924,3 +924,230 @@ def test_verify_repo_leaves_no_scratch_folder_behind_whether_the_repository_veri
     assert list(tmp.iterdir()) == []
 
 
+# ==================================================================================================================
+# 4. dev-key.sh and make-signing-key.sh
+# ==================================================================================================================
+
+@needs_gpg
+def test_dev_key_makes_one_key_in_a_folder_and_prints_the_same_fingerprint_every_time(work):
+    d = work / "dev"
+    first = run([DEV_KEY, d])
+    assert first.returncode == 0, first.stderr
+    fpr = first.stdout.strip()
+    assert FPR.match(fpr) and first.stdout == fpr + "\n" and first.stderr == ""
+    assert sorted(p.name for p in d.iterdir()) == ["fingerprint", "gnupg", "public.asc"]
+    assert (d / "fingerprint").read_text() == fpr + "\n" and stat.S_IMODE((d / "gnupg").stat().st_mode) == 0o700
+    before = {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in (d / "fingerprint", d / "public.asc")}
+    second = run([DEV_KEY, d])
+    assert second.returncode == 0 and second.stdout == first.stdout
+    assert {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in before} == before
+    # A relative folder is the same folder.
+    relative = run([DEV_KEY, d.name], cwd=d.parent)
+    assert relative.stdout == first.stdout
+
+
+@needs_gpg
+def test_the_development_key_signs_and_its_public_key_verifies_what_it_signed(work):
+    d = work / "dev"
+    fpr = run([DEV_KEY, d]).stdout.strip()
+    rows = show_keys(d / "public.asc", work)
+    assert fingerprints(rows) == [fpr] and [r[0] for r in rows].count("pub") == 1
+    pub = next(r for r in rows if r[0] == "pub")
+    assert pub[6] == "" and set(pub[11].lower()) >= {"c", "s"}, "a key that does not expire, and certifies and signs"
+    assert "development key (not for release)" in next(r for r in rows if r[0] == "uid")[9]
+    data = work / "data"
+    data.write_text("a package\n")
+    gpg(d / "gnupg", "--detach-sign", "--local-user", fpr, "--output", f"{data}.sig", data)
+    verifier = make_home(work, "verifier")
+    gpg(verifier, "--import", d / "public.asc")
+    assert gpg(verifier, "--verify", f"{data}.sig", data, check=False).returncode == 0
+    # The public file holds no secret.
+    assert b"PRIVATE" not in (d / "public.asc").read_bytes()
+
+
+@needs_gpg
+def test_dev_key_throws_away_what_an_earlier_run_that_stopped_half_way_left_and_starts_again(work):
+    d = work / "dev"
+    fpr = run([DEV_KEY, d]).stdout.strip()
+    (d / "public.asc").unlink()
+    again = run([DEV_KEY, d])
+    assert again.returncode == 0, again.stderr
+    new = again.stdout.strip()
+    assert FPR.match(new) and new != fpr
+    assert (d / "fingerprint").read_text() == new + "\n"
+    assert fingerprints(show_keys(d / "public.asc", work)) == [new]
+    # What it holds now is a whole key again: the next call leaves it be.
+    assert run([DEV_KEY, d]).stdout.strip() == new
+
+
+@needs_gpg
+def test_dev_key_refuses_a_folder_whose_gnupg_home_would_be_too_long_for_the_agents_socket(work):
+    def folder(home_length: int) -> Path:
+        fill = home_length - len("/gnupg") - len(str(work)) - 1
+        return work / ("d" * fill)
+    ok = folder(79)
+    assert len(f"{ok}/gnupg") == 79
+    r = run([DEV_KEY, ok])
+    assert r.returncode == 0 and FPR.match(r.stdout.strip()), r.stderr
+    long = folder(80)
+    r = run([DEV_KEY, long])
+    assert r.returncode == 1 and r.stdout == ""
+    assert f"Error: {long}/gnupg is too long for GnuPG's agent socket; pick a shorter DIR" in r.stderr
+    assert not (long / "fingerprint").exists() and not (long / "public.asc").exists()
+
+
+def test_dev_key_needs_a_folder():
+    r = run([DEV_KEY])
+    assert r.returncode != 0 and "usage: dev-key.sh DIR" in r.stderr and r.stdout == ""
+
+
+PASSPHRASE = "twelve-chars"   # exactly the shortest the script takes: 12 characters
+
+
+@pytest.fixture(scope="session")
+def made_key(short_root):
+    """scripts/release/make-signing-key.sh run once, the way the owner runs it but with the passphrase in the environment
+    (so no one has to type), in a folder of its own, with a GnuPG home in the environment that it must leave alone."""
+    if _gpg_version() < (2, 2):
+        pytest.skip("needs GnuPG 2.2 or newer")
+    base = short_root / "made"
+    base.mkdir()
+    canary = make_home(base, "canary")
+    for p in canary.iterdir():
+        p.unlink()
+    out = base / "key"
+    r = run([MAKE_KEY, out], env={"BOMBADIL_KEY_PASSPHRASE": PASSPHRASE, "GNUPGHOME": str(canary), "HOME": str(base)},
+            stdin=subprocess.DEVNULL)
+    assert r.returncode == 0, r.stderr
+    yield {"out": out, "run": r, "canary": canary, "base": base, "fpr": (out / "fingerprint.txt").read_text().strip()}
+    stop_agents(base)
+
+
+@needs_gpg
+def test_make_signing_key_writes_four_files_that_only_its_owner_can_read_and_says_what_to_do(made_key):
+    out, r = made_key["out"], made_key["run"]
+    assert sorted(p.name for p in out.iterdir()) == [
+        "bombadil-signing-public.asc", "fingerprint.txt", "github-secret-BOMBADIL_SIGNING_KEY.txt", "master-key-backup.asc.gpg"]
+    assert [stat.S_IMODE(p.stat().st_mode) for p in out.iterdir()] == [0o600] * 4
+    assert stat.S_IMODE(out.stat().st_mode) == 0o700
+    assert FPR.match(made_key["fpr"]) and f"The key's fingerprint is\n  {made_key['fpr']}\n" in r.stdout
+    assert re.search(r"The signing subkey works until 20\d\d-\d\d-\d\d\.", r.stdout)
+    for step in ("BOMBADIL_SIGNING_KEY", "packaging/bombadil-keyring/signing-key.asc", "master-key-backup.asc.gpg"):
+        assert step in r.stdout
+    # The passphrase is nowhere: not on the screen, not in a file (the backup is locked with it).
+    assert PASSPHRASE not in r.stdout + r.stderr
+    assert not [p for p in out.iterdir() if PASSPHRASE.encode() in p.read_bytes()]
+
+
+@needs_gpg
+def test_make_signing_key_leaves_the_gnupg_home_the_caller_had_alone(made_key):
+    assert list(made_key["canary"].iterdir()) == []
+
+
+@needs_gpg
+def test_the_public_key_is_a_master_that_can_only_certify_with_a_signing_subkey_that_ends_in_two_years(made_key, work):
+    out = made_key["out"]
+    public = out / "bombadil-signing-public.asc"
+    assert b"PRIVATE" not in public.read_bytes() and public.read_text().startswith("-----BEGIN PGP PUBLIC KEY BLOCK-----")
+    rows = show_keys(public, work)
+    assert fingerprints(rows) == [made_key["fpr"]]
+    pub = next(r for r in rows if r[0] == "pub")
+    assert set(pub[11]) - set("ESCAD") == {"c"}, f"the master key's own capabilities are {pub[11]}"   # lowercase: its own
+    assert pub[6] == "", "the master key does not expire"
+    subs = [r for r in rows if r[0] == "sub"]
+    assert len(subs) == 1 and subs[0][11] == "s"
+    days = (datetime.fromtimestamp(int(subs[0][6]), UTC) - datetime.now(UTC)).days
+    assert 725 <= days <= 731, f"the signing subkey ends in {days} days"
+
+
+@needs_gpg
+def test_the_secret_to_paste_is_one_line_that_makes_a_home_with_a_stub_of_the_master_key_that_signs(made_key, work):
+    out, fpr = made_key["out"], made_key["fpr"]
+    secret = out / "github-secret-BOMBADIL_SIGNING_KEY.txt"
+    text = secret.read_text()
+    assert text.endswith("\n") and "\n" not in text[:-1] and re.fullmatch(r"[A-Za-z0-9+/=]+", text.strip())
+    # Fed to the importer the way the workflow does (base64 -d), it is a secret key block, and nothing else.
+    decoded = run(["base64", "-d", secret]).stdout
+    assert decoded.startswith("-----BEGIN PGP PRIVATE KEY BLOCK-----")
+    home = make_home(work, "ci")
+    gpg(home, "--import", input=decoded)
+    rows = colons(gpg(home, "--with-colons", "--list-secret-keys").stdout)
+    sec = [r for r in rows if r[0] == "sec"]
+    # GnuPG writes "#" in the 15th field when the secret part of the key is a stub: the master key is not here.
+    assert len(sec) == 1 and sec[0][14] == "#" and fingerprints(rows) == [fpr]
+    assert [r[11] for r in rows if r[0] == "ssb"] == ["s"]
+    # It signs, as CI will, and the public key from the repository verifies it.
+    data = work / "data"
+    data.write_text("a package\n")
+    gpg(home, "--detach-sign", "--local-user", fpr, "--output", f"{data}.sig", data)
+    verifier = make_home(work, "verifier")
+    gpg(verifier, "--import", out / "bombadil-signing-public.asc")
+    assert gpg(verifier, "--verify", f"{data}.sig", data, check=False).returncode == 0
+    # And what the repository will hold works as a keyring and as the key of a signed repository.
+    repo = make_repo(work / "r")
+    key = Key(fpr, home, out / "bombadil-signing-public.asc")
+    assert verify(sign_repo(repo, key), key.asc).returncode == 0
+    assert keyring_files(key.asc, work / "k").stdout == f"{fpr}\n"
+
+
+@needs_gpg
+def test_the_backup_of_the_master_key_opens_with_the_passphrase_and_holds_the_secret_of_the_master_key(made_key, work):
+    out, fpr = made_key["out"], made_key["fpr"]
+    backup = out / "master-key-backup.asc.gpg"
+    opener = make_home(work, "opener")
+    right = gpg(opener, "--decrypt", "--passphrase-fd", "0", backup, input=PASSPHRASE + "\n", check=False)
+    assert right.returncode == 0 and right.stdout.startswith("-----BEGIN PGP PRIVATE KEY BLOCK-----")
+    wrong = gpg(make_home(work, "wrong"), "--decrypt", "--passphrase-fd", "0", backup, input="not the passphrase\n",
+                check=False)
+    assert wrong.returncode != 0 and "BEGIN PGP" not in wrong.stdout
+    home = make_home(work, "restored")
+    gpg(home, "--import", input=right.stdout)
+    sec = [r for r in colons(gpg(home, "--with-colons", "--list-secret-keys").stdout) if r[0] == "sec"]
+    assert len(sec) == 1 and sec[0][14] != "#", "the whole master key is in the backup"
+    assert primary_fpr(home, fpr) == fpr
+
+
+@needs_gpg
+def test_make_signing_key_refuses_a_folder_that_exists_and_leaves_it_as_it_was(work):
+    out = work / "key"
+    out.mkdir()
+    (out / "old-key.asc").write_text("an earlier key\n")
+    r = run([MAKE_KEY, out], env={"BOMBADIL_KEY_PASSPHRASE": PASSPHRASE}, stdin=subprocess.DEVNULL)
+    assert r.returncode == 1
+    assert f"Error: {out} already exists. This makes a new key, and an old one is not to be overwritten" in r.stderr
+    assert [p.name for p in out.iterdir()] == ["old-key.asc"] and (out / "old-key.asc").read_text() == "an earlier key\n"
+    # A file in its place is refused in the same way.
+    (work / "afile").write_text("x")
+    r = run([MAKE_KEY, work / "afile"], env={"BOMBADIL_KEY_PASSPHRASE": PASSPHRASE}, stdin=subprocess.DEVNULL)
+    assert r.returncode == 1
+
+
+@needs_gpg
+def test_make_signing_key_refuses_a_passphrase_under_twelve_characters_and_makes_nothing(work):
+    out = work / "key"
+    r = run([MAKE_KEY, out], env={"BOMBADIL_KEY_PASSPHRASE": PASSPHRASE[:-1]}, stdin=subprocess.DEVNULL)
+    assert r.returncode == 1 and "Error: the passphrase is under 12 characters, so nothing was made" in r.stderr
+    assert not out.exists()
+
+
+@needs_gpg
+def test_make_signing_key_with_no_passphrase_and_no_terminal_says_it_needs_one(work):
+    out = work / "key"
+    r = run([MAKE_KEY, out], stdin=subprocess.DEVNULL)
+    assert r.returncode == 1 and "Error: this asks for a passphrase and needs a terminal" in r.stderr
+    assert not out.exists()
+
+
+@needs_gpg
+def test_make_signing_key_takes_the_name_and_the_life_of_the_subkey_from_the_environment(work):
+    out = work / "key"
+    env = {"BOMBADIL_KEY_PASSPHRASE": PASSPHRASE, "BOMBADIL_KEY_NAME": "Acme test signing", "BOMBADIL_KEY_SUBKEY_LIFE": "30d"}
+    r = run([MAKE_KEY, out], env=env, stdin=subprocess.DEVNULL)
+    assert r.returncode == 0, r.stderr
+    rows = show_keys(out / "bombadil-signing-public.asc", work)
+    assert next(row for row in rows if row[0] == "uid")[9] == "Acme test signing"
+    days = (datetime.fromtimestamp(int(next(row for row in rows if row[0] == "sub")[6]), UTC) - datetime.now(UTC)).days
+    assert 28 <= days <= 30
+    stop_agents(work)
+
+
