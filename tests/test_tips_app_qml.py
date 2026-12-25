@@ -302,7 +302,7 @@ def test_new_is_a_section_only_for_tips_an_update_brought_and_down_goes_through_
         keys = [it.property("text") for it in find_all("rowLine")]
         out["once"] = [keys.count(t) for t in (backend.tips[5]["line"],)]
         out["last_two"] = [t["id"] for t in backend.tips[-2:]]
-        backend.select("why")                              # the last tip of This machine
+        backend.select("bluetooth")                        # the last tip of This machine
         spin(200)
         key(Qt.Key.Key_Down)
         out["front"] = backend.selected

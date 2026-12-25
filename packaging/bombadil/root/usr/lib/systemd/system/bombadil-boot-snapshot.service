@@ -1,0 +1,17 @@
+[Unit]
+Description=Bombadil: a restore point of the system as it started
+Documentation=file:///usr/share/bombadil/src/bombadil/recovery.py
+ConditionPathExists=!/run/archiso
+ConditionPathIsMountPoint=/efi
+RequiresMountsFor=/efi /.snapshots
+After=local-fs.target
+Before=greetd.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/bombadil-boot early
+# A desktop that waits for this restore point must not wait for one that hangs.
+TimeoutStartSec=30
+
+[Install]
+WantedBy=multi-user.target

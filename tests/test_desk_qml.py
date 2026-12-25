@@ -427,6 +427,7 @@ def away_row(key, title, sub="", tone="ok", button="", kind="dot"):
 AWAY_FAILED = away_row("turn:7", "build the site", "the build broke", "red")
 AWAY_WAITING = away_row("dev:reviewer", "reviewer on Bombadil", "apply the migration?", "sessions", "Open")
 AWAY_JOB = away_row("job:ab12", "Build", "boom", "red", "Why?")
+AWAY_RUN = away_row("turn:9", "Clear old installers", "Two went to the trash.", "machine", "Undo")
 AWAY_DONE = away_row("turn:5", "tidy the notes", "at 09:05", "ok")
 AWAY_MORE = away_row("more", "and 2 more", kind="plain", tone="you")
 AWAY_WHY = "since 09:05 · a click puts this away"
@@ -753,6 +754,28 @@ def test_a_rails_window_is_up_while_a_card_is_full_and_while_it_folds_away(desk)
     assert desk.faces["now"] == "full" and left.property("shown")
     desk.pump(0.3)
     assert desk.shown("deskCard-now")
+
+
+def test_the_ring_on_a_card_nobody_sees_does_not_breathe(desk):
+    # A card folds away with what it last said, a step still going included, and a card that never came up has such a
+    # step too. Their rings ran on until the next turn, and the bar with them, sixty times a second.
+    def rings(what):       # (every step has a ring, and the one under way shows its own)
+        return any(r.property(what) for r in desk.items("nowRing", visible_only=False))
+    desk.set("foldMs", 60)
+    desk.set("unfoldDelayMs", 60)
+    desk.turn(1, steps=[("Only step", None, "in_progress")])  # one step, nothing touched: the line says it, no card
+    desk.pump(0.3)
+    assert not desk.prop("nowVisible") and not desk.shown("deskCard-now")
+    assert rings("live") and not rings("breathing")
+    desk.turn(2, steps=TWO)                                   # a card with a step under way: it breathes
+    desk.pump(0.3)
+    assert desk.shown("deskCard-now") and rings("breathing")
+    desk.cover((0, 0, 1920, 1080))                            # a window over it: the card folds and the ring rests
+    desk.pump(0.3)
+    assert not desk.shown("deskCard-now") and rings("live") and not rings("breathing")
+    desk.cover()
+    desk.pump(0.4)
+    assert desk.shown("deskCard-now") and rings("breathing")
 
 
 def test_cards_stand_at_their_slots(desk):
@@ -3621,6 +3644,10 @@ def test_a_button_does_what_it_says_and_then_the_card_is_seen(desk):
     desk.click(desk.inside(desk.card_row("job:ab12"), "rowsButton"))
     assert desk.sent[-2:] == [{"type": "jobs", "op": "why", "id": "ab12"}, seen]
     assert desk.away is not None                              # agentd takes the card away, and says so
+    desk.back(AWAY_RUN)                                       # a routine that ran: only its own turn is taken back
+    desk.pump(0.4)
+    desk.click(desk.inside(desk.card_row("turn:9"), "rowsButton"))
+    assert desk.sent[-2:] == [{"type": "away", "op": "undo", "key": "turn:9"}, seen]
     # It never reaches the model: the pill heard nothing, and no turn began.
     assert [m for m in plain(desk.win.property("pillSent")) if m["type"] != "bar"] == [] and desk.prop("_phase") == "idle"   # (the hello is not a prompt)
 
@@ -3637,7 +3664,7 @@ def test_a_button_that_does_not_match_its_row_opens_nothing_and_still_means_seen
                                         QtCore.Q_ARG("QString", action))
         desk.pump()
     cases = (("turn:7", "Open"), ("turn:7", "Why?"), ("dev:", "Open"), ("job:", "Why?"), ("dev:reviewer", "Why?"),
-             ("job:ab12", "Open"), ("reviewer", "Open"), ("dev:reviewer", "Remove"), ("", "Open"))
+             ("job:ab12", "Open"), ("job:ab12", "Undo"), ("reviewer", "Open"), ("dev:reviewer", "Remove"), ("", "Open"))
     for key, action in cases:
         presses("away", key, action)
     assert desk.sent == hello + [seen] * len(cases)

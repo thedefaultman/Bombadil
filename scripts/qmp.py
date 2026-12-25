@@ -7,6 +7,7 @@ import json
 import socket
 import struct
 import sys
+import time
 import zlib
 
 
@@ -53,7 +54,9 @@ def main():
     sock, what, *rest = sys.argv[1:]
     cmd = qmp(sock)
     if what == "send-keys":
-        for k in rest:
+        for i, k in enumerate(rest):
+            if i:
+                time.sleep(0.2)  # a key pressed as the last is let go is lost by a menu that reads one key a pass
             cmd("send-key", keys=[{"type": "qcode", "data": part} for part in k.split("+")])
     elif what == "screenshot":
         ppm = rest[0] + ".ppm"

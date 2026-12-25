@@ -61,6 +61,7 @@ TASK_TTL = 120.0
 RECEIPT_TTL = 120.0
 WARNING_TTL = 600.0
 SETUP_SECONDS = 900.0
+DROP_TRIES = 12           # so often what a cancelled setup leaves is still taken away when the service does not answer
 NEW_PLACE_DAYS = 14
 THREAD_LIMIT = 20
 LINE_TEXT = 100           # characters of a message in its notice
@@ -131,11 +132,14 @@ def _json(line: bytes) -> dict:
 
 class Watch:
     """The subscription to connect.sock. `handle(push)` gets every push, in order; a failure in it is reported and the
-    watching goes on."""
+    watching goes on. `joined()` is told each time the service answers, at the start and when it is back: what it had
+    to say before that was not heard."""
 
     def __init__(self, handle: Callable[[dict], Awaitable[None]], retry: float = RETRY_SECONDS,
-                 idle: float = IDLE_SECONDS, max_retry: float = MAX_RETRY_SECONDS):
+                 idle: float = IDLE_SECONDS, max_retry: float = MAX_RETRY_SECONDS,
+                 joined: Callable[[], None] = lambda: None):
         self.handle = handle
+        self.joined = joined
         self.retry = retry
         self.max_retry = max_retry
         self.idle = idle
@@ -172,6 +176,7 @@ class Watch:
             if not answer.get("ok"):
                 return
             self.connected = True
+            self.joined()
             waiting, pinged = self.idle, False
             while True:
                 try:
@@ -251,7 +256,7 @@ class Flow:
     notice: int = 0
     cancel: threading.Event = field(default_factory=threading.Event)
     deadline: float = 0.0
-    done: Callable[[str], Awaitable] | None = None    # told the connection once it works
+    ended: Callable[[str, str, int], Awaitable] | None = None     # told how it ended, see `Says.walk`
     over: bool = False                                # what it was for came about another way: it ends without a word
 
     async def stop(self, _action_id: str = "") -> bool:
@@ -263,12 +268,13 @@ class Flow:
 class Says:
     """What agentd says above the pill and in the bar about connections.
 
-    `card(card)` shows a card (agentd checks it and keeps it for a bar that connects later) and answers whether it
-    was shown; `is_open(id)` says whether that card is the one on screen; `say(text, ok)` is a line in the pill;
-    `open_url(url)` opens a page in the browser panel. All are agentd's. `setup(connection_id, say, cancelled)` is
+    `card(card, refresh)` shows a card (agentd checks it and keeps it for a bar that connects later) and answers whether
+    it was shown; with `refresh` it is one that is open, and a bar that put it away meanwhile leaves it away.
+    `is_open(id)` says whether that card is the one on screen; `say(text, ok)` is a line in the pill; `open_url(url)`
+    opens a page in the browser panel. All are agentd's. `setup(connection_id, say, cancelled)` is
     slack_setup.run_setup, found when first needed."""
 
-    def __init__(self, notices: Notices, outbox, card: Callable[[dict], Awaitable[bool]],
+    def __init__(self, notices: Notices, outbox, card: Callable[..., Awaitable[bool]],
                  say: Callable[..., Awaitable[None]], open_url: Callable[[str], Awaitable[None]],
                  is_open: Callable[[str], bool] = lambda _id: False, request: Callable[..., Awaitable] = ask,
                  clock: Callable[[], float] = time.time, setup: Callable | None = None,
@@ -295,7 +301,8 @@ class Says:
         self._warned: dict[str, int] = {}   # connection -> its warning notice
         self._signing: dict[str, int] = {}  # connection -> the notice that says what to allow on the tool's page
         self._flows: dict[str, Flow] = {}   # service -> a setup running in its thread
-        self.quiet: set[str] = set()        # connections whose trouble somebody else is saying just now
+        self.quiet: set[str] = set()        # connections somebody is busy with, who says what is wrong with them
+        self._placing = asyncio.Lock()      # two that look for a connection to fill look one after the other
         self._background: set[asyncio.Task] = set()
 
     async def push(self, msg: dict) -> None:
@@ -423,7 +430,13 @@ class Says:
             else:
                 self._dismiss(signing)         # put away meanwhile: there is nothing left to allow
         if self.is_open(cardmake.CONNECTED_ID):
-            await self.show_connected()
+            await self.show_connected(True)
+
+    def hush(self, cid: str) -> None:
+        """What is wrong with this connection is said by somebody else: the warning about it goes, and a push that is
+        still on its way brings no other."""
+        self._bad[cid] = "error"
+        self._dismiss(self._warned.pop(cid, None))
 
     async def _shown_handler(self, _action_id: str) -> bool:
         await self.show_connected()
@@ -644,8 +657,9 @@ class Says:
         shown = await self.show_unread(rows, skipped)
         return shown, "Showing your unread messages." if rows else "Nothing unread right now."
 
-    async def connected_list(self) -> tuple[bool, str]:
-        """(shown, the line to say): "Connected here", from the connection service and the mail service."""
+    async def connected_list(self, refresh: bool = False) -> tuple[bool, str]:
+        """(shown, the line to say): "Connected here", from the connection service and the mail service. `refresh`: it
+        is open and is drawn again."""
         conns, down = [], ""
         try:
             conns = await self._connections()
@@ -659,10 +673,10 @@ class Says:
         if down and not accounts:
             return False, down
         say = f"{down} Only mail is listed." if down else ""
-        return await self.card(cardmake.connected_card(conns, accounts, say)), "Showing what is connected."
+        return await self.card(cardmake.connected_card(conns, accounts, say), refresh), "Showing what is connected."
 
-    async def show_connected(self) -> bool:
-        return (await self.connected_list())[0]
+    async def show_connected(self, refresh: bool = False) -> bool:
+        return (await self.connected_list(refresh))[0]
 
     # -- launcher words and card buttons --
 
@@ -688,12 +702,12 @@ class Says:
             ok, text = await self.disconnect(row)
             await self.say(text, ok)
             if self.is_open(cardmake.CONNECTED_ID) or card == cardmake.CONNECTED_ID:
-                await self.show_connected()
+                await self.show_connected(True)
         elif action == "connect" and isinstance(row, str) and row.startswith("add:"):
             ok, text = await self.connect_service(row[len("add:"):])
             await self.say(text, ok)
             if card == cardmake.CONNECTED_ID:
-                await self.show_connected()
+                await self.show_connected(True)
 
     async def disconnect(self, row: str) -> tuple[bool, str]:
         """Take a connection or a mail account away. What was read stays gone with it."""
@@ -760,27 +774,46 @@ class Says:
             return False, SLACK_UNAVAILABLE
         return await self.walk("slack", title, setup)
 
+    async def place(self, service: str) -> tuple[str, bool]:
+        """A connection of `service` to put a link or a token in: its id ("" when none was made), and whether it was
+        begun before. One that was begun is picked up again, unless somebody is busy with it: two who gave their links
+        at once would write over each other's. A calendar's is `quiet` from here on, until whoever asked is done."""
+        async with self._placing:
+            busy = set(self.quiet)     # as they were asked about: the answer may be from before one was filled
+            stale = unfinished([c for c in await self._connections() if c.get("id") not in busy | self.quiet], service)
+            conn = stale or await self.request("add_connection", 20, service=service)
+            cid = conn.get("id") if isinstance(conn, dict) else None
+            if not valid_connection_id(cid):
+                return "", False
+            if service == "calendar":
+                self.quiet.add(cid)
+            return cid, stale is not None
+
+    def walking(self, service: str) -> Flow | None:
+        """The setup of this service that is under way."""
+        return self._flows.get(service)
+
     async def walk(self, service: str, title: str, setup: Callable,
-                   done: Callable[[str], Awaitable] | None = None) -> tuple[bool, str]:
+                   ended: Callable[[str, str, int], Awaitable] | None = None) -> tuple[bool, str]:
         """Start `setup(connection_id, say, cancelled)` for a new connection of `service`, in a thread, with one line
-        that says each step and a Cancel. One at a time per service. `done(connection_id)` is called when it ended
-        well. (ok, the line to say)."""
+        that says each step and a Cancel. One at a time per service. `ended(how, connection_id, notice)` is called when
+        it ended by itself: "ok", "waits" (what it was for is stored and does not work yet, or nobody said that it does)
+        or "failed", with the notice that says so. A calendar is still `quiet` then, and `ended` lets go of it. (ok, the
+        line to say)."""
         if service in self._flows:
             return True, f"Setting up {title} is already under way."
-        flow = Flow(service, deadline=time.monotonic() + SETUP_SECONDS, done=done)
+        flow = Flow(service, deadline=time.monotonic() + SETUP_SECONDS, ended=ended)
         self._flows[service] = flow   # the place is taken before anything is waited for: two requests make one setup
         started = False
         try:
-            stale = unfinished(await self._connections(), service)
-            conn = stale or await self.request("add_connection", 20, service=service)
-            if not isinstance(conn, dict) or not valid_connection_id(conn.get("id")):
+            flow.connection, begun = await self.place(service)
+            if not flow.connection:
                 return False, f"{title[:1].upper()}{title[1:]} would not start. Try again in a moment."
-            flow.connection = conn["id"]
-            if service == "calendar":    # its walk says what is wrong with a link itself, and goes on
-                self.quiet.add(flow.connection)
             if flow.cancel.is_set():     # called off while the connection was being made
-                if not stale:
-                    self._spawn(self._drop(flow.connection))
+                if begun:
+                    self.quiet.discard(flow.connection)
+                else:
+                    self._spawn(self._drop(flow))
                 return False, "Setup stopped."
             result = self._start(flow, setup, title)
             started = True
@@ -788,7 +821,6 @@ class Says:
         finally:
             if not started and self._flows.get(service) is flow:
                 del self._flows[service]
-                self.quiet.discard(flow.connection)
 
     def _start(self, flow: Flow, setup, title: str) -> tuple[bool, str]:
         loop = asyncio.get_running_loop()
@@ -823,48 +855,60 @@ class Says:
     def _finished(self, flow: Flow, result) -> None:
         if self._flows.get(flow.service) is flow:
             del self._flows[flow.service]
-        self.quiet.discard(flow.connection)
         result = result if isinstance(result, dict) else {}
-        ok = result.get("ok") is True
+        ok, waits = result.get("ok") is True, result.get("waits") is True
         text = one_line(result.get("say"), 200) or f"{flow.service.capitalize()} " + \
             ("is connected." if ok else "setup stopped.")
         if flow.over:
             self._dismiss(flow.notice)
-            self._spawn(self._drop(flow.connection))
+            self._spawn(self._drop(flow))
             return
         # The person's own Cancel is not a failure to be left above the pill: it is said and goes.
-        tone, ttl = ("done", 30) if ok else ("done", 20) if flow.cancel.is_set() else ("error", 0)
+        tone, ttl = ("done", 30) if ok else ("done", 20) if flow.cancel.is_set() else ("step" if waits else "error", 0)
         if not self.notices.replace(flow.notice, line=text, tone=tone, actions=[], ttl=ttl, handler=None):
-            self.notices.post("connect", text, tone, (), ttl)
+            flow.notice = self.notices.post("connect", text, tone, (), ttl)
         if flow.cancel.is_set() or result.get("drop") is True:     # `drop`: it found that no new one is needed
-            self._spawn(self._drop(flow.connection))
+            self._spawn(self._drop(flow))
             return
-        if ok and flow.done is not None:
-            self._spawn(flow.done(flow.connection))
+        if flow.ended is not None:
+            self._spawn(flow.ended("ok" if ok else "waits" if waits else "failed", flow.connection, flow.notice))
+        else:
+            self.quiet.discard(flow.connection)
         if self.is_open(cardmake.CONNECTED_ID):
-            self._spawn(self.show_connected())
+            self._spawn(self.show_connected(True))
 
-    async def _drop(self, connection: str) -> None:
-        """A setup that was cancelled leaves nothing half-made behind, unless it got as far as working."""
-        try:
-            conn = next((c for c in await self._connections() if c.get("id") == connection), None)
-            if conn is not None and conn.get("state") == "setup":
-                await self.request("remove_connection", 6, id=connection)
-        except (connect_client.ConnectUnavailable, connect_client.ConnectError):
-            pass
+    async def _drop(self, flow: Flow) -> None:
+        """A setup that was cancelled leaves nothing half-made behind, unless it got as far as working, which is said.
+        One that is `over` was not cancelled: a calendar whose link it has stored is another one than the one that came
+        about, and goes on as one that is waited for. A service that is started anew just then is asked again."""
+        kept = False
+        for _try in range(DROP_TRIES):
+            try:
+                for conn in [c for c in await self._connections() if c.get("id") == flow.connection]:
+                    kept = conn.get("state") == "ok" or (flow.over and not unfinished([conn], flow.service))
+                    if not kept and conn.get("state") in ("setup", "error"):
+                        await self.request("remove_connection", 6, id=flow.connection)
+                break
+            except connect_client.ConnectUnavailable:
+                await asyncio.sleep(RETRY_SECONDS)
+            except connect_client.ConnectError:
+                break
+        self.quiet.discard(flow.connection)
+        if kept and flow.ended is not None:
+            await flow.ended("waits", flow.connection, flow.notice)
         if self.is_open(cardmake.CONNECTED_ID):
-            await self.show_connected()
+            await self.show_connected(True)
 
     def _spawn(self, coro) -> None:
         task = asyncio.ensure_future(coro)
         self._background.add(task)
         task.add_done_callback(self._background.discard)
 
-    def end_walk(self, service: str) -> None:
-        """What a setup was walking to is here already: it stops, and says nothing more."""
-        flow = self._flows.get(service)
-        if flow is not None:
-            flow.over = True
+    def end_walk(self, service: str, flow: Flow) -> None:
+        """What this setup was walking to is here already: it stops, and says nothing more, unless the person called it
+        off before."""
+        if self._flows.get(service) is flow:
+            flow.over = flow.over or not flow.cancel.is_set()
             flow.cancel.set()
 
     def stop_setup(self) -> bool:

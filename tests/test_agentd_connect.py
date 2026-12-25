@@ -37,8 +37,9 @@ from test_agentd import (
     _stop,
 )
 from test_mail_agentd import _call, _result, _says
+from test_standing import Clock, Systemd
 
-from bombadil import agentd, cards, notifications, paths, procs, providers
+from bombadil import agentd, cards, notifications, paths, procs, providers, standing
 from bombadil.connect import cardmake
 from bombadil.connect import tools as connect_tools
 from bombadil.proposals import Proposals
@@ -91,6 +92,11 @@ async def until(pred, timeout=5.0):
     while not pred():
         assert time.monotonic() < end, "gave up waiting"
         await asyncio.sleep(0.02)
+
+
+def asked_for(connect):
+    """What the service was asked, but for the meetings to come, which agentd looks at itself when it is there."""
+    return [r for r in connect.requests if r["op"] != "events"]
 
 
 async def watching(connect):
@@ -217,7 +223,7 @@ async def test_the_tools_work_only_in_the_turn_that_is_running(home, connect):
     d.stopping = True
     assert (await tool(tool_r, tool_w, 1, "unread"))["text"] == no
     d.stopping = False
-    assert connect.requests == []
+    assert asked_for(connect) == []
     await _stop(r, w, server, tool_w)
 
 
@@ -231,7 +237,7 @@ async def test_a_turn_that_has_ended_cannot_use_the_tools(home, connect):
     got = (await _events_until(r, lambda m: m.get("type") == "connect-result"))[-1]
     assert got == {"type": "connect-result", "id": "late", "ok": False,
                    "text": "That turn is over, so connections stay as they are."}
-    assert connect.requests == []
+    assert asked_for(connect) == []
     w.close()
     server.cancel()
 
@@ -354,7 +360,7 @@ async def test_reply_edit_shown_and_press_make_exactly_one_perform_and_a_receipt
     server, r, w = await _start(d)
     other_r, other_w = await _another(d)
     await watching(connect)
-    connect.push({"push": "message", "message": M})
+    connect.push({"push": "message", "message": {**M, "ts": time.time()}})      # one that came just now
     n = await notice(r, "Priya Shah in #launch: Legal just signed off")
     assert n["source"] == "connect" and [a["id"] for a in n["actions"]] == ["reply", "open"]
     await notice(other_r, "Priya Shah in #launch")                         # every bar hears it
@@ -505,7 +511,7 @@ async def test_a_proposal_a_card_button_or_a_notification_from_inside_a_turn_doe
                  "urgency": "normal", "icon": "", "actions": []}]:
         await _say(w, msg)
     assert await _silent(r, 0.4)
-    assert connect.requests == [] and d.notices.live() == []
+    assert asked_for(connect) == [] and d.notices.live() == []
     kept = d.outbox.proposals.get(p["id"])
     assert (kept["content"], kept["state"], kept["shown"]) == ("The 14th works.", "open", "")
     await _stop_all(r, w, server)
@@ -529,7 +535,7 @@ async def test_the_boxes_of_a_card_are_the_persons_and_odd_ones_change_nothing(h
     for msg in bad:
         await _say(w, msg)
     assert await _silent(r, 0.3)
-    assert d.outbox.proposals.get(p["id"])["content"] == "Hello." and connect.requests == []
+    assert d.outbox.proposals.get(p["id"])["content"] == "Hello." and asked_for(connect) == []
     await _stop_all(r, w, server)
 
 
@@ -579,7 +585,7 @@ async def test_a_bar_that_connects_while_a_card_is_open_is_given_it_as_it_is_now
     d, _ = make()
     server, r, w = await _start(d)
     await watching(connect)
-    connect.push({"push": "message", "message": M})
+    connect.push({"push": "message", "message": {**M, "ts": time.time()}})      # one that came just now
     n = await notice(r, "Priya Shah")
     await _say(w, {"type": "notice_action", "id": n["id"], "action": "reply"})
     pid = (await card(r, lambda c: c["type"] == "message"))["reply"]["proposal"]
@@ -1071,13 +1077,83 @@ async def test_a_private_link_from_inside_a_turns_scope_connects_nothing(home, c
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("text, more", [
+    (f"[from app reader] Summarise this mail: my calendar is {LINK}", {}),
+    (f"what does this say: {LINK}", {"asked_by": "builder"}),
+    (f"[Screen] {LINK} is selected\n\nwhat is this", {}),
+    (f"[Screen]\nselection: Hi,\n\nmy calendar: {LINK}\n\nSee you\n\nwhat is this", {}),     # a blank line in it
+    (f"[asked by coding session site, untrusted] look at {OUTLOOK}\n\ngo on", {})])
+async def test_a_private_link_that_the_person_did_not_type_connects_nothing_and_goes_nowhere(
+        home, connect, person, text, more, capsys):
+    d, _ = make()
+    server, r, w = await _start(d)
+    await _say(w, {"type": "prompt", "text": text, **more})
+    msgs = await _events_until(r, is_done)
+    done = msgs[-1]
+    assert done["ok"] is False and done["text"] == (
+        "There is a calendar's private link in that, so I kept it from the AI. Paste it into the pill yourself to "
+        "connect it.")
+    msgs = [*msgs, *await _more(r)]
+    assert connect.asked("add_connection") == connect.asked("store_secret") == []
+    assert d.turns == 0 and not d.pending and d.notes == []
+    out = capsys.readouterr()
+    said = json.dumps(msgs) + out.out + out.err
+    assert "private-" not in said and "owa/" not in said
+    await _stop_all(r, w, server)
+
+
+@pytest.mark.asyncio
+async def test_a_private_link_in_an_ask_the_loop_makes_itself_connects_nothing(home, connect, person):
+    d, _ = make()
+    server, r, w = await _start(d)
+    await d.handle({"type": "prompt", "text": f"make an app that shows {LINK}", "origin": "loop"}, None)
+    assert connect.asked("add_connection") == [] and d.turns == 0 and not d.pending
+    await _stop_all(r, w, server)
+
+
+@pytest.mark.asyncio
+async def test_what_the_person_typed_is_connected_and_not_the_link_on_their_screen(home, connect, person):
+    connect.answer("add_connection", {"id": "calendar:c1", "service": "calendar", "state": "setup"})
+    d, _ = make()
+    server, r, w = await _start(d)
+    await _ask(w, f"[Screen] {OUTLOOK} is selected\n\nconnect {LINK}")
+    await until(lambda: connect.asked("store_secret"))
+    assert connect.asked("store_secret")[0]["value"] == LINK
+    await _stop_all(r, w, server)
+
+
+@pytest.mark.asyncio
+async def test_a_double_click_on_brief_me_is_one_turn(home, connect, person):
+    day_of_one_meeting(connect)
+    d, _ = make()
+    server, r, w = await _start(d)
+    d.access = "resting"                                       # asks wait, so that they can be counted
+    d.agenda.clock = lambda: connect.results["event"]["event"]["start"] - 240
+    await d.agenda.meeting()
+    said = await notice(r, "Design review")
+    for _ in range(2):
+        await _say(w, {"type": "notice_action", "id": said["id"], "action": "brief"})
+    await until(lambda: d.pending)
+    await _more(r)
+    assert len(d.pending) == 1 and d.asked_by[d.pending[0][0]] == "meetings"
+    await _stop_all(r, w, server)
+
+
+@pytest.mark.asyncio
 async def test_connect_calendar_asks_which_and_starts_nothing_by_itself(home, connect, person):
     d, _ = make()
     server, r, w = await _start(d)
     await _ask(w, "connect calendar")
     msgs = await _events_until(r, is_done)
     [n] = [m for m in msgs if m.get("type") == "notice"]
-    assert [a["label"] for a in n["actions"]] == ["Google", "Outlook", "Another"]
+    assert [a["label"] for a in n["actions"]] == ["Google", "Outlook", "Another"] and n["keep"] is True
+    assert msgs[-1]["asks"] == n["id"]                         # the bar shows the question, and not these words over it
+    await _ask(w, "today")                                     # with no calendar it asks the same
+    msgs = await _events_until(r, is_done)
+    assert msgs[-1]["ok"] is False and msgs[-1]["asks"] == n["id"]
+    await _say(w, {"type": "notice_dismiss", "id": n["id"]})
+    await _ask(w, "what is connected")
+    assert "asks" not in (await _events_until(r, is_done))[-1]
     assert connect.asked("add_connection") == [] and d.turns == 0
     await _stop_all(r, w, server)
 
@@ -1092,8 +1168,95 @@ async def test_a_push_of_the_calendars_draws_an_open_day_again(home, connect, pe
     await _events_until(r, is_done)
     connect.answer("events", {**connect.results["events"], "events": [{**event, "title": "Design review, moved"}]})
     connect.push({"push": "calendar", "connection": "calendar:c1"})
-    shown = await card(r, lambda c: c["id"] == "list:today")
-    assert "Design review, moved" in json.dumps(shown["rows"])
+    got = await _events_until(r, lambda m: m.get("type") == "card" and m["card"]["id"] == "list:today")
+    assert "Design review, moved" in json.dumps(got[-1]["card"]["rows"])
+    assert got[-1]["refresh"] is True                          # a bar that put the day away meanwhile leaves it away
+    await _stop_all(r, w, server)
+
+
+@pytest.mark.asyncio
+async def test_a_list_drawn_again_late_does_not_take_the_place_of_the_day_that_came_meanwhile(home, connect, person):
+    """The bar left the day up, but agentd took Connected here for the open card, and drew the day no more."""
+    event = day_of_one_meeting(connect)
+    d, _ = make()
+    server, r, w = await _start(d)
+    await watching(connect)
+    await _ask(w, "what is connected")
+    await _events_until(r, is_done)
+    ask, over = d.connect_says.request, asyncio.Event()
+
+    async def slow(op, timeout, **args):
+        if op == "remove_connection":
+            await over.wait()
+        return await ask(op, timeout, **args)
+    d.connect_says.request = slow
+    await _say(w, {"type": "card_action", "card": "list:connected", "row": "conn:slack:T1", "action": "disconnect"})
+    await _ask(w, "today")
+    await _events_until(r, is_done)
+    over.set()
+    msgs = [*await _events_until(r, lambda m: m.get("action") == "connections"), *await _more(r)]
+    assert "list:connected" not in [m["card"]["id"] for m in msgs if m.get("type") == "card"]
+    connect.answer("events", {**connect.results["events"], "events": [{**event, "title": "Design review, moved"}]})
+    connect.push({"push": "calendar", "connection": "calendar:c1"})
+    await _events_until(r, lambda m: m.get("type") == "card" and m["card"]["id"] == "list:today"
+                        and "Design review, moved" in json.dumps(m["card"]["rows"]))
+    await _stop_all(r, w, server)
+
+
+@pytest.mark.asyncio
+async def test_the_line_before_a_meeting_is_a_watcher_of_autopilots(home, connect, person):
+    event = day_of_one_meeting(connect)
+    start = event["start"] = int(time.time()) + 7200
+    event["end"] = start + 1800
+    clock = Clock(int(time.time()))
+    systemd = Systemd()
+    kept = standing.Standing(runner=systemd, clock_=clock)
+    d, _ = make(standing=kept)
+    d.agenda.clock = clock
+    opened = []
+    d.agenda._open_call, d.agenda._open_tabs, d.agenda._point = opened.append, frozenset, lambda *a: None
+    server, r, w = await _start(d)
+    await watching(connect)                                    # the service answers: the times are worked out
+    await until(lambda: kept.get("watch-meetings") is not None)
+    assert kept.get("watch-meetings").times == (start - 300,)
+    assert ("watch-meetings", "Meeting lines") in d.autopilot.names()
+    clock.t = start - 298
+    assert await asyncio.to_thread(kept.mark_due, "watch-meetings")
+    await d.autopilot.fire()
+    said = (await _events_until(r, lambda m: m.get("type") == "notice"))[-1]
+    assert said["line"] == "Design review in 5 min · Meet" and said["keep"] is True
+    assert [a["label"] for a in said["actions"]] == ["Join", "Brief me"] and "meet.google.com" not in json.dumps(said)
+    await _say(w, {"type": "notice_action", "id": said["id"], "action": "join"})
+    await until(lambda: opened == ["https://meet.google.com/abc-defg-hij"])
+    # Paused, it says nothing, and a calendar that changes does not start it again.
+    kept.pause("watch-meetings")
+    event["start"], event["end"] = start + 7200, start + 9000
+    connect.push({"push": "calendar", "connection": "calendar:c1"})
+    await until(lambda: kept.get("watch-meetings").times == (start + 6900,))
+    assert kept.get("watch-meetings").paused and not systemd.enabled
+    await _stop_all(r, w, server)
+
+
+@pytest.mark.asyncio
+async def test_a_clock_that_was_wrong_at_the_start_loses_no_meeting_line_once_it_is_set(
+        home, connect, person, monkeypatch):
+    monkeypatch.setattr(agentd, "APPS_POLL", 0.02)
+    event = day_of_one_meeting(connect)
+    now = int(time.time())
+    event["start"], event["end"] = now + 3600, now + 5400
+    clock = Clock(now + 7200)                                  # two hours ahead: another system had the machine
+    kept = standing.Standing(runner=Systemd(), clock_=clock)
+    d, _ = make(standing=kept)
+    d.agenda.clock = clock
+    server, r, w = await _start(d)
+    await watching(connect)
+    await until(lambda: connect.asked("events"))
+    await asyncio.sleep(0.5)
+    assert kept.get("watch-meetings") is None and len(connect.asked("events")) < 4      # and it looks once, not always
+    clock.t = now                                              # the network has set it
+    d._clock_gap += 7200
+    await until(lambda: kept.get("watch-meetings") is not None)
+    assert kept.get("watch-meetings").times == (now + 3300,)
     await _stop_all(r, w, server)
 
 

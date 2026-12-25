@@ -284,8 +284,9 @@ class FakeCalendar(CalendarDriver):
         began = self._began
         if began is None or datetime.fromtimestamp(began, zone).date() != datetime.fromtimestamp(now, zone).date():
             self._began = now - now % 60
+        span = window(now, zone)
         await self._took({"name": CALENDAR_NAME, "events": self._day(self._began, zone), "busy_only": False,
-                          "dropped": 0}, "google", now, window(now, zone))
+                          "dropped": 0, "until": span[1]}, "google", now, span)
 
     def _day(self, now: float, zone: ZoneInfo) -> list[dict]:
         today = datetime.fromtimestamp(now, zone).date()

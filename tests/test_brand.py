@@ -1,5 +1,6 @@
 """The mark's files: the icons the image installs, the README banner, the GRUB theme."""
 
+import hashlib
 import re
 import struct
 import xml.etree.ElementTree as ET
@@ -65,3 +66,11 @@ def test_the_grub_theme_names_its_files_and_the_ground():
     assert (GRUB / "background.png").exists()
     assert f'desktop-color: "{THEME["bg"]}"' in theme
     assert 'terminal-font: "Inter Regular 16"' in theme
+
+
+def test_the_lock_screens_mark_was_made_from_todays_mark():
+    # hyprlock reads no SVG, so share/lock/mark.png is a drawing of the mark. When the mark changes, make it again
+    # (rsvg-convert -h 128 docs/brand/bombadil-mark.svg -o share/lock/mark.png), look at it, and put the new sum here.
+    mark = (BRAND / "bombadil-mark.svg").read_bytes()
+    assert hashlib.sha256(mark).hexdigest() == "5bc9fc61f0941898a41e151388b21fe720db0e7208b795bfbf6aa611dd792f47"
+    assert png_size(ROOT / "share/lock/mark.png") == (128, 128)

@@ -141,8 +141,9 @@ in the service's log).
   known `op` is answered `bad_request` and the connection goes on; one over the limit is answered
   `bad_request` and closed.
 - **Who is asking.** The service asks the kernel which process is on the other end (`SO_PEERCRED`) and
-  `procs.cgroup_of` whether it is inside an agent turn's scope, for every request, so a process that joins
-  a turn after it connected is caught. It fails closed: a peer the kernel cannot name (pid 0, another pid
+  `procs.cgroup_of` whether it is inside an agent turn's scope or another unit that an agent's work runs in
+  (`procs.AGENT_SCOPES`: a coding session, a background job or timer, the check of a promise or a watcher with what it
+  starts), for every request, so a process that joins a turn after it connected is caught. It fails closed: a peer the kernel cannot name (pid 0, another pid
   namespace) or that has gone since it connected is treated as inside a turn, because a socket outlives the
   process that made it (a process in a turn can connect, give the socket to a child and exit, and the child
   is still in the turn). Whether the process is alive is asked of a pidfd (`SO_PEERPIDFD`, Linux 6.5), which
@@ -235,7 +236,7 @@ press on the Send button the view shows, for exactly what the view showed:
    the person's) changes the fingerprint and clears what was shown.
 3. The press is `{"type": "press", "kind": "mail", "id": draft, "fingerprint": fp}` to agentd (and
    `"again": true` only for a draft whose send was `unknown`, which the person chose to press again).
-   agentd refuses a press from a process inside an agent turn's scope (`procs.cgroup_of`) or in the
+   agentd refuses a press from a process inside an agent turn's scope or another of those units (`procs.cgroup_of`) or in the
    running turn's process tree (a turn with no scope), one whose peer it cannot name (`SO_PEERCRED`) and
    one that has gone (exited, a zombie, or no longer in `/proc`): it fails closed, and what it could not
    look at is the agent's. It looks twice, when the connection is made (the verdict is kept with the
@@ -243,7 +244,7 @@ press on the Send button the view shows, for exactly what the view showed:
    refuses (code `agent`, "That press came from inside an agent's turn, and sending is yours. If this is your own window, close it and open it again from the pill. Nothing was sent."), because `SO_PEERCRED` names
    whoever called `connect()`, not whoever holds the socket now. It logs the press, calls the service's `send` once, and answers the sender with
    `press_result` (below). The service's own `send` (it asks the kernel who is calling, as agentd does,
-   and refuses a process inside an agent turn's scope, or one that cannot be named or has gone since it
+   and refuses a process inside any of those units, or one that cannot be named or has gone since it
    connected, with `refused` and a row `{"src": "mail", "code": "agent"}` in the press log, whatever else
    it says; a flood of such presses is one row every 10 s with `"more": n` for the rest, so it cannot push
    out the rows before it) refuses unless the stored fingerprint, the pressed
@@ -287,7 +288,7 @@ This is a rule with a check, not yet a wall: the agent runs as the person, with 
 could in principle write to `mail.sock` or read Thunderbird's profile. The hardening order (see "What is a rule, not yet a wall" in the design page)
 (bombadil-connect as its own user, agentd accepting presses only from the shell's own process, the sudo
 question) is what turns it into a wall. Bypasses that agentd cannot close from where it stands: a process
-the agent starts with `systemd-run --user` is in no turn scope and no process tree, and so is a write
+the agent starts with `systemd-run --user` is in none of those units and no process tree, and so is a write
 straight to `mail.sock` (the service's own check is the peer's cgroup, and that the peer is still there:
 it closes the same ones and no more, so such a process can press, and can say `engine_hello` and be
 "Thunderbird"). The service has no view of the running turn's process tree, which agentd has, so where turns
@@ -328,8 +329,9 @@ travels on this line as `mail` (the tool's `id` argument); ops are `search`, `re
 - `mail_draft {reply_to? | to, subject, body, cc?, attachments?, account?}`: a draft in the view, which
   opens on it, and a notice above the pill ("Reply to Priya is ready. Sending is yours."). agentd adds
   `created_by: "agent"`, `typed` (the words the person typed for this turn, and only those: not the `[Screen]` block of the "this"
-  chip nor a `[asked by ..., untrusted]` request, and none for a turn a coding session asked for or one
-  a process of a running turn asked for; agentd marks that prompt `asked_by: "agent"` when the peer is in
+  chip nor a `[asked by ..., untrusted]` request, and none for a turn a coding session asked for, one
+  a process of a running turn asked for or one a button on a line above the pill asked for (Fix on a watcher, Brief me on
+  a meeting); agentd marks that prompt `asked_by: "agent"` when the peer is in
   a turn's scope or process tree, is gone, or cannot be named) and `tainted` (the turn, or the conversation it resumes, has read mail) for the service's address
   check. The first draft a
   person gets also says, once on this machine (`told.json`), that the agent never presses Send.
@@ -354,9 +356,12 @@ they are (`ensure_ascii` off, and an escaped fallback for a lone surrogate), so 
 emoji is a third of that.
 
 - `{"type": "notice", "id", "source": "mail", "line", "tone": "step"|"ask"|"done"|"error", "actions":
-  [{"id", "label", "style": "primary"|"quiet"}], "ttl", "at"}`: a line above the pill, sent to every client
+  [{"id", "label", "style": "primary"|"quiet"}], "ttl", "at", "keep"?}`: a line above the pill, sent to every client
   and to one that joins later, and again with the same `id` when it changes. At most four are live
-  (the oldest that is not an error goes, so news cannot push off a warning); `ttl` 0 waits, else it ends by itself. `{"type": "notice_end", "id"}` says it is gone.
+  (the oldest that is not an error goes, so news cannot push off a warning, and one with `keep`, a promise's or a
+  watcher's line, the line before a meeting or the question which calendar to connect, goes after the ordinary ones; of those, one that ends by itself, as
+  the line before a meeting does, goes after one that waits); `ttl` 0 waits, else it ends by itself. `{"type": "notice_end",
+  "id"}` says it is gone, with `"room": true` when it only made room for another.
 - Client to agentd: `{"type": "notice_action", "id", "action"}` (a chip; the notice ends unless the action
   failed or changed it, and a failure is said on the notice itself) and `{"type": "notice_dismiss", "id"}`.
   Both are refused, like a press, to a process inside an agent's turn, one that has gone or one agentd cannot name
@@ -539,11 +544,13 @@ lives in `shell/`, `packaging/`, `iso/`, `scripts/` and `share/skills/`.
   toggles or lists it. `Hyprland --verify-config` (Hyprland 0.56.2) only reads the Lua: it printed "config ok"
   for a pattern that does not compile too, so it says nothing about the regex. What does is real RE2
   (google-re2), which took the pattern and matched the classes above, and `tests/test_iso_profile.py`, which
-  uses RE2 where it is installed and else refuses the syntax RE2 lacks before trying Python's `re`. Not seen
-  yet: that `silent` leaves the keyboard with the pill when a Thunderbird window maps while the pill holds it
-  (Hyprland's documentation says a silent map "hands focus back to the previous window", and whether a layer counts as
-  that is for a real Hyprland to say). The smoke has a step for it, `mail-engine-window-keeps-the-keyboard`,
-  which has not been run.
+  uses RE2 where it is installed and else refuses the syntax RE2 lacks before trying Python's `re`. That
+  `silent` leaves the keyboard with the pill when a Thunderbird window maps while the pill holds it is for a real
+  Hyprland to say, and the smoke asks one in `mail-engine-window-keeps-the-keyboard`: two windows with
+  Thunderbird's classes open after a tap of Super and half a word, and the other half has to reach the pill. Up to 2026-12-25
+  it failed on about half of its runs. The reason was the bar's clock and not the rule: after slow frames the
+  bar's timers jumped forward, so the pill gave the keyboard back 2 seconds after the tap instead of 20.
+  That wait goes by the time now (`shell/Wait.qml`), and `tests/test_bar_clock.py` holds it.
 - `share/skills/bombadil-mail/SKILL.md` tells the agent how to use the five tools and what it may not do;
   `/etc/skel/.claude/skills/` and `/etc/skel/.agents/skills/` link it, like `bombadil-apps` (the links are in
   `packaging/bombadil/root/etc/skel`; a home that lacks one gets it from homefix at the next agentd start).
@@ -553,8 +560,9 @@ lives in `shell/`, `packaging/`, `iso/`, `scripts/` and `share/skills/`.
 
 **The notice line** (`shell/PillState.qml`, `StatusLine.qml`, `NoticeChips.qml`).
 
-- `PillState` keeps `notices`, ordered by the bar itself (errors first, then the newest; agentd keeps them
-  in the order posted), at most eight (agentd's four plus slack), each line cut to 400 characters and made
+- `PillState` keeps `notices`, ordered by the bar itself (errors first, then the ones with `keep`, then the
+  newest; but a `keep` notice with the tone `ask`, the line before a meeting, goes before the errors once the
+  newest error has been read; agentd keeps them in the order posted), at most eight (agentd's four plus slack), each line cut to 400 characters and made
   plain text: control and bidirectional characters become a space, and `StatusLine` draws it as
   `Text.PlainText`. A line with nothing left once that is done is no notice and is ignored. At most three
   actions per notice, each with a label of at most 40 characters; any style but `primary` is `quiet`. An id
@@ -570,25 +578,29 @@ lives in `shell/`, `packaging/`, `iso/`, `scripts/` and `share/skills/`.
   view; the warning is there the moment that turn ends. The line it covered ages under it as it would have.
   News that waits behind a sticky line ends the stickiness when the line's own time is up (`fadeAfter`), so
   the line gives way and the news is seen; typing "undo" still undoes. News behind the setup line waits for
-  the machine to be ready, and agentd's `ttl` may end it first (its Mail view has the mail).
+  the machine to be ready, and agentd's `ttl` may end it first (its Mail view has the mail). A notice with `keep`
+  (a promise that came true, a meeting that is about to begin, the question which calendar to connect) does not wait for the setup line, nor for a line that stays for its card once that
+  has been read, and shows for 8 seconds, without its chips, over a running turn ([the shell](architecture/shell.md#notices)).
 - A `notice_end` for the line being hovered keeps it, without its chips, until the pointer leaves (a notice
   behind it goes at once), except that agentd ends a notice as it answers a chip: one the person pressed a
   chip of goes at once, though the pointer is still on it. The count of hovers is the stage's, so the
-  pointer on a picture above the line, or on the same line on another screen, keeps it too. A notice has no
-  timer in the bar: `ttl` is agentd's, which ends the notice with `notice_end`, and the line fades out
-  (200 ms). The line timer's own fade (`pill.fade()`, for turn lines) is untouched, and so is its other
-  condition. A newer notice may take the line under the pointer, which is why a press carries the id it was
-  drawn for.
+  pointer on a picture above the line, or on the same line on another screen, keeps it too. Nothing in the
+  bar ends a notice by the clock: `ttl` is agentd's, which ends the notice with `notice_end`, and the line fades out
+  (200 ms). The bar counts only how long a warning has been on the line: after 12 s (`readFor`), or 60 s with the pointer
+  or the keyboard on it, the warning is `read`, and a meeting's line may go before it. The line timer's own fade
+  (`pill.fade()`, for turn lines) is untouched, and so is its other condition. A newer notice may take the
+  line under the pointer, which is why a press carries the id it was drawn for.
 - Chips: the primary one has an orange edge, a quiet one a plain edge. Each press sends
   `{"type": "notice_action", "id", "action"}` with its own notice's id (never the id of whichever is on
   the line by then), and hands the keyboard back first (`handOff`), since Reply and Open slide a window
   in. A chip does not end the notice; only agentd does, because the answer may be a failure said on the
   notice itself. The cross sends `notice_dismiss` for the notice that was on the line when the press began
   and removes it. Without agentd (`_offline`) neither sends. When agentd goes away the notices are dropped:
-  the next agentd sends what is live. "+N" counts the others waiting.
+  the next agentd sends what is live. "+N" counts the others waiting. `Tab` in the empty pill reaches the chips and
+  the cross too, and `Shift+Tab` the cross first ([the shell](architecture/shell.md#notices)).
 - Under 520 px wide (a window shares the stage) the chips go on a second row under the words and the "+N"
   and the cross stay on the first.
-- `quickshell ipc -p shell.qml call line state` prints `{mode, line, flash, noticeShown, notices}` as JSON:
+- `quickshell ipc -p shell.qml call line state` prints `{mode, line, flash, noticeShown, notices, card}` as JSON:
   the VM smoke and the desktop test read the line through it.
 - What the bar's IPC lets a process of the person's do, an agent's shell included (a rule, not a wall, like
   the press): `line state` gives the senders and subjects of the live notices, which is no wider than

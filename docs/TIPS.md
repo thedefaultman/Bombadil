@@ -30,7 +30,7 @@ scene is not true are in [`TIP-SCENES.md`](TIP-SCENES.md).
 
 | File | What it is |
 |---|---|
-| `share/tips/tips.toml` | The twenty-one tips, one `[[tip]]` row each, each with its scene in `beats`: the twenty of the brief's seed, and `today`, which came with the calendar. The only place a tip's words live. |
+| `share/tips/tips.toml` | The twenty-five tips, one `[[tip]]` row each, each with its scene in `beats`: the twenty of the brief's seed, `tell-me-when`, which came with promises and watchers, and `today`, which came with the calendar. The only place a tip's words live. |
 | `src/bombadil/tips.py` | Loads and checks the table, decides which tips this machine can back (`Facts`, `backed`), fills the placeholders, keeps `tips.json`, picks the card, counts tips as tried. Standard library only; every file it reads and the clock are parameters, so the tests hand it text and a date. |
 | `src/bombadil/agentd.py` | Owns one `Tips`. Tells every client the `tips` message when it changed, answers the shell's `tips` ops, remembers a button's words, and feeds `Tips` the evidence it sees (the words typed, a launcher action, a tool, a job, a `!` command, a stop). |
 | `src/bombadil/paths.py` | `tips_file()` (`~/.local/state/bombadil/tips.json`) and `tips_table()` (`share/tips/tips.toml` beside the package). |
@@ -91,7 +91,7 @@ A tip is shown only where every gate in `needs` is met (the brief's rule 2). `Fa
 | Gate | Met when |
 |---|---|
 | `model` | an AI is chosen and not signed out (agentd's `access` is `ready` or `resting`). While the AI rests the list does not change: the tips still fill the pill. |
-| `installed` | the machine has an installed disk with restore points (`snaps.available`): undo works. Not the live USB. |
+| `installed` | the machine has an installed disk with restore points (`snaps.available`): undo works, and a password the person sets stays, which the lock needs. Not the live USB. |
 | `app` | there is an app in `~/Apps` whose name fits a button. |
 | `project` | there is a folder in `~/Projects` whose name fits a button. |
 | `sessions` | the coding-sessions code is on this machine. |
@@ -99,12 +99,13 @@ A tip is shown only where every gate in `needs` is met (the brief's rule 2). `Fa
 | `noticed` | the self-improvement code is on this machine (as `mail`). |
 | `keep` | the desk can keep a widget: true, since the desk's piece 2 (`kept` in `desk.py`, the word "widgets" and the Widgets card, [the desk page](architecture/desk.md#your-desk-keep-when-needed-off)). The "Keep a widget on your desk" tip is tried by the launcher word `widgets` (`local:widgets`). |
 | `desk-seen` | a desk card other than Tips has been on the screen. agentd sees the Machine card present, a plan of two steps, a step that touches the system or a job on the desk, and remembers it in `tips.json`. |
+| `bluetooth` | there is a Bluetooth chip or adapter (an `hci*` in `/sys/class/bluetooth`), looked for whenever the facts are read. |
 
 **A tip with no gate says it is true on every machine**, so an empty `needs` is a claim to check too. `today` has none.
-The word is answered with no model, also where an app is called Today, and with no calendar connected it says so and
-asks which one to connect ([CALENDAR.md](CALENDAR.md#the-word)). A gate for a connected calendar would hide the tip
-from the person it helps most, who has not connected one yet. The one thing that takes the word is a project folder of
-that name ([known gaps](architecture/tips.md#known-gaps)).
+The word is answered with no model, also where an app or a project folder is called Today, and with no calendar
+connected it asks which one to connect, or says that one is being connected already
+([CALENDAR.md](CALENDAR.md#the-word)). A gate for a connected calendar would hide the tip from the person it helps
+most, who has not connected one yet.
 
 ### Placeholders
 
@@ -169,7 +170,7 @@ neither does pressing its button.
 | Evidence in `tried_when` | agentd sees |
 |---|---|
 | `words` | The words sent are the tip's own words (case, spaces and the end's marks aside), however they got into the pill. Also, **unedited**, the words a button put in the pill for that tip (`summon` with `tip: true` and its `id`). A `…` at the end means more after it still counts. |
-| `local:<kind>[:<target>]` | A launcher action of that kind ran well: `local:desk`, `local:picture:disks`, `local:app`, `local:undo`, `local:stop`. `local:messages:today` is the word `today` in any of its forms once the day is drawn (or the page of a calendar that hides its link is opened); with nothing connected the word fails, so it is no try. `local:messages` alone would be the unread messages and "Connected here" too. Closing or hiding an app, hiding a widget and resuming the AI do not count, and a rest counts only when it pauses. A failed action does not count. |
+| `local:<kind>[:<target>]` | A launcher action of that kind ran well: `local:desk`, `local:lock`, `local:picture:disks`, `local:picture:computer`, `local:app`, `local:undo`, `local:stop`. `local:messages:today` is the word `today` in any of its forms once the day of a calendar that was read is drawn (or the page of one that hides its link is opened); with nothing connected, or nothing that could be read, the word fails, so it is no try. `local:messages` alone would be the unread messages and "Connected here" too. Closing or hiding an app, hiding a widget and resuming the AI do not count, and a rest counts only when it pauses. A failed action does not count, and a lock that asks for a password first is one. |
 | `tool:<name>` | The turn's tool call of that name worked (its result came back without an error). An MCP tool counts by its short name, so `tool:create_app` is the OS tool whatever its prefix. |
 | `job:start[:<kind>]` | A background job of that kind (`job`, `watch`, `timer`) was started. |
 | `bang` | A `!` command was typed. |
@@ -530,9 +531,11 @@ first when that turn's closing line has faded (12 s after the turn ends), and no
 running turn.
 
 The persona card (the name card after sign-in) holds the card back by itself: `tipsCalm` reads the pill's
-`personaAsk`, so the Tips card comes when the person has answered or skipped it. `DeskState.cardsUp` is the hook
-for the one that is still to come, the recovery key: nothing sets it yet, so the piece that builds that card binds
-`deskState.cardsUp` to "it is on screen".
+`personaAsk`, so the Tips card comes when the person has answered or skipped it. The recovery key card holds it
+back too: `shell.qml` binds `DeskState.cardsUp` to "the shell holds a key to show and no turn runs"
+(`pillState.recoveryKey !== null && !pillState.busy`), so the Tips card comes once the person has pressed
+`I saved it` or `Later` ([the recovery key](architecture/recovery.md#the-recovery-key)). Another card of the first
+minutes binds it the same way.
 
 The desk's own rules apply as for any widget: a window over the slot folds the card to its `tips` strip (150 ms
 out, 400 ms back), a screen narrower than 1016 px keeps it as a strip, a full-screen window hides it, and the

@@ -40,8 +40,58 @@ def test_the_stack_holds_four_and_the_oldest_makes_room():
     sent.clear()
     fifth = n.post("mail", "line 5")
     # The oldest is ended before the newest is said, so a client never shows five.
-    assert sent[0] == {"type": "notice_end", "id": ids[0]} and sent[1]["id"] == fifth
+    assert sent[0] == {"type": "notice_end", "id": ids[0], "room": True} and sent[1]["id"] == fifth
     assert [x["id"] for x in n.live()] == [*ids[1:], fifth]
+
+
+def test_what_was_asked_for_makes_room_last_and_oldest_first():
+    n, sent, clock = make()
+    at = n.clock()
+    kept = [n.post("autopilot", f"kept {i}", keep=True, at=at - i) for i in range(3)]       # the last is the oldest
+    mail = n.post("mail", "mail")
+    n.post("mail", "more mail")
+    assert mail not in [x["id"] for x in n.live()] and n.full()
+    n.post("autopilot", "kept 4", keep=True)              # the mail goes first
+    assert [x["line"] for x in n.live()] == ["kept 0", "kept 1", "kept 2", "kept 4"]
+    sent.clear()
+    n.post("mail", "yet more")
+    assert sent[0] == {"type": "notice_end", "id": kept[2], "room": True}
+    assert [x.get("keep") for x in n.live()] == [True, True, True, None] and n.live()[1]["at"] == at - 1
+    sent.clear()
+    n.dismiss(kept[0])
+    assert sent == [{"type": "notice_end", "id": kept[0]}]        # put away: nobody has to post it again
+
+
+def test_a_line_with_an_end_makes_room_after_those_that_come_back():
+    n, _sent, clock = make()
+    meeting = n.post("calendar", "Design review in 30 min", "ask", [OPEN], ttl=2400, keep=True)
+    for i in range(6):                                            # four watchers that speak again and again
+        clock.t += 60
+        n.post("autopilot", f"Watcher {i}", "done", keep=True)
+    assert [x["line"] for x in n.live()] == ["Design review in 30 min", "Watcher 3", "Watcher 4", "Watcher 5"]
+    later = [n.post("calendar", f"Sync {i}", "ask", ttl=900, keep=True) for i in range(4)]
+    assert [x["id"] for x in n.live()] == later and meeting not in later      # with nothing else left, the oldest goes
+
+
+@pytest.mark.asyncio
+async def test_a_line_said_in_newer_words_is_the_same_news():
+    n, sent, clock = make()
+
+    async def slow(_action):
+        assert n.reword(nid, "Design review in 3 min") is True and n.live()[0]["line"] == "Design review in 4 min"
+        return True                                       # (the chip that runs is about the line that was pressed)
+    nid = n.post("calendar", "Design review in 5 min", "ask", [OPEN], ttl=900, handler=slow, keep=True)
+    first = sent[0]
+    clock.t += 60
+    assert n.reword(nid, "Design review in 4 min") is True
+    assert sent[1] == {**first, "line": "Design review in 4 min"}      # not newer, and it stays no longer
+    assert n.reword(nid, "Design review in 4 min") is True and len(sent) == 2
+    join = {"id": "join", "label": "Join", "style": "primary"}
+    assert n.reword(nid, "Design review in 4 min", [join, OPEN]) is True         # a call was added: so is its chip
+    assert sent[2] == {**sent[1], "actions": [join, OPEN]}
+    assert n.reword(nid, "Design review in 4 min", [join, OPEN]) is True and len(sent) == 3
+    assert await n.action(nid, "open") is True                         # and its chip ends it as before
+    assert n.live() == [] and n.reword(nid, "Design review in 2 min") is False
 
 
 def test_an_error_is_not_pushed_off_by_news_but_a_stack_of_errors_still_makes_room():

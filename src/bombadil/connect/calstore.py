@@ -1,8 +1,8 @@
 """calendar.db: the copy of the person's calendars (docs/CALENDAR.md, "The line"), beside connect.db.
 
-One row per calendar (its name, whose it is, when it was last read) and one per event of the window. It is the one
-thing in the service's folder that holds what other people wrote, so Disconnect takes the words out of the file and
-not only out of the tables (`forget`).
+One row per calendar (its name, whose it is, when it was last read, how far the copy goes) and one per event of the
+window. It is the one thing in the service's folder that holds what other people wrote, so Disconnect takes the words
+out of the file and not only out of the tables (`forget`).
 
 Why it is shaped this way:
 
@@ -30,7 +30,7 @@ from pathlib import Path
 from .protocol import log
 from .store import private_directory
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 BUSY_MS = 2000
 # What SQLite says when the trouble is around the file and not in it: making it again would only lose the copy.
 _NOT_THE_FILE = (sqlite3.SQLITE_FULL, sqlite3.SQLITE_IOERR, sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED,
@@ -44,7 +44,8 @@ CREATE TABLE calendars(
   provider TEXT NOT NULL DEFAULT '',
   as_of REAL NOT NULL DEFAULT 0,
   first_read REAL NOT NULL DEFAULT 0,
-  page TEXT NOT NULL DEFAULT ''
+  page TEXT NOT NULL DEFAULT '',
+  until REAL NOT NULL DEFAULT 0
 ) WITHOUT ROWID;
 CREATE TABLE events(
   ref TEXT PRIMARY KEY,
@@ -110,13 +111,14 @@ class CalStore:
             db.execute("PRAGMA synchronous=NORMAL")
             db.execute("PRAGMA secure_delete=ON")      # what is deleted is written over, not only let go of
             (version,) = db.execute("PRAGMA user_version").fetchone()
-            if version not in (0, SCHEMA_VERSION):
+            if version not in (0, 1, SCHEMA_VERSION):
                 raise sqlite3.DatabaseError("another version")
-            if version == 0:
-                db.executescript(f"BEGIN IMMEDIATE;{SCHEMA}PRAGMA user_version={SCHEMA_VERSION};COMMIT;")
+            if version < SCHEMA_VERSION:     # version 1 is the same but for `until`, which 0 says is not known
+                made = "ALTER TABLE calendars ADD COLUMN until REAL NOT NULL DEFAULT 0;" if version else SCHEMA
+                db.executescript(f"BEGIN IMMEDIATE;{made}PRAGMA user_version={SCHEMA_VERSION};COMMIT;")
             if [row[0] for row in db.execute("PRAGMA quick_check(1)")] != ["ok"]:
                 raise sqlite3.DatabaseError("damaged")
-            db.execute("SELECT connection, name, provider, as_of, first_read, page FROM calendars LIMIT 1").fetchone()
+            db.execute("SELECT connection, name, provider, as_of, first_read, page, until FROM calendars LIMIT 1").fetchone()
             db.execute("SELECT ref, connection, start, end, all_day, body, notes FROM events LIMIT 1").fetchone()
         except BaseException:
             db.close()
@@ -163,15 +165,16 @@ class CalStore:
     # -- calendars --
 
     def calendar(self, connection: str) -> dict | None:
-        """{"name", "provider", "as_of", "first_read", "page"} of one calendar, `as_of` 0 when it was never read, or
-        None when nothing is known of it."""
-        row = self._do(lambda: self.db.execute("SELECT name, provider, as_of, first_read, page FROM calendars "
+        """{"name", "provider", "as_of", "first_read", "page", "until"} of one calendar, or None when nothing is known of
+        it. `as_of` is 0 when it was never read, and `until` when it is not known how far the copy goes."""
+        row = self._do(lambda: self.db.execute("SELECT name, provider, as_of, first_read, page, until FROM calendars "
                                                "WHERE connection = ?", (connection,)).fetchone())
         return dict(row) if row is not None else None
 
-    def replace(self, connection: str, events: list[dict], *, name: str, provider: str, as_of: float) -> bool:
-        """What a look read, in place of everything that was kept of this calendar. True when its events are not the
-        ones that were here, or when this is the first time it was read."""
+    def replace(self, connection: str, events: list[dict], *, name: str, provider: str, as_of: float,
+                until: float) -> bool:
+        """What a look read, in place of everything that was kept of this calendar: every event up to `until`. True when
+        its events are not the ones that were here, or when this is the first time it was read."""
         rows = {}
         for event in events:
             body = {k: v for k, v in event.items() if k not in ("notes", "calendar")}
@@ -188,16 +191,17 @@ class CalStore:
                 self.db.execute("DELETE FROM events WHERE connection = ?", (connection,))
                 self.db.executemany("INSERT INTO events(ref, connection, start, end, all_day, body, notes) "
                                     "VALUES(?, ?, ?, ?, ?, ?, ?)", [(ref, *row) for ref, row in rows.items()])
-            self.db.execute("INSERT INTO calendars(connection, name, provider, as_of, first_read) "
-                            "VALUES(?1, ?2, ?3, ?4, ?4) ON CONFLICT(connection) DO UPDATE SET name = ?2, "
-                            "provider = ?3, as_of = ?4, page = '', "
+            self.db.execute("INSERT INTO calendars(connection, name, provider, as_of, first_read, until) "
+                            "VALUES(?1, ?2, ?3, ?4, ?4, ?5) ON CONFLICT(connection) DO UPDATE SET name = ?2, "
+                            "provider = ?3, as_of = ?4, page = '', until = ?5, "
                             "first_read = CASE first_read WHEN 0 THEN ?4 ELSE first_read END",
-                            (connection, name, provider, as_of))
+                            (connection, name, provider, as_of, until))
             return first or kept != rows
         return self._do(work)
 
     def touch(self, connection: str, as_of: float) -> bool:
-        """The calendar was read again and is as it was. False when there is no copy of it here to say that of."""
+        """The calendar was looked at again and is as it was, so the copy goes as far as it did. False when there is no
+        copy of it here to say that of."""
         return self._do(lambda: self.db.execute("UPDATE calendars SET as_of = ? WHERE connection = ? AND first_read > 0",
                                                 (as_of, connection)).rowcount) > 0
 
@@ -206,7 +210,8 @@ class CalStore:
         def work() -> bool:
             gone = self.db.execute("DELETE FROM events WHERE connection = ?", (connection,)).rowcount
             self.db.execute("INSERT INTO calendars(connection, provider, page) VALUES(?1, ?2, ?3) "
-                            "ON CONFLICT(connection) DO UPDATE SET provider = ?2, page = ?3, as_of = 0, first_read = 0",
+                            "ON CONFLICT(connection) DO UPDATE SET provider = ?2, page = ?3, as_of = 0, first_read = 0, "
+                            "until = 0",
                             (connection, provider, page))
             return gone > 0
         return self._do(work)
@@ -247,11 +252,11 @@ class CalStore:
 
     def events(self, start: float, end: float, limit: int, connections=None) -> tuple[list[dict], bool]:
         """(events of these calendars, or of all, without their notes, whether there are more): every one that overlaps
-        `start` to `end`, all-day ones first within a day, then by start. A moment overlaps when it is not before
-        `start`."""
+        `start` to `end`, all-day ones first within a day, then by start. A moment overlaps also when it is `start` or
+        `end`: what is due at midnight is on the day that ends then."""
         def work() -> tuple[list[dict], bool]:
             rows = self.db.execute(
-                "SELECT body FROM events WHERE start < :b AND (end > :a OR start >= :a) "
+                "SELECT body FROM events WHERE start <= :b AND (start < :b OR end = :b) AND (end > :a OR start >= :a) "
                 "AND (:c IS NULL OR connection IN (SELECT value FROM json_each(:c))) "
                 "ORDER BY MAX(start, :a), all_day DESC, start, ref LIMIT :n",
                 {"a": start, "b": end, "c": None if connections is None else json.dumps(list(connections)),

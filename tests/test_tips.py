@@ -34,21 +34,23 @@ TABLE = paths.tips_table()
 ROWS, PROBLEMS = load_rows(TABLE.read_text(encoding="utf-8"))
 BY_ID = {r.id: r for r in ROWS}
 # The table by section, in its order: the brief's seed (docs/design/tips-and-desk-defaults-brief.md, "The seed") and
-# the tips that came after it, each with the piece that made it true (`today`, with the calendar). The rows that wait
-# for their pieces (a coding session by name, mail, noticed) are not here: they ship with those PRs.
+# the tips that came after it, each with the piece that made it true (`today` with the calendar, the last three with the
+# machine's own words). The rows that wait for their pieces (a coding session by name, mail, noticed) are not here:
+# they ship with those PRs.
 SECTION = {"start": ["make-an-app", "picture", "esc", "timer", "machine", "bang"],
-           "work": ["change-app", "open-app", "passwords", "whyhere", "draw", "today"],
+           "work": ["change-app", "open-app", "passwords", "whyhere", "draw", "tell-me-when", "today"],
            "code": ["toolchain", "tests", "code-picture"],
-           "machine": ["disk", "pause", "desk", "keep", "why", "undo"]}
+           "machine": ["disk", "pause", "desk", "keep", "why", "undo", "computer", "lock", "bluetooth"]}
 SEED = [i for ids in SECTION.values() for i in ids]
-APP_ONLY = {"draw", "tests", "code-picture"}
+APP_ONLY = {"draw", "tell-me-when", "tests", "code-picture"}
 MARKED = {"esc": ["Esc"], "whyhere": ["where did this come from?"], "why": ["why"], "undo": ["undo"]}
 KEYS = {"Esc", "Tab", "Enter", "Super"}
 # Gates whose code is not on main: a tip that needs one is shown nowhere yet, so what it says is not checked
 # against the launcher.
 NOT_ON_MAIN = {"sessions", "mail", "noticed"}
 
-SAMPLE = Facts(ai="Claude", installed=True, app="Customer Dashboard", project="myapp", desk_seen=True, keep=True)
+SAMPLE = Facts(ai="Claude", installed=True, app="Customer Dashboard", project="myapp", desk_seen=True, keep=True,
+               bluetooth=True)
 THEIRS = SimpleNamespace(name="customer-dashboard", title="Customer Dashboard")
 
 
@@ -605,27 +607,29 @@ def _ids(facts):
 
 
 def test_a_machine_with_nothing_backs_only_the_tips_that_need_nothing():
-    assert _ids(Facts()) == ["picture", "machine", "bang", "whyhere", "today", "disk"]
+    assert _ids(Facts()) == ["picture", "machine", "bang", "whyhere", "today", "disk", "computer"]
 
 
 def test_each_gate_brings_its_tips_and_only_those():
     base = set(_ids(Facts()))
     model = set(_ids(Facts(ai="Claude"))) - base
-    assert model == {"make-an-app", "esc", "timer", "draw", "toolchain", "pause", "why",
+    assert model == {"make-an-app", "esc", "timer", "draw", "tell-me-when", "toolchain", "pause", "why",
                      "passwords"}
-    assert set(_ids(Facts(installed=True))) - base == {"undo"}
+    assert set(_ids(Facts(installed=True))) - base == {"undo", "lock"}         # the stick has no password to lock with
     assert set(_ids(Facts(app="Tickets"))) - base == {"open-app"}                       # change-app also needs the AI
     assert set(_ids(Facts(ai="Claude", app="Tickets"))) - base - model == {"open-app", "change-app"}
     assert set(_ids(Facts(project="myapp"))) - base == set()
     assert set(_ids(Facts(ai="Claude", project="myapp"))) - base - model == {"tests", "code-picture"}
     assert set(_ids(Facts(desk_seen=True))) - base == {"desk"}
     assert set(_ids(Facts(keep=True))) - base == {"keep"}
+    assert set(_ids(Facts(bluetooth=True))) - base == {"bluetooth"}
     # Nothing waits on these yet: a machine that has them backs nothing more.
     assert set(_ids(Facts(sessions=True, mail=True, noticed=True))) == base
 
 
-def test_the_full_machine_backs_every_tip_in_order():
-    assert _ids(Facts(ai="Claude", installed=True, app="Tickets", project="myapp", desk_seen=True, keep=True)) == SEED
+def test_the_full_machine_backs_them_all_in_order():
+    assert _ids(Facts(ai="Claude", installed=True, app="Tickets", project="myapp", desk_seen=True, keep=True,
+                      bluetooth=True)) == SEED
 
 
 def test_placeholders_are_filled_from_the_machine():
@@ -730,11 +734,14 @@ def test_the_newest_project_is_the_newest_folder_that_is_a_plain_name(tmp_path):
 def test_read_facts_puts_the_machine_together(tmp_path):
     _app(tmp_path / "Apps", "tickets", "Tickets")
     (tmp_path / "Projects" / "myapp").mkdir(parents=True)
+    (tmp_path / "radios/hci0").mkdir(parents=True)
     facts = read_facts(ai="Claude", installed=True, desk_seen=True, apps_dir=tmp_path / "Apps",
-                       projects_dir=tmp_path / "Projects", has_module=lambda name: name == "bombadil.dev")
+                       projects_dir=tmp_path / "Projects", has_module=lambda name: name == "bombadil.dev",
+                       radios=tmp_path / "radios")
     assert facts == Facts(ai="Claude", installed=True, app="Tickets", project="myapp", sessions=True,
-                          desk_seen=True, keep=True)
-    bare = read_facts(apps_dir=tmp_path / "x", projects_dir=tmp_path / "y", has_module=lambda n: False)
+                          desk_seen=True, keep=True, bluetooth=True)
+    bare = read_facts(apps_dir=tmp_path / "x", projects_dir=tmp_path / "y", has_module=lambda n: False,
+                      radios=tmp_path / "z")
     assert bare == Facts(keep=True) and not bare.model       # the desk keeps widgets whatever else is missing
     # Where the coding-sessions code is not on this machine, there is no module to find.
     assert read_facts(apps_dir=tmp_path, projects_dir=tmp_path, has_module=lambda n: False).sessions is False
@@ -961,7 +968,7 @@ def test_what_the_stick_taught_is_what_the_installed_disk_starts_from(tmp_path):
 def test_kept_is_the_hook_for_a_card_that_stays_and_turns_through_every_tip_that_fits(tmp_path):
     keep = {"on": False}
     t = Tips(rows=ROWS, path=tmp_path / "tips.json", clock=lambda: NOW, kept=lambda: keep["on"])
-    t.facts = Facts(ai="Claude", installed=True, app="Tickets", project="myapp", desk_seen=True)
+    t.facts = Facts(ai="Claude", installed=True, app="Tickets", project="myapp", desk_seen=True, bluetooth=True)
     t.ready()
     t.tried(SEED)                                            # everything tried, and then the week is over
     assert t.message()["present"] is False
@@ -1001,6 +1008,9 @@ def test_showing_a_tip_never_counts(tmp_path):
     (local_keys("rest", "claude", "resume"), []),
     (local_keys("desk"), ["desk"]), (local_keys("whyhere"), ["whyhere"]), (local_keys("why"), ["why"]),
     (local_keys("undo"), ["undo"]), (local_keys("stop"), ["esc"]), (local_keys("brain"), []),
+    (local_keys("picture", "computer", "open"), ["picture", "computer"]),
+    (local_keys("lock"), ["lock"]), (local_keys("password"), []), (local_keys("sleep"), []),
+    (local_keys("bluetooth"), ["bluetooth"]),
     (tool_keys("mcp__bombadil-os__create_app"), ["make-an-app"]), (tool_keys("create_app"), ["make-an-app"]),
     (tool_keys("mcp__bombadil-os__show_card"), ["picture", "draw"]),
     (tool_keys("mcp__bombadil-os__system_map"), ["picture"]),
@@ -1079,13 +1089,13 @@ def test_the_list_holds_only_what_the_machine_can_back_with_what_the_app_draws_f
     t.ready()
     t.tried(["picture"])
     rows = t.listing()
-    assert [r["id"] for r in rows] == ["picture", "machine", "bang", "whyhere", "today", "disk"]
+    assert [r["id"] for r in rows] == ["picture", "machine", "bang", "whyhere", "today", "disk", "computer"]
     assert rows[0] == {"id": "picture", "section": "start", "order": 2, "line": "Ask for a picture, not a paragraph.",
                        "words": "How am I connected?", "marks": [], "card": True, "tried": True, "new": False,
                        "captions": ["You ask", "It works", "You have it"],
                        "beats": [dict(b) for b in BY_ID["picture"].beats]}
     assert [r["id"] for r in rows if r["tried"]] == ["picture"]
-    t.facts = Facts(ai="Claude", app="Tickets", project="myapp", installed=True, desk_seen=True)
+    t.facts = Facts(ai="Claude", app="Tickets", project="myapp", installed=True, desk_seen=True, bluetooth=True)
     full = t.listing()
     assert [r["id"] for r in full] == [i for i in SEED if i != "keep"]
     assert {r["id"]: r["card"] for r in full if not r["card"]} == dict.fromkeys(APP_ONLY, False)
@@ -1096,14 +1106,14 @@ def test_the_list_holds_only_what_the_machine_can_back_with_what_the_app_draws_f
 def test_a_tip_that_arrives_with_an_update_is_new_until_the_app_has_listed_it(tmp_path):
     old = ROWS[:-1]
     first = Tips(rows=old, path=tmp_path / "tips.json", clock=lambda: NOW)
-    first.facts = Facts(ai="Claude", installed=True)
+    first.facts = Facts(ai="Claude", installed=True, bluetooth=True)
     first.ready()
     assert first.state.known == [r.id for r in old] and not any(r["new"] for r in first.listing())
     after = Tips(rows=ROWS, path=tmp_path / "tips.json", clock=lambda: NOW)       # agentd restarts on the new table
-    after.facts = Facts(ai="Claude", installed=True)
-    assert [r["id"] for r in after.listing() if r["new"]] == ["undo"]
+    after.facts = Facts(ai="Claude", installed=True, bluetooth=True)
+    assert [r["id"] for r in after.listing() if r["new"]] == ["bluetooth"]
     assert not any(r["new"] for r in after.listing())                              # it has been in front of them
-    assert after.state.known == SEED[:-1] + ["undo"]
+    assert after.state.known == SEED[:-1] + ["bluetooth"]
     assert machine(tmp_path / "fresh").listing()[0]["new"] is False                # before setup: nothing is new
 
 

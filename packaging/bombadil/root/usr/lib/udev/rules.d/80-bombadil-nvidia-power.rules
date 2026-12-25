@@ -1,0 +1,8 @@
+# An NVIDIA chip in a laptop turns itself off while nothing uses it, which is hours of battery. It can only do that
+# when the kernel's runtime power management is on for every function of the card: the chip itself, and the sound, USB
+# and USB-C parts beside it (the driver's README, chapter "PCI-Express Runtime D3 (RTD3) Power Management", which
+# calls these rules 80-nvidia-pm.rules). It is switched on when NVIDIA's own driver takes the chip; the driver then
+# decides, and it leaves a desktop's card on. nouveau does all this by itself.
+ACTION=="add|bind", SUBSYSTEM=="pci", DRIVER=="nvidia", ATTR{vendor}=="0x10de", ATTR{class}=="0x03*", TEST=="power/control", ATTR{power/control}="auto", RUN+="/usr/share/bombadil/nvidia-power %k"
+# The driver was taken out. A console on a chip that is off stays black.
+ACTION=="unbind", SUBSYSTEM=="pci", ATTR{vendor}=="0x10de", ATTR{class}=="0x03*", TEST=="power/control", ATTR{power/control}="on"

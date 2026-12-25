@@ -39,7 +39,8 @@ def event(n: int = 1, connection: str = "calendar:c1", start: float = NOON + 360
 
 
 def calendar_file(*events: dict, name: str = "Work", busy_only: bool = False, **more) -> bytes:
-    """What `READER` reads: the answer it is to give, after a line like the one Google changes at every request."""
+    """What `READER` reads: the answer it is to give, after a line like the one Google changes at every request. Without
+    `until` it says what the real reader says of a file that is whole: that it has everything to the window's end."""
     return b"DTSTAMP:20260921T120000Z\r\n" + json.dumps(
         {"name": name, "events": list(events), "busy_only": busy_only, "dropped": 0, **more}).encode()
 
@@ -74,7 +75,7 @@ elif do == "flood":
     while True:
         sys.stdout.write("x" * 65536)
 else:
-    print(json.dumps({"ok": True, "result": said}))
+    print(json.dumps({"ok": True, "result": {"until": header["end"], **said}}))
 """
 READER = [sys.executable, "-c", READER_SOURCE]
 

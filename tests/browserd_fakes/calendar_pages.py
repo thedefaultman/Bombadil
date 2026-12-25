@@ -269,8 +269,10 @@ class CalendarConnect:
     ConnectError = connect_client.ConnectError
     ConnectUnavailable = connect_client.ConnectUnavailable
 
-    def __init__(self, store: dict, after=(("ok", ""),), before=("setup", ""), name: str = "Work", held: tuple = ()):
+    def __init__(self, store: dict, after=(("ok", ""),), before=("setup", ""), name: str = "Work", held: tuple = (),
+                 broken: bool = False):
         self.store, self.after, self.before, self.name, self.held = store, list(after), before, name, held
+        self.broken = broken             # what another connection holds does not work there
         self.calls: list[tuple[str, dict]] = []
         self.fail: BaseException | None = None
         self.wait = None                 # a threading.Event the service waits for before it answers
@@ -284,7 +286,8 @@ class CalendarConnect:
             raise self.fail
         if op == "store_secret":
             if args["value"] in self.held:
-                raise self.ConnectError("That calendar is already connected.", "refused")
+                raise self.ConnectError("That calendar is here already. I'll look at it again." if self.broken
+                                        else "That calendar is already connected.", "refused")
             self.store[args["name"]] = args["value"]
             return {"stored": True}
         if op == "connections":

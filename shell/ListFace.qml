@@ -15,8 +15,11 @@ import Bombadil as Kit
 // a bright bar, a bright time and "now, until 10:50", a clash an amber triangle and "Clash: ...". What is over, and a
 // stretch that is free, is only quieter. Orange is the one Join to press and nothing else.
 //
-// Tab in the pill's empty field comes in here (`focusFirst`). The row that has the keyboard is always in view, and a
-// list that is drawn again keeps the keyboard and the place where the person was: a day changes while it is read.
+// Rows may be in groups (Autopilot's are): a row's `section` is said in small words above the first row of each.
+//
+// Tab in the pill's empty field comes in here (`focusFrom`). The row that has the keyboard is always in view, and a
+// list that is drawn again keeps the keyboard and the place where the person was: a day changes while it is read, and
+// a press changes a row of Autopilot (Pause becomes Resume).
 FocusScope {
     id: face
     objectName: "listFace"
@@ -38,14 +41,23 @@ FocusScope {
     // the same list is taken here and given back.
     function _refresh() {
         const again = _placed !== "" && _placed === _which()
-        const held = again && _on !== null && _on.activeFocus, row = _row, action = _action, back = _back
+        const had = _on !== null && _on.activeFocus, held = again && had
+        const row = _row, action = _action, back = _back
+        const index = _index, button = _button
         const y = scroll.flick.contentY
         _keep = again && (held || !day || Math.abs(y - _within(_put)) > 1) ? y : -1
         _rows = card ? _list(card.rows) : []
         if (held) {
-            // (a meeting that is over has no Join: its row gets the keyboard then, and never another meeting's Join)
-            const r = _itemOf(row), it = r ? r.part(action) || r.part("") : null
+            // (a meeting that is over has no Join: its row gets the keyboard then, and never another meeting's Join. In
+            // the other lists the button that came in the place of the one pressed has it, and the next row once a row
+            // is gone)
+            const r = _itemOf(row), near = day ? null : rows.itemAt(Math.min(index, _rows.length - 1))
+            const it = r ? r.part(action) || (day ? null : r.button(button)) || r.part("") || (day ? null : r.line)
+                         : near ? near.line : null
             if (it) { it.forceActiveFocus(); _back = back }
+        } else if (had) {
+            // Another list came in its place, or the next day: a key meant for the one before must not press in this one.
+            face.pill.handOff()
         }
         Qt.callLater(_place)
     }
@@ -82,7 +94,6 @@ FocusScope {
     on_UpChanged: {
         _placed = ""
         if (_up) Qt.callLater(_place)
-        else if (face.activeFocus) face.pill.handOff()      // (Esc, or agentd took it: nothing here is left to press)
     }
     // (every day is the card `list:today`: the title says which one)
     function _which() { return card ? card.id + "\n" + card.title : "" }
@@ -90,7 +101,10 @@ FocusScope {
     function _place() {
         rows.parent.ensurePolished()    // the rows are new and have no places before this
         if (_keep < 0) {
-            const at = day ? _rows.findIndex(r => r.state !== "gone" && /^\d/.test(r.when || "")) : -1
+            const timed = r => /^\d/.test(r.when || "")
+            // (what was due this morning and may still be handed in is no reason to start at this morning)
+            const over = _rows.reduce((last, r, i) => timed(r) && r.state === "gone" ? i : last, -1)
+            const at = day ? _rows.findIndex((r, i) => timed(r) && r.state !== "gone" && (r.state !== "bad" || i > over)) : -1
             _put = at > 0 ? rows.itemAt(at).y - Kit.Theme.pad : 0
         }
         scroll.flick.contentY = _within(_keep < 0 ? _put : _keep)
@@ -104,10 +118,12 @@ FocusScope {
     property Item _on: null
     property string _row: ""        // the row's id
     property string _action: ""     // the button's, or "" for the row itself
+    property int _index: 0          // the row's place in the list, and the button's in the row (-1 = the row itself)
+    property int _button: -1
     property Item _back: null
     function _itemOf(id) { return rows.itemAt(_rows.findIndex(r => r.id === id)) }
-    function _took(item, id, action) {
-        _on = item; _row = id; _action = action; _back = null
+    function _took(item, id, action, index, button) {
+        _on = item; _row = id; _action = action; _back = null; _index = index; _button = button
         _show(_itemOf(id))
         face.pill.typing()          // (moving about in a list is no pause: the bar keeps the keyboard)
     }
@@ -117,15 +133,18 @@ FocusScope {
         if (row.y < flick.contentY) flick.contentY = row.y
         else if (row.y + row.height > flick.contentY + flick.height) flick.contentY = row.y + row.height - flick.height
     }
-    // To the one button to press (Join), else to the first row that opens something and is not over. `from` is the
-    // field the person came from. False when there is nothing here to go to.
-    function focusFirst(from) {
-        const main = r => _list(r.actions).find(a => a.style === "primary")
-        const r = _rows.find(main) || _rows.find(r => r.opens && r.state !== "gone") || _rows.find(r => r.opens)
-        const it = r ? _itemOf(r.id).part(main(r) ? main(r).id : "") : null
+    // A day: to the one button to press (Join), else to the first row that opens something and is not over. Any other
+    // list: to the first row that does something. `field` is where the person came from, and where Shift+Tab leads
+    // back. False when there is nothing here to go to.
+    function focusFrom(field) {
+        const main = r => day ? _list(r.actions).find(a => a.style === "primary") : undefined
+        const r = day ? _rows.find(main) || _rows.find(r => r.opens && r.state !== "gone") || _rows.find(r => r.opens)
+                      : _rows.find(r => r.opens || _list(r.actions).length > 0)
+        const group = r ? _itemOf(r.id) : null
+        const it = group ? group.part(main(r) ? main(r).id : "") || group.button(0) : null
         if (!it) return false
         it.forceActiveFocus(Qt.TabFocusReason)
-        _back = from
+        _back = field
         return true
     }
     function _goBack(event) {
@@ -174,180 +193,209 @@ FocusScope {
         Repeater {
             id: rows
             model: face._rows
-            Rectangle {
-                id: row
+            ColumnLayout {
+                id: group
                 required property var modelData
                 required property int index
-                readonly property bool openable: !!modelData.opens
-                readonly property string rowState: modelData.state || "ok"
-                readonly property bool clash: face.day && rowState === "warn"
-                objectName: "listRow"
-                Layout.fillWidth: true
-                // (a row of a day is as tall as its words, so a free stretch takes less of the card than a meeting)
-                implicitHeight: face.day ? Math.max(Kit.Theme.controlHeight, line.implicitHeight + Kit.Theme.pad)
-                              : Math.max(Kit.Theme.rowHeight, line.implicitHeight + 2 * Kit.Theme.gapSmall)
-                radius: Kit.Theme.radiusSmall
-                color: area.hovered && openable ? Kit.Theme.raised : "transparent"
-                border.width: activeFocus ? Kit.Theme.focusRing : 0
-                border.color: Kit.Theme.borderActive
-                activeFocusOnTab: openable
-                onActiveFocusChanged: if (activeFocus) face._took(row, modelData.id, "")
+                readonly property Item line: row
+                readonly property string section: modelData.section || ""
+                readonly property var before: index > 0 ? face._rows[index - 1] : null
                 // What takes the keyboard here: the row itself (""), or the button with this id; null when it cannot.
                 function part(action) {
-                    if (action === "") return openable ? row : null
+                    if (action === "") return row.openable ? row : null
                     return buttons.itemAt(face._list(modelData.actions).findIndex(a => a.id === action))
                 }
-                Accessible.role: openable ? Accessible.Button : Accessible.StaticText
-                Accessible.name: (face.day && modelData.when ? modelData.when + ", " : "")
-                              + modelData.title + (modelData.sub ? ", " + modelData.sub : "")
-                              + (!face.day && modelData.when ? ", " + modelData.when : "")
-                opacity: rowState === "gone" && !face.day ? 0.7 : 1
+                // The button in this place, or the last one; null for the row itself (-1) and a row without any.
+                function button(i) { return i < 0 ? null : buttons.itemAt(Math.min(i, buttons.count - 1)) }
+                Layout.fillWidth: true
+                spacing: 2
 
-                HoverHandler { id: area; cursorShape: row.openable ? Qt.PointingHandCursor : Qt.ArrowCursor }
-                TapHandler {
-                    enabled: row.openable
-                    gesturePolicy: TapHandler.ReleaseWithinBounds
-                    onTapped: face.open(row.modelData)
+                Text {
+                    objectName: "rowSection"
+                    visible: group.section !== "" && (!group.before || (group.before.section || "") !== group.section)
+                    Layout.fillWidth: true
+                    Layout.topMargin: group.index > 0 ? Kit.Theme.gapSmall : 0
+                    Layout.leftMargin: Kit.Theme.gap
+                    text: group.section
+                    color: Kit.Theme.muted
+                    font.family: Kit.Theme.fontFamily
+                    font.pixelSize: Kit.Theme.captionSize
+                    textFormat: Text.PlainText
+                    elide: Text.ElideRight
+                    Accessible.role: Accessible.Heading
+                    Accessible.name: text
                 }
-                Keys.onReturnPressed: if (openable) face.open(modelData)
-                Keys.onEnterPressed: if (openable) face.open(modelData)
-                Keys.onSpacePressed: if (openable) face.open(modelData)
-                Keys.onBacktabPressed: event => face._goBack(event)
-
                 Rectangle {
-                    visible: face.day && row.index > 0 && !row.activeFocus
-                    anchors { left: line.left; right: line.right; top: parent.top }
-                    height: 1
-                    color: Kit.Theme.border
-                }
-                RowLayout {
-                    id: line
-                    anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter
-                              leftMargin: Kit.Theme.gap; rightMargin: face.day ? Kit.Theme.gapSmall + 2 : Kit.Theme.gap }
-                    spacing: Kit.Theme.gap
+                    id: row
+                    readonly property var modelData: group.modelData
+                    readonly property bool openable: !!modelData.opens
+                    readonly property string rowState: modelData.state || "ok"
+                    readonly property bool clash: face.day && rowState === "warn"
+                    objectName: "listRow"
+                    Layout.fillWidth: true
+                    // (a row of a day is as tall as its words, so a free stretch takes less of the card than a meeting)
+                    implicitHeight: face.day ? Math.max(Kit.Theme.controlHeight, line.implicitHeight + Kit.Theme.pad)
+                                  : Math.max(Kit.Theme.rowHeight, line.implicitHeight + 2 * Kit.Theme.gapSmall)
+                    radius: Kit.Theme.radiusSmall
+                    color: area.hovered && openable ? Kit.Theme.raised : "transparent"
+                    border.width: activeFocus ? Kit.Theme.focusRing : 0
+                    border.color: Kit.Theme.borderActive
+                    activeFocusOnTab: openable
+                    onActiveFocusChanged: if (activeFocus) face._took(row, modelData.id, "", group.index, -1)
+                    Accessible.role: openable ? Accessible.Button : Accessible.StaticText
+                    Accessible.name: (face.day && modelData.when ? modelData.when + ", " : "")
+                                  + modelData.title + (modelData.sub ? ", " + modelData.sub : "")
+                                  + (!face.day && modelData.when ? ", " + modelData.when : "")
+                    opacity: rowState === "gone" && !face.day ? 0.7 : 1
 
-                    // A day's row: the time, on the title's own line, and the bar of what is due or on now. (A row that
-                    // has no time says something about the whole day, and stands where the times do.)
-                    Item {
-                        visible: face.day && time.text !== ""
-                        Layout.preferredWidth: face._timeWidth + Kit.Theme.gapSmall + 5
-                        Layout.fillHeight: true
-                        Layout.rightMargin: -Kit.Theme.gapSmall / 2
-                        Text {
-                            id: time
-                            objectName: "rowTime"
-                            y: words.y + title.y + title.baselineOffset - baselineOffset
-                            text: row.modelData.when || ""
-                            color: row.rowState === "active" ? Kit.Theme.fg : Kit.Theme.muted
-                            font.family: Kit.Theme.monoFamily
-                            font.pixelSize: Kit.Theme.captionSize
-                            textFormat: Text.PlainText
-                        }
-                        Rectangle {
-                            objectName: "rowBar"
-                            visible: row.rowState === "bad" || row.rowState === "active"
-                            anchors.right: parent.right
-                            y: words.y
-                            width: 3; height: words.height; radius: width / 2
-                            color: row.rowState === "bad" ? Kit.Theme.bad : Kit.Theme.fg
-                        }
+                    HoverHandler { id: area; cursorShape: row.openable ? Qt.PointingHandCursor : Qt.ArrowCursor }
+                    TapHandler {
+                        enabled: row.openable
+                        gesturePolicy: TapHandler.ReleaseWithinBounds
+                        onTapped: face.open(row.modelData)
                     }
-                    // The mark: a shape and a colour.
-                    Item {
-                        visible: !face.day
-                        Layout.preferredWidth: Kit.Theme.textSize + 2
-                        Layout.preferredHeight: Kit.Theme.textSize + 2
-                        Layout.alignment: Qt.AlignVCenter
-                        Rectangle {
-                            objectName: "stateDot"
-                            visible: row.rowState === "new"
-                            anchors.centerIn: parent
-                            width: Kit.Theme.gapSmall + 2; height: width; radius: width / 2
-                            color: face._tone(row.rowState)
-                        }
-                        Kit.Icon {
-                            objectName: "stateMark"
-                            visible: row.rowState !== "new"
-                            anchors.centerIn: parent
-                            name: face._mark(row.rowState)
-                            size: parent.width
-                            color: face._tone(row.rowState)
-                        }
+                    Keys.onReturnPressed: if (openable) face.open(modelData)
+                    Keys.onEnterPressed: if (openable) face.open(modelData)
+                    Keys.onSpacePressed: if (openable) face.open(modelData)
+                    Keys.onBacktabPressed: event => face._goBack(event)
+
+                    Rectangle {
+                        visible: face.day && group.index > 0 && !row.activeFocus
+                        anchors { left: line.left; right: line.right; top: parent.top }
+                        height: 1
+                        color: Kit.Theme.border
                     }
-                    ColumnLayout {
-                        id: words
-                        Layout.fillWidth: true
-                        spacing: 1
-                        Text {
-                            id: title
-                            objectName: "rowTitle"
-                            Layout.fillWidth: true
-                            text: row.modelData.title
-                            color: row.rowState === "gone" ? Kit.Theme.muted : Kit.Theme.fg
-                            font.family: Kit.Theme.fontFamily
-                            font.pixelSize: Kit.Theme.textSize
-                            font.weight: row.rowState === "new" ? Font.DemiBold
-                                       : row.rowState === "gone" && face.day ? Font.Normal : Font.Medium
-                            textFormat: Text.PlainText
-                            elide: Text.ElideRight
+                    RowLayout {
+                        id: line
+                        anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter
+                                  leftMargin: Kit.Theme.gap; rightMargin: face.day ? Kit.Theme.gapSmall + 2 : Kit.Theme.gap }
+                        spacing: Kit.Theme.gap
+
+                        // A day's row: the time, on the title's own line, and the bar of what is due or on now. (A row that
+                        // has no time says something about the whole day, and stands where the times do.)
+                        Item {
+                            visible: face.day && time.text !== ""
+                            Layout.preferredWidth: face._timeWidth + Kit.Theme.gapSmall + 5
+                            Layout.fillHeight: true
+                            Layout.rightMargin: -Kit.Theme.gapSmall / 2
+                            Text {
+                                id: time
+                                objectName: "rowTime"
+                                y: words.y + title.y + title.baselineOffset - baselineOffset
+                                text: row.modelData.when || ""
+                                color: row.rowState === "active" ? Kit.Theme.fg : Kit.Theme.muted
+                                font.family: Kit.Theme.monoFamily
+                                font.pixelSize: Kit.Theme.captionSize
+                                textFormat: Text.PlainText
+                            }
+                            Rectangle {
+                                objectName: "rowBar"
+                                visible: row.rowState === "bad" || row.rowState === "active"
+                                anchors.right: parent.right
+                                y: words.y
+                                width: 3; height: words.height; radius: width / 2
+                                color: row.rowState === "bad" ? Kit.Theme.bad : Kit.Theme.fg
+                            }
                         }
-                        Text {
-                            objectName: "rowSub"
-                            visible: text !== "" || row.clash
-                            Layout.fillWidth: true
-                            leftPadding: row.clash ? clashMark.size + Kit.Theme.gapSmall : 0
-                            text: row.modelData.sub || ""
-                            color: Kit.Theme.muted
-                            font.family: Kit.Theme.fontFamily
-                            font.pixelSize: Kit.Theme.smallSize
-                            textFormat: Text.PlainText
-                            wrapMode: Text.Wrap
-                            maximumLineCount: 2
-                            elide: Text.ElideRight
+                        // The mark: a shape and a colour.
+                        Item {
+                            visible: !face.day
+                            Layout.preferredWidth: Kit.Theme.textSize + 2
+                            Layout.preferredHeight: Kit.Theme.textSize + 2
+                            Layout.alignment: Qt.AlignVCenter
+                            Rectangle {
+                                objectName: "stateDot"
+                                visible: row.rowState === "new"
+                                anchors.centerIn: parent
+                                width: Kit.Theme.gapSmall + 2; height: width; radius: width / 2
+                                color: face._tone(row.rowState)
+                            }
                             Kit.Icon {
-                                id: clashMark
-                                objectName: "clashMark"
-                                visible: row.clash
-                                y: Math.round((metrics.height - size) / 2)
-                                name: "alert-triangle"
-                                size: Kit.Theme.smallSize
-                                color: Kit.Theme.warn
-                                FontMetrics {
-                                    id: metrics
-                                    font.family: Kit.Theme.fontFamily
-                                    font.pixelSize: Kit.Theme.smallSize
+                                objectName: "stateMark"
+                                visible: row.rowState !== "new"
+                                anchors.centerIn: parent
+                                name: face._mark(row.rowState)
+                                size: parent.width
+                                color: face._tone(row.rowState)
+                            }
+                        }
+                        ColumnLayout {
+                            id: words
+                            Layout.fillWidth: true
+                            spacing: 1
+                            Text {
+                                id: title
+                                objectName: "rowTitle"
+                                Layout.fillWidth: true
+                                text: row.modelData.title
+                                color: row.rowState === "gone" ? Kit.Theme.muted : Kit.Theme.fg
+                                font.family: Kit.Theme.fontFamily
+                                font.pixelSize: Kit.Theme.textSize
+                                font.weight: row.rowState === "new" ? Font.DemiBold
+                                           : row.rowState === "gone" && face.day ? Font.Normal : Font.Medium
+                                textFormat: Text.PlainText
+                                elide: Text.ElideRight
+                            }
+                            Text {
+                                objectName: "rowSub"
+                                visible: text !== "" || row.clash
+                                Layout.fillWidth: true
+                                leftPadding: row.clash ? clashMark.size + Kit.Theme.gapSmall : 0
+                                text: row.modelData.sub || ""
+                                color: Kit.Theme.muted
+                                font.family: Kit.Theme.fontFamily
+                                font.pixelSize: Kit.Theme.smallSize
+                                textFormat: Text.PlainText
+                                wrapMode: Text.Wrap
+                                maximumLineCount: 2
+                                elide: Text.ElideRight
+                                Kit.Icon {
+                                    id: clashMark
+                                    objectName: "clashMark"
+                                    visible: row.clash
+                                    y: Math.round((metrics.height - size) / 2)
+                                    name: "alert-triangle"
+                                    size: Kit.Theme.smallSize
+                                    color: Kit.Theme.warn
+                                    FontMetrics {
+                                        id: metrics
+                                        font.family: Kit.Theme.fontFamily
+                                        font.pixelSize: Kit.Theme.smallSize
+                                    }
                                 }
                             }
                         }
-                    }
-                    Text {
-                        objectName: "rowWhen"
-                        visible: text !== "" && !face.day
-                        Layout.alignment: Qt.AlignVCenter
-                        text: row.modelData.when || ""
-                        color: Kit.Theme.muted
-                        font.family: Kit.Theme.fontFamily
-                        font.pixelSize: Kit.Theme.captionSize
-                        textFormat: Text.PlainText
-                    }
-                    Repeater {
-                        id: buttons
-                        model: face._list(row.modelData.actions)
-                        CardButton {
-                            id: button
-                            required property var modelData
-                            objectName: "rowAction"
+                        Text {
+                            objectName: "rowWhen"
+                            visible: text !== "" && !face.day
                             Layout.alignment: Qt.AlignVCenter
-                            compact: true
-                            tone: modelData.style === "primary" ? "primary" : "quiet"
-                            label: modelData.label
-                            Accessible.name: face.day ? label + " " + row.modelData.title + ", " + row.modelData.when
-                                                      : label
-                            onActiveFocusChanged: if (activeFocus) face._took(button, row.modelData.id, modelData.id)
-                            Keys.onBacktabPressed: event => face._goBack(event)
-                            onActivated: {
-                                if (face.day) face._letGo()
-                                face.pill.cardAction(face.card.id, modelData.id, row.modelData.id)
+                            text: row.modelData.when || ""
+                            color: Kit.Theme.muted
+                            font.family: Kit.Theme.fontFamily
+                            font.pixelSize: Kit.Theme.captionSize
+                            textFormat: Text.PlainText
+                        }
+                        Repeater {
+                            id: buttons
+                            model: face._list(row.modelData.actions)
+                            CardButton {
+                                id: button
+                                required property var modelData
+                                required property int index
+                                objectName: "rowAction"
+                                Layout.alignment: Qt.AlignVCenter
+                                compact: true
+                                tone: modelData.style === "primary" ? "primary" : "quiet"
+                                label: modelData.label
+                                Accessible.name: face.day ? label + " " + row.modelData.title + ", " + row.modelData.when
+                                                          : label
+                                onActiveFocusChanged: if (activeFocus) face._took(button, row.modelData.id, modelData.id,
+                                                                                  group.index, index)
+                                Keys.onBacktabPressed: event => face._goBack(event)
+                                onActivated: {
+                                    if (face.day) face._letGo()
+                                    face.pill.cardAction(face.card.id, modelData.id, row.modelData.id)
+                                }
                             }
                         }
                     }

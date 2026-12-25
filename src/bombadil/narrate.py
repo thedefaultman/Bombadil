@@ -19,13 +19,15 @@ import math
 import os
 import re
 import shlex
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import PurePosixPath
 
 from . import desk, jobs, paths
 
 SYSTEM = "system"
 IRREVERSIBLE = "irreversible"
+UPDATED_STEP = "Updated the system"
+_FIRMWARE_WRITES = ("update", "upgrade", "install", "reinstall", "downgrade", "switch-branch", "activate")
 
 
 @dataclass
@@ -450,6 +452,9 @@ def _find_paths(argv: list[str]) -> list[str]:
 def _irreversible(prog: str, argv: list[str], segment: str, cwd: str | None = None) -> bool:
     if prog.startswith("mkfs") or prog in ("blkdiscard", "shred", "mkswap"):
         return True
+    # No restore point takes a firmware write back.
+    if prog == "fwupdmgr" and _args(argv)[:1] and _args(argv)[0] in _FIRMWARE_WRITES:
+        return True
     if prog == "wipefs":
         return any(a in ("--all", "--offset") or a.startswith("--offset=") or _short(a, "a") or _short(a, "o")
                    for a in argv[1:])
@@ -491,6 +496,15 @@ def _command_step(argv: list[str], segment: str, description: str | None) -> Ste
     prog = PurePosixPath(argv[0]).name
     args = _args(argv)
     a0 = args[0] if args else ""
+    if prog == "bombadil-update":
+        name = args[1] if len(args) > 1 else "a program"
+        if a0 == "aur-diff":
+            return Step(f"Reading the AUR recipe for {name}")
+        if a0 == "aur-build":
+            return Step(f"Building {name} from the AUR", f"Built {name} from the AUR", SYSTEM)
+        return Step("Updating the system", UPDATED_STEP, SYSTEM)
+    if prog == "fwupdmgr" and a0 in _FIRMWARE_WRITES:
+        return Step("Updating the firmware", "Updated the firmware", IRREVERSIBLE)
     if prog in _PKG:
         return _pkg_step(prog, argv)
     if prog == "systemctl":
@@ -637,6 +651,17 @@ def _command_step(argv: list[str], segment: str, description: str | None) -> Ste
         return Step("Changing the volume", "Changed the volume") if changing else Step("Checking the sound")
     if prog in ("brightnessctl", "light"):
         return Step("Changing the brightness", "Changed the brightness") if "set" in args or "-S" in argv else Step("Checking the brightness")
+    # The agent is told to use these two (providers.base_prompt); the rest a laptop has beside its screen's light.
+    if argv[1:] == [] and prog in ("bombadil-lock", "bombadil-sleep"):
+        return (Step("Locking the screen", "Locked the screen") if prog == "bombadil-lock"
+                else Step("Putting the computer to sleep", "Put the computer to sleep"))
+    if prog == "powerprofilesctl":
+        return (Step("Changing the power setting", "Changed the power setting") if a0 == "set"
+                else Step("Checking the power setting"))
+    if prog == "bluetoothctl" or prog == "rfkill" and "bluetooth" in args:
+        return (Step("Changing the Bluetooth settings", "Changed the Bluetooth settings")
+                if a0 in ("power", "pair", "trust", "connect", "disconnect", "remove", "block", "unblock")
+                else Step("Checking Bluetooth"))
     if prog in ("bombadil-app",):
         name = args[1] if len(args) > 1 else ""
         verb = {"check": "Checking", "run": "Opening", "show": "Opening", "close": "Closing", "status": "Checking"}.get(a0)
@@ -881,10 +906,21 @@ def shell_step(command: str, description: str | None = None) -> Step:
 
 _MAP_WORDS = {"network": "Drawing how you're connected", "boot": "Drawing what starts when you boot",
               "service": "Drawing what {target} needs", "disks": "Drawing your disks",
-              "sound": "Drawing what's playing where", "screens": "Drawing your screens"}
+              "sound": "Drawing what's playing where", "screens": "Drawing your screens",
+              "computer": "Drawing this computer"}
 # What a draft on a card is called while it is being written (the kind says which).
 _PROPOSE_WORDS = {"slack_reply": "Drafting a reply", "task_create": "Drafting a new task",
                   "task_comment": "Drafting a comment"}
+
+
+def _and_runs(step: Step, a: dict) -> Step:
+    """A promise or a watcher that starts a command says so, with that command's own mark: it runs when nobody is
+    looking, so what it can do to the machine is said now."""
+    run = str(a.get("run") or "").strip()
+    if not run:
+        return step
+    does = shell_step(run)
+    return replace(step, text=f"{step.text}, and running a command then", risk=does.risk, command=does.command)
 
 
 def _os_tool(tool: str, a: dict) -> Step | None:
@@ -960,6 +996,20 @@ def _os_tool(tool: str, a: dict) -> Step | None:
         if op == "stop":
             return Step(f"Stopped {jobs.title_of(a.get('id')) or 'a background job'}")
         return Step("Checking the background jobs")
+    # Promises, watchers and routines: lines only. Autopilot lists them, so there is no closing sentence and no Undo.
+    if tool == "promise":
+        title = _job_title(a.get("title"))
+        return _and_runs(Step(f"Making a note to tell you: {title}" if title else "Making a note to tell you"), a)
+    if tool == "set_watcher":
+        title = _job_title(a.get("title"))
+        return _and_runs(Step(f"Keeping an eye on {title}" if title else "Keeping an eye on something"), a)
+    if tool == "set_routine":
+        title = _job_title(a.get("title"))
+        return _and_runs(Step(f"Making it a routine: {title}" if title else "Making it a routine"), a)
+    if tool == "autopilot":
+        return Step({"run": "Asking for a routine to run", "hold": "Holding everything",
+                     "release": "Letting everything run again", "pause": "Pausing something in Autopilot", "resume": "Resuming something in Autopilot",
+                     "stop": "Stopping something in Autopilot"}.get(str(a.get("op") or ""), "Looking at Autopilot"))
     if tool == "show_card":
         title = " ".join(str(a.get("title") or "").split())
         return Step(f"Drawing {_quote(title, 40)}" if title else "Drawing a picture")
@@ -1544,7 +1594,9 @@ def prompt_reads(prompt: str) -> list[Read]:
         out.append(Read(label or "the screen", "screen", outside))
     for m in _ASKED_RE.finditer(text):
         who = " ".join(m.group(1).split())
-        if who.lower().startswith("app "):
+        if who == "Arch's news":
+            out.append(Read(who, "web", True))
+        elif who.lower().startswith("app "):
             out.append(Read(who[4:] or "an app", "app", True))
         else:
             out.append(Read(who, "session", True))

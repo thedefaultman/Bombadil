@@ -1,3 +1,4 @@
+import functools
 import os
 from pathlib import Path
 
@@ -21,6 +22,18 @@ def no_tips(monkeypatch):
     monkeypatch.setenv("BOMBADIL_TIPS", "0")
 
 
+@pytest.fixture(autouse=True)
+def no_timers_of_this_machine(monkeypatch):
+    """The Autopilot list reads the machine's own timers, and "hold everything" stops them. A test that wants some passes
+    an `Upkeep` with a stand-in for systemctl."""
+    from bombadil import upkeep
+
+    def none(argv, **kw):
+        raise OSError("a test does not ask this machine")
+    monkeypatch.setattr(upkeep.Upkeep, "__init__", functools.partialmethod(upkeep.Upkeep.__init__, runner=none,
+                                                                           which=lambda name: None))
+
+
 @pytest.fixture
 def home(tmp_path, monkeypatch):
     """Point every Bombadil path at a temp dir so tests never touch the real system."""
@@ -29,6 +42,12 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setenv("BOMBADIL_STATE", str(tmp_path / "state"))
     monkeypatch.setenv("BOMBADIL_CONFIG", str(tmp_path / "config"))
     monkeypatch.setenv("BOMBADIL_APPS", str(tmp_path / "Apps"))
+    # On an installed Bombadil, a test must not read the real disk's recovery key or the last way back.
+    monkeypatch.setenv("BOMBADIL_RECOVERY_CARD", "0")
+    monkeypatch.setenv("BOMBADIL_RECOVERY_ROOT", str(tmp_path / "recovery-root"))
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "share"))
+    # A machine that sets these has them point at the real home: the units a test makes would land among the person's own.
+    for name in ("XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"):
+        monkeypatch.delenv(name, raising=False)
     monkeypatch.delenv("HYPRLAND_INSTANCE_SIGNATURE", raising=False)
     return tmp_path

@@ -8,18 +8,32 @@ import Bombadil as Kit
 // red one; neither pauses anything. Clicking a finished line shows every command and its output.
 // When no turn or setup line has it, the newest notice (new mail, a draft that is ready) does, with
 // its chips on the right (under the words when the line is narrow, a window shares the stage). A warning
-// notice does not wait for a finished line or the setup line to go: only a turn that runs comes before it.
+// notice does not wait for a finished line or the setup line to go: only a turn that runs comes before it. Nor does
+// what the person asked to be told wait for a line that stays (PillState.noticeShown). Tab in the pill's empty field
+// goes to a notice's chips (focusNotice), on to its cross and back to the field.
 // The line that says the AI rests (out of plan or paused) is a plain step line: it fades like a
 // finished one, and never turns red.
+// A key that changes a level (the sound, the screen's light) borrows the line for a second and a half: the level is drawn
+// over whatever is there, which goes on underneath and is back as it was when the level goes.
 Rectangle {
     id: bar
     required property var pill       // a PillState
     // A welcome shows on one screen only, the one that had the focus when it arrived.
     property bool here: true
+    property Item field: null        // the pill's: the keyboard comes from it to a notice's chips, and goes back to it
+    property var level: null         // a LevelState, where there is one
+    property bool levelHere: true    // this is the screen that shows it
 
     readonly property var notice: pill.noticeShown ? pill.notice : null
-    readonly property bool shown: (pill.mode !== "idle" && (pill.mode !== "welcome" || here)) || pill.flash !== ""
-                                  || notice !== null
+    // The line has something to say of its own.
+    readonly property bool said: (pill.mode !== "idle" && (pill.mode !== "welcome" || here)) || pill.flash !== ""
+                                 || notice !== null
+    readonly property bool levelOn: level !== null && level.on && levelHere
+    readonly property bool shown: said || levelOn
+    // The level is what is drawn: while it is up, and while the line fades after it when there is nothing under it.
+    property bool levelTop: false
+    onLevelOnChanged: levelTop = levelOn || (levelTop && !said)
+    onSaidChanged: if (said && !levelOn) levelTop = false
     readonly property color edge: pill.mode === "working" && pill.risk === "irreversible" ? Kit.Theme.bad
                                  : pill.mode === "working" && pill.risk === "system" ? Kit.Theme.warn
                                  : pill.source === "error" && pill.mode !== "working" ? Kit.Theme.bad
@@ -35,7 +49,58 @@ Rectangle {
     readonly property bool hovered: hover.hovered
     readonly property bool narrow: width < 520
 
-    implicitHeight: shown ? content.implicitHeight + 20 : 0
+    // The keyboard on a notice: over its chips from the left, then its cross, whichever of the two rows they are in,
+    // and back to the field. When what has it goes, the field has it, and never the chip of the notice that comes next.
+    readonly property bool keyed: _stops().indexOf(Window.activeFocusItem) >= 0
+    onKeyedChanged: {
+        pill.noticeKeys = keyed
+        if (!keyed) _fromField = false
+    }
+    property bool _fromField: false     // (Shift+Tab on the first chip leads back to a card, for who came from there)
+    function _stops() { return (narrow ? under : tail).chips().concat([tail.cross]) }
+    // Tab in the pill's empty field, or Shift+Tab there (`last`: from the other end). False when there is no notice on
+    // the line, or a card stands between it and the field (the one that asks for a name) and is next on the way back.
+    function focusNotice(last) {
+        if (notice === null) return false
+        const stops = _stops()
+        if (last && stops.indexOf(field.nextItemInFocusChain(false)) < 0) return false
+        stops[last ? stops.length - 1 : 0].forceActiveFocus(last ? Qt.BacktabFocusReason : Qt.TabFocusReason)
+        _fromField = !last
+        return true
+    }
+    function toField(reason) {
+        _fromField = false
+        if (!field) return
+        field.forceActiveFocus(reason)
+        pill.typing()
+    }
+    function noticeKey(event, on) {
+        const stops = _stops(), at = stops.indexOf(on)
+        switch (event.key) {
+        case Qt.Key_Return: case Qt.Key_Enter: case Qt.Key_Space:
+            on.press()
+            break
+        case Qt.Key_Escape:
+            pill.dismissNotice(notice.id)
+            break
+        case Qt.Key_Tab:
+            if (at + 1 < stops.length) stops[at + 1].forceActiveFocus(Qt.TabFocusReason)
+            else toField(Qt.TabFocusReason)
+            break
+        case Qt.Key_Backtab:
+            if (at > 0) stops[at - 1].forceActiveFocus(Qt.BacktabFocusReason)
+            else if (_fromField) toField(Qt.BacktabFocusReason)
+            else return
+            break
+        default:
+            return
+        }
+        event.accepted = true
+    }
+
+    // (a level over a tall line leaves it its height, so nothing jumps when the level goes)
+    implicitHeight: !shown ? 0 : 20 + (said ? Math.max(content.implicitHeight, levelOn ? levelRow.implicitHeight : 0)
+                                            : levelRow.implicitHeight)
     radius: Kit.Theme.radiusLine
     color: Kit.Theme.glassLine
     border.width: 1
@@ -53,28 +118,35 @@ Rectangle {
         width: 3
         radius: 1.5
         color: bar.markEdge
-        visible: bar.markEdge !== "transparent"
+        visible: bar.markEdge !== "transparent" && !bar.levelTop
     }
 
     Timer {
         // The seconds counter, and fading a finished line nobody is looking at. A notice by itself has
         // nothing to count; one over a finished line leaves that line to fade under it. A finished line
         // kept by its picture has nothing for it to do, so it sleeps until the picture goes (and
-        // then fades the line, whose time is long past, on its next tick).
+        // then fades the line, whose time is long past, on its next tick), unless a line that was asked for waits
+        // for its place.
         objectName: "lineTimer"
         interval: 250; repeat: true
-        running: bar.shown && (bar.notice === null || bar.pill.mode !== "idle")
-                 && !(bar.pill.pictureStays && bar.pill.mode !== "working" && bar.pill.flash === "")
+        readonly property bool waits: bar.notice === null && !!bar.pill.notice && bar.pill.notice.keep && !bar.pill.lineRead
+        // A warning is read once, and then a meeting's line may have its place (PillState.readNotice).
+        readonly property bool unread: bar.notice !== null && bar.notice.tone === "error" && !bar.notice.read
+        running: bar.said && (unread || ((bar.notice === null || bar.pill.mode !== "idle")
+                 && !(bar.pill.pictureStays && bar.pill.mode !== "working" && bar.pill.flash === "" && !waits)))
         onTriggered: {
             bar.now = Date.now()
+            if (unread) bar.pill.readNotice(bar.now)
             if (bar.pill.flash && bar.now - bar.pill.flashAt > bar.pill.flashFor) bar.pill.flash = ""
             // The line shows on every screen; hovering it on any of them keeps it. A line that stays until
             // the next prompt (a turn that changed something, with Undo) gives way when a notice waits:
             // that is the one place the news and the warnings can be seen, and typing "undo" still works.
             const done = bar.pill.mode === "closing" || bar.pill.mode === "local" || bar.pill.mode === "resting"
-            if (done && (!bar.pill.sticky || bar.pill.notices.length > 0) && !bar.pill.pictureStays && bar.pill.hovers === 0
-                    && bar.now - bar.pill.lineAt > bar.pill.fadeAfter)
-                bar.pill.fade()
+            const read = bar.pill.hovers === 0 && bar.now - bar.pill.lineAt > bar.pill.fadeAfter
+            if (done && read && (!bar.pill.sticky || bar.pill.notices.length > 0)) {
+                if (bar.pill.pictureStays) bar.pill.lineRead = true
+                else bar.pill.fade()
+            }
             if (bar.pill.welcomeDone(bar.now)) bar.pill.dismissWelcome()
         }
     }
@@ -103,15 +175,72 @@ Rectangle {
             if (hovered) bar.pill.touched()
         }
     }
-    Component.onDestruction: if (hover.hovered) bar.pill.hovers = Math.max(0, bar.pill.hovers - 1)
+    Component.onDestruction: {
+        if (hover.hovered) bar.pill.hovers = Math.max(0, bar.pill.hovers - 1)
+        if (keyed) bar.pill.noticeKeys = false
+    }
     TapHandler {
         // A finished turn opens its details; anything else just stays while you read it.
-        enabled: bar.pill.mode === "closing" && bar.notice === null
+        enabled: bar.pill.mode === "closing" && bar.notice === null && !bar.levelTop
         onTapped: bar.pill.details()
+    }
+
+    // The level: its word, a bar and the percentage. The bar is grey while the sound is off.
+    RowLayout {
+        id: levelRow
+        objectName: "levelRow"
+        visible: bar.levelTop
+        anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; leftMargin: 18; rightMargin: 14 }
+        spacing: 14
+
+        Text {
+            objectName: "levelWords"
+            Layout.fillWidth: !levelMeter.visible
+            Layout.minimumWidth: levelMeter.visible ? 80 : 0    // (the bar starts at one place for every word)
+            text: bar.level ? bar.level.words : ""
+            color: Kit.Theme.fg
+            font.family: Kit.Theme.fontFamily
+            font.pixelSize: Kit.Theme.lineSize
+            textFormat: Text.PlainText
+            elide: Text.ElideRight
+        }
+        Rectangle {
+            id: levelMeter
+            objectName: "levelMeter"
+            readonly property color ink: bar.level && bar.level.muted ? Kit.Theme.muted : Kit.Theme.accent
+            visible: bar.level !== null && bar.level.metered
+            Layout.fillWidth: true      // (shorter where a window has made the pill narrow)
+            Layout.preferredWidth: 200
+            Layout.maximumWidth: 200
+            Layout.alignment: Qt.AlignVCenter
+            implicitHeight: 6
+            radius: 3
+            color: Kit.Theme.alpha(ink, 0.2)
+            Rectangle {
+                objectName: "levelFill"
+                height: parent.height
+                width: parent.width * (bar.level ? bar.level.value : 0) / 100
+                radius: 3
+                color: levelMeter.ink
+                Behavior on width { enabled: bar.levelOn; NumberAnimation { duration: Kit.Theme.fast; easing.type: Easing.OutCubic } }
+            }
+        }
+        Text {
+            objectName: "levelPercent"
+            visible: levelMeter.visible
+            text: Kit.Fmt.percent((bar.level ? bar.level.value : 0) / 100)
+            color: Kit.Theme.muted
+            font.family: Kit.Theme.fontFamily
+            font.pixelSize: Kit.Theme.smallSize
+            font.features: { "tnum": 1 }
+        }
+        Item { visible: levelMeter.visible; Layout.fillWidth: true; Layout.preferredWidth: 0 }
     }
 
     ColumnLayout {
         id: content
+        // (under a level: not to be seen or clicked, and still what it was, the keyboard on a chip with it)
+        opacity: bar.levelTop ? 0 : 1
         anchors { left: parent.left; right: parent.right; top: parent.top; margins: 10; leftMargin: 18; rightMargin: 14 }
         spacing: 4
 
@@ -149,8 +278,10 @@ Rectangle {
             }
 
             NoticeChips {
+                id: tail
                 objectName: "noticeTail"
                 visible: bar.notice !== null
+                line: bar
                 pill: bar.pill
                 notice: bar.notice
                 withChips: !bar.narrow
@@ -160,10 +291,13 @@ Rectangle {
 
         // The same chips under the words, when the line has no room beside them.
         NoticeChips {
+            id: under
             objectName: "noticeRow"
             visible: bar.notice !== null && bar.narrow && bar.notice.actions.length > 0
+            line: bar
             pill: bar.pill
             notice: bar.notice
+            withChips: bar.narrow
             withTail: false
             Layout.alignment: Qt.AlignRight
         }
@@ -216,31 +350,83 @@ Rectangle {
             maximumLineCount: 1
         }
 
-        // A turn that changed something: take it back, or see exactly what ran.
-        RowLayout {
+        // A turn that changed something: take it back, or see exactly what ran. A receipt that
+        // carries its own Undo (a word the loop made) gets the button and nothing else. A turn that kept a
+        // promise, a watcher or a routine shows it here for a moment, on its way into the dot.
+        GridLayout {
+            id: closingRow
+            objectName: "closingRow"
+            // The chips stand beside the buttons where they fit, else on a line of their own: a button never leaves
+            // the pill for them.
+            readonly property bool buttons: bar.pill.changed || bar.pill.irreversible
+            readonly property real room: bar.width - 34 - (buttons ? acts.implicitWidth + columnSpacing : 0)
+            readonly property bool apart: buttons && (keptChips.count > 1 || room < 190)
             Layout.fillWidth: true
-            visible: bar.pill.mode === "closing" && bar.notice === null && (bar.pill.changed || bar.pill.irreversible)
-            spacing: 8
+            visible: bar.notice === null
+                     && ((bar.pill.mode === "closing" && (buttons || keptChips.count > 0 || bar.pill.offers.length > 0))
+                         || (bar.pill.mode === "local" && bar.pill.undoMsg !== null))
+            columns: apart ? 1 : 2
+            columnSpacing: 8
+            rowSpacing: 6
 
-            Text {
-                font.family: Kit.Theme.fontFamily
-                visible: bar.pill.irreversible
-                text: "can’t be undone"
-                color: Kit.Theme.badInk
-                font.pixelSize: Kit.Theme.captionSize
+            RowLayout {
+                visible: keptChips.count > 0
+                spacing: 8
+                Repeater {
+                    id: keptChips
+                    model: bar.pill.mode === "closing" ? bar.pill.kept : []
+                    KeptChip {
+                        pill: bar.pill
+                        held: bar.pill.hovers > 0
+                        Layout.maximumWidth: ((closingRow.apart ? bar.width - 34 : closingRow.room)
+                                              - 8 * (keptChips.count - 1)) / Math.max(1, keptChips.count)
+                    }
+                }
             }
-            Item { Layout.fillWidth: true }
-            LineButton {
-                objectName: "undoButton"
-                visible: bar.pill.sticky
-                label: "Undo"
-                onClicked: bar.pill.undo()
-            }
-            LineButton {
-                objectName: "detailsButton"
-                label: "Details"
-                onClicked: bar.pill.details()
+            RowLayout {
+                id: acts
+                Layout.fillWidth: true
+                spacing: 8
+                Text {
+                    font.family: Kit.Theme.fontFamily
+                    visible: bar.pill.irreversible
+                    text: "can’t be undone"
+                    color: Kit.Theme.badInk
+                    font.pixelSize: Kit.Theme.captionSize
+                }
+                Item { Layout.fillWidth: true }
+                Repeater {
+                    model: bar.pill.mode === "closing" ? bar.pill.offers : []
+                    LineButton {
+                        required property var modelData
+                        objectName: "offer_" + modelData.id
+                        label: modelData.label
+                        primary: modelData.primary === true
+                        onClicked: bar.pill.offer(modelData.id)
+                    }
+                }
+                LineButton {
+                    objectName: "undoButton"
+                    visible: bar.pill.sticky && (bar.pill.mode === "local" || (bar.pill.changed && !bar.pill.stopped))
+                    label: "Undo"
+                    onClicked: bar.pill.undo()
+                }
+                LineButton {
+                    objectName: "detailsButton"
+                    // (a receipt has no turn to show)
+                    visible: bar.pill.mode === "closing" && closingRow.buttons
+                    label: "Details"
+                    onClicked: bar.pill.details()
+                }
             }
         }
+    }
+
+    // No press goes through a level to what is under it. The line itself stays enabled, or a chip would lose the
+    // keyboard to nobody and Enter on Join would do nothing.
+    MouseArea {
+        anchors.fill: parent
+        visible: bar.levelTop
+        hoverEnabled: true
     }
 }

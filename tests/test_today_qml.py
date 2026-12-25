@@ -94,6 +94,16 @@ def test_the_times_line_up_under_the_title_and_each_stands_on_its_titles_line(ba
     assert len(right) == 1 and abs(right.pop() - bar.where(bar.item("cardClose"))[0] - bar.item("cardClose").width()) <= 2
 
 
+def test_what_is_due_at_midnight_is_the_last_time_of_the_day_and_as_wide_as_any_other(bar):
+    report = event(6, "Lab report 3", at(0, 0, 1), due=True, calendar="Moodle")
+    bar.card(day_card([*MAYA, report], at(18)))
+    bar.snap("today-due-at-midnight")
+    assert bar.texts("rowTime")[-1] == "24:00" and bar.texts("rowTitle")[-1] == "Lab report 3"
+    assert len({round(t.width(), 2) for t in bar.items("rowTime")}) == 1
+    assert colour(inside(rows_of(bar)[-1], "rowBar")[0]) == THEME["bad"]
+    assert bar.warnings == []
+
+
 def test_each_state_is_a_shape_and_words_and_never_only_a_colour(bar):
     clash = [event(6, "Café shift", at(17), at(20)), event(7, "Study block", at(19), at(21))]
     past = event(8, "Standup", at(9, 15), at(9, 30))
@@ -223,6 +233,21 @@ def test_the_row_the_keyboard_is_on_is_always_in_view(bar):
     assert bar.warnings == []
 
 
+def test_what_was_due_this_morning_does_not_hold_a_long_day_at_its_top(bar):
+    made = full(at(17, 10))
+    quiz = {"id": "calendar:c1/00000000000000ee", "title": "Quiz 3", "sub": "was due", "when": "08:00", "state": "bad",
+            "actions": [], "opens": None}
+    bar.card({**made, "rows": [quiz, *made["rows"]]})
+    flick = flickable(bar.item("listFace"))
+    [now] = [r for r in rows_of(bar) if inside(r, "rowBar") and inside(r, "rowTitle")[0].property("text") != "Quiz 3"]
+    assert flick.property("contentY") > 0 and in_view(bar, now, flick)
+    bar.feed(type="card", card={"type": "list", "id": "list:today", "gone": True})
+    late = {**quiz, "when": "23:00", "id": "calendar:c1/00000000000000ef"}
+    over = [{**r, "state": "gone"} for r in made["rows"]]
+    bar.card({**made, "rows": [*over, late]})                    # but it is where the day is, once all else is over
+    assert in_view(bar, rows_of(bar)[-1], flick) and bar.warnings == []
+
+
 def test_a_day_that_is_drawn_again_keeps_the_keyboard_where_it_was(bar):
     bar.card(day_card([REVIEW, ONE], at(9, 56)))
     inside(rows_of(bar)[0], "rowAction")[0].forceActiveFocus()
@@ -248,6 +273,21 @@ def test_a_day_that_is_drawn_again_keeps_the_keyboard_where_it_was(bar):
     assert bar.sent == []
     bar.key(QtCore.Qt.Key_Escape)
     assert bar.card_now() is None and bar.warnings == []
+
+
+def test_the_next_day_or_another_list_in_its_place_does_not_get_a_key_meant_for_the_one_before(bar):
+    handed = 0
+    rows = list_card()["rows"]
+    disconnect = next(r for r in rows if r.get("actions"))
+    for other in (day_card([ONE], at(9) + 86400), list_card(rows=[disconnect])):
+        bar.card(day_card([REVIEW, ONE], at(9, 56)))
+        inside(rows_of(bar)[0], "rowAction")[0].forceActiveFocus()
+        bar.forget()
+        bar.card(other)
+        handed += 1
+        assert bar.win.property("handOffs") == handed            # the keyboard is with the windows again
+        bar.key(QtCore.Qt.Key_Return)
+        assert bar.sent_of("card_action") == [] and bar.warnings == []
 
 
 def test_a_day_that_is_drawn_again_does_not_take_the_keyboard_it_did_not_have(bar):
@@ -323,20 +363,29 @@ def test_a_plain_list_that_is_drawn_again_keeps_the_keyboard_and_its_place(bar):
     end = flick.property("contentY")
     bar.card(list_card(rows=[{**rows[0], "sub": "Reads nothing any more.", "state": "gone"}, *rows[1:]]))
     assert focus(bar) == ("Tool 11", "Disconnect") and flick.property("contentY") == end > 0
-    # The button that was pressed gave way to another: that one does not get the next press.
+    # The button that was pressed gave way to another, which has the keyboard now, and shows it (Pause and Resume in
+    # Autopilot). A row that has none left has it itself.
     connect = {"id": "connect", "label": "Connect", "style": "quiet"}
     bar.card(list_card(rows=[*rows[:11], {**rows[11], "actions": [connect]}]))
-    bar.forget()
-    bar.key(QtCore.Qt.Key_Return)
-    assert bar.sent == [] and bar.warnings == []
+    assert focus(bar) == ("Tool 11", "Connect")
+    bar.card(list_card(rows=[*rows[:11], {**rows[11], "actions": []}]))
+    assert focus(bar) == ("Tool 11", "row") and bar.warnings == []
 
 
-# The pill's field above the real card, with the handler for Tab as it stands in shell.qml, which needs Quickshell.
+# The pill's field and the line above the real card, with the handler for Tab as it stands in shell.qml, which needs
+# Quickshell.
 PILL = """
     QtObject { id: devState; objectName: "sessions"; property var sessions: []; property int nexts: 0
                function next() { nexts += 1 } }
     QtObject { id: root; objectName: "root"; property int released: 0; function release() { released += 1 } }
     QtObject { id: cardHost; property var item: host }
+    StatusLine {
+        id: statusLine
+        objectName: "statusLine"
+        pill: pillState
+        field: input
+        anchors { top: input.bottom; left: parent.left; right: parent.right }
+    }
     TextField {
         id: input
         objectName: "pillField"
@@ -349,14 +398,18 @@ PILL = """
 
 
 def tab_of_the_shell():
+    """What Tab and Shift+Tab do in the pill's field."""
     source = (SHELL / "shell.qml").read_text()
-    start = source.index("Keys.onTabPressed: {")
-    depth = 0
-    for end in range(start, len(source)):
-        depth += {"{": 1, "}": -1}.get(source[end], 0)
-        if source[end] == "}" and depth == 0:
-            return source[start:end + 1]
-    raise AssertionError("the handler has no end")
+
+    def handler(head):
+        start = source.index(head)
+        depth = 0
+        for end in range(start, len(source)):
+            depth += {"{": 1, "}": -1}.get(source[end], 0)
+            if source[end] == "}" and depth == 0:
+                return source[start:end + 1]
+        raise AssertionError("the handler has no end")
+    return "\n".join(handler(head) for head in ("Keys.onTabPressed: {", "Keys.onBacktabPressed: event => {"))
 
 
 @pytest.fixture
@@ -459,7 +512,11 @@ def test_tab_in_the_pill_keeps_what_it_meant(pilled):
     bar.field.setProperty("text", "")
     sessions, root = (bar.win.findChild(QtCore.QObject, n) for n in ("sessions", "root"))
     sessions.setProperty("sessions", [{"key": "a"}])
-    bar.key(Tab)                                                 # a coding session is on screen
+    bar.key(Tab)                                                 # a coding session is on screen, and the card is nearer
+    assert focus(bar) == ("Design review", "Join") and sessions.property("nexts") == 0
+    bar.key(QtCore.Qt.Key_Backtab)
+    bar.feed(type="card", card={"type": "list", "id": "list:today", "gone": True})
+    bar.key(Tab)
     assert focus(bar) == "pillField" and sessions.property("nexts") == 1 and root.property("released") == 1
     sessions.setProperty("sessions", [])
     # A card with nothing in it to open, one that is out of sight, and one that is no list are not gone into.

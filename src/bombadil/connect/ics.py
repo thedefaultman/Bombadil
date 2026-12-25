@@ -15,6 +15,8 @@ Why it is shaped this way:
   have a budget.
 - **One broken entry costs itself.** Everything below the cut works on one entry, or on one series, inside its own
   `try`; what could not be read is counted in `dropped`.
+- **It says how far it is whole.** With more events than are kept, or in a file that broke off, a day with nothing on it
+  is not an empty day, and only the reader can tell (`until`).
 - **It needs nothing but the standard library.** It is a parser of other people's bytes that runs as the user who holds
   the keys, on a system whose Python packages change under it.
 
@@ -125,13 +127,13 @@ def _away(seen: dict[bytes, bytes], low: bytes, far: bytes, high: bytes) -> bool
     return max(days.values()) < low
 
 
-def _cut(data: bytes, begin: int, low: date, high: date) -> tuple[list[tuple[bytes, int, int]], bytes, int]:
+def _cut(data: bytes, begin: int, low: date, high: date) -> tuple[list[tuple[bytes, int, int]], bytes, int, bool]:
     """(the entries and time zones worth reading as (kind, from, to), the calendar's own lines, how many entries
-    broke off before their end)."""
+    broke off before their end, whether the file has its own end)."""
     low_digits, high_digits, far_digits = _digits(low), _digits(high), _digits(max(low - timedelta(days=100), date.min))
     found: list[tuple[bytes, int, int]] = []
     own: list[bytes] = []
-    kind, at, broken, last = b"", 0, 0, begin
+    kind, at, broken, last, ended = b"", 0, 0, begin, False
     seen: dict[bytes, bytes] = {}
     for mark in _MARK.finditer(data, begin):
         what = mark.group(1)
@@ -140,6 +142,8 @@ def _cut(data: bytes, begin: int, low: date, high: date) -> tuple[list[tuple[byt
                 seen.setdefault(mark.group(3).upper(), mark.group(4))
             continue
         name = mark.group(2).upper()
+        if name == b"VCALENDAR":                        # a file can hold several, one after the other
+            ended = what.upper() == b"END"
         if name not in _TOP:
             continue
         if what.upper() == b"BEGIN":
@@ -156,7 +160,7 @@ def _cut(data: bytes, begin: int, low: date, high: date) -> tuple[list[tuple[byt
         broken += kind in _ENTRIES
     else:
         own.append(data[last:last + MAX_LINE])
-    return found, b"\n".join(own), broken
+    return found, b"\n".join(own), broken, ended
 
 
 # -- lines and values --
@@ -946,8 +950,10 @@ class _Reader:
         self.dropped = 0
         self.walk, self.html = [WALK_DAYS], [HTML_TOTAL]
         margin = timedelta(days=2)                      # more than any two zones differ
-        cut, own, self.dropped = _cut(data, _CALENDAR.search(data).end(), _wall(start, machine).date() - margin,
-                                      _wall(end, machine).date() + margin)
+        cut, own, self.dropped, ended = _cut(data, _CALENDAR.search(data).end(), _wall(start, machine).date() - margin,
+                                             _wall(end, machine).date() + margin)
+        # What a file that broke off has lost could have been on any day, so none of them is known to its end.
+        self.until = end if ended else start
         about = {}
         for name, _, value in _lines(own, _CALENDAR_LINES):
             about.setdefault(name, _text(value[:1000]))
@@ -991,12 +997,16 @@ class _Reader:
 
     def trim(self) -> None:
         self.found.sort(key=lambda one: one[:2])
-        self.dropped += max(0, len(self.found) - MAX_EVENTS)
-        del self.found[MAX_EVENTS:]
+        if len(self.found) > MAX_EVENTS:
+            self.until = min(self.until, self.found[MAX_EVENTS][0])
+            self.dropped += len(self.found) - MAX_EVENTS
+            del self.found[MAX_EVENTS:]
 
     def inside(self, one: tuple) -> bool:
         start, end = one[:2]
-        return start < self.end and (end > self.start or start == end and start >= self.start)
+        if start == end:                                # what is due as the last day ends is on that day
+            return self.start <= start <= self.end
+        return start < self.end and end > self.start
 
     # -- when --
 
@@ -1298,8 +1308,11 @@ def _names(data: bytes) -> bool:
 def read(data: bytes, *, start: float, end: float, tz: str | tzinfo, me: str = "", provider: str = "",
          connection: str = "", calendar_id: str = "") -> dict:
     """The events of the calendar file `data` that overlap the time from `start` to `end` (epochs), as
-    {"name", "events": [Event, by start], "busy_only", "dropped"}. `tz` is the machine's zone, `me` the person's own
-    address, `provider` the service the file is from ("google", "outlook", "canvas", "moodle", ... or "").
+    {"name", "events": [Event, by start], "busy_only", "dropped", "until"}. `tz` is the machine's zone, `me` the person's
+    own address, `provider` the service the file is from ("google", "outlook", "canvas", "moodle", ... or "").
+
+    `until` is the time up to which every event is there: `end`, or the start of the first one that was over the limit,
+    or `start` when the file broke off before its own end.
 
     `dropped` counts the entries and rules that were broken, repeated too often or were over the limit; what was
     cancelled, declined or marked "Free" is not in it. Raises NotACalendar when the bytes are not iCalendar."""
@@ -1315,7 +1328,7 @@ def read(data: bytes, *, start: float, end: float, tz: str | tzinfo, me: str = "
     reader = _Reader(data, float(start), float(end), machine, me, provider, connection, calendar_id)
     events = reader.events()
     return {"name": reader.name, "events": events, "busy_only": _busy_only(events) and not _names(data),
-            "dropped": reader.dropped}
+            "dropped": reader.dropped, "until": reader.until}
 
 
 # -- the child --

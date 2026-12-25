@@ -1,0 +1,23 @@
+# The quiet look for updates: what is waiting, downloaded ahead into pacman's cache and counted into
+# /var/lib/bombadil/updates.json for the card behind the clock and the welcome line. It installs nothing: that takes
+# the person's word ("update"), or a schedule they gave in words. docs/architecture/updates.md.
+[Unit]
+Description=Bombadil: look for updates and fetch them ahead
+Documentation=file:///usr/share/bombadil/src/bombadil/updates/check.py
+# The stick is rebuilt, not updated.
+ConditionPathExists=!/run/archiso
+# Not on battery; a metered link is looked at (the lists are small) but nothing is fetched over it.
+ConditionACPower=true
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/bombadil-updates-check
+Environment=CHECKUPDATES_DB=/var/cache/bombadil/checkup-db
+CacheDirectory=bombadil
+StateDirectory=bombadil
+StateDirectoryMode=0755
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=30min

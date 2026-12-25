@@ -785,6 +785,54 @@ def test_at_most_two_thousand_events_and_the_earliest_of_them():
     assert starts == sorted(starts) and starts[0] == at(2026, 12, 31, 16)
 
 
+def test_an_answer_says_up_to_when_it_has_everything():
+    assert read(cal(event(SOON)))["until"] == WINDOW["end"] == read(cal())["until"]
+    hours = [f"202701{1 + n // 24:02}T{n % 24:02}0000Z" for n in range(100)]
+    many = [event(f"DTSTART:{hours[n % 100]}", uid=f"u{n}") for n in range(2100)]        # 21 at every hour of four days
+    got = read(cal(*reversed(many)))
+    assert len(got["events"]) == 2000 and got["dropped"] == 100
+    assert got["until"] == datetime(2027, 1, 4, 23, tzinfo=UTC).timestamp() == got["events"][-1]["start"]
+    assert read(cal(*many[:2000]))["until"] == WINDOW["end"]
+
+
+def test_the_time_an_answer_goes_to_is_the_first_event_that_was_left_out_whenever_that_was(monkeypatch):
+    monkeypatch.setattr(ics, "MAX_EVENTS", 2)
+    starts = [5, 1, 4, 2, 6, *[3] * 30]               # the first 21 are cut to two before the rest are looked at
+    got = read(cal(*(event(f"DTSTART:202701{day:02}T180000Z", uid=f"u{n}") for n, day in enumerate(starts))))
+    assert days(got) == ["01-01 10:00", "01-02 10:00"] and got["until"] == at(2027, 1, 3, 10)
+
+
+def test_what_is_due_as_the_window_ends_is_in_it():
+    """It is on the last day of the window, which is the day that ends then."""
+    due = event("DTSTART:20270208T080000Z", "SUMMARY:Lab report is due")
+    assert [e["start"] for e in read(cal(due, head=MOODLE))["events"]] == [WINDOW["end"]]
+    assert read(cal(event("DTSTART:20270208T080000Z", "DTEND:20270208T083000Z")))["events"] == []
+
+
+def test_a_file_that_ends_in_the_middle_gives_what_was_whole_and_no_day_is_known_to_the_end():
+    """A server that dies while it writes ends its answer like any other. The entries are in no order, so nobody can say
+    which days the lost ones were on."""
+    words = ["First", "Second", "Third", "Fourth", "Fifth"]
+    whole = cal(*(event(f"DTSTART:202701{4 + n:02}T180000Z", f"SUMMARY:{w}", uid=f"u{n}") for n, w in enumerate(words)))
+    fourth, third = whole.index("UID:u3"), whole.index("SUMMARY:Third")
+    for ends, complete, broken in ((fourth + 5, 3, 1), (whole.index("SUMMARY:Fourth") + 10, 3, 1),
+                                   (whole.index("DTSTART:20270107") + 12, 3, 1),
+                                   (fourth - len("BEGIN:VEVENT\r\n"), 3, 0),              # between two of them
+                                   (whole.index("END:VEVENT", third) + 6, 2, 1)):         # in the line that ends one
+        got = read(whole[:ends])
+        assert [e["title"] for e in got["events"]] == words[:complete] and got["dropped"] == broken, ends
+        assert got["until"] == WINDOW["start"], ends
+    assert read(whole)["until"] == WINDOW["end"]
+
+
+def test_an_entry_that_has_no_end_in_a_file_that_has_one_costs_only_itself():
+    open_end = "BEGIN:VEVENT\r\nDTSTART:20270105T180000Z\r\nSUMMARY:No end"
+    got = read(cal(event(SOON), open_end))
+    assert days(got) == ["01-04 10:00"] and got["dropped"] == 1 and got["until"] == WINDOW["end"]
+    # The second of two calendars in one file can be the one that broke off.
+    assert read(cal(event(SOON)) + cal(event(SOON, uid="two"), open_end)[:-20])["until"] == WINDOW["start"]
+
+
 def big(entries: int, width: int) -> bytes:
     """Ten years of a busy calendar: `entries` of them, one in fifty a series."""
     out = ["BEGIN:VCALENDAR", "PRODID:-//Google Inc//Google Calendar 70.9054//EN", "VERSION:2.0", "X-WR-CALNAME:Work"]

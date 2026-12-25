@@ -76,7 +76,7 @@ flowchart LR
 | Drivers | `src/bombadil/connect/slack.py`, `mcpconn.py`, `caldriver.py` | Everything particular to a service: Slack through Socket Mode and the Web API, every MCP service through the official client, a calendar through its private link; `driver.py` is the interface |
 | `bombadil-browserd` | `bin/bombadil-browserd`, `src/bombadil/browserd/`, user unit | One lasting connection to the panel's Chromium: open, read, point, take a value from a page into the token store |
 | Setup and recipes | `src/bombadil/connect/slack_setup.py`, `calendar_setup.py`, `recipes.py`, `share/connect/recipes/*.toml` | Slack, and a Google or Outlook calendar: what the person is walked through, with the pointer on each of their presses. Work tools: a recipe per service as data (server, scopes, tools), whose sign-in is a page the person allows |
-| agentd | `src/bombadil/agentd.py`, `outbox.py`, `proposals.py`, `connect/tools.py`, `connect/watch.py`, `notifications.py`, `agenda.py` | Proposals and the press, the agent's tools, new messages and receipts as notices and cards, notifications as notices, the day |
+| agentd | `src/bombadil/agentd.py`, `outbox.py`, `proposals.py`, `connect/tools.py`, `connect/watch.py`, `notifications.py`, `agenda.py` | Proposals and the press, the agent's tools, new messages and receipts as notices and cards, notifications as notices, the day and the line before each meeting |
 | Cards | `src/bombadil/cards.py`, `connect/cardmake.py`, `shell/CardHost.qml`, `shell/MessageFace.qml`, `TaskFace.qml`, `ListFace.qml` | The message, task and list kinds beside the diagram, and the dicts of them that agentd makes |
 | Notifications | `shell/Notifications.qml` | Quickshell's `NotificationServer` in place of mako |
 
@@ -89,7 +89,7 @@ read, up to twenty to add a connection and twenty-five for a press), and a turn 
 | Path | Env override | Holds |
 |---|---|---|
 | `/run/bombadil-connect/connect.sock` | `BOMBADIL_CONNECT_SOCKET` | the service socket (mode 0666; the service checks the peer's uid itself), and `connect.sock.lock` beside it |
-| `/var/lib/bombadil-connect/` | `BOMBADIL_CONNECT_STATE` | `connect.db` (SQLite, WAL: connections, secrets, seen times, performed presses; file 0600) and `connect.db.lock`, in a directory that is 0700 and owned by `bombadil-connect`. The two locks keep one service per socket and per database. What Disconnect deletes from it is written over, and its write-ahead log is emptied. Beside it is `calendar.db`, the copy of the calendars ([CALENDAR.md](CALENDAR.md#the-line)): a cache, so one that is damaged is made again, which `connect.db` never is |
+| `/var/lib/bombadil-connect/` | `BOMBADIL_CONNECT_STATE` | `connect.db` (SQLite, WAL: connections, secrets, seen times, performed presses; file 0600) and `connect.db.lock`, in a directory that is 0700 and owned by `bombadil-connect`. The two locks keep one service per socket and per database. What Disconnect deletes from it is written over, and its write-ahead log is emptied. Beside it is `calendar.db`, the copy of the calendars ([CALENDAR.md](CALENDAR.md#the-line)): a cache, so one that is damaged, or that will not let go of a calendar that was disconnected, is deleted and made again, which `connect.db` never is |
 | `$XDG_RUNTIME_DIR/bombadil/browserd.sock` | `BOMBADIL_BROWSERD_SOCKET` | the browser service's socket (0600) |
 | `~/.local/state/bombadil/proposals.json` | `BOMBADIL_PROPOSALS` | open proposals (what waits for a press), 0600; closed ones are forgotten after 30 days |
 | `~/.local/state/bombadil/presses.jsonl` | `BOMBADIL_PRESS_LOG` | one row per press, as for mail (no message text) |
@@ -97,8 +97,10 @@ read, up to twenty to add a connection and twenty-five for a press), and a turn 
 The service accepts a peer whose uid is 1000 to 59999 (override `BOMBADIL_CONNECT_UIDS=min-max`), and refuses any
 other. The agent runs as one of those uids, which is why `perform` has the checks below and why the tokens are in
 a store only the service's own user can read. Four ops are the person's own and are refused (`refused`, "... is
-yours to do") to a peer inside an agent's scope, a turn's or a coding session's, before anything else:
-`add_connection`, `remove_connection`, `store_secret` and `seen`. `fake_inject` is in the op list for the fake
+yours to do") to a peer inside an agent's scope before anything else: `add_connection`, `remove_connection`,
+`store_secret` and `seen`. An agent's scope here and below is any unit an agent's work runs in (`procs.AGENT_SCOPES`):
+a turn's, a coding session's, a background job's or timer's, and that of the check of a promise or a watcher with what
+it starts. `fake_inject` is in the op list for the fake
 engine only (the tests and the desktop test): the real service refuses it.
 
 ## Wire protocol (`connect.sock`)
@@ -133,7 +135,7 @@ event's fields are in [CALENDAR.md](CALENDAR.md#an-event)). Every text field is 
 | `connections` | | `{"connections": [Connection]}` |
 | `add_connection` | `service` (`slack`, `linear`, `notion`, `jira`, `todoist`, `clickup`, `calendar`) | Connection in `setup` or `signin`, with its `steps` and, for the first step that opens a page, `open`; it waits up to 20 s for the driver to say which. A work tool that is already connected answers with its existing Connection; `slack` and `calendar` make a new one each time (agentd picks up one that is still in `setup` and has a step left, `watch.unfinished`). Any other name is refused: "I can connect Slack, Linear, Notion, Jira, Todoist, ClickUp and calendars." |
 | `remove_connection` | `id` | `{}`: the driver is stopped and every secret and seen time of it deleted, its messages leave the ring, and a calendar's copy is deleted |
-| `store_secret` | `connection`, `name`, `value` | `{"stored": true}`. Only the names the driver lists (Slack: `app_token` starting `xapp-`, `user_token` starting `xoxp-`; a calendar: `link` and `page`, both `https://`); a value is one printable line of at most 2000 characters; it is never answered, logged or pushed. A driver may write a value in one way before it is checked (`clean_secret`), and says in its own words that one does not fit (`bad_secret`). A link or a page that another calendar holds is `refused`, "That calendar is already connected." Starts the driver once it has what it needs |
+| `store_secret` | `connection`, `name`, `value` | `{"stored": true}`. Only the names the driver lists (Slack: `app_token` starting `xapp-`, `user_token` starting `xoxp-`; a calendar: `link` and `page`, both `https://`); a value is one printable line of at most 2000 characters; it is never answered, logged or pushed. A driver may write a value in one way before it is checked (`clean_secret`), and says in its own words that one does not fit (`bad_secret`). A link or a page that another calendar holds is `refused`: "That calendar is already connected.", or, for a link whose calendar does not work, "That calendar is here already. I'll look at it again.", and the service looks at it again at once ([CALENDAR.md](CALENDAR.md#the-look)). That second refusal alone has a key beside `error` and `code`: `"held": "calendar:c1"`, the id of the calendar that has the link, never the link itself (`ConnectError.held` in the client, "" for every other refusal). Starts the driver once it has what it needs |
 | `messages` | `unread?`, `since?` (epoch), `limit?` (50, at most 100), `connection?` | `{"messages": [Message], "skipped": [{connection, state, note}]}`, newest first. A calendar has none and is not among the skipped, here and in `tasks` |
 | `thread` | `ref`, `limit?` (20, at most 100) | `{"messages": [Message]}`, oldest first |
 | `seen` | `refs: [str]` (at most 100) | `{}`: those conversations are read up to those messages (the service's own note) |
@@ -144,7 +146,7 @@ event's fields are in [CALENDAR.md](CALENDAR.md#an-event)). Every text field is 
 | `subscribe` | | `{}`, then pushes `{"push": "message", "message"}`, `{"push": "task", "item"}`, `{"push": "connection", "connection"}`, `{"push": "calendar", "connection": id}` |
 
 **`perform`** is the only way anything leaves, and the service does it only when every one of these holds: the
-peer's uid is allowed; the peer is not inside an agent's scope, a turn's or a coding session's
+peer's uid is allowed; the peer is not inside an agent's scope
 (`procs.in_turn_scope(pid)` is false, asked again for every press: `procs.cgroup_of(pid)` is None, as in
 `outbox.py`, and `/proc/<pid>/cgroup` can be read. A peer whose cgroup cannot be read, or that has gone since it
 connected, is refused as `agent`, since `cgroup_of` would call it "not in a turn"); `fingerprint` equals `driver.fingerprint(kind, target, content)`
@@ -295,17 +297,22 @@ Outlook's settings ([connecting a calendar](CALENDAR.md#connecting-a-calendar)).
 
 ### The walk
 
-`watch.Says.walk` runs every setup that goes through a service's pages, Slack's and a calendar's: a thread of its own, one
-notice that says each step and has Cancel, one walk at a time per service, 15 minutes at most (`SETUP_SECONDS`). It picks
-up a connection that was begun and still waits for the person (`unfinished`: `setup`, with a step left) instead of making
-another. Called off, by Cancel or by the typed words "stop" or "cancel", it removes the connection it made if that is
-still in `setup`; ended by Disconnect, it stops at once.
+`watch.Says.walk` runs every setup that goes through a service's pages, Slack's and a calendar's: a thread of its own,
+one notice that says each step and has Cancel, one walk at a time per service, 15 minutes at most (`SETUP_SECONDS`). It
+picks up a connection that was begun and still waits for the person (`unfinished`: `setup`, with a step left) instead of
+making another, but never one that somebody is putting a link into at that moment (`Says.place`). Asked for a second
+time while it runs, it answers "Setting up your calendar is already under way." The calendar's walk gives up after 13
+minutes by itself, so that it can say why. A walk that ends with what it was for stored and not working yet (`waits`)
+leaves its line above the pill as a step, not as an error. Called off, by Cancel or by the typed words "stop" or
+"cancel", it removes the connection it made if that is still in `setup` or is in `error`. When the connection service
+does not answer just then, that is tried again every 5 seconds, 12 times in all (`DROP_TRIES`). Ended by Disconnect, it
+stops at once.
 
 ## The browser service (`bombadil-browserd`, read half)
 
 One user service holding a lasting DevTools websocket to each page of the panel's Chromium it works on (at most 8;
 `ws.py`, and the HTTP side that lists the pages stays in `browser.py`). Socket `browserd.sock`, JSON lines as above,
-peers of the person's uid only, and not a peer inside an agent's turn or coding session (its cgroup is such a scope,
+peers of the person's uid only, and not a peer inside an agent's scope (as `connect.sock` tells one,
 asked again for every request and failing closed; the answer is `refused` and the connection is closed). It serves
 16 clients at once, takes a line of at most 1 MiB and closes a client that has been silent for 10 minutes. Its callers
 are agentd's: the setup recipes of Slack and of a calendar, and the pointer on a call's button
@@ -319,7 +326,7 @@ answer) and `internal`.
 | `status` | | `{"up": bool, "tabs": int}` |
 | `open` | `url` (an `http` or `https` address, at most 8000 characters) | `{"tab": {"id", "url"}}`: `browser.open_url`, so the panel slides in. A request with no `tab` afterwards means this page; if it was closed the answer is "That page is gone.", never the first page of the person's |
 | `tabs` | | `{"tabs": [{"id", "url", "title"}]}`; an address in any answer is cut at 2000 characters (`protocol.MAX_URL`), and a token's shape and the key in a private calendar link are hidden in every address and title an answer has, as in `read` |
-| `read` | `tab?`, `selector?` | `{"url", "title", "text", "untrusted": true}`: the page's visible text (at most 200 000 characters) or the selector's. An element the page does not show (a hidden input, a box kept closed) is "nothing on the page matches that", as for `find` and `point`, and a password field is blank. Anything shaped like a Slack token is replaced by `[token hidden]`, and the part of a private calendar link that is the key by `[link hidden]`, in the text and in `url` (Google's, the file and the page Outlook publishes, Canvas's and Moodle's: `hide_tokens`). Other people's words |
+| `read` | `tab?`, `selector?` | `{"url", "title", "text", "untrusted": true}`: the page's visible text (at most 200 000 characters) or the selector's. An element the page does not show (a hidden input, a box kept closed) is "nothing on the page matches that", as for `find` and `point`, and a password field is blank. Anything shaped like a Slack token is replaced by `[token hidden]`, and the part of a private calendar link that is the key by `[link hidden]`, in the text, in `title` and in `url` (Google's, the file and the page Outlook publishes, Canvas's and Moodle's: `hide_tokens`). Other people's words |
 | `find` | `tab?`, `text` | `{"found": bool, "rect": {x, y, w, h}}` of the visible button, link or input whose text or label matches |
 | `point` | `tab?`, `text` or `selector`, `label`, `ttl?` | `{"pointed": bool}`: an orange ring on the element and a pointer with a label chip beside it, drawn by an element the service injects (`pointer-events: none`, always on top), gone after `ttl` seconds (20; 0.5 to 300), on `unpoint` or on a navigation |
 | `unpoint` | `tab?` | `{}` |
@@ -377,7 +384,7 @@ comes back `unknown`: agentd says "I can't tell whether your reply in #launch we
 before you press again." as a notice (tone `ask`), and tells every bar that connects the proposal as it stands.
 
 What agentd refuses. A press, every `proposal` message, a `card_action` and a `notification` are the person's: from a
-process inside an agent's turn or a coding session, or one agentd cannot name, a press is refused (`agent`, "That
+process inside an agent's scope, or one agentd cannot name, a press is refused (`agent`, "That
 press came from inside an agent's turn, and sending is yours..."; `no_peer` when the sender cannot be told) and the
 others are ignored. A `card` that a client
 writes to agentd's socket is taken as a picture only (`cards.accept(..., diagrams_only=True)`): a message, task or
@@ -413,16 +420,22 @@ two minutes away from the time it is pushed (older: a backfill after a reconnect
 list. Reply opens a proposal and its message card; Open opens the message on the service's own page, or, when the
 message has none, its message card. New messages from the same conversation replace the previous notice instead of
 stacking. A `task` push is one notice ("Linear, assigned to you: ..."), chips `Open` and `Comment`, ttl 120 s. A
-`connection` push to `error` or `blocked` is one warning notice (tone `error`, chip `Show`, ttl 600 s), once for each state. A calendar that is `blocked` hides its link, which is no trouble and gets none, and neither does a calendar that is being connected just then, because its setup says it itself (`Says.quiet`). Receipts are one notice ("Posted in #launch · 11:04", tone `done`, ttl 120 s, chip `Open in Slack` (or in the tool's name) when the
+`connection` push to `error` or `blocked` is one warning notice (tone `error`, chip `Show`, ttl 600 s), once for each state. A calendar that is `blocked` hides its link, which is no trouble and gets none, and neither does a calendar that is being connected just then, because its setup says it itself (`Says.quiet`). A warning goes when another line comes to say the same (`Says.hush`). Receipts are one notice ("Posted in #launch · 11:04", tone `done`, ttl 120 s, chip `Open in Slack` (or in the tool's name) when the
 receipt has a page); a press whose outcome is unknown is one error notice ("I can't tell whether that went. Look in
-Slack before you press Send again.").
+Slack before you press Send again."). `agenda.py` hears a `calendar` push, and is told each time the service answers (at the
+start, and when it was away: `Watch(joined=...)`), and when the clock was set or the machine woke: it draws the open day
+again and works out when the next lines before a meeting are due ([CALENDAR.md](CALENDAR.md#the-line-before-a-meeting)). A `connection` push about a calendar goes there too, and draws the
+day again.
 
 **Launcher words** (exact, no model; the first two groups also after an opening verb such as `show` or `open`): `slack`, `messages`, `unread`, `what did i miss`, `what did i miss on slack` open the
 list card of unread messages; `connections`, `connected`, `whats connected`, `what is connected` open "Connected
 here"; `connect slack`, `connect linear`, `connect notion`, `connect jira`, `connect todoist`, `connect clickup`
 start the setup (the first step opens in the panel); `today` and `connect calendar` are the calendar's
-([CALENDAR.md](CALENDAR.md#the-word)). These words win over an app of the person's with the same name (as mail's do; `my day` and `my calendar` alone give way to such an app), and `apps.create` refuses an app named `slack`, `messages`, `unread`, `connections`, `connected` or `today`
-(`apps.CLAIMED`), since it could never be opened from the pill; Tab offers `messages`, `connections` and `today` only.
+([CALENDAR.md](CALENDAR.md#the-word)). These words win over an app of the person's with the same name (as mail's do;
+`calendar`, `my day` and `my calendar` alone give way to such an app), a project folder called `slack`, `messages`
+or `calendar` does not take its word (`launcher._fixed_word`), and `apps.create` refuses an app named `slack`, `messages`,
+`unread`, `connections`, `connected` or `today` (`apps.CLAIMED`, with `autopilot`), since it could never be opened from
+the pill; of all these words Tab offers `messages`, `connections` and `today` only.
 The `connect <service>` words are the person's own: a word written to agentd's socket from a process inside an agent's
 turn is answered "Connecting a service is yours to do. It cannot be done from an agent's turn." and does nothing.
 Typing `send it` (and the other words mail's use) while a reply or a ticket waits on a card is answered "Sending is
@@ -431,12 +444,12 @@ yours. It's under the pointer." without a model and without a send, as it is for
 ## Cards
 
 `cards.accept` takes three more kinds beside the diagram. Each of the three has `id` (letters, digits and `_ . : @ / + = -`,
-at most 200), `title` (at most 80 characters), `source` (`"connect"`, `"notification"`, `"mail"` or `"calendar"`; no code makes a card with source `mail`, but the check accepts
+at most 200), `title` (at most 80 characters), `source` (`"connect"`, `"notification"`, `"mail"`, `"calendar"` or `"autopilot"`; no code makes a card with source `mail`, but the check accepts
 it and its `via` is "Mail"), `say` (one sentence, at most 160) and is checked again by agentd, so nothing malformed
 reaches the bar. Text is plain. The check adds `via` (the source word on the card's head:
-"Slack", a tool's name, the app a notification came from, "Mail", "Calendar" or "Connections"), `text` (the card in words, for
+"Slack", a tool's name, the app a notification came from, "Mail", "Calendar", "This computer" on Autopilot's list, or "Connections"), `text` (the card in words, for
 copying and screen readers), `when` on each thread row and `button` on each reply or proposal. Limits: a message's text
-4000 characters (the cards agentd makes cut a thread row at 1200), the last six of a thread, at most 4 warnings, and for a list at most 12 rows with at most 2 buttons
+4000 characters (the cards agentd makes cut a thread row at 1200), the last six of a thread, at most 4 warnings, and for a list at most 12 rows (40 on Autopilot's) with at most 2 buttons
 each. The content of a reply (20 000 characters) and each box of a task (5000, at most 12 boxes) is what would be sent,
 so it is refused, never cut or cleaned, when it is over the limit or holds control, invisible or direction-changing
 characters.
@@ -468,13 +481,16 @@ the person ticks "I looked in Slack" (the card's `via`); the press then carries 
 
 **list** (`{"type": "list", ...}`): `rows: [{"id", "title", "sub", "when", "state": "ok"|"warn"|"bad"|"new"|"gone"|"active",
 "actions": [{"id", "label", "style": "primary"|"quiet"}], "opens": {"kind": "card", "value"} | {"kind": "url"|..., "value"} | null}]`,
-at most 12 rows. An action's `id` is one of the `card_action` words below; `opens` of kind `card` names a card or row id,
+at most 12 rows (40 for `source` `autopilot`). A row may also have `section`, the heading of its group, which the list
+draws above the first row of each. An action's `id` is one of the `card_action` words below; `opens` of kind `card` names a card or row id,
 and any other kind is one a diagram box opens (`path`, `unit`, `package`, `url`, `turn`). A list may also have `layout`, of
 which there is one, `"day"` (the time leads each row, and `text` has it first), and `foot`, one line under the rows (at most
-160 characters). Unread messages, "Connected here" and the day ([CALENDAR.md](CALENDAR.md#the-day)) are lists.
+160 characters). Unread messages, "Connected here", the day ([CALENDAR.md](CALENDAR.md#the-day)) and
+[Autopilot](architecture/autopilot.md) (the one whose rows have a `section`) are lists.
 
 The shell tells agentd about a card with `{"type": "card_action", "card", "row"?, "action"}` (`open`, `disconnect`,
-`connect`, `copy_open`, `dismiss`, and `join` on the day's card), the proposal messages above and `press`. None of them reaches the model. The
+`connect`, `copy_open`, `dismiss`, `join` on the day's card, `pause`, `resume` and `stop` on a row of Autopilot, and `update` on the updates card), the
+proposal messages above and `press`. None of them reaches the model. The
 send button has the orange ring and "Yours: Send" ("Yours: Create" or "Yours: Comment" on a task) while the proposal is `ready` (open, and `shown` equals its
 fingerprint) and the box still holds exactly the proposal's `content`; it waits (as Mail's does) until the box has
 drawn exactly what would be sent. A press carries the `fingerprint` the shell was last told for the content it
@@ -485,16 +501,22 @@ box holds (words pasted from a page often have some), and says what the box held
 While the box still holds exactly that (nothing was typed after the edit it was about), the shell writes the cleaned
 words into it, so that what is read is all of what goes and the button is not left dark for a reason no one can see. The ring waits 300 ms after the button becomes ready, so a click already on its
 way to something else does not press. A box is read-only unless the proposal is `open`. A card takes the keyboard only
-after the person's Reply or a click in its box; a card with a box is drawn on the one screen the person was on when
+after the person's Reply or a click in its box, and a list only when Tab is pressed in an empty pill (Shift+Tab leads back); a card with a box is drawn on the one screen the person was on when
 it arrived, and a newer card replaces one being typed in (the typed words are flushed to agentd first and kept there
-as a draft). A card with a box is at most 560 wide, and so is the day; any other list at most 480. agentd keeps the one message, task or list card that
-is open and sends it, with its proposal as it stands then, to a bar that connects later.
+as a draft); a picture waits until nobody writes, unless a word asked for it, the keyboard is not on the card and the words in it are a draft agentd has, and so does a list that a turn shows in the middle of a sentence. A card with a box is at most 560 wide, and so is the day; any other list at most 480. agentd keeps the one message, task or list card that
+is open and sends it, with its proposal as it stands then, to a bar that connects later. A list that agentd draws again
+by itself, or after a press on it (the day, Connected here), is sent as `{"type": "card", "card", "refresh": true}`: a
+bar that still has the card draws it anew, and one that has put it away leaves it away. agentd drops it when another
+card was opened meanwhile. The same list drawn again keeps the keyboard. When a card that has the keyboard goes, or
+gives way to a card of another kind or to another list, the keyboard goes back to the windows, so that what is typed
+next is not lost and presses nothing in the new one.
 
 **Connected here** is the list card "Connected here": each mail account (from the mail service), the Slack app, each
 calendar ("Calendar: Work") and each tool, one row each with what it reads (`reads`), its state, and "Disconnect" (mail's
 `remove_account` or `remove_connection`); a service not yet connected is a quiet row with "Connect". What is connected
 comes first. A calendar that works and has something to say (how old its copy is) shows that in place of what it reads.
-Once one calendar is connected its quiet row is gone, and another is connected by typing `connect calendar`. It opens by its words
+The quiet row of the calendar ("Calendar", "Your meetings and what is due.") is there while no calendar is connected, and
+also while one is in `error`, even when another works; else another is connected by typing `connect calendar`. The list opens by its words
 (`connections`, `connected`, ...), or by Show on the warning notice of a connection in trouble, as a list card. A holding card that would list it is designed, and no such card
 exists in the code.
 
@@ -562,13 +584,13 @@ fake engine are left out.
 | `connect/manifest.py` | the Slack app's manifest and the address that makes Slack show it ready to create |
 | `connect/slack.py`, `slack_setup.py` | the Slack driver and its setup recipe |
 | `connect/mcpconn.py`, `recipes.py` | the MCP driver and the recipe loader |
-| `connect/caldriver.py`, `ics.py`, `calstore.py`, `calendar_setup.py`; `agenda.py`, `today.py`, `calls.py` | a calendar's driver, the reader of its file, the copy and the setup recipe; the day, its card and Join at agentd ([CALENDAR.md](CALENDAR.md#parts)) |
+| `connect/caldriver.py`, `ics.py`, `calstore.py`, `calendar_setup.py`; `agenda.py`, `today.py`, `calls.py` | a calendar's driver, the reader of its file, the copy and the setup recipe; the day, its card, Join and the line before a meeting at agentd ([CALENDAR.md](CALENDAR.md#parts)) |
 | `browserd/` | the service, the CDP session, the overlay script, the client |
 | `proposals.py`, `outbox.py` | proposals and the press path |
 | `connect/tools.py`, `connect/watch.py`, `notifications.py` | the agent's tools, pushes to notices and cards, notifications to notices |
 | `connect/cardmake.py` | the message, task and list cards as plain dicts, from what the service, the mail service or a proposal said |
 | `agentd.py` | the wiring: `_press`, `_connect_tool`, `_proposal_op`, `_card_action`, `_notification`, and `_persons`, which says whether a client is the person's |
-| `procs.py` | `in_turn_scope` and `cgroup_of`: whether a process is inside an agent's scope, a turn's or a coding session's |
+| `procs.py` | `in_turn_scope` and `cgroup_of`: whether a process is inside an agent's scope (`AGENT_SCOPES` has the names) |
 | `mcp_server.py`, `cardtools.py` | `mcp_server.py` registers the six tools (`connect.tools.register`); `show_card` in `cardtools.py` draws diagrams only |
 | `paths.py` | `connect_socket`, `connect_state`, `browserd_socket`, `proposals_file` |
 | `cards.py`, `shell/MessageFace.qml`, `TaskFace.qml`, `ListFace.qml` | the card kinds, their checks and the faces that draw them |

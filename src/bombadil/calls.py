@@ -110,14 +110,18 @@ AGAIN_S = 3.0             # for this long after a call was opened its window is 
 _started: dict[str, tuple[str, float, frozenset[str] | None]] = {}
 
 
+class WillNotOpen(RuntimeError):
+    """Why a call does not open, in words a person may read: the address is not in them."""
+
+
 def open_call(url: str, hyprland=None, spawn=subprocess.Popen) -> str:
     """Open a call in a window of its own, or bring back the one it is open in: "opened" or "brought back". Blocking,
-    for a moment. Raises RuntimeError when it is not a call or there is no browser to open it, in words that do not
+    for a moment. Raises WillNotOpen when it is not a call or there is no browser to open it, in words that do not
     repeat the address. A compositor that does not answer is no reason not to open it."""
     from . import browser, hypr
 
     if call_of(url) is None:
-        raise RuntimeError("that is not a call")
+        raise WillNotOpen("that is not a call")
     hyprland = hyprland or hypr.Hyprland()
     name, others = browser.app_class(url), None
     if hyprland.available:
@@ -137,14 +141,14 @@ def open_call(url: str, hyprland=None, spawn=subprocess.Popen) -> str:
     if last == url and now - when < AGAIN_S:
         return "opened"       # a second click on Join, not a second window
     if shutil.which(browser.binary()) is None:
-        raise RuntimeError("chromium is not installed")
+        raise WillNotOpen("chromium is not installed")
     # Hyprland opens the first window of what it started itself where that was started (hypr.Hyprland.open_terminal).
     env = {k: v for k, v in os.environ.items() if k != hypr.INITIAL_WORKSPACE_TOKEN}
     try:
         spawn(browser.app_command(url), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
               stderr=subprocess.DEVNULL, start_new_session=True, env=env)
     except OSError:
-        raise RuntimeError("chromium would not start") from None
+        raise WillNotOpen("chromium would not start") from None
     _started[name] = (url, now, others)
     return "opened"
 

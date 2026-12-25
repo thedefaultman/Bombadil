@@ -350,6 +350,15 @@ async def test_days_that_were_cut_off_the_answer_are_not_called_empty(day):
 
 
 @pytest.mark.asyncio
+async def test_an_answer_cut_off_at_something_due_at_midnight_says_nothing_of_the_day_after(day):
+    at = today.midnight(DAY + timedelta(days=1))
+    report = {**event("Report"), "ref": "event:calendar:c1/due", "start": at, "end": at, "due": True}
+    day.results["events"] = {**day.results["events"], "more": True, "events": [event(), report]}
+    ok, text = await day.call("calendar", **{"from": DAY.isoformat(), "to": (DAY + timedelta(days=3)).isoformat()})
+    assert ok and "Report" in text and "Nothing on" not in text and f"stops on {DAY}" in text
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("args, said", [
     ({"from": "tomorrow"}, "is a date like"), ({"from": 5}, "is a date like"),
     ({"from": DAY.isoformat(), "to": (DAY - timedelta(days=1)).isoformat()}, "before"),

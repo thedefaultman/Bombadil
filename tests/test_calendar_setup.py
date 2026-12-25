@@ -7,6 +7,7 @@ of tests/browserd_fakes/calendar_pages.py, and the fake debugging port with mode
 services' own addresses there. Nothing here has met Google's or Microsoft's real pages.
 """
 
+import inspect
 import json
 import logging
 import os
@@ -33,6 +34,8 @@ from test_slack_setup import NoCalls, Odd, Recorder
 from bombadil.browserd import service
 from bombadil.connect import calendar_setup, protocol
 from bombadil.connect import client as connect_client
+from bombadil.connect import service as connect_service
+from bombadil.connect import watch as connect_watch
 
 CID = "calendar:c1"
 CONNECTED = {"ok": True, "say": "Your calendar “Work” is connected."}
@@ -169,7 +172,7 @@ def test_google_the_secret_address_goes_from_the_page_into_the_connection(make_s
     assert stage.press_pointed(INTEGRATE) == "Integrate calendar"
     assert run.done() == CONNECTED
     assert run.store == {"link": site.link("Work")} and run.stored() == [("browserd", "link")]
-    assert run.said == [calendar_setup.SAY_GOOGLE, calendar_setup.SAY_INTEGRATE]
+    assert run.said == [calendar_setup.SAY_GOOGLE, calendar_setup.SAY_INTEGRATE, calendar_setup.SAY_TAKEN]
     assert stage.pointer_label() is None and set(run.browserd.ops()) <= THE_OPS
 
 
@@ -202,7 +205,8 @@ def test_google_an_address_that_is_only_dots_is_shown_by_the_eye_first(make_stag
     stage.press_pointed(INTEGRATE)
     stage.press_pointed(EYE)
     assert run.done() == CONNECTED
-    assert run.said == [calendar_setup.SAY_GOOGLE, calendar_setup.SAY_INTEGRATE, calendar_setup.SAY_SHOW]
+    assert run.said == [calendar_setup.SAY_GOOGLE, calendar_setup.SAY_INTEGRATE, calendar_setup.SAY_SHOW,
+                        calendar_setup.SAY_TAKEN]
     assert run.store == {"link": site.link("Work")}
 
 
@@ -295,7 +299,7 @@ def test_google_a_calendar_that_is_connected_already_leaves_the_choice_open(make
     assert run.store == {} and run.thread.is_alive()
     stage.press("Football")
     assert run.done()["ok"] is True and run.store == {"link": site.link("Football")}
-    assert run.said == [calendar_setup.SAY_GOOGLE, calendar_setup.SAY_GOOGLE_ALREADY]
+    assert run.said == [calendar_setup.SAY_GOOGLE, calendar_setup.SAY_GOOGLE_ALREADY, calendar_setup.SAY_TAKEN]
 
 
 def test_google_what_is_said_first_is_true_of_a_sign_in_too(make_stage, runs, monkeypatch):
@@ -354,6 +358,32 @@ def test_outlook_a_calendar_that_is_connected_already_is_passed_over_for_the_nex
     assert run.store == {}
     publish(stage, "Football")
     assert run.done()["ok"] is True and run.store == {"link": outlook_link("Football")}
+
+
+def test_a_calendar_that_is_here_and_does_not_work_ends_the_walk_where_one_was_chosen(fake_stage, runs):
+    site = GoogleSite(open=True)
+    stage = fake_stage(site)
+    run = runs(stage, held=(site.link("Work"),), broken=True).start()
+    stage.press("Work")
+    assert run.done() == {"ok": True, "drop": True, "say": calendar_setup.AGAIN} and run.store == {}
+
+
+def test_outlook_one_on_the_page_that_does_not_work_is_passed_over_for_the_next(fake_stage, runs):
+    stage = fake_stage(OutlookSite(published=("Calendar",)))
+    run = runs(stage, held=(outlook_link("Calendar"),), broken=True, name="Football").start()
+    until(lambda: calendar_setup.SAY_OUTLOOK_ALREADY in run.said, 15, "the refusal to be said")
+    publish(stage, "Football")
+    assert run.done()["ok"] is True and run.store == {"link": outlook_link("Football")}
+
+
+def test_the_walk_gives_up_with_its_own_words_before_agentd_ends_it():
+    longest = calendar_setup.OPEN_S + calendar_setup.LINK_WAIT_S + calendar_setup.CONNECTION_WAIT_S
+    assert longest < connect_watch.SETUP_SECONDS
+
+
+def test_the_sentences_for_a_link_that_is_here_already_are_the_services():
+    said = inspect.getsource(connect_service.Service._op_store_secret)
+    assert calendar_setup.ALREADY in said and calendar_setup.AGAIN in said
 
 
 def test_outlook_one_that_is_published_already_is_taken_as_it_is(make_stage, runs):
@@ -474,8 +504,8 @@ def test_the_pattern_takes_the_address_whole_and_is_quick_about_anything(provide
     ([("error", "That link does not lead to a calendar.")],
      {"ok": False, "say": "The calendar could not be read: “That link does not lead to a calendar.”"}),
     ([("setup", "I could not read that calendar yet. I'll keep trying.")],
-     {"ok": False, "say": "The private link is stored. I could not read that calendar yet. I'll keep trying."}),
-    ([("setup", "")], {"ok": False, "say": calendar_setup.SAY_UNREAD}),
+     {"ok": False, "waits": True, "say": "The private link is stored. I could not read that calendar yet. I'll keep trying."}),
+    ([("setup", "")], {"ok": False, "waits": True, "say": calendar_setup.SAY_UNREAD}),
 ], ids=["ok after a moment", "not a calendar", "not reached", "no word"])
 def test_what_became_of_the_calendar_is_what_it_ends_with(fake_stage, runs, monkeypatch, after, expected):
     monkeypatch.setattr(calendar_setup, "CONNECTION_WAIT_S", 0.6)
@@ -483,6 +513,30 @@ def test_what_became_of_the_calendar_is_what_it_ends_with(fake_stage, runs, monk
     run = runs(stage, after=after).start()
     stage.press("Work")
     assert run.done() == expected
+
+
+@pytest.mark.parametrize("comes_back", [True, False])
+def test_a_service_that_is_away_once_it_has_the_link_is_no_failure(fake_stage, runs, monkeypatch, comes_back):
+    """It is started anew just then: what is stored is stored, and the calendar is read when it is back."""
+    monkeypatch.setattr(calendar_setup, "CONNECTION_WAIT_S", 20.0 if comes_back else 0.6)
+    stage = fake_stage(GoogleSite(open=True))
+    run = runs(stage)
+    take = run.taker.request
+
+    def last(op, timeout=2.0, **args):
+        got = take(op, timeout, **args)
+        run.asked.fail = connect_client.ConnectUnavailable("closed")
+        return got
+    run.taker.request = last
+    run.start()
+    stage.press("Work")
+    until(lambda: run.said[-1:] == [calendar_setup.SAY_TAKEN], 15, "the link to be taken")     # nothing left to press
+    if comes_back:
+        time.sleep(0.5)
+        assert run.thread.is_alive()
+        run.asked.fail = None
+    assert run.done() == (CONNECTED if comes_back else
+                          {"ok": False, "waits": True, "say": calendar_setup.SAY_UNREAD})
 
 
 def test_what_was_wrong_before_is_not_said_of_the_new_link(fake_stage, runs, monkeypatch):

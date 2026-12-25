@@ -57,7 +57,8 @@ from .slack_setup import (
     _Stop,
 )
 
-LINK_WAIT_S = 900.0        # the person signs in, looks for the calendar, reads
+LINK_WAIT_S = 780.0        # the person signs in, looks for the calendar, reads; with what is around it, less than the
+                           # 15 minutes agentd gives a walk (watch.SETUP_SECONDS), so it can say itself why it ended
 CONNECTION_WAIT_S = 45.0   # the first look at the calendar: the service gives the file 30 seconds, and then reads it
 SHOW_AFTER_S = 1.5         # the words beside the link are there and the link is not, for this long: it is covered
 HIDDEN_AFTER_S = 4.0       # what stands beside the link is there and its words are not, for this long: it is hidden
@@ -69,7 +70,10 @@ ROW_PX = 60.0
 
 SECRET_WORDS = "Secret address in iCal format"
 PUBLIC_WORDS = "Public address in iCal format"
-ALREADY = "That calendar is already connected."      # the connection service's sentence, which is not the end here
+# The connection service's sentences for a link it has, of a calendar that works and of one that does not. The first is
+# not the end of a walk: there may be another one.
+ALREADY = "That calendar is already connected."
+AGAIN = "That calendar is here already. I'll look at it again."
 
 SAY_GOOGLE = ("Google Calendar's settings are opening. Sign in if Google asks. Then, under Settings for my calendars, "
               "choose the calendar to connect.")
@@ -87,6 +91,7 @@ SAY_OUTLOOK_ALREADY = "The calendar published there is already connected. Choose
 SAY_OUTLOOK_HIDDEN = "This calendar hides its private link, so “today” leads to Outlook's own page."
 SAY_OUTLOOK_HELD = ("This calendar hides its private link. Outlook's own page is connected already, "
                     "so there is nothing to add.")
+SAY_TAKEN = "I have the private link. Looking at that calendar."
 SAY_UNREAD = "The private link is stored, but the calendar has not been read yet. Look in Connected here in a moment."
 SAY_GAVE_UP = "I did not see the calendar's private link, so I stopped. Say connect calendar to try again."
 
@@ -116,10 +121,12 @@ class _CalendarSetup(_Setup):
     # longer than the text is long: every part is bounded and ends at a character that cannot be in it.
     link = ""
     say_open = say_hidden = say_held = hint_open = ""
+    lists = False              # its page has the links of several calendars, so one found there may not be the one meant
 
     def __init__(self, connection_id, say, cancelled, browserd, connect):
         super().__init__(connection_id, say, cancelled, browserd, connect)
         self.refused = False                       # the link on this page is one that is connected already
+        self.needless = False                      # nothing was given to the connection, and it is not to be kept
         self._was: tuple[str, str] = ("", "")      # the connection's state and note before anything was stored
 
     def address(self) -> str:
@@ -150,7 +157,8 @@ class _CalendarSetup(_Setup):
         except _Stop as stop:
             if stop.sentence != ALREADY:
                 raise
-            return {"ok": True, "say": self.say_held, "drop": True}
+            self.needless = True
+            return {"ok": True, "say": self.say_held}
         return {"ok": True, "say": self.say_hidden}
 
     def _found(self) -> bool:
@@ -162,6 +170,7 @@ class _CalendarSetup(_Setup):
             if self._take_link():
                 self.stored.append("link")
                 self._phase()
+                self._say(SAY_TAKEN)
                 return True
             page = self._look("read")
             now = time.monotonic()
@@ -199,7 +208,10 @@ class _CalendarSetup(_Setup):
                          into={"connection": self.cid, "name": "link"})
         if got.get("stored") is True:
             return True
-        self.refused = got.get("why") == ALREADY
+        if got.get("why") == AGAIN and not self.lists:     # it did not work, and its own connection is looked at now
+            self.needless = True
+            raise _Stop(True, AGAIN)
+        self.refused = got.get("why") in (ALREADY, AGAIN)
         if got.get("found") and not self.refused:
             raise _Stop(False, f"{_sentence(got.get('why'), 'The link could not be stored.')} {SAY_STOPPED}")
         return False
@@ -228,10 +240,14 @@ class _CalendarSetup(_Setup):
         return found
 
     def _finish(self) -> dict:
-        """The link is in: wait for the calendar to be read once, and say what came of it."""
+        """The link is in: wait for the calendar to be read once, and say what came of it. A service that is away just
+        now (it is started anew) has the link when it is back."""
         deadline = time.monotonic() + CONNECTION_WAIT_S
         while True:
-            row = self._connection()
+            try:
+                row = self._connection()
+            except _NotReady:
+                row = {}
             state, note = self._state(row)
             late = time.monotonic() >= deadline
             if state == "ok":
@@ -243,7 +259,7 @@ class _CalendarSetup(_Setup):
                 raise _Stop(False, f"The calendar could not be read: “{note}”" if note
                             else "The calendar could not be read.")
             if late:
-                raise _Stop(False, f"The private link is stored. {note}" if note else SAY_UNREAD)
+                return {"ok": False, "waits": True, "say": f"The private link is stored. {note}" if note else SAY_UNREAD}
             self._nap(PAUSE_S)
 
     def _where(self) -> str:
@@ -253,7 +269,8 @@ class _CalendarSetup(_Setup):
 
     def _ask(self, op: str, grace: float = 0.0, **args) -> dict:
         """One call to the connection service, on a thread of its own as `_call` has for the browser service: a
-        service that is slow to answer does not hold up the person calling setup off."""
+        service that is slow to answer does not hold up the person calling setup off. Once the link is stored, one that
+        does not answer is no reason to stop (`_NotReady`)."""
         self._check_cancelled()
         box: dict = {}
 
@@ -273,6 +290,8 @@ class _CalendarSetup(_Setup):
                 if time.monotonic() >= stop_at:
                     raise _Stop(False, SAY_STOPPED)
         if "error" in box:
+            if self.stored and isinstance(box["error"], connect_client.ConnectUnavailable):
+                raise _NotReady
             raise _Stop(False, _sentence(box["error"], "Connections could not be asked just now."))
         return box["result"] if isinstance(box.get("result"), dict) else {}
 
@@ -326,6 +345,7 @@ class _Outlook(_CalendarSetup):
     link = (r"(?<![A-Za-z0-9])https://outlook\.(?:live|office|office365)\.com/owa/calendar/"
             r"(?:[A-Za-z0-9%@._+~=-]{1,200}/){1,5}calendar\.ics(?![A-Za-z0-9])")
     say_open, say_hidden, say_held = SAY_OUTLOOK, SAY_OUTLOOK_HIDDEN, SAY_OUTLOOK_HELD
+    lists = True
     hint_open = "Open Settings, behind the gear at the top of Outlook, then Calendar, then Shared calendars."
 
     def address(self) -> str:
@@ -374,19 +394,21 @@ def run_setup(connection_id: str, provider: str, say, cancelled=lambda: False, *
     """Walk the person through `provider`'s settings ("google" or "outlook") and give the calendar's private link to
     `connection_id`, or the address of its own page when the link is hidden. `say(sentence)` is told what is happening;
     `cancelled()` is asked all the time and ends it at once. Blocking. {"ok", "say": the last sentence}, and with them
-    "drop": True when there was nothing to give the connection, so that it is not to be kept if it is still new."""
+    "drop": True when there was nothing to give the connection, so that it is not to be kept if it is still new, or
+    "waits": True when the link is stored and the calendar was not reached yet."""
     kind = PROVIDERS.get(provider) if isinstance(provider, str) else None
     if kind is None:
         return {"ok": False, "say": "I can take a calendar's private link from Google and from Outlook."}
     run = kind(connection_id, say, cancelled, browserd or browserd_client, connect or connect_client)
     try:
-        return run.go()
+        result = run.go()
     except _Stop as stop:
-        return {"ok": stop.ok, "say": stop.sentence}
+        result = {"ok": stop.ok, "say": stop.sentence}
     except Exception:  # noqa: BLE001 - as slack_setup.run_setup: a sentence, never a trace
-        return {"ok": False, "say": f"{run._where()}Setup could not go on just now."}
+        result = {"ok": False, "say": f"{run._where()}Setup could not go on just now."}
     finally:
         run.close()
+    return {**result, "drop": True} if run.needless else result
 
 
 # -- a private link as text --

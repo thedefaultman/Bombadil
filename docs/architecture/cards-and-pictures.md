@@ -1,18 +1,19 @@
 # Cards and pictures
 
 > **Status:** Partly shipped
-> **Code:** `src/bombadil/cards.py`, `src/bombadil/cardtools.py`, `src/bombadil/connect/cardmake.py`, `src/bombadil/today.py`, `src/bombadil/sysmap.py`, `src/bombadil/narrate.py`, `src/bombadil/pager.py`, `src/bombadil/mcp_server.py`, `src/bombadil/launcher.py`, `src/bombadil/agentd.py`, `src/bombadil/watch.py`, `src/bombadil/providers.py`, `src/bombadil/config.py`, `bin/bombadil`, `shell/CardHost.qml`, `shell/CardBox.qml`, `shell/CardButton.qml`, `shell/CardScroll.qml`, `shell/MessageFace.qml`, `shell/TaskFace.qml`, `shell/ListFace.qml`, `shell/Draft.qml`, `shell/DraftBar.qml`, `shell/StatusLine.qml`, `shell/PillState.qml`, `shell/DeskState.qml`, `shell/shell.qml`, `share/qml/Bombadil/Diagram.qml`, `share/hypr/bombadil.lua`
+> **Code:** `src/bombadil/cards.py`, `src/bombadil/cardtools.py`, `src/bombadil/connect/cardmake.py`, `src/bombadil/today.py`, `src/bombadil/autopilot.py` (the list of what runs on its own), `src/bombadil/sysmap.py`, `src/bombadil/hardware.py`, `src/bombadil/narrate.py`, `src/bombadil/pager.py`, `src/bombadil/mcp_server.py`, `src/bombadil/launcher.py`, `src/bombadil/agentd.py`, `src/bombadil/watch.py`, `src/bombadil/providers.py`, `src/bombadil/config.py`, `bin/bombadil`, `shell/CardHost.qml`, `shell/CardBox.qml`, `shell/CardButton.qml`, `shell/CardScroll.qml`, `shell/MessageFace.qml`, `shell/TaskFace.qml`, `shell/ListFace.qml`, `shell/Draft.qml`, `shell/DraftBar.qml`, `shell/StatusLine.qml`, `shell/PillState.qml`, `shell/DeskState.qml`, `shell/shell.qml`, `share/qml/Bombadil/Diagram.qml`, `share/hypr/bombadil.lua`
 > **Design:** [Riding with Bombadil, piece 1](../design/passenger-brief.md#1-why-and-after-reading-what) and [piece 2](../design/passenger-brief.md#2-pictures-from-the-machine), [How Bombadil should feel, piece 5](../design/ux-brief.md#5-answers-you-can-touch), [Messages and connections](../design/messages-and-connections.md)
-> **Verified:** 2026-11-12 against `main` at `7d37bc5`, for what changed since `7d17600`, read in the code and not run: the Tips row of the table (`shell/TipsCard.qml`, `share/qml/Bombadil/TipScene.qml`, `share/qml/Bombadil/TipScene.js` and `src/bombadil/tip_scene.py` for what the scenes use, the `tried_when` of the tips that name a picture in `share/tips/tips.toml`) and the list of the desk's cards. The figures of a bar of fixed height in Known gaps were read from [IDLE-COST](../IDLE-COST.md#a-fixed-height-bar-costs-nothing-extra) and not measured again. The rest of the page keeps its earlier check, which was made on 2026-11-08 against `main` at `7176e55`. The change since that commit (a picture beside a window up to 560 px wide, the scale for the captures' time, the smoke's calm wait and retries) was added and checked against the code at `9d5c729`; the rest of the page was not read again. The change since `f0485c2` (the `message`, `task` and `list` cards, how a card is checked, their faces and the box with its button, the keyboard and the screen a card with a box has, and what puts a card away) was added and checked against the code at `24c836c`; the rest of the page was not read again. On 2026-11-13, in the merge of `main` (`dbad5ec`) into the installed-OS branch (`ff02c26`), the `layers` animation row and the drawer-rule row were rewritten against `share/hypr/bombadil.lua` and the stub that loads it, and the two `bombadil-smoke` paths now point at `packaging/bombadil/root/usr/bin/`; the rest of the page was not read again. The list card's `layout` and `foot`, the source `calendar`, the action `join` and the day as text were added on 2026-12-25, read in the code of the branch of the pull request that adds them.
+> **Verified:** 2026-11-12 against `main` at `7d37bc5`, for what changed since `7d17600`, read in the code and not run: the Tips row of the table (`shell/TipsCard.qml`, `share/qml/Bombadil/TipScene.qml`, `share/qml/Bombadil/TipScene.js` and `src/bombadil/tip_scene.py` for what the scenes use, the `tried_when` of the tips that name a picture in `share/tips/tips.toml`) and the list of the desk's cards. The figures of a bar of fixed height in Known gaps were read from [IDLE-COST](../IDLE-COST.md#a-fixed-height-bar-costs-nothing-extra) and not measured again. The rest of the page keeps its earlier check, which was made on 2026-11-08 against `main` at `7176e55`. The change since that commit (a picture beside a window up to 560 px wide, the scale for the captures' time, the smoke's calm wait and retries) was added and checked against the code at `9d5c729`; the rest of the page was not read again. The change since `f0485c2` (the `message`, `task` and `list` cards, how a card is checked, their faces and the box with its button, the keyboard and the screen a card with a box has, and what puts a card away) was added and checked against the code at `24c836c`; the rest of the page was not read again. On 2026-11-13, in the merge of `main` (`dbad5ec`) into the installed-OS branch (`ff02c26`), the `layers` animation row and the drawer-rule row were rewritten against `share/hypr/bombadil.lua` and the stub that loads it, and the two `bombadil-smoke` paths now point at `packaging/bombadil/root/usr/bin/`; the rest of the page was not read again. The list card's `layout`, `foot` and `section`, the sources `calendar` and `autopilot`, the actions `join`, `pause`, `resume` and `stop`, the day as text and what the keyboard does in a list were added on 2026-12-25, read in the code that holds them; so were, later the same day, what puts a card away for a word that ends in a question, and where the keyboard goes when a card goes. On 2026-12-25 the picture kind `computer` was read in the working tree and not run: `capture_computer` in `src/bombadil/sysmap.py`, its words in `src/bombadil/launcher.py`, `AgentD.picture`, the two tools' descriptions and results in `src/bombadil/cardtools.py`, `cards.SOURCES`, `narrate._MAP_WORDS`, their tests, and the kinds that `bombadil-smoke` draws. It has run on made-up `/sys` trees and not on a real laptop.
 
 A card is validated data that the shell draws above the status line. The machine and the agent draw one kind,
 `diagram`, in four fixed shapes (`chain`, `layers`, `compare`, `timeline`). The person's connections make three more,
 `message`, `task` and `list`: other people's words, and for the first two a box to write in and a button that only the
 person presses (see [connections](connect.md)). Every finished card carries a `text` twin of itself (a draft that is
-still streaming does not). Cards come from five places: the agent (`show_card`), the machine itself (`system_map`),
+still streaming does not). Cards come from six places: the agent (`show_card`), the machine itself (`system_map`),
 exact questions typed in the pill such as "how am I connected" (no turn, no model), the receipt that follows a turn,
-and the connection service, from which agentd makes a `message`, `task` or `list` card, the day among the lists. The
-agent cannot draw one of those three. The same piece keeps why the agent did each step (`because`) and what it had read from outside (`after`),
+the connection service, from which agentd makes a `message`, `task` or `list` card, the day among the lists, and
+[Autopilot](autopilot.md), whose list of what runs on its own is a `list` card. The agent cannot draw one of those
+three kinds. The same piece keeps why the agent did each step (`because`) and what it had read from outside (`after`),
 so a person can see the road without asking. Nothing in it asks a model: pictures of the machine are read from real
 commands, and a reason is the agent's own sentence from just before it acted.
 
@@ -31,10 +32,10 @@ commands, and a reason is the agent's own sentence from just before it acted.
 | Details drawer and `bombadil view` | Shipped | `launcher.py`, `pager.py` |
 | A card that keeps its line, is placed once, is wider than the pill beside a window and gives way to a window that opens or a full-screen window | Shipped | `CardHost.qml`, `PillState.qml`, `DeskState.qml`, `StatusLine.qml`, `shell.qml` |
 | The boot picture from `systemd-analyze plot`, btrfs subvolumes in the disks picture, a receipt for boot, the two snapshots stored beside the turn's log | Designed | [Passenger brief, piece 2](../design/passenger-brief.md#2-pictures-from-the-machine) |
-| Cards the agent draws other than `diagram`: list, checklist, timer, control, markdown reader | Designed | [UX brief, piece 5](../design/ux-brief.md#5-answers-you-can-touch). The `list` card that exists comes from connections and the agent cannot draw it |
+| Cards the agent draws other than `diagram`: list, checklist, timer, control, markdown reader | Designed | [UX brief, piece 5](../design/ux-brief.md#5-answers-you-can-touch). The `list` card that exists is made by agentd, from the connections, the calendars and Autopilot, and the agent cannot draw it |
 | Cards the agent writes in QML | Designed | UX brief, piece 5 |
 | The `teach` explain level (a faint chip on system words that opens their picture) | Designed | [Passenger brief, "How much does it explain?"](../design/passenger-brief.md#decisions-i-picked-a-default-for) |
-| Tips: a card on the desk, an app that plays each tip once on a small copy of the screen, and a picture word or the agent's `show_card` and `system_map` counted as a tip tried | Shipped | [Tips](tips.md). The brief has the scenes reuse `Diagram` at app size; on `main` `Kit.TipScene` (`share/qml/Bombadil/TipScene.qml`) draws them, with a `picture` beat of its own, and it does not use `Diagram`. A picture word counts through `local:picture` (`local:picture:disks` for the one tip that names the disks), and the agent's `show_card` and `system_map` through `tool:show_card` and `tool:system_map`, in the `tried_when` of `share/tips/tips.toml`. The brief is [Tips and the desk after boot](../design/tips-and-desk-defaults-brief.md) |
+| Tips: a card on the desk, an app that plays each tip once on a small copy of the screen, and a picture word or the agent's `show_card` and `system_map` counted as a tip tried | Shipped | [Tips](tips.md). The brief has the scenes reuse `Diagram` at app size; on `main` `Kit.TipScene` (`share/qml/Bombadil/TipScene.qml`) draws them, with a `picture` beat of its own, and it does not use `Diagram`. A picture word counts through `local:picture` (`local:picture:disks` and `local:picture:computer` for the two tips that name a kind), and the agent's `show_card` and `system_map` through `tool:show_card` and `tool:system_map`, in the `tried_when` of `share/tips/tips.toml`. The brief is [Tips and the desk after boot](../design/tips-and-desk-defaults-brief.md) |
 
 The desk draws its own cards (`DeskCard.qml`, `RowsCard.qml`, `NowCard.qml`, `TipsCard.qml`); they do not use `Diagram` (the
 Tips card draws a tip's poster with `Kit.TipScene`) and are described in [the desk](desk.md) and [Tips](tips.md). The status line's other behaviours (the counter, the command, Undo, Details, the cut
@@ -186,7 +187,7 @@ looks like this (the input was three boxes, one of them with `state` and `opens`
 ```
 
 For a diagram, `cards.accept` keeps three fields that only the OS itself may add: `source` (one of `network`, `boot`, `service`,
-`disks`, `sound`, `screens`; the shell labels the picture "from this machine" when it is present and "drawn by the
+`disks`, `sound`, `screens`, `computer`; the shell labels the picture "from this machine" when it is present and "drawn by the
 agent" when it is not), `target` (a unit name, set by the `service` capture) and `receipt: true`. `agentd` then
 stamps an `id` (`card-<n>`, or `stream-<tool id>` when the card was drawn while it streamed). A draft also carries
 `partial: true`.
@@ -243,14 +244,15 @@ A `message`, `task` or `list` card is made by agentd from what the connection se
 says (`connect/cardmake.py`: `message_card`, `notification_card`, `task_card`, `unread_card`, `connected_card`) and
 checked again by `cards.accept`, which sends it to the validator of its kind (`validate_message`, `validate_task`,
 `validate_list`; `cards.KINDS`, `cards.VALIDATORS`). The day is a `list` card too, made by `today.day_card` from the copy of
-the person's calendars. Where the words come from, what a proposal is and how a press is
+the person's calendars, and so is the list of what runs on its own, made by `autopilot.list_card` ([Autopilot](autopilot.md)).
+Where the words come from, what a proposal is and how a press is
 sent are in [connections](connect.md) and in [the contract](../CONNECT.md#cards); this page is the card.
 
 | Field of every kind | Rule |
 |---|---|
-| `id` | required: letters, digits and `_ . : @ / + = -`, up to 200. The id is stable per thing (`msg:<ref>`, `task:<ref>`, `list:unread`, `list:connected`, `list:today`), so showing the same thing again swaps the card in place |
+| `id` | required: letters, digits and `_ . : @ / + = -`, up to 200. The id is stable per thing (`msg:<ref>`, `task:<ref>`, `list:unread`, `list:connected`, `list:today`, and `autopilot` for what runs on its own), so showing the same thing again swaps the card in place |
 | `title` | required, up to 80 characters. A longer title is cut with an ellipsis, not refused (a diagram's is an error) |
-| `source` | required: `connect`, `notification`, `mail` or `calendar` |
+| `source` | required: `connect`, `notification`, `mail`, `calendar` or `autopilot` |
 | `say` | optional, one sentence, cut at 160 characters |
 | `open` | `message` and `task`: what the card's own "Open in <via>" button opens, checked like a diagram box's `opens` |
 
@@ -258,7 +260,7 @@ sent are in [connections](connect.md) and in [the contract](../CONNECT.md#cards)
 |---|---|
 | `message` | `thread`: the last 6 messages, oldest first (a longer thread is cut at its start). Each has `ref` (such as `slack:T1/C1/1700000000.000100`), `ts` (seconds since 1970, not negative), `from` (up to 120 characters, "Someone" when empty), `text` (up to 4000, line breaks kept, at most one blank line in a row), `mine` and `unread` (true only for `true`). `reply`: the draft, or none |
 | `task` | `service` (required, up to 40 characters), `status` (60), `why` (240), `fields` and `proposal` (required: a draft of kind `task_create` or `task_comment`; a `reply` is read as it). At most 12 `fields`, each `key` (starts with a letter, up to 40, unique), `label` (required, 40), `value` and `edit` (`line`, `text`, `date` or none: a box the person can write in, or a row only the service can change) |
-| `list` | `rows`, at most 12 (more is an error). Each has `id` (unique), `title` (required, 80), `sub` (240), `when` (24), `state` (one of the six states of a diagram box, `ok` unless given) and `opens`: `{"kind": "card", "value": <card or row id>}` or what a diagram box opens. At most 2 `actions` per row, each `id` one of `open`, `disconnect`, `connect`, `copy_open`, `dismiss` or `join`, `label` (required, 24) and `style` (`primary` or `quiet`). Optional and in the card only when given: `layout`, which can only be `day` (anything else is an error), and `foot`, one plain line under the rows, cut at 160 |
+| `list` | `rows`, at most 12 (more is an error; 40 when `source` is `autopilot`). Each has `id` (unique), `title` (required, 80), `sub` (240), `when` (24), `state` (one of the six states of a diagram box, `ok` unless given) and `opens`: `{"kind": "card", "value": <card or row id>}` or what a diagram box opens. At most 2 `actions` per row, each `id` one of `open`, `disconnect`, `connect`, `copy_open`, `dismiss`, `join` (a call on the day), `pause`, `resume` and `stop` of a row of [Autopilot](autopilot.md), or `update` (the updates card), `label` (required, 24) and `style` (`primary` or `quiet`). `section` (40) says the group a row is in; rows of one group come one after the other. Optional and in the card only when given: `layout`, which can only be `day` (anything else is an error), and `foot`, one plain line under the rows, cut at 160 |
 
 The draft of a card (a message's `reply`, a task's `proposal`) is where the person's words and the button stand:
 
@@ -284,7 +286,7 @@ other than what would go must never light the button. Each validator returns eve
 
 What both the picture and the twin say is worked out once, so they cannot disagree: `via` (the source word on the
 card's head: "Slack" for a message, the service for a task, the app a notification came from, "Mail" for source `mail`,
-"Calendar" for source `calendar`, "Connections" for any other list), `when` on each message (the time today, the weekday and time within six days, else the day
+"Calendar" for source `calendar`, "This computer" for a list of source `autopilot`, "Connections" for any other list), `when` on each message (the time today, the weekday and time within six days, else the day
 and month), `button`, and `lines` on a message and a task: the two sentences a draft can say that the receipt does not,
 `sending` ("Sending…") and `unknown` ("I can't tell whether that went. Look in <via> before you press again."), so a
 face that hears of a change of state without another card says them in the words the twin does. `text` is the card in
@@ -292,7 +294,7 @@ words: a message reads one line per message (who, when, `unread`, the text), the
 draft's warnings, state line and note, `Button: <label>` and `Open in <via>`; a task reads its status, `why` and
 `label: value` per box or row; a list reads one line per row with its state in words and its button labels. A day reads as it is drawn: `say` under the
 title, then each row from its time, then `foot`. A row's state is added (`clash`, `due`, `now`) only when its second line
-does not say it already.
+does not say it already. A `section` is a line of its own before the first row of its group.
 
 The agent can read and propose through the six connection tools (see [connections](connect.md)), and `propose` puts a
 draft in a card's box that only the person can send. It cannot draw one of these cards: `show_card` refuses any `kind`
@@ -309,8 +311,8 @@ button stay in view.
 |---|---|
 | `MessageFace.qml` | the thread (who or "You", when, the text as plain text; an unread message has the kit's dot; it starts at its newest message and does not rebuild while the thread is unchanged), the reply box (`CardBox`), the warnings, state and button of the draft (`DraftBar`) and "Open in <via>". A card with no `reply` has no box, only its way out |
 | `TaskFace.qml` | the status and `why`, then each field as a labelled row: a box where `edit` is set (one line for `line`, up to six for `text`, a `YYYY-MM-DD` hint for `date`), plain text where only the service can change it, and the draft's button. The boxes are rebuilt only when the fields change, never for a draft that did. The words go to agentd as an object `{key: text}` with `""` for a box nobody typed in |
-| `ListFace.qml` | a row each: a mark for its state in the kit's colours and never colour alone (`ok` a tick, `warn` a triangle, `bad` a cross, `new` a dot, `gone` a dash and a dim title, `active` a ring), the title, its line under it (two lines at most), `when` and up to two buttons. A button asks agentd for its action on that row (`card_action`). A row with `opens` opens on a click, Enter or Space: a `card` is opened by agentd, anything else the way a diagram box is (`PillState.openThing`). Nothing in the face changes anything itself |
-| `ListFace.qml`, `layout` `day` | the same rows as a schedule. The time is first, in a column, in place of the mark; `bad` is a red bar, `active` an orange bar, `warn` an amber triangle beside the second line, and `gone` is only quieter. A day longer than the card starts at what is on or next. `say` stands under the title (`CardHost.qml`, two lines) and `foot` under the rows, and neither scrolls with them |
+| `ListFace.qml` | a row each: a mark for its state in the kit's colours and never colour alone (`ok` a tick, `warn` a triangle, `bad` a cross, `new` a dot, `gone` a dash and a dim title, `active` a ring), the title, its line under it (two lines at most), `when` and up to two buttons. A button asks agentd for its action on that row (`card_action`). A row with `opens` opens on a click, Enter or Space: a `card` is opened by agentd, anything else the way a diagram box is (`PillState.openThing`). A row's `section` is said in small words above the first row of its group. The row that has the keyboard is always in view. A list that is drawn again gives the keyboard back to the row or the button it was on; where that button is gone, the one that came in its place gets it (Pause becomes Resume), and where the row is gone, the next one. Nothing in the face changes anything itself |
+| `ListFace.qml`, `layout` `day` | the same rows as a schedule. The time is first, in a column, in place of the mark; `bad` is a red bar, `active` a bright bar (`fg`) and a bright time, `warn` an amber triangle beside the second line, and `gone` is only quieter. The one orange thing is the `Join` to press. A day longer than the card starts at what is on or next (what was due earlier in the day does not hold it at its top), and one that is drawn again stays where it is once the person has scrolled in it or is in it with the keyboard. A button that is gone leaves the keyboard to its row, never to another meeting's `Join`. `say` stands under the title (`CardHost.qml`, two lines) and `foot` under the rows, and neither scrolls with them |
 
 #### The box and the button
 
@@ -329,10 +331,15 @@ draws what stands under the boxes.
 | A notification | its card has a `copy` draft: nothing goes to agentd for it. The button "Copy and open" is quiet (no ring, no "Yours") and live when the box has words; it sends `card_action` `copy_open` with them |
 
 The card that comes of the person's Reply (a chip on a notice, a button on a card, a row that opens a thread) takes the
-keyboard when it arrives within 8 seconds of that press (`PillState.askGrace`), unless its draft is the agent's:
-`shell.qml` summons the bar on the card's screen and `CardHost.focusBox` gives the box the keyboard. A card that arrives
-on its own takes nothing, and a click in a box asks for it. While the person is in a box or has words in it
-(`PillState.composing`), the bar waits 120 seconds before it gives the keyboard back to the windows, not 20 or 60.
+keyboard when it arrives within 8 seconds of that press (`PillState.askGrace`), also when the draft in it is the
+agent's: `shell.qml` summons the bar on the card's screen and `CardHost.focusBox` gives the box the keyboard. The bar
+knows that card by its id, which the row names. `agentd` reads the last 20 messages of a thread, and when the row's
+message is older than those, the card is of the last one: then it is known by its conversation, the id up to its last
+`/`, when its draft is not the agent's. A Reply on a notice names no card: there it is a card whose draft is the
+person's own, or an agent's draft whose card is followed at once by the end of that notice, as `agentd` sends the two.
+A card that arrives on its own takes nothing, and a click in a box asks for it. While the person is in a box or has
+words in it (`PillState.composing`), the bar waits 120 seconds before it gives the keyboard back to the windows, not 20
+or 60.
 
 A `message`, `task` or `list` card is drawn on one screen: the one the person is on when it arrives (`shell.qml`:
 `cardScreen`, the screen the bar was summoned on, else Hyprland's focused monitor, else the first). Two boxes for one
@@ -343,16 +350,27 @@ draft would be two people typing into one. A diagram is drawn on every screen (`
 The shell holds one card (`PillState.card`). A card event whose `type` is not one of `PillState.cardKinds` (`diagram`,
 `message`, `task`, `list`) is ignored, and so is a `message`, `task` or `list` card with no id, because a face keys its
 box on it. Any other card replaces the one on screen, and one with the same `id` is the same picture changing: the draft
-grows into the finished card in place. A card that replaces one being written in is not refused: the words typed in the
-last moments are said to the draft they were typed into first. A card leaves when:
+grows into the finished card in place. A diagram that comes while the person writes in a card waits
+(`PillState.writing`: the keyboard is in the box, or words the person typed stand in it and were not sent or copied),
+and so does a `list` when there are words in the box and the keyboard is on the card, since the rest of the sentence
+would go to the window behind. Only the newest one waits (`PillState._waiting`). It is drawn when the card has gone, or
+when the keyboard leaves the card and nobody writes in it any more. A diagram the person asked for by a word
+(`system_map` behind `how am i connected`: a `card` event with no turn, while the `local` event `picture` is on its
+way) does not wait unless the keyboard is on the card, or the card holds what agentd does not (`PillState._isKept`): words
+for "Copy and open", a draft that is still to be opened, or a press that is out. The line already says that it is
+showing, and agentd keeps the reply as a draft. What waits is dropped by the next turn, a picture word that
+failed, Esc in the pill, a window that takes the card away and another card in the place, and a receipt also when its
+closing line has gone. A `message` or `task` card that replaces one being written in is not refused, nor is a `list`
+the person asks for from the pill: the words typed in the last moments are said to the draft they were typed into
+first. A card leaves when:
 
 | Event | Effect |
 |---|---|
 | The next turn starts (`turn_start`) * | any card is put away |
-| Esc with nothing to stop and an empty input (`PillState.dismiss`, which puts the line away too), Esc in a card's box, or the close mark (`PillState.dismissCard`) | put away. For a `message`, `task` or `list` card the bar also tells agentd (`card_action`, `dismiss`), and an open draft with no words in the box is discarded (`proposal` message, `op` `discard`); one with words stays as a draft that agentd keeps. If the box had the keyboard it goes back to the windows. The close mark is reached with Tab and pressed with Return or Space |
+| Esc with nothing to stop and an empty input (`PillState.dismiss`, which puts the line away too), Esc in a card's box, or the close mark (`PillState.dismissCard`) | put away. For a `message`, `task` or `list` card the bar also tells agentd (`card_action`, `dismiss`), and an open draft with no words in the box is discarded (`proposal` message, `op` `discard`); one with words stays as a draft that agentd keeps. If anything on the card had the keyboard (the box, a row, the close mark), it goes back to the windows; `CardHost` does that for every way in this table, and when a card of another kind takes the place. The close mark is reached with Tab and pressed with Return or Space |
 | `{"id", "gone": true}` for the card on screen | put away |
 | agentd says the card's draft is `discarded` (`proposal` message) | put away |
-| A picture word that could not be drawn (`local` event, `action` `picture`, `phase` `done`, `ok` false) * | the old card is put away so the error does not read as about it |
+| A picture word that could not be drawn (`local` event, `action` `picture`, `phase` `done`, `ok` false) * | the old card is put away so the error does not read as about it. The same holds for a word that failed and whose answer is a question (`ok` false, `asks`: `today` with no calendar), so that the question is seen |
 | A window the launcher opened (`local` event, `phase` `done`, `ok` true, `verb` `open`, `action` `brain`, `app` or `panel`) * | put away, so it does not sit over the window. Hiding or closing a window does not |
 | Any window comes onto the desk's screen, however it was opened (`DeskState.setWindows` sees more windows than before and emits `windowOpened`, which `shell.qml` passes to `PillState.windowOpened`) * | put away through `dismissCard`, so the picture does not sit over it. Not a draft; not a card taken less than 2.5 seconds ago (`windowGrace`: the window is probably what the same ask opened); not one a box was clicked in less than 5 seconds ago (`clickGrace`: the window is what the click opened). A window that closes or is dragged changes nothing |
 | The connection to `agentd` drops while the card is a draft | put away (`lost`) |
@@ -377,7 +395,7 @@ rules keep a card from moving the pill or its own close mark, and keep what it d
 | The card is placed once | `CardHost.qml`: `implicitHeight` has no `Behavior`, and a `Translate` of 14 px | The card takes its height at once and fades in and rises inside that space, and it hands the space back after it has faded out. A height that grew over several frames resized the window every frame. This does not cure the dip the `layers` animation caused (that is the switch in the row above); it only keeps a card to one resize |
 | A picture the person asked for keeps its line | `PillState.pictureStays`, `StatusLine.qml` (`lineTimer`, `done` check) | The card sits above the line in a column anchored to the bottom, so a line that grew, shrank or went moved the card by the line's height and a click aimed at its close mark missed. `pictureStays` is true while a card is up that is not a receipt and not a draft; the line does not fade while it is true, and its timer stops running when the pill is not working and no flash is showing, so a picture left up costs no wake-ups. Esc puts line and picture away together. The close mark clears the card and the line fades on the timer's next tick unless it is `sticky`. A receipt is not asked for and fades with its line |
 | A card being drawn keeps the layout it will end with | `Diagram.qml`: `if (partial && links.length === 0) longest = 14` | The boxes of a streamed chain arrive before its links, and the links' labels decide how wide the gaps are, so a finished chain would lay itself out again from one row into two |
-| A picture beside a window is wider than the pill | `DeskState.qml`: `pictureTarget`, `pictureWidth`; `shell.qml`: `pictureMax` | At 360 px a picture can have labels cut short and a chain wrapped to three rows. While a window shares the stage the card host may be as wide as `Math.min(560, stageRoom)`, centred above the 360 px line and pill (see below). With no window it is as wide as the pill. A `message` or `task` card is held to 560 px and a `list` to 480 px within that room, with or without a window (`CardHost.preferredWidth`, the `Layout.maximumWidth` of the host in `shell.qml`) |
+| A picture beside a window is wider than the pill | `DeskState.qml`: `pictureTarget`, `pictureWidth`; `shell.qml`: `pictureMax` | At 360 px a picture can have labels cut short and a chain wrapped to three rows. While a window shares the stage the card host may be as wide as `Math.min(560, stageRoom)`, centred above the 360 px line and pill (see below). With no window it is as wide as the pill. A `message` card, a `task` card and a day are held to 560 px and any other `list` to 480 px within that room, with or without a window (`CardHost.preferredWidth`, the `Layout.maximumWidth` of the host in `shell.qml`) |
 | A before and after sits together | `Diagram.qml`: `maxCompareWidth`, `compareGap` | The two columns are at most 230 px wide with 76 px between them for the arrow, centred, instead of one at each edge of a wide card |
 | A note under a box stays on the picture | `Diagram.qml`: `boxNote` | A note is centred under its box and at least 170 px wide, which is wider than a box in a narrow card. The first box of a row sits at the picture's left edge, so a note centred under it started off the picture and lost its first letters (seen at 360 px, the width a card had beside a window before it was allowed up to 560, and the least a card gets). The note's `x` is clamped between the picture's two edges and stays centred wherever it fits. A chain at 360 px also wraps to rows with long connectors (the network picture to three), which is the card's width and not a fault of the note |
 | A full-screen window puts the card away | the `Binding` in `shell.qml` that sets `CardHost.suppressed` from `win.capsule` | In a full-screen window the pill is a dot and a clock in a 100 px capsule (see [the desk](desk.md)), and a card above it would land over whatever the window shows. The card is still `PillState.card`, so it comes back when the window goes. Only a window in Hyprland's full-screen state counts (`HyprCover.qml` reads `fullscreen` 2 or 3): a tiled or maximized terminal does not, so try this with a window in that state |
@@ -415,9 +433,9 @@ flowchart LR
 
 `Diagram` emits `picked(node)` for every tap on a box and `opened(target)` when the box has `opens`. `CardHost` listens
 to `opened` only. The faces of the connection cards send a `card_action` message (`open`, `disconnect`, `connect`,
-`join`, `copy_open` or `dismiss`, with the card and, for a row, the row) for a button, and for a list row that opens a card; a
+`join`, `copy_open`, `dismiss`, `pause`, `resume`, `stop` or `update`, with the card and, for a row, the row) for a button, and for a list row that opens a card; a
 row or a receipt link that names a page or a file goes through `PillState.openThing` like a box, and agentd handles
-the actions (see [connections](connect.md)). `PillState.openThing` sends nothing while the socket is down (it flashes "Not connected to the agent
+the actions (see [connections](connect.md), and [Autopilot](autopilot.md) for the last three). `PillState.openThing` sends nothing while the socket is down (it flashes "Not connected to the agent
 yet."). A `turn` target first gives the keyboard back so the drawer can take it (`handOff`) and sends
 `{"type":"details","turn":n}`, which `agentd` routes to `details`, not to `open_thing`; every other target sends
 `{"type":"open","kind":"...","value":"..."}`. `agentd.open_thing` runs `cards.check_opens` again, because the
@@ -447,8 +465,8 @@ drawer instead when it already shows the same program (a second click on Details
 
 ### What `system_map` captures
 
-Every capture reads the machine with real commands (the network capture also opens a TCP connection and reads
-`/etc/resolv.conf`). The commands run with the process's own environment plus `LC_ALL=C`, `LANG=C`,
+Every capture but `computer`, which has a part of its own below, reads the machine with real commands (the network
+capture also opens a TCP connection and reads `/etc/resolv.conf`). The commands run with the process's own environment plus `LC_ALL=C`, `LANG=C`,
 `SYSTEMD_COLORS=0`, `NO_COLOR=1` and `TERM=dumb`, and no stdin, side by side in a worker pool. Each command has the
 capture's budget: 0.5 seconds (`BUDGET`), and anything that has not answered by then counts as missing, so a picture
 comes back within about that time, drawn from what could be read (a capture that reads in steps takes the budget once
@@ -464,8 +482,9 @@ with one plain sentence ("Could not read the disks: lsblk did not answer.").
 | `disks` | `lsblk -J -b` and `findmnt -b -J` | 0.5 s | `layers`: disks of at least 1 MB (so no floppy drive or empty card slot) that are not named `zram`, `loop`, `ram` or `fd`, their partitions and encrypted or logical volumes, with mount point, filesystem, size and how full. Amber from 90 percent, red from 97 percent; read-only filesystems such as `squashfs` and `iso9660` never warn. Each mounted box opens its mount point |
 | `sound` | `pw-dump` (PipeWire) | 0.5 s | `layers`: up to 4 speakers (the ones playing and the default), each with its volume (the node's master `volume` times its highest channel volume, as a cube root percent, which is what a slider shows) or "muted", and up to 6 playing apps per speaker linked to it. A muted speaker is `warn` |
 | `screens` | `hyprctl -j monitors` | 0.5 s | `chain`, unlinked: the monitors left to right with mode, refresh rate and scale; the focused one is `active`, a disabled one `warn` |
+| `computer` | the parts of this computer, from `/sys` (`hardware.probe`, [hardware](hardware.md#this-computer)), and their names from systemd's hardware database | 2.0 s (`COMPUTER_BUDGET`) for all of it | `chain`, unlinked: a box for each part whose state is not `works`, and one box for all that works |
 
-`sysmap.capture(kind, target)` returns `{"card", "facts"}`. The card has `source` set to the kind. `facts` are the
+`sysmap.capture(kind, target)` returns `{"card", "facts"}`, and for `computer` also `line` and `words` (see The picture of this computer). The card has `source` set to the kind. `facts` are the
 plain values the card was made from, `{"key", "label", "value"}`, with `volatile: true` on values that move on their
 own (a disk's used space); receipts compare them (see Receipts). A running service also has a fact `since` ("up since
 <time>", with the date when it is not today) marked `alone: true`, with a `say` sentence (see Receipts). `boot` has
@@ -481,6 +500,27 @@ provider host does not accept a connection, unless NetworkManager reports no or 
 internet box is the broken one and the provider box has no line. A picture word asks no model and starts no turn (see
 Picture words).
 
+#### The picture of this computer
+
+`capture_computer` draws what `hardware.py` knows. A computer on which everything works is one box, "Everything works",
+with a note such as "Graphics, Wi-Fi, Bluetooth, sound, brightness and 4 more".
+
+- **A box for each part that stands out.** `hardware.stands_out` gives the parts whose state is not `works`, first
+  what somebody can fix. Each box names the part or the device and has a note, and its state is `bad` when
+  nothing on Linux drives it or when it is a Wi-Fi chip that needs its driver, else `warn`. What works folds into one
+  last box, "Everything else works". At most 11 boxes stand out.
+- **One part.** `target` is a key of `hardware.KEYS`: `graphics`, `wifi`, `bluetooth`, `sound`, `brightness`,
+  `touchpad`, `battery`, `wired`, `camera`, `fingerprint` or `disk`. That part has the first box whatever its state, the
+  box is lit, and the sentence is about it: "The Wi-Fi works here." A part the computer does not have gets no box, and
+  the sentence says that Linux sees none. The card carries no `target` field.
+- **`line` and `words`.** `line` is the answer in one sentence. It is the card's `say`, and `agentd.picture` puts it
+  above the pill in place of "Showing ...". `words` has a row for every part, those that work too, such as
+  `Wi-Fi: Broadcom BCM4360: needs. ...`; `system_map` gives them to the agent, because the picture folds them away.
+- **All or nothing.** There is no half of this picture to fall back on, so the whole reading has one budget, longer than
+  the others. The comment on `COMPUTER_BUDGET` puts the reading of `/sys` at 0.1 seconds. When it does not finish, or no
+  part can be read, the capture raises "I could not read what is in this computer." The names are waited for less than that: see
+  [this computer](hardware.md#this-computer).
+
 #### On a slow machine
 
 The budgets suit real hardware. In an emulated guest with no KVM, `ip` or `systemd-analyze` can take 6 to 10 seconds
@@ -491,7 +531,7 @@ took longer than expected."
 - **`BOMBADIL_BUDGET_SCALE` multiplies every capture's time.** `sysmap._slow` reads it at each capture: a number from 1
   to 20, held to those limits, and 1 when it is unset, `nan` or not a number. `sysmap.capture` multiplies `BUDGET`,
   `BOOT_BUDGET` and the provider connection's `PROBE_BUDGET` by it, so at 4 each command of a `disks` capture gets 2
-  seconds and the boot 16. The provider connection's own timeout is the time the capture waits for it (`probe_budget`)
+  seconds and the boot 16. `COMPUTER_BUDGET` is multiplied too. The provider connection's own timeout is the time the capture waits for it (`probe_budget`)
   less 0.4 seconds, and never under the usual 1.2 seconds, so a slow first lookup can be tried again and a slow connect
   can finish.
 - **A budget that is asked for is exact.** When a caller passes `budget` to `capture`, the scale is 1. A receipt's
@@ -570,6 +610,8 @@ a setup: see [connections](connect.md).
 | `disks` | where did my disk go, where did my space go, where did my disk space go, my disks, disk map, what disks do i have |
 | `sound` | what's playing where, whats playing where, what is playing where, sound map, where is my sound going |
 | `screens` | my screens, my monitors, screen map, what screens do i have |
+| `computer` | this computer, my computer, about this computer, about my computer, what works on this computer, what works here, what doesn't work on this computer, does everything work here (also with "on this computer"), will this computer work, what is (or what's) in this computer, what hardware do i have, do i need drivers, do i need a driver. `laptop` and `pc` count as `computer` in them |
+| `computer`, one part | `will`, `do` or `does`, then `my`, `the`, `its` or nothing, a part, and `work` (`launcher._PART_RE`), with nothing after it or `here`, `on this computer`, `once installed`, `after installing`, or `if`, `when`, `once` or `after` with `i install` (`it`, `this`, `bombadil`). A part is one of `launcher.PART_WORDS`: "will my wifi work if i install", "does the webcam work". "Does my code work" goes to the agent |
 | `service` | `what does [the] <unit> [service] need`, `depend on` or `require` instead of `need` (`launcher._NEEDS_RE`) |
 
 For the service form the unit must exist, found with `sysmap.find_unit` (it adds `.service` to a name that does not end
@@ -588,7 +630,7 @@ It returns the unit as systemd spells it, so "what does networkmanager need" dra
 target is `service:NetworkManager`. `capture_service` resolves a name that is `not-found` through the loaded list and the
 kept names, so `system_map` with target `networkmanager` also works. When the text is also the name or title of an
 installed app, the app wins. `agentd.picture` captures the picture without a model, shows it, and says "Showing ..." in
-the line. It also keeps a note (the typed words and the first 400 characters of the picture's text twin), and the next
+the line, or the answer itself for `computer` (the capture's `line`). It also keeps a note (the typed words and the first 400 characters of the picture's text twin), and the next
 prompt to the agent starts with `[Done by the user without you since your last turn: ...]`, so a follow-up such as "why
 is that red" can be answered. `agentd` keeps the last 10 such notes, which it shares with the other things the person did
 without the model. A picture that could not be read says why in the line and adds no note.
@@ -748,7 +790,7 @@ lists what this piece owns.
 | Name | Kind | Detail |
 |---|---|---|
 | `show_card` | os-mcp tool | `shape`, `title`, `nodes` required; `kind`, `links`, `highlight`, `say`, `linked`. Returns the text twin and "(shown above the bar)" or why not |
-| `system_map` | os-mcp tool | `kind` required (`network`, `boot`, `service`, `disks`, `sound`, `screens`); `target` for `service`; `highlight`, `say` optional |
+| `system_map` | os-mcp tool | `kind` required (`network`, `boot`, `service`, `disks`, `sound`, `screens`, `computer`); `target` is the unit for `service`, where it is required, and one part for `computer`, where it is optional; `highlight`, `say` optional. For `computer` the result ends with a row for every part |
 | `{"type":"card","card":{...}}` | socket message, client to `agentd` | a diagram only. Answered with `{"type":"card_ack","shown":bool}`, or `{"type":"card_ack","shown":false,"errors":[...]}`, which is also the answer to a `message`, `task` or `list` card |
 | `{"type":"card","card":{...}}` | socket message, `agentd` to the bar | a `message`, `task` or `list` card as `cards.accept` made it, with no `turn`. A bar that connects while one is open is sent it again |
 | `{"type":"proposal","proposal":{...}}`, `{"type":"press_result",...}` | socket messages, `agentd` to the bar | agentd's word on a draft and on a press. `PillState` merges the first into the card on screen (`_takeProposal`) and shows the second (`_pressResult`) |
@@ -757,7 +799,7 @@ lists what this piece owns.
 | `{"type":"details","turn":n}` | socket message | the turn's log in the drawer; again while it shows closes it. A turn whose log is not kept shows the newest log instead (see Known gaps) |
 | `{"type":"close_details"}` | socket message | puts the drawer away (Esc in the pill) |
 | `card` | event | `{"card": {...}, "turn": n or null}`. A finished card, a draft (`partial: true`), or `{"id", "gone": true}`. `turn` is null for a picture word, the running turn for a card sent during it, the closed turn for a receipt |
-| `local` | event | `turn` null, `action`, `phase` (`start`, `done`), `ok`, `text`, and `target` for a picture or a launcher action. `verb` (`open`, `close` or `hide`) is on the actions that `agentd._local` runs (apps, panels, widgets, the brain, undo and the rest). Actions of this piece: `picture`, `open`, `details` (only a failure to show) and `why`. The shell reads `verb` and `action` to put a picture away |
+| `local` | event | `turn` null, `action`, `phase` (`start`, `done`), `ok`, `text`, and `target` for a picture or a launcher action. `asks` is on the `done` event of a word whose answer is a question: the id of the notice that asks. `verb` (`open`, `close` or `hide`) is on the actions that `agentd._local` runs (apps, panels, widgets, the brain, undo and the rest). Actions of this piece: `picture`, `open`, `details` (only a failure to show) and `why`. The shell reads `verb` and `action` to put a picture away |
 | `status` | event | may carry `because` (string) and `after` (`{"label","kind","text"}`) |
 | `tool`, `file_change` | events | carry the same `because` and `after`, for Details |
 | `turn_end` | event | carries `read`: `[{"label","kind","outside","origin"?}]`, and `requeued: true` when the account's limit cut the turn off (no receipt follows) |
@@ -770,10 +812,10 @@ lists what this piece owns.
 | `bombadil watch [--file PATH] [--follow]` | command | a turn's log in the drawer (the newest turn's without `--file`); `agentd.details` runs it, `--follow` for the running turn. `watch.py` owns the layout |
 | `Diagram` (`import Bombadil`) | kit component | `spec`, `showTitle`, `minBoxWidth` (132), `maxBoxWidth` (208), `maxCompareWidth` (230), `compareGap` (76); signals `opened(target)` and `picked(node)`. Also used by apps, see [the app kit](app-kit.md); documented in `share/skills/bombadil-apps/references/components.md` |
 | `PillState.card`, `dismissCard()`, `openThing(target)`, `pictureStays`, `windowOpened()` | shell state | what `CardHost.qml` and `StatusLine.qml` read and call. `windowOpened()` is called by `shell.qml` when `DeskState` emits its `windowOpened` signal |
-| `PillState.cardKinds`, `cardId`, `cardEpoch`, `composing`, `pressOut`, `pressLine` | shell state | the kinds the bar draws (`diagram`, `message`, `task`, `list`), the id of the card on screen, how many whole cards agentd has handed the bar (a face that drew one before tells agentd again what it drew), whether the person is writing in a card's box, the proposal whose press is out and what a refused press said |
+| `PillState.cardKinds`, `cardId`, `cardEpoch`, `composing`, `writing`, `pressOut`, `pressLine` | shell state | the kinds the bar draws (`diagram`, `message`, `task`, `list`), the id of the card on screen, how many whole cards agentd has handed the bar (a face that drew one before tells agentd again what it drew), whether the person is in a card's box or words stand in it (`composing`), whether they are writing there (`writing`: not when the words were sent, copied or the agent's), the proposal whose press is out and what a refused press said |
 | `PillState.compose()`, `openReply()`, `proposalEdit()`, `proposalShown()`, `press()`, `cardAction()`, `copyOpen()`, `wantKeys()`, `noteTyped()` | shell functions | what the faces call (`Draft.qml`, `DraftBar.qml`, `ListFace.qml`); each sends one message to agentd, and nothing while the socket is down |
 | `PillState.snapshot()` | shell function | the line state for `quickshell ipc call line state`, which also names the card on screen (`id`, `type`, `title`) and where its draft stands (`proposal`, `state`, `ready`) |
-| `CardHost.suppressed`, `onThisScreen`, `preferredWidth`, `focusBox()` | shell members | `suppressed` is true while a full-screen window has the screen and `onThisScreen` false on a screen that does not hold a `message`, `task` or `list` card; `shell.qml` sets both. `preferredWidth` is 560 for a `message` or `task`, 480 for a `list` and 0 for a diagram. `focusBox()` gives the face's box the keyboard and returns false when the card has none |
+| `CardHost.suppressed`, `onThisScreen`, `preferredWidth`, `focusBox()`, `focusFrom(field)` | shell members | `suppressed` is true while a full-screen window has the screen and `onThisScreen` false on a screen that does not hold a `message`, `task` or `list` card; `shell.qml` sets both. `preferredWidth` is 560 for a `message`, a `task` or a day, 480 for any other `list` and 0 for a diagram. `focusFrom(field)` is Tab in the pill's empty field: it gives the keyboard to the face's box, or to a list (on a day the one `Join` to press, else the first row that opens something and is not over; on any other list the first row that does something), with Shift+Tab leading back to `field`, and returns false when there is nothing to go to. `focusBox()` is the same with no way back |
 | `DeskState.pictureTarget`, `pictureWidth`, `stageRoom` | shell state | how wide the card host may be: the pill's width, or up to 560 px (never under 360) while a window shares the stage. `shell.qml` reads `pictureWidth` as `win.pictureMax` for the desk's screen |
 | `cards.validate_diagram`, `cards.accept`, `cards.text_of`, `cards.check_opens` | Python | the data contract. `accept(card, now=None, diagrams_only=False)` sends a `message`, `task` or `list` card to its validator and refuses it when `diagrams_only` is set, which `agentd` sets for a card that comes from a client |
 | `cards.validate_message`, `cards.validate_task`, `cards.validate_list`, `cards.KINDS`, `cards.VALIDATORS` | Python | the checks of the connection kinds (see Cards from connections) |
@@ -822,10 +864,10 @@ sentence why before a step that changes the machine, and show an answer with par
   that lights for words other than the ones the person can read.
 - [Quiet at rest](../principles.md#quiet-at-rest): one card at a time, replaced, and gone on Esc, on the close mark,
   at the next turn or when a window opens over it. A card whose box the person is writing in is the one exception: a
-  turn or a window that opens does not put it away. A receipt appears only when a part the turn touched really changed,
-  and a value that moves on its own is never a change. The trap is a card that outlives its turn, a receipt for
-  something the turn did not do, or a card whose height or place changes while the bar's window is resized: the pill
-  moves with it (see Where the card sits).
+  turn or a window that opens does not put it away, and a picture or a list of a turn waits. A receipt appears only when
+  a part the turn touched really changed, and a value that moves on its own is never a change. The trap is a card that
+  outlives its turn, a receipt for something the turn did not do, or a card whose height or place changes while the
+  bar's window is resized: the pill moves with it (see Where the card sits).
 - [One design language](../principles.md#one-design-language): every picture is drawn by the kit's `Diagram.qml` from
   `Theme` tokens, in four fixed shapes with a deterministic layout, and a box shows `warn`, `bad`, `new` and `gone` by
   colour and by a mark. The trap is a second drawing component for one card, a force layout, or a meaning carried by
@@ -847,16 +889,17 @@ There is no card-type registry and no subject registry. These steps follow how t
    the budget (several side by side with `_gather`, one with `_within`), parse the text with a pure function, and
    raise `Unavailable("one plain sentence")` when nothing could be read. Say unit names with `_short` (it undoes
    systemd's escaping) and open the real name. Finish with `_result("<name>", spec, facts)`:
-   it validates the card and sets `source`. Mark facts that move on their own with `"volatile": True`.
+   it validates the card and sets `source`. A capture whose sentence is the answer may add `line`, which the pill then
+   says, and `words`, which `system_map` adds to its result, as `capture_computer` does. Mark facts that move on their own with `"volatile": True`.
 2. Add the name to the end of `KINDS` (the tool's `enum` is built from it in `cardtools.system_map`), add a `TITLES`
    entry, and add a branch to `capture()`. `capture` builds the sentence "I can draw network, boot, service, ..." from
    `KINDS`, and `tests/test_sysmap.py` matches the whole current list (`test_cardtools.py` only its first two names), so
    a name inserted anywhere but the end turns that test red. Pass a bigger budget in the branch only for something slow
-   by nature, as `boot` does.
+   by nature, as `boot` does, or for something that cannot be read in part, as `computer` is.
 3. Add the name to `cards.SOURCES`. Without it `cards.accept` drops `source`, and the shell labels the picture "drawn
    by the agent".
 4. Add the live-line words to `narrate._MAP_WORDS` (the existing ones read "Drawing your disks"). Without an entry the
-   line says "Drawing a picture of the machine".
+   line says "Drawing a picture of the machine", and `tests/test_narrate.py`, which holds the table to `KINDS`, fails.
 5. For a typed phrase, add it to `launcher.PICTURE_PHRASES` and `PICTURE_TITLES`. `agentd.picture` needs no change.
 6. For receipts, add the name to `sysmap.BEFORE_KINDS` and teach `narrate` which steps touch it (see [Add a `narrate` rule](#add-a-narrate-rule)).
 7. Update the `SYSTEM_MAP` description in `cardtools.py`. `tests/test_cardtools.py` keeps the listings of the two
@@ -966,17 +1009,18 @@ which an adapter reports its account's limit (`Provider.limit` and `Provider.wai
 |---|---|
 | `tests/test_cards.py` | validation limits and errors, `opens`, `layers` ranking, text twins, `accept`, `partial_diagram` and `CardStream`; for the connection kinds, the limits, plain text, a draft's content refused and not cleaned, keys that are dropped, `diagrams_only`, and a list's `layout` and `foot` with a day as text |
 | `tests/test_cardmake.py` | `connect/cardmake.py`: the cards made from a message, a notification, a task, a proposal and the two lists |
+| `tests/test_autopilot.py` | the list of what runs on its own as a card: its rows, sections and text (`test_the_list_says_what_each_is_and_when`), and the 40 rows it holds at most (`test_a_long_list_fits_the_card_and_says_how_much_is_left_out`). The rest of the file is [Autopilot](autopilot.md)'s |
 | `tests/test_today.py` | `today.py`: the day's card for every state of an event, the rows a full day drops, the line, the foot, and the same day as text for the agent |
-| `tests/test_cardtools.py` | the two tools' inputs and results, delivery and every failure note (a `message`, `task` or `list` kind refused with its reason), a card crossing a real socket |
-| `tests/test_sysmap.py` | each parser on captured output (the C-locale boot tree, `blame`, PipeWire levels, escaped unit names), each capture's card and errors, the unit lookup and its kept list, budgets, the scale (`BOMBADIL_BUDGET_SCALE`: its limits, that a budget asked for is exact, the provider connection's time), `receipt` |
+| `tests/test_cardtools.py` | the two tools' inputs and results, delivery and every failure note (a `message`, `task` or `list` kind refused with its reason), the picture of the computer with a row for every part in the agent's answer, a card crossing a real socket |
+| `tests/test_sysmap.py` | each parser on captured output (the C-locale boot tree, `blame`, PipeWire levels, escaped unit names), each capture's card and errors, the unit lookup and its kept list, budgets, the scale (`BOMBADIL_BUDGET_SCALE`: its limits, that a budget asked for is exact, the provider connection's time), `receipt`. For `computer`, on made-up computers (`tests/fake_sys.py`): one box when everything works, a box for each part that does not, a part that is asked about, eleven boxes at most, and a computer that is busy or cannot be read |
 | `tests/test_mcp_server.py` (`test_codex_hands_a_slow_machines_capture_scale_to_the_tool_too`) | `BOMBADIL_BUDGET_SCALE` is in `providers.MCP_ENV` |
 | `tests/test_narrate.py` | step words, `reason_from`, reads and their origin, parts touched |
 | `tests/test_diagram_qml.py` | `Diagram.qml` offscreen: layouts (a before and after in the middle, a chain still being drawn, a note at a row's edge kept inside the picture), states, `opened` and `picked`, the drafts |
 | `tests/test_pager.py` | layout, scrolling, keys, a real terminal run |
 | `tests/test_agentd.py` | a card reaching every bar, `card_ack`, streaming and taking a draft back, picture words, receipts, clicks, `why`, `verb` on a launcher event |
 | `tests/test_launcher.py` | picture phrases, a service typed with capitals, the drawer and what each `opens.kind` runs |
-| `tests/test_connect_cards_qml.py` | the faces of the three connection kinds in an offscreen window, driven by agentd's messages: the host choosing a face by type, the thread, the box, what goes to agentd for a key (`edit`, `shown`, `open`) and for a press (one message with the fingerprint, an unknown outcome, a press out when the socket drops), the keyboard that goes to the card of a Reply and not to an agent's, a card with a box on one screen, Esc and a discarded draft, a list's rows and buttons, Tab order |
-| `tests/test_today_qml.py` | the day's card in an offscreen window: its times, states, foot, `Join`, keyboard and scroll, and a plain list drawn as before |
+| `tests/test_connect_cards_qml.py` | the faces of the three connection kinds in an offscreen window, driven by agentd's messages: the host choosing a face by type, the thread, the box, what goes to agentd for a key (`edit`, `shown`, `open`) and for a press (one message with the fingerprint, an unknown outcome, a press out when the socket drops), the keyboard that goes to the card of a Reply or a row and not to one that arrives on its own, a picture or a list that waits while a box is written in, a card with a box on one screen, Esc and a discarded draft, a list's rows, sections and buttons, Tab order |
+| `tests/test_today_qml.py` | the day's card in an offscreen window: its times, states, foot, `Join`, the one orange thing on it, keyboard and scroll and what is kept of both when it is drawn again, Tab from the pill's empty field into a list and Shift+Tab back, and a plain list drawn as before |
 | `tests/test_pill_qml.py` | the card lifecycle in the shell (one card at a time whatever its kind, a connection card with no id not drawn, the line state that names the card), hover and fade, `because` and `after` on the line, a card placed in one resize, a picture that keeps its line, a full-screen window, a window the launcher opens and a window that opens (`windowOpened`: not a card just drawn or just clicked in, not a draft) |
 | `tests/test_desk_qml.py` (`test_a_window_that_opens_puts_the_picture_away_and_one_that_goes_or_moves_does_not`, `test_a_picture_beside_a_window_is_wider_than_the_pill`, `test_a_picture_beside_a_window_takes_what_the_rails_leave_on_a_smaller_screen`) | `DeskState` emitting `windowOpened` only when the list of windows grew, wired to `PillState` as `shell.qml` does; `pictureWidth` is the pill's with no window, 560 beside a window and 100 under a full-screen one, and what the rails leave on a 1280 px screen (`stageRoom` 624, picture 560) and a 1024 px one (368) |
 | `tests/test_iso_profile.py` | the smoke's `picture()` function run in bash with os-mcp stood in for: three tries at 1, 4 and 12 times the time with a wait for calm before each new one, one try when the capture works, three when it never answers, one for a picture in the wrong shape (the boot included); `calm` defined once and waited for before the pictures |
@@ -997,7 +1041,7 @@ and nearly all of `test_agentd.py`) and the QML tests need PySide6 (they skip wi
 to save a picture of each state that `test_diagram_qml.py` and `test_pill_qml.py` draw.
 
 The VM smoke script `bombadil-smoke` first waits for the guest to be calm (`calm`: a load average under 1.5, for up to
-240 seconds, then goes on with a note in the log). It then calls `system_map` for every kind through `bombadil-os-mcp`
+240 seconds, then goes on with a note in the log). It then calls `system_map` for every kind but `computer` through `bombadil-os-mcp`
 (the service picture for `systemd-logind`), expects "shown above the bar", requires at least three timed rows in the
 boot picture, and logs the time of each capture with its try and the scale it ran at ("try 2, 4x the time"). A capture
 whose answer says "Could not read" is asked again, up to three tries in all, with `BOMBADIL_BUDGET_SCALE` at 1, 4 and

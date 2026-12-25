@@ -73,13 +73,15 @@ class Harness:
         self.service = Service()
         self.service.answers["connections"] = {"connections": [connection()]}
         self.cards: list[dict] = []
+        self.refreshed: list[bool] = []             # of each card: was it drawn again for whoever still has it
         self.lines: list[tuple[str, bool]] = []
         self.urls: list[str] = []
         self.open_card = None
         self.mail = SimpleNamespace(accounts=[])
 
-        async def card(c):
+        async def card(c, refresh=False):
             self.cards.append(c)
+            self.refreshed.append(refresh)
             self.open_card = c["id"]
             return True
 
@@ -107,6 +109,80 @@ class Harness:
 @pytest.fixture
 def h(tmp_path):
     return Harness(tmp_path)
+
+
+# -- a setup that is walked through --
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("result, how, tone", [
+    ({"ok": True, "say": "It works."}, "ok", "done"), ({"ok": False, "say": "I stopped."}, "failed", "error"),
+    ({"ok": False, "waits": True, "say": "It is stored."}, "waits", "step")])
+async def test_a_walk_says_how_it_ended_and_with_which_notice(h, result, how, tone):
+    ended = []
+
+    async def heard(*what):
+        ended.append(what)
+    h.service.answers["add_connection"] = {"id": "calendar:c1", "service": "calendar", "state": "setup"}
+    going = threading.Event()
+
+    def setup(connection, say, cancelled):
+        going.wait(5)
+        return result
+    await h.says.walk("calendar", "your calendar", setup, heard)
+    assert h.says.walking("calendar") is not None and h.says.walking("slack") is None
+    h.notices.dismiss(h.live()[0]["id"])                               # its line was put away: how it ended is a new one
+    going.set()
+    await until(lambda: ended)
+    [n] = h.live()
+    assert ended == [(how, "calendar:c1", n["id"])] and (n["line"], n["tone"]) == (result["say"], tone)
+    assert h.says.walking("calendar") is None and h.service.calls("remove_connection") == []
+
+
+@pytest.mark.asyncio
+async def test_a_walk_that_is_ended_is_the_one_that_was_meant(h):
+    h.service.answers["add_connection"] = {"id": "calendar:c1", "service": "calendar", "state": "setup"}
+
+    def setup(connection, say, cancelled):
+        while not cancelled():
+            time.sleep(0.01)
+        return {"ok": False, "say": "Setup stopped."}
+    await h.says.walk("calendar", "your calendar", setup)
+    first = h.says.walking("calendar")
+    h.says.end_walk("calendar", watch.Flow("calendar"))
+    assert not first.cancel.is_set()
+    h.says.end_walk("calendar", first)
+    await until(lambda: h.says.walking("calendar") is None)
+    assert h.live() == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("state, gone, how", [("setup", True, []), ("error", True, []), ("ok", False, ["waits"])])
+@pytest.mark.parametrize("away", [False, True])
+async def test_a_walk_that_is_cancelled_leaves_only_what_works_and_that_is_told(h, monkeypatch, state, gone, how, away):
+    monkeypatch.setattr(watch, "RETRY_SECONDS", 0.05)
+    row = {"id": "calendar:c1", "service": "calendar", "state": state, "steps": []}       # its link was stored just then
+    ended = []
+
+    async def heard(*what):
+        ended.append(what[0])
+    h.service.answers |= {"connections": {"connections": []}, "add_connection": {**row, "state": "setup"}}
+
+    def setup(connection, say, cancelled):
+        while not cancelled():
+            time.sleep(0.005)
+        return {"ok": False, "say": "Setup stopped."}
+    await h.says.walk("calendar", "your calendar", setup, heard)
+    h.service.answers["connections"] = {"connections": [row]}
+    h.service.down = away                                              # the service is started anew at that moment
+    assert h.says.stop_setup() is True
+    await until(lambda: h.says.walking("calendar") is None)
+    if away:
+        await asyncio.sleep(0.02)
+        assert h.says.quiet == {"calendar:c1"}                         # nobody else takes it up while it is let go of
+    h.service.down = False
+    await until(lambda: not h.says._background)
+    assert (len(h.service.calls("remove_connection")) == 1) is gone and ended == how and h.says.quiet == set()
+    assert h.lines_of() == ["Setup stopped."]
 
 
 # -- a message for the person --
@@ -375,9 +451,23 @@ async def test_the_open_connected_here_is_drawn_again_when_a_connection_changes(
     h.service.answers["connections"] = {"connections": [connection(state="signin")]}
     await h.says.push({"push": "connection", "connection": connection(state="signin")})
     assert [c["id"] for c in h.cards] == ["list:connected", "list:connected"]
+    assert h.refreshed == [False, True]                                     # one that was put away stays away
     h.open_card = None                                                      # something else is on screen
     await h.says.push({"push": "connection", "connection": connection(state="ok")})
     assert len(h.cards) == 2
+
+
+@pytest.mark.asyncio
+async def test_what_a_button_on_connected_here_came_to_does_not_bring_the_card_back(h):
+    h.service.answers["add_connection"] = {"id": "mcp:linear", "state": "signin", "open": "https://linear.app/oauth"}
+    await h.says.connected_list()
+    await h.says.card_action("list:connected", "conn:slack:w1", "disconnect")
+    await h.says.card_action("list:connected", "add:linear", "connect")     # its page takes the card's place
+    assert h.refreshed == [False, True, True]
+    await h.says.push({"push": "connection", "connection": connection(state="error", note="It broke.")})
+    h.refreshed.clear()
+    await h.notices.action(next(n["id"] for n in h.live() if n["actions"][0]["id"] == "show"), "show")
+    assert h.refreshed == [False]                                           # Show is a press that asks for the card
 
 
 def _result(ok=True, line="Posted in #launch · 11:04", code="", receipt=None):
@@ -904,12 +994,14 @@ async def test_the_watch_says_nothing_and_costs_nothing_when_the_service_is_not_
 
 @pytest.mark.asyncio
 async def test_the_watch_finds_the_service_again_after_it_restarts(connect):
-    handled = Handled()
-    w, task_ = await _running(handled)
-    await until(lambda: connect.subscribers() == 1)
+    handled, joined = Handled(), []
+    w, task_ = await _running(handled, joined=lambda: joined.append(1))
+    await until(lambda: connect.subscribers() == 1 and w.connected)
+    assert joined == [1]
     connect.hang_up()
     await until(lambda: not w.connected)
     await until(lambda: connect.subscribers() == 1 and w.connected)
+    assert joined == [1, 1]                                                   # what was said between was not heard
     connect.push({"push": "task", "item": task()})
     await until(lambda: [p["push"] for p in handled.pushes] == ["task"])
     task_.cancel()

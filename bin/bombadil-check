@@ -1,0 +1,159 @@
+#!/bin/bash
+# bombadil-check FOLDER          one look for a promise or a watcher: exit 0 when the user should be told now, 1 when not
+# bombadil-check --first FOLDER  the look made while it is set up: print what the check printed, exit as the check did
+# bombadil-check --after FOLDER  once the user was told: look until there is nothing new, and tell what there is
+#   --path PATH    what is watched: go on while it changes, or a file in it is still being written
+#   --every N      N seconds between two looks, for a timer that asks more often than that
+#
+# The ExecCondition of the units standing.py writes, so a look that finds nothing is this one small process: no
+# Python and no AI. FOLDER is the item's own (~/.local/state/bombadil/standing/<kind>-<slug>) and holds `check`, the
+# script that looks. It ends with 0 when it is so, 1 when it is not, and anything else means it could not look. It runs
+# in FOLDER/work, so that no file it writes can be taken for one of ours.
+#
+# A promise speaks the first time it is so. A watcher speaks when it becomes so, and again when what the check prints
+# is not what it printed when it last spoke. `was` and `said` keep that. `due` says that agentd has something to tell:
+# it is written here, before what this look saw counts as seen, so a power cut in between costs nothing. A check that
+# cannot look is tried again quietly, as a laptop is often offline. One that cannot run at all, or that has not managed
+# a look for a day, leaves `broken` once, and then the user is told that; it goes on being tried.
+#
+# systemd does not start a unit for a change that comes while the unit runs. So with a path, a look is only the last
+# one when nothing changed during it and nothing is on its way.
+set -u
+umask 077
+mode='' path='' every=0
+while [ $# -gt 1 ]; do
+    case $1 in
+    --first | --after) mode=$1 ;;
+    --path) path=$2; shift ;;
+    --every) every=$2; shift ;;
+    *) break ;;
+    esac
+    shift
+done
+if [ $# -ne 1 ] || ! cd -- "$1" 2>/dev/null; then
+    echo "usage: bombadil-check [--first | --after] [--path PATH] [--every SECONDS] FOLDER" >&2
+    exit 2
+fi
+name=${PWD##*/}
+
+# All at once, as agentd may be reading: a word half written is no word.
+due() { echo "$now" > due.new && mv -f due.new due; }
+# What a path's own check has seen in this look (standing.py): kept once the rest is.
+seen() { if [ -e work/.seen-next ]; then mv -f work/.seen-next work/seen; fi; }
+
+look() {
+    local rc age n since told
+    now=$(date +%s)
+    rm -f work/.again
+    if [ "$mode" != --first ]; then
+        [ -e check ] && [ ! -e paused ] || return 1
+        if [ -e due ]; then
+            # agentd has not read the last one yet. Should the word that woke it have been lost, it gets another.
+            [ $((now - $(stat -c %Y due))) -ge 60 ]
+            return
+        fi
+        if [ "$every" -gt 0 ] && [ -e looked ]; then
+            age=$((now - $(stat -c %Y looked)))
+            [ $age -lt 0 ] || [ $age -ge $((every - 1800)) ] || return 1
+        fi
+    fi
+
+    # A look ends in 30 seconds, and nothing it writes grows past 20 MB. `timeout` ends what the check started, too.
+    mkdir -p work
+    rm -f work/.seen-next
+    ( cd work && ulimit -f 20480 && exec timeout -k 2 30 ../check ) > out.new 2> err.new < /dev/null
+    rc=$?
+    if [ "$(stat -c %s out.new)" -gt 64000 ]; then      # the end of it, from the start of a line
+        tail -c 64000 out.new | tail -n +2 > out.cut
+        [ -s out.cut ] || tail -c 64000 out.new > out.cut
+        mv -f out.cut out.new
+    fi
+    [ "$every" -eq 0 ] || [ "$rc" -gt 1 ] || : > looked
+
+    if [ "$mode" = --first ]; then
+        cat out.new
+        tail -n 3 err.new >&2
+        # How it is now is what a watcher's next look is compared with.
+        [ "$rc" -eq 0 ] && mv -f out.new said
+        [ "$rc" -le 1 ] && echo "$rc" > was && seen
+        rm -f out.new err.new
+        return "$rc"
+    fi
+
+    case $rc in
+    0)
+        rm -f fails
+        case $name in
+        watch-*)
+            # (What a path's own check finds is always news: it has said what it had seen itself.)
+            if [ ! -e work/.seen-next ] && [ "$(cat was 2>/dev/null)" = 0 ] \
+                    && [ "$(cat out.new)" = "$(cat said 2>/dev/null)" ]; then
+                rm -f out.new err.new
+                return 1
+            fi ;;
+        esac
+        mv -f out.new said
+        due
+        echo 0 > was
+        seen
+        rm -f err.new
+        return 0 ;;
+    1)
+        rm -f fails out.new err.new
+        echo 1 > was
+        seen
+        return 1 ;;
+    esac
+
+    n=0 since=$now told=
+    [ -r fails ] && read -r n since told < fails
+    n=$((n + 1))
+    # A day, and more than a look or two of it: a laptop that was shut offline on Friday and opens offline on Monday
+    # has only missed two.
+    if [ -z "$told" ] && { { [ "$rc" -eq 126 ] || [ "$rc" -eq 127 ]; } && [ "$n" -ge 2 ] ||
+            { [ "$n" -ge 5 ] && [ $((now - since)) -ge 86400 ]; }; }; then
+        tail -n 1 err.new > broken
+        echo "$n $since told" > fails
+        due
+        return 0
+    fi
+    echo "$n $since $told" > fails
+    return 1
+}
+
+sign() { [ -z "$path" ] || stat -c '%z %s %i' -- "$path" 2>/dev/null; }
+
+# Look, and look again while something is on its way. The pause grows with what is being waited for, so the end of a
+# long download is noticed within a fifth of its time, and within half a minute.
+settle() {
+    local from=$SECONDS before moved=0 pause
+    while :; do
+        before=$(sign)
+        look && return 0
+        [ -n "$path" ] && [ -e check ] || return 1
+        if [ ! -e work/.again ]; then
+            [ "$(sign)" != "$before" ] && [ $moved -lt 3 ] || return 1
+            moved=$((moved + 1))
+        fi
+        pause=$((1 + (SECONDS - from) / 5))
+        sleep $((pause < 30 ? pause : 30))
+    done
+}
+
+case $mode in
+--first)
+    look ;;
+--after)
+    while :; do
+        n=0
+        while [ -e due ]; do       # agentd has yet to read the last one; it looks itself once it has
+            [ $n -lt 60 ] || exit 0
+            sleep 1
+            n=$((n + 1))
+        done
+        settle || exit 0
+        "$(dirname -- "$0")/bombadil" autopilot fire "$name" || exit
+    done ;;
+*)
+    settle ;;
+esac

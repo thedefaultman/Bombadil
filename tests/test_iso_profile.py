@@ -4,6 +4,7 @@ import re
 import subprocess
 from pathlib import Path
 
+import pytest
 from payload import HYPR_LUA, PAYLOAD
 
 ISO = Path(__file__).resolve().parent.parent / "iso"
@@ -107,7 +108,7 @@ def test_the_shortcuts_the_keys_fire_are_the_ones_the_bar_registers_on_the_edge_
     # crashes), which a copy per screen would be. The bar loads it only under Hyprland.
     shell = (ISO.parent / "shell/shell.qml").read_text()
     assert shell.count("PillKeys {") == 1 and shell.index("PillKeys {") < shell.index("Variants {")
-    assert re.search(r"Loader \{\s*active: root\.hyprland\s*sourceComponent: PillKeys \{ pill: pillState \}", shell)
+    assert re.search(r"Loader \{\s*active: root\.hyprland\s*sourceComponent: PillKeys \{ pill: pillState; loop: loopState \}", shell)
     # The VM smoke asks Hyprland whether the bar registered them before it taps a key.
     smoke = (PAYLOAD / "usr/bin/bombadil-smoke").read_text()
     assert all(f"'{shortcut}'" in smoke for shortcut in registered) and "hyprctl globalshortcuts" in smoke
@@ -208,6 +209,21 @@ def _unit(path: Path) -> dict[str, dict[str, str]]:
             key, _, value = line.partition("=")
             current[key.strip()] = value.strip()
     return sections
+
+
+def test_the_live_sticks_broadcom_step_holds_nothing_up_and_stays_on_the_stick():
+    units = ISO / "airootfs/etc/systemd/system"
+    link = units / "multi-user.target.wants/bombadil-live-drivers.service"
+    assert os.readlink(link) == "../bombadil-live-drivers.service"
+    unit = _unit(units / "bombadil-live-drivers.service")
+    # The desktop starts beside it: no order towards greetd or the targets it is in, and it cannot hang for ever.
+    assert "Before" not in unit["Unit"] and unit["Service"]["Type"] == "oneshot"
+    assert unit["Service"]["TimeoutStartSec"] == "5min"
+    # An image made without the driver sets does not even start it.
+    assert unit["Unit"]["ConditionPathExists"] == "/var/lib/bombadil/drivers/broadcom"
+    # mkarchiso copies the image's own files without their modes, so bash is named.
+    program = "/usr/lib/bombadil-live/drivers"
+    assert unit["Service"]["ExecStart"] == f"/usr/bin/bash {program}" and (ISO / f"airootfs{program}").is_file()
 
 
 def test_the_daemon_and_the_bar_come_back_when_they_die():
@@ -491,7 +507,7 @@ def test_nothing_on_the_image_starts_or_configures_a_notification_daemon():
     # notifications from the line above the pill (mako, which this replaced, would have won the race at login).
     lua = HYPR_LUA.read_text()
     started = re.findall(r'^\s*hl\.exec_cmd\("([^"]+)"', lua, re.MULTILINE)
-    # The session restarts the daemon and the bar as user services (docs/SESSION-SERVICES.md): the bar is the only
+    # The session restarts the daemon and the bar as user services (docs/architecture/session-services.md): the bar is the only
     # thing that owns the notification name, and it starts there.
     assert any(c.startswith("systemctl --user") and "restart" in c.split() and "bombadil-shell" in c.split()
                for c in started)
@@ -575,6 +591,7 @@ def test_the_connection_service_user_is_a_system_account_that_cannot_log_in_and_
     subprocess.run(["systemd-sysusers", f"--root={root}"], check=True, capture_output=True)
     fields = (root / "etc/passwd").read_text().strip().split(":")
     assert fields[0] == name and int(fields[2]) < 1000 and fields[5] == "/" and fields[6].endswith("nologin")
+    (root / "etc/shadow").chmod(0o600)   # sysusers writes it closed to everyone but root
     assert (root / "etc/shadow").read_text().split(":")[1].startswith("!")
 
 
@@ -775,3 +792,92 @@ def test_the_smoke_waits_for_a_calm_guest_before_its_pictures_and_defines_calm_o
     assert smoke.index("calm() {") < waited < smoke.index("for kind in network boot disks sound screens")
     assert smoke.index("calm() {") < smoke.index('wait_for 240 calm || say "NOTE the machine was still busy when the keys went in"')
     assert "BOMBADIL_BUDGET_SCALE" in smoke
+
+
+# -- The self-improvement loop (docs/LOOP.md): the prober's unit, and what the smoke asks of the loop --
+
+SMOKE = PAYLOAD / "usr/bin/bombadil-smoke"
+
+
+def test_the_prober_is_a_user_unit_that_only_looks_and_only_when_nothing_else_wants_the_machine():
+    unit = _unit(USER_UNITS / "bombadil-probe.service")
+    service = unit["Service"]
+    assert unit["Unit"]["Description"].strip()
+    assert service["ExecStart"] == "/usr/bin/bombadil-probe"
+    assert (service["Type"], service["Restart"], service["RestartSec"]) == ("simple", "always", "5")
+    assert (service["Nice"], service["CPUSchedulingPolicy"]) == ("15", "idle")
+    assert service["IOSchedulingClass"] == "idle"
+    # systemd reads StartLimitIntervalSec from [Unit]; under [Service] it is ignored, and a few quick
+    # failures would leave the prober down for good.
+    assert unit["Unit"]["StartLimitIntervalSec"] == "0" and "StartLimitIntervalSec" not in service
+
+
+def test_the_prober_stops_with_its_process_group():
+    # KillMode=process (agentd's, so its apps outlive it) would leave behind whatever the prober ran.
+    service = _unit(USER_UNITS / "bombadil-probe.service")["Service"]
+    assert service.get("KillMode", "control-group") == "control-group"
+
+
+def test_the_prober_is_not_tied_to_agentd_because_it_has_to_outlive_a_crash_to_see_it():
+    unit = _unit(USER_UNITS / "bombadil-probe.service")
+    for section, keys in unit.items():
+        for key in ("PartOf", "BindsTo", "Requires", "Requisite", "Upholds", "Conflicts", "After", "Before"):
+            assert "agentd" not in keys.get(key, ""), f"{section} {key}"
+
+
+def test_agentd_starts_the_prober_unit_itself_so_the_package_turns_nothing_on_for_it():
+    # A machine that gets the loop with an update has no new unit to enable: agentd's loop service asks the
+    # user's systemd for the prober's unit when agentd starts.
+    from bombadil.loop.service import PROBER_UNIT
+    assert PROBER_UNIT == "bombadil-probe.service" and (USER_UNITS / PROBER_UNIT).exists()
+    assert "Install" not in _unit(USER_UNITS / PROBER_UNIT) and PROBER_UNIT not in _enabled_units("user")
+    assert "prober=start_prober" in (ROOT / "src/bombadil/agentd.py").read_text()
+
+
+def test_the_prober_program_is_shipped_where_its_unit_runs_it():
+    # The PKGBUILD links every file of bin/ into /usr/bin (tests/test_packaging.py runs its package()).
+    program = ROOT / "bin" / "bombadil-probe"
+    assert _git_mode(program) == "100755" or os.access(program, os.X_OK)
+    assert program.read_text().startswith("#!/usr/bin/env python3")
+    assert "from bombadil.loop.runner import main" in program.read_text()
+
+
+def test_every_user_unit_runs_a_program_the_package_carries():
+    for path in USER_UNITS.glob("*.service"):
+        start = _unit(path)["Service"]["ExecStart"].split()[0]
+        if start.startswith("/usr/bin/bombadil") or start == "/usr/bin/agentd":
+            name = start.rsplit("/", 1)[1]
+            assert (ROOT / "bin" / name).is_file() or (PAYLOAD / "usr/bin" / name).is_file(), path.name
+
+
+@pytest.mark.parametrize("pattern, good", [
+    ("|/usr/lib/systemd/systemd-coredump %P %u %g %s %t %c %h %d %F %I", True),    # an installed system
+    ("@@/run/systemd/coredumpd/kernel", True),                                      # the stick, with systemd 263
+    ("|/bin/false", False),                                                          # what systemd sets until sysctl ran
+    ("core", False), ("|/usr/bin/other-handler %P", False), ("", False),
+])
+def test_the_smoke_test_knows_both_ways_systemd_takes_a_core_dump(tmp_path, pattern, good):
+    text = SMOKE.read_text()
+    function = text[text.index("coredump_handler() {"):text.index("check coredump-handler ")]
+    sysctl = tmp_path / "sysctl"
+    sysctl.write_text(f"#!/bin/sh\nprintf '%s\\n' '{pattern}'\n")
+    sysctl.chmod(0o755)
+    done = subprocess.run(["bash", "-c", function + "coredump_handler"], capture_output=True, text=True, check=False,
+                          env={"PATH": f"{tmp_path}:/usr/bin:/bin"})
+    assert (done.returncode == 0) is good
+    assert done.stdout == f"core_pattern: {pattern}\n"        # a failure says what it found
+
+
+def test_the_smoke_test_is_valid_bash_and_checks_the_loop_in_every_mode():
+    subprocess.run(["bash", "-n", str(SMOKE)], check=True)
+    text = SMOKE.read_text()
+    block = text[text.index("# Bombadil's own checks (docs/LOOP.md)"):text.index("# The package. Bombadil is a pacman package")]
+    names = ("loop-agentd-json", "loop-bar-hello", "loop-bar-alive", "coredump-handler", "loop-probe-unit-active",
+             "loop-status-answers", "loop-doctor-live", "loop-asks-tool")
+    at = [block.index(f"check {n} ") for n in names]
+    assert at == sorted(at)
+    assert "\nif " not in block                                               # no mode is left out
+    assert "as_user systemctl --user is-active --quiet bombadil-probe.service" in block
+    assert "as_user timeout 60 bombadil loop status" in block
+    assert re.search(r"as_user timeout \d+ bombadil doctor --live", block)    # up to a minute of looking
+    assert "mcp_call asks '{}'" in block

@@ -577,7 +577,11 @@ def test_shell_qml_hands_the_keyboard_to_the_card_without_toggling_it():
     summon = shell[shell.index("function summon(text, tip)"):]
     summon = summon[:summon.index("\n    }")]
     assert "root.cardKeys = false" in summon and summon.count("pillState.focusPill()") == 2   # words to finish, and a Super tap
-    assert "function onFocusPill() { if (win.summoned) input.forceActiveFocus() }" in shell
+    # The pill takes the keys on the summoned screen alone (and says so to agentd, once it has them).
+    focus = shell[shell.index("function onFocusPill() {"):]
+    focus = [line.split("//")[0].strip() for line in focus[:focus.index("\n                }")].splitlines()[1:]]
+    assert focus == ["if (!win.summoned) return", "input.forceActiveFocus()",
+                     "if (input.activeFocus) loopState.inputFocused()"]
     assert shell.count("TapHandler { onTapped: win.focusPill() }") == 2   # the pill and its field
     # The keyboard timer waits while the card does, and the input mask follows the card.
     assert "running: win.summoned && !widgetsCard.shown && !personaCard.shown" in shell   # (the Widgets card waits it too)

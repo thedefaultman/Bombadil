@@ -359,6 +359,7 @@ class Live:
         self.died = asyncio.Event()      # the driver said it died
         self.removed = False
         self.asked = False               # somebody was given a calendar's copy and waits for a newer one
+        self.again: set[str] = set()     # the calendars that are looked at again because this one was given their link
         self.page = ("", "")             # of a calendar that hides its link: its page, and whose it is
 
     @property
@@ -725,7 +726,7 @@ class Service:
         if not speaks():
             return None
         return await self._on_file(self.calendars.replace, live.id, events, name=one_line(copy.get("name")),
-                                   provider=provider, as_of=as_of)
+                                   provider=provider, as_of=as_of, until=max(0.0, protocol.finite(copy.get("until"))))
 
     async def _on_file(self, work, *args, **more):
         """`work(...)` on the thread calendar.db is used from. There is one, so what is asked first is done first: a
@@ -891,7 +892,8 @@ class Service:
                 self._yours(peer, PERSONS_ONLY[op])
             result = await getattr(self, f"_op_{op}")(req, peer)
         except Refusal as e:
-            return {**protocol.answer_error(rid, str(e), e.code), **extra}
+            held = {"held": e.held} if getattr(e, "held", None) else {}
+            return {**protocol.answer_error(rid, str(e), e.code), **held, **extra}
         except Exception as e:  # noqa: BLE001 - one bad request never costs the connection
             # store_secret's request holds a secret, and what an exception says may repeat what it was given
             log(f"{op}: {type(e).__name__}" + ("" if op == "store_secret" else f": {e}"))
@@ -970,7 +972,14 @@ class Service:
             value = ""
         if not value or not value.startswith(rules[name]):
             raise _bad(driver.bad_secret)
-        if live.record["kind"] == CALENDAR and self._held(live, name, value):
+        if live.record["kind"] == CALENDAR and (held := self._held(live, name, value)) is not None:
+            if name == "link" and held.record["state"] != "ok":     # given again because it did not work
+                # At once, but once for each connection it is given to: a walk gives what is on its page all the time.
+                self._safe(held, "nudge", False, held.id not in live.again)
+                live.again.add(held.id)
+                refusal = Refusal(REFUSED, "That calendar is here already. I'll look at it again.")
+                refusal.held = held.id     # whoever gave the link can wait for how that goes
+                raise refusal
             raise Refusal(REFUSED, "That calendar is already connected.")
         self.store.secrets(live.id).set(name, value)
         if live.driver is not None:
@@ -985,10 +994,10 @@ class Service:
                 live.died.set()   # it is built again, from what is stored
         return {"stored": True}
 
-    def _held(self, live: Live, name: str, value: str) -> bool:
-        """Whether another calendar already has this link, or this page."""
-        return any(self.store.secrets(other.id).get(name) == value for other in self.lives.values()
-                   if other is not live and other.record["kind"] == CALENDAR)
+    def _held(self, live: Live, name: str, value: str) -> Live | None:
+        """The other calendar that already has this link, or this page."""
+        return next((other for other in self.lives.values() if other is not live and other.record["kind"] == CALENDAR
+                     and self.store.secrets(other.id).get(name) == value), None)
 
     # -- ops: reading --
 
@@ -1157,6 +1166,7 @@ class Service:
             page, provider = live.page
         return {"connection": live.id, "name": record["name"], "provider": provider or "other",
                 "state": record["state"], "note": record["note"], "as_of": kept.get("as_of", 0.0),
+                "until": kept.get("until", 0.0), "account": self._safe(live, "account", ""),
                 "page": (page or None) if record["state"] == "blocked" else None}
 
     async def _op_subscribe(self, req, peer):

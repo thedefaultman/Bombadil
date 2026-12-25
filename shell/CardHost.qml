@@ -27,7 +27,19 @@ Rectangle {
     // The card being shown, kept a moment after it goes so it fades instead of blanking.
     readonly property var current: pill.card
     property var last: null
-    onCurrentChanged: if (current) last = current
+    onCurrentChanged: {
+        // The keyboard was in what is on its way out (the reply box, a row, the ×): it goes back to the windows, or the
+        // next thing typed is lost. A card of the same kind takes over the face that is up, and what to do is the face's.
+        const gone = _held() && (!current || String(current.type) !== kind)
+        if (current) last = current
+        if (gone) pill.handOff()
+    }
+    function _held() {
+        for (let i = Window.activeFocusItem; i; i = i.parent) if (i === host) return true
+        return false
+    }
+    readonly property bool keyed: _held()
+    onKeyedChanged: pill.cardHasKeys = keyed
     readonly property string kind: last && last.type ? String(last.type) : ""
     readonly property bool day: kind === "list" && last.layout === "day"
     readonly property bool shown: !!current && !suppressed && (onThisScreen || kind === "diagram")
@@ -36,16 +48,17 @@ Rectangle {
     readonly property int preferredWidth: kind === "message" || kind === "task" || day ? 560 : kind === "list" ? 480 : 0
     readonly property int bodyMax: Math.max(160, maxHeight - 120)
 
-    // The keyboard goes to the card's box (the bar was just given it): false when this card has none.
-    function focusBox() {
+    // The keyboard goes to the card's box (the bar was just given it), or to the rows of a list. False when this card
+    // has none. `focusFrom` is Tab in the pill's empty `field`: Shift+Tab in the rows leads back to it.
+    function focusBox() { return focusFrom(null) }
+    function focusFrom(field) {
         const f = face.item
-        if (f && f.focusBox) { f.focusBox(); return true }
-        return false
+        if (!f) return false
+        if (f.focusFrom) return f.focusFrom(field)
+        if (!f.focusBox) return false
+        f.focusBox()
+        return true
     }
-
-    // Tab in the pill's empty field (`from`) goes on to a list that is up, and Shift+Tab there leads back. False when
-    // no list is here, or nothing in it can be opened.
-    function focusList(from) { return shown && kind === "list" && !!face.item && face.item.focusFirst(from) }
 
     // The height is not animated. The bar's window is as tall as its contents, so a height that
     // grows over a few frames resizes the window every frame (each resize is a blip on the screen,
@@ -71,7 +84,10 @@ Rectangle {
         id: hover
         onHoveredChanged: host.pill.hovers = Math.max(0, host.pill.hovers + (hovered ? 1 : -1))
     }
-    Component.onDestruction: if (hover.hovered) host.pill.hovers = Math.max(0, host.pill.hovers - 1)
+    Component.onDestruction: {
+        if (hover.hovered) host.pill.hovers = Math.max(0, host.pill.hovers - 1)
+        if (keyed) host.pill.cardHasKeys = false
+    }
 
     Accessible.role: Accessible.StaticText
     Accessible.name: last && last.text ? last.text : ""
@@ -181,8 +197,8 @@ Rectangle {
                            : host.kind === "task" ? taskFace
                            : host.kind === "list" ? listFace : null
         }
-        Component { id: messageFace; MessageFace { pill: host.pill; card: host.last; maxHeight: host.bodyMax } }
-        Component { id: taskFace; TaskFace { pill: host.pill; card: host.last; maxHeight: host.bodyMax } }
+        Component { id: messageFace; MessageFace { pill: host.pill; card: host.last; maxHeight: host.bodyMax; here: host.onThisScreen } }
+        Component { id: taskFace; TaskFace { pill: host.pill; card: host.last; maxHeight: host.bodyMax; here: host.onThisScreen } }
         Component { id: listFace; ListFace { pill: host.pill; card: host.last; maxHeight: host.bodyMax } }
 
         Text {

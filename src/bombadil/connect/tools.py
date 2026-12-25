@@ -201,6 +201,9 @@ class Broker:
         """The turn is over: what it read stays with the conversation it leaves, and with no other."""
         self._ledger.end(turn, session)
 
+    def forget(self, turn: int) -> None:
+        self._ledger.forget(turn)
+
     def tainted(self, turn: int) -> bool:
         """Has this turn, or the conversation it continues, had other people's words put in front of it?"""
         return self._ledger.tainted(turn)
@@ -309,7 +312,8 @@ class Broker:
         events = _rows(got, "events")
         asked, more = last, bool(got.get("more"))
         if more and events:     # the days after the last event that came are not empty: they were cut off
-            last = min(last, max(first, today.day_of(events[-1].get("start") or 0)))
+            # (Something due at midnight belongs to the day that ends then: the day after it was not read.)
+            last = min(last, max(first, today.day_of((events[-1].get("start") or 1) - 1)))
         days = [first + timedelta(days=n) for n in range((last - first).days + 1)]
         self._read(turn)
         lines, left = _fit(today.day_text(events, calendars, days, self.clock()).split("\n"))
@@ -320,7 +324,8 @@ class Broker:
                          f"from there, up to {asked}]" if more and not left else
                          "[there is more than this answer holds: ask for fewer days]")
         shown = await self._show(alive, self._show_day, first) if len(days) == 1 and self._show_day else ""
-        return "\n".join([f"{len(events)} event{'s' if len(events) != 1 else ''}. {DAY_NOTE}", *_marked(lines)]) + shown
+        n = len({e["ref"] for d in days for e in today.events_of(events, d)})     # one in two calendars is one
+        return "\n".join([f"{n} event{'s' if n != 1 else ''}. {DAY_NOTE}", *_marked(lines)]) + shown
 
     async def _connections(self, _turn, _a, _typed, _alive, _outside) -> str:
         rows = _rows(await self._ask("connections"), "connections")

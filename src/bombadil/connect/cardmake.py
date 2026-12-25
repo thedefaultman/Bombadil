@@ -314,8 +314,9 @@ def row_for(key: str, title: str, sub: str, state: str, action: str, label: str)
 
 def connected_card(connections: list[dict], accounts: list[dict] | None = None, say: str = "") -> dict:
     """"Connected here": each mail account, each Slack workspace, each calendar and each tool, with what it reads, how
-    it is and a Disconnect; and a quiet Connect for each service that is not connected yet. What is connected comes
-    first, so it is the offers that go when there are more rows than a card holds."""
+    it is and a Disconnect; and a quiet Connect for each service that is not connected yet, and for a calendar that
+    stopped, as its row says to connect it again. What is connected comes first, so it is the offers that go when there
+    are more rows than a card holds."""
     rows = []
     for a in accounts or []:
         if not isinstance(a, dict) or not a.get("id"):
@@ -326,13 +327,15 @@ def connected_card(connections: list[dict], accounts: list[dict] | None = None, 
             one_line(a.get("note"), ROW_SUB) or ACCOUNT_WAITING.get(state, "Not working yet.")
         rows.append(row_for(f"mail:{one_line(a['id'], 30)}", a.get("email") or a.get("name") or "Mail account", sub,
                             ACCOUNT_STATES[state], "disconnect", "Disconnect"))
-    live = set()
+    live, stopped = set(), set()
     for c in connections:
         if not isinstance(c, dict) or not c.get("id"):
             continue
         state = c.get("state") if c.get("state") in CONNECTION_STATES else "error"
         if state != "off":
             live.add(c.get("service"))
+        if state == "error" and c.get("service") == CALENDAR:
+            stopped.add(CALENDAR)
         steps = c.get("steps") if isinstance(c.get("steps"), list) else []
         step = next((s.get("say") for s in steps if isinstance(s, dict) and s.get("say")), "")
         # A calendar can work and still have something to say: how old its copy is, or that it gives busy times only.
@@ -342,7 +345,7 @@ def connected_card(connections: list[dict], accounts: list[dict] | None = None, 
         rows.append(row_for(f"conn:{one_line(c['id'], 34)}", connection_title(c), sub, CONNECTION_STATES[state],
                             "disconnect", "Disconnect"))
     for service, title in SERVICE_TITLES.items():
-        if service not in live:
+        if service not in live - stopped:
             rows.append(row_for(f"add:{service}", title, OFFERS.get(service, "What waits on you there."), "gone",
                                 "connect", "Connect"))
     return list_card(CONNECTED_ID, "Connected here", rows,

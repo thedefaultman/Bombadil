@@ -1,0 +1,14 @@
+[Unit]
+Description=Bombadil: put back a restore point before the system is mounted
+DefaultDependencies=no
+Requires=initrd-root-device.target
+After=initrd-root-device.target
+Before=sysroot.mount initrd-root-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/bash /usr/lib/bombadil/recover
+StandardOutput=journal+console
+StandardError=journal+console
+TimeoutStartSec=5min

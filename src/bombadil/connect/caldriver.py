@@ -14,15 +14,15 @@ The rules it keeps:
 - The file is other people's words in a format with recurrence rules, so it is never read in this process, whose loop
   also carries Slack: `python -m bombadil.connect.ics` gets it on stdin, answers in one line of JSON, and is killed when
   it takes too long. Its stderr goes nowhere, since a traceback would hold what the calendar says.
-- The same file is not read twice. Google writes the time of the request into every event it sends (DTSTAMP), so those
-  lines are left out when two files are compared. After half a day it is read again all the same: the window moved.
+- The same file is read once a day. Google writes the time of the request into every event it sends (DTSTAMP), so those
+  lines are left out when two files are compared. On a new day it is read again all the same: the window moved.
 - A copy that could not be renewed is kept, and only its age is said. Nothing here lets go of an event because a look
   failed.
 
 What it hands over, beside its state: {"push": "copy", "copy": {"name", "provider", "events", "busy_only", "as_of",
-"window": [from, to]}} after a file was read, {"push": "copy_seen", "as_of"} when the file was the same, and {"push":
-"page", "page", "provider"} for a calendar that hides its link. It waits until the service has kept each of them, so
-what it says next about itself is said of a copy that is there.
+"until", "window": [from, to]}} after a file was read (`until` is how far it is whole, as the reader says it), {"push":
+"copy_seen", "as_of"} when the file was the same, and {"push": "page", "page", "provider"} for a calendar that hides its
+link. It waits until the service has kept each of them, so what it says next about itself is said of a copy that is there.
 """
 
 from __future__ import annotations
@@ -40,7 +40,7 @@ import zlib
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import ClassVar
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 from zoneinfo import ZoneInfo
 
 from .. import paths
@@ -52,7 +52,6 @@ AHEAD_DAYS = 45
 MAX_REDIRECTS = 3
 ANSWER_MAX = 32 << 20           # what the reader may answer: 2000 events with long notes are half of it
 STALE = 86400.0                 # a copy older than this says since when
-AGAIN = 12 * 3600.0             # the same file is read again after this long, for the window has moved
 LOOKS, READERS = 2, 1           # at the same time, over every calendar: a look holds a file, and a reader up to 150 MB
 
 HIDDEN = "This calendar hides its private link, so today leads to its own page."
@@ -75,9 +74,12 @@ _HOSTS = (("google", ("calendar.google.com",)), ("icloud", ("icloud.com",)), ("c
 # A school keeps Canvas and Moodle on a host of its own, so these two are also known by the path of their files.
 _CANVAS_PATH = re.compile(r"/feeds/calendars/\w+\.ics")
 _MOODLE_PATH = re.compile(r".*/calendar/export_execute\.php")
+# A mailbox, a key, and at Outlook.com, where the mailbox is zeros for everybody, whose account it is.
+_MAILBOX = re.compile(r"/owa/calendar/([^/]+)/[^/]+/(?:(cid-[^/]+)/)?[^/]+", re.IGNORECASE)
 _ADDRESS = re.compile(r"[^@\s/]+@[^@\s/]+\.[^@\s/]+")
 _STAMP = re.compile(rb"^DTSTAMP[^\r\n]*", re.MULTILINE)
 
+_SALT = os.urandom(16)           # made anew with each start, see `account_of`
 _gates: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()     # a loop -> how many may look, and how many read
 
 
@@ -155,15 +157,36 @@ def google_id(link: str) -> str:
         return ""
 
 
+def account_of(link: str, name: str) -> str:
+    """The same for two links of one calendar, the second made because the first was reset, and "" when a link has
+    nothing in it but its key. Google puts the calendar's id beside the key; Moodle the person's number, and what of
+    theirs is in the file; and Outlook the mailbox, or the account it is of. That has several calendars, so there the
+    `name` counts too. It is a digest that means nothing to another process: what it is made of is part of a private
+    link."""
+    parts, provider = urlsplit(link), provider_of(link)
+    if provider == "google":
+        owner = google_id(link).lower()
+    elif provider == "moodle":
+        person, *choice = (parse_qs(parts.query).get(key, [""])[0] for key in ("userid", "preset_what", "preset_time"))
+        owner = person and " ".join([parts.hostname or "", person, *choice])
+    else:
+        found = _MAILBOX.match(parts.path)
+        mailbox = unquote(found[1]).lower() if found else ""
+        whose = mailbox if mailbox.strip("0-") else (found and found[2] or "").lower()
+        owner = whose and f"{whose} {name}"
+    return hashlib.blake2b(f"{provider} {owner}".encode(), key=_SALT, digest_size=8).hexdigest() if owner else ""
+
+
 def is_person(calendar_id: str) -> bool:
     """Whether a Google calendar's id is a person's address: a calendar that belongs to nobody (a group's, a holiday
     list's, a room's) has an address too, at Google's own calendar host."""
     return bool(_ADDRESS.fullmatch(calendar_id)) and not calendar_id.lower().endswith("calendar.google.com")
 
 
-def fingerprint(body: bytes | bytearray, zone: str) -> bytes:
-    """What tells two files apart: all of it but the times they were made (DTSTAMP), and the zone it is read for."""
-    digest = hashlib.sha256(zone.encode() + b"\n")
+def fingerprint(body: bytes | bytearray, days: str) -> bytes:
+    """What tells two files apart: all of it but the times they were made (DTSTAMP), and the `days` it is read for (the
+    zone, and where the window begins)."""
+    digest = hashlib.sha256(days.encode() + b"\n")
     at = 0
     for match in _STAMP.finditer(body):
         digest.update(memoryview(body)[at:match.start()])
@@ -215,7 +238,7 @@ class CalendarDriver(Driver):
         self._wait = self.every
         self._trouble = ""                                    # what stood in the way last time, and how often in a row
         self._fails = 0
-        self._last: tuple[bytes, float, str] | None = None    # the file read last, when, and what was wrong with it
+        self._last: tuple[bytes, str] | None = None           # the file read last, and what was wrong with it
         self._wake = asyncio.Event()
         self._run: asyncio.Task | None = None
         self._looking = False
@@ -299,6 +322,10 @@ class CalendarDriver(Driver):
             return "Its page, when you ask for today."
         return "Your events, looked at every 15 minutes."
 
+    def account(self) -> str:
+        """The same for two connections of one calendar, or "" when that cannot be told, see `account_of`."""
+        return account_of(self._secret("link"), self._name)
+
     def steps(self) -> list[dict]:
         if self.state != "setup" or self._link or self._page:
             return []
@@ -345,12 +372,18 @@ class CalendarDriver(Driver):
         """By the wall clock, which goes on while the machine sleeps. One that was set back is a new start."""
         return not 0.0 <= self.clock() - self._tried < self._wait
 
-    def nudge(self) -> bool:
-        """Somebody wants what is newest: look now, unless that was just done or the server asked for time. True when
-        there is an answer to wait for, which the next look that works has: this one, one that is under way, or the
-        one that tries again after one that failed."""
+    def nudge(self, now: bool = False) -> bool:
+        """Somebody wants what is newest: look now, unless that was just done or the server asked for time. `now`: the
+        person gave the link again, which is worth one look whenever the last one was. True when there is an answer to
+        wait for, which the next look that works has: this one, one that is under way, or the one that tries again
+        after one that failed."""
         if self._run is None:
             return False
+        if now:
+            if not self._looking:
+                self._fails = max(0, self._fails - 1)     # the last look made again: the waits grow no longer for it
+                self._wake.set()
+            return True
         if 0.0 <= self.clock() - self._tried < self.fresh:
             return self._looking or bool(self._trouble)
         if self._trouble not in ("busy", "unread", "too_big"):
@@ -389,15 +422,15 @@ class CalendarDriver(Driver):
             raise _Trouble("unread")     # the store would not give it just now, which says nothing of the link
         body = await self._fetch(link)
         now, zone = self.clock(), ZoneInfo(zone_name())
-        mark = await asyncio.to_thread(fingerprint, body, zone.key)
-        if self._last is not None and self._last[0] == mark and 0.0 <= now - self._last[1] < AGAIN:
-            if self._last[2]:
-                raise _Trouble(self._last[2])
+        start, end = window(now, zone)
+        mark = await asyncio.to_thread(fingerprint, body, f"{zone.key} {start}")
+        if self._last is not None and self._last[0] == mark:
+            if self._last[1]:
+                raise _Trouble(self._last[1])
             self._as_of = now
             await self._hand_over({"push": "copy_seen", "as_of": now})
             if self._last is not None:
                 return     # else the service had no copy to say that of (`lost`), and the file is here to be read
-        start, end = window(now, zone)
         provider = provider_of(link)
         calendar_id = google_id(link) if provider == "google" else ""
         header = {"start": start, "end": end, "tz": zone.key, "me": calendar_id if is_person(calendar_id) else "",
@@ -408,9 +441,9 @@ class CalendarDriver(Driver):
             except _Trouble as trouble:
                 # What is wrong with the file is remembered with it. A reader that did not finish (it could not start,
                 # or the kernel took it) says nothing of the file, which is read again as often as WAITS has it.
-                self._last = (mark, now, trouble.kind) if trouble.kind in FAULTS else None
+                self._last = (mark, trouble.kind) if trouble.kind in FAULTS else None
                 raise
-            self._last = (mark, now, "")
+            self._last = (mark, "")
             await self._took(result, provider, now, (start, end))
 
     async def _took(self, result: dict, provider: str, now: float, span: tuple[float, float]) -> None:
@@ -419,7 +452,7 @@ class CalendarDriver(Driver):
         self._busy_only = bool(result.get("busy_only"))
         await self._hand_over({"push": "copy", "copy": {
             "name": self._name, "provider": provider, "events": result["events"], "busy_only": self._busy_only,
-            "as_of": now, "window": list(span)}})
+            "as_of": now, "until": result.get("until"), "window": list(span)}})
 
     def _failed(self, trouble: _Trouble) -> None:
         if trouble.kind != self._trouble:     # said once, not every quarter of an hour
@@ -485,7 +518,7 @@ class CalendarDriver(Driver):
     # -- reading: in a process of its own --
 
     async def _read(self, header: dict, body: bytearray) -> dict:
-        """The events in the file, as the reader found them: {"name", "events", "busy_only", "dropped"}."""
+        """The events in the file, as the reader found them: {"name", "events", "busy_only", "dropped", "until"}."""
         child = None
         try:
             async with asyncio.timeout(self.read_seconds):

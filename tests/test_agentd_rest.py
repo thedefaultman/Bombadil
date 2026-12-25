@@ -298,7 +298,7 @@ async def test_what_a_press_adds_to_its_ask_is_told_again_when_a_limit_stopped_t
     cli = Cli(home, wait=1.5, mode="partial")
     d = agentd.AgentD(Scripted(cli.script), agentd._NoSnapshots())
     server, r, w = await _start(d)
-    await d._ask_for_a_meeting("Brief me for my 10:00 meeting", "The meeting they mean is calendar:c1/00aa.")
+    await d._ask_as("meetings", "Brief me for my 10:00 meeting", note="The meeting they mean is calendar:c1/00aa.")
     await _until(r, _resting)
     cli.mode = "ok"
     await _until(r, _ready, timeout=10)
@@ -317,7 +317,7 @@ async def test_what_a_press_adds_to_its_ask_is_told_to_that_turn_alone(home, mon
     await _until(r, lambda m: m.get("kind") == "turn_start")
     await _ask(w, "rename my holiday photos")
     await _until(r, lambda m: m.get("kind") == "queued")
-    await d._ask_for_a_meeting("Brief me for my 10:00 meeting", "The meeting they mean is calendar:c1/00aa.")
+    await d._ask_as("meetings", "Brief me for my 10:00 meeting", note="The meeting they mean is calendar:c1/00aa.")
     cli.mode = "ok"
     ended = 0
     while ended < 3:

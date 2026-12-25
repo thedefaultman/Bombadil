@@ -4,9 +4,9 @@ The sources are the rows of turns.jsonl (turns that ended, and the background jo
 coding sessions' views, as the shell's `dev` message has them. `items` is pure: it is handed
 the rows, the sessions, the time the person left and the time now, and gives back what is worth a row.
 `Away` holds the card between "the person came back" and "they have seen it", remembers when that last
-was, and builds the one `away` message the shell draws. agentd owns the triggers. Today that is the
-person asking for it ("show away"); `Away.back` is what the moment they come back from a break will call,
-and the sessions are what `AgentD._away_sessions` hands over: the coding sessions' views, the dots' own.
+was, and builds the one `away` message the shell draws. agentd owns the triggers: the person asking for
+it ("show away"), and `Away.back` when they come back and a routine ran while they were gone (agentd._presence).
+The sessions are what `AgentD._away_sessions` hands over: the coding sessions' views, the dots' own.
 
 Nothing here raises on a row it cannot make sense of, and nothing here reaches the model.
 """
@@ -80,7 +80,23 @@ def read_tail(path: Path | None = None, limit: int = TAIL) -> list[dict]:
     return rows
 
 
+def _routine_item(row: dict, t: float) -> dict | None:
+    """A routine's run: what it is called, and how it went in its own last words. `undo` when it changed the system."""
+    n, ok = row.get("n"), row.get("ok")
+    if row.get("stopped") or row.get("requeued") or not isinstance(n, int) or isinstance(n, bool):
+        return None
+    wrote = row["files"].get("wrote") if isinstance(row.get("files"), dict) else None
+    item = {"key": f"turn:{n}", "kind": "failed" if ok is not True else "changed" if row.get("undo") or wrote else
+            "finished", "title": _cut(row.get("prompt") or "A routine"),
+            "sub": _cut(_first_line(row.get("line"))) or ("" if ok is True else "It did not finish."), "t": t}
+    if row.get("undo") is True:
+        item["undo"] = n
+    return item
+
+
 def _turn_item(row: dict, t: float) -> dict | None:
+    if row.get("origin") == "routine":
+        return _routine_item(row, t)
     prompt = row.get("prompt")
     prompt = prompt.strip() if isinstance(prompt, str) else ""
     ok = row.get("ok")
@@ -137,10 +153,11 @@ def _session_item(s: dict, now: float) -> dict | None:
             "sub": _cut(_first_line(s.get("last"))), "t": t if 0 < t <= now else now, "session": str(key)}
 
 
-def items(rows, sessions=(), *, since: float, now: float) -> list[dict]:
+def items(rows, sessions=(), *, since: float, now: float, undoes: int | None = None) -> list[dict]:
     """What is worth a row since `since`: failures first, then who is waiting, what finished, what
     changed; the newest first within each. A row is {key, kind, title, sub, t} and, where the card has a
-    button for it, "job" or "session" (the id that button acts on)."""
+    button for it, "job" or "session" (the id that button acts on), or "undo". `undoes` is the number of the turn that
+    "undo" would take back now: only that row can offer it."""
     found: dict[str, dict] = {}
     for row in rows or ():
         if not isinstance(row, dict):
@@ -155,6 +172,8 @@ def items(rows, sessions=(), *, since: float, now: float) -> list[dict]:
         else:
             item = None
         if item is not None:
+            if item.get("undo") != undoes:
+                item.pop("undo", None)
             found[item["key"]] = item
     for s in sessions or ():
         item = _session_item(s, now) if isinstance(s, dict) else None
@@ -171,6 +190,8 @@ def _row(item: dict, now: float) -> dict:
         row["button"] = "Open"
     elif "job" in item:
         row["button"] = "Why?"
+    elif "undo" in item:
+        row["button"] = "Undo"
     return row
 
 
@@ -216,9 +237,9 @@ class Away:
     def up(self) -> bool:
         return bool(self._msg["rows"])
 
-    def _build(self, since: float, sessions, now: float, asked: bool) -> dict:
+    def _build(self, since: float, sessions, now: float, asked: bool, undoes: int | None) -> dict:
         since = max(since, now - MAX_LOOKBACK)
-        found = items(read_tail(self._log), sessions, since=since, now=now)
+        found = items(read_tail(self._log), sessions, since=since, now=now, undoes=undoes)
         rows = [_row(i, now) for i in found[:ROWS]]
         if len(found) > ROWS:
             rows.append({"key": "more", "kind": "plain", "title": f"and {len(found) - ROWS} more", "sub": "",
@@ -234,17 +255,26 @@ class Away:
                          "rows": rows}
         return self.message()
 
-    def back(self, since: float, sessions=(), now: float | None = None) -> dict:
+    def back(self, since: float, sessions=(), now: float | None = None, undoes: int | None = None) -> dict:
         """The person is back from a break that began at `since`: the card, when there is anything to say."""
-        return self._build(_number(since), sessions, self._clock() if now is None else now, False)
+        return self._build(_number(since), sessions, self._clock() if now is None else now, False, undoes)
 
-    def ask(self, sessions=(), since: float | None = None, now: float | None = None) -> dict:
+    def ask(self, sessions=(), since: float | None = None, now: float | None = None,
+            undoes: int | None = None) -> dict:
         """The person asked for it. `since` is the last time they were seen to be there (their ask before
         this one); with none, since the card was last seen, or a day when it never was. Always a card."""
         now = self._clock() if now is None else now
         if since is None:
             since = self.seen_at if self.seen_at else now - LOOKBACK
-        return self._build(_number(since), sessions, now, True)
+        return self._build(_number(since), sessions, now, True, undoes)
+
+    def undoes(self, n: int | None) -> bool:
+        """Something was undone, and "undo" takes back turn `n` next: only its row keeps the button. True when the card
+        that is up changed."""
+        gone = [r for r in self._msg["rows"] if r["button"] == "Undo" and r["key"] != f"turn:{n}"]
+        for r in gone:
+            r["button"] = ""
+        return bool(gone)
 
     def seen(self, now: float | None = None) -> bool:
         """The person has seen the card (a click, or their next ask). True when one was up."""

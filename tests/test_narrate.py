@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from bombadil import narrate, providers
+from bombadil import narrate, providers, sysmap
 from bombadil.narrate import IRREVERSIBLE, SYSTEM
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -65,6 +65,16 @@ def test_unknown_commands_use_the_description_or_the_program():
     assert narrate.shell_step("sudo frobnicate").risk == SYSTEM
     assert narrate.shell_step("sudo sh -c 'echo installing; sleep 120'", "Install docker").text == "Installing docker"
     assert narrate.shell_step("python3 -c 'print(1)'", "Check the Python version").text == "Checking the Python version"
+
+
+def test_a_promise_or_a_watcher_that_runs_a_command_says_so_with_its_mark():
+    step = narrate._os_tool("set_watcher", {"title": "New PDFs", "say": "x"})
+    assert (step.text, step.risk, step.command) == ("Keeping an eye on New PDFs", None, None)
+    step = narrate._os_tool("set_watcher", {"title": "New PDFs", "say": "x", "run": "rm -rf ~/Old"})
+    assert step.text == "Keeping an eye on New PDFs, and running a command then"
+    assert (step.risk, step.command, step.done) == (IRREVERSIBLE, "rm -rf ~/Old", None)
+    step = narrate._os_tool("promise", {"title": "Night", "say": "x", "run": "sudo pacman -Syu"})
+    assert (step.text, step.risk) == ("Making a note to tell you: Night, and running a command then", SYSTEM)
 
 
 def test_gerunds():
@@ -602,11 +612,29 @@ def test_the_narrator_remembers_what_a_turn_touched_and_whether_it_drew():
     assert n.drew is True
 
 
+@pytest.mark.parametrize("command, text, done", [
+    ("bombadil-lock", "Locking the screen", "Locked the screen"),
+    ("bombadil-sleep", "Putting the computer to sleep", "Put the computer to sleep"),
+    ("bombadil-lock --has-password", "Running bombadil-lock", None),        # it only asks
+    ("powerprofilesctl set power-saver", "Changing the power setting", "Changed the power setting"),
+    ("powerprofilesctl get", "Checking the power setting", None),
+    ("bluetoothctl connect AA:BB:CC:DD:EE:FF", "Changing the Bluetooth settings", "Changed the Bluetooth settings"),
+    ("bluetoothctl devices Paired", "Checking Bluetooth", None),
+    ("rfkill unblock bluetooth", "Changing the Bluetooth settings", "Changed the Bluetooth settings"),
+])
+def test_what_a_laptop_has_is_said_in_words(command, text, done):
+    step = narrate.shell_step(command)
+    assert (step.text, step.done) == (text, done)
+
+
 def test_the_picture_tools_have_words_for_the_line():
     step = lambda tool, a: narrate.tool_step(f"mcp__bombadil-os__{tool}", a).text  # noqa: E731
     assert step("system_map", {"kind": "network"}) == "Drawing how you're connected"
     assert step("system_map", {"kind": "service", "target": "bluetooth.service"}) == "Drawing what bluetooth needs"
     assert step("system_map", {"kind": "disks"}) == "Drawing your disks"
+    assert step("system_map", {"kind": "computer"}) == "Drawing this computer"
+    assert step("system_map", {"kind": "computer", "target": "wifi"}) == "Drawing this computer"
+    assert set(narrate._MAP_WORDS) == set(sysmap.KINDS)
     assert step("system_map", {}) == "Drawing a picture of the machine"
     assert step("show_card", {"title": "How a VPN works"}) == "Drawing “How a VPN works”"
     assert step("show_card", {}) == "Drawing a picture"

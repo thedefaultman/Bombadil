@@ -1368,7 +1368,8 @@ def test_draft_puts_the_words_in_the_pill_and_sends_nothing(kit, monkeypatch, tm
             assert wait_until(lambda: shell.of("status"), 5000)
             a.draft("Make me a ticketing app", "make-an-app")
             assert wait_until(lambda: shell.of("summon"), 5000)
-            assert shell.of("summon") == [{"type": "summon", "text": "Make me a ticketing app", "tip": True}]
+            assert shell.of("summon") == [
+                {"type": "summon", "id": 1, "text": "Make me a ticketing app", "tip": True}]   # (agentd's count, not the tip)
             assert tips._summoned == {"Make me a ticketing app": "make-an-app"}   # agentd knows whose words
             spin(200)
             assert daemon.next_id == 0 and daemon.pending == [] and daemon.current is None  # no turn, no ask

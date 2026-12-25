@@ -226,6 +226,96 @@ def test_a_turn_streams_its_steps_and_closes_with_undo(bar):
     bar.snap("3-closing-with-undo")
 
 
+KEPT = {"name": "routine-clear-old-installers", "title": "Clear old installers", "when": "Every night at 22:00"}
+
+
+def _kept(bar, *kept, **extra):
+    bar.send(kind="turn_start", turn=1, prompt="every night, clear old installers")
+    bar.send(kind="result", turn=1, ok=True, text="Two went to the trash. I'll do this every night at 22:00.")
+    feed(bar, type="event", kind="turn_end", turn=1, seconds=9, stopped=False, kept=list(kept), **extra)
+
+
+def test_what_a_turn_kept_is_a_chip_beside_its_last_line(bar):
+    _kept(bar, KEPT)
+    assert bar.shown("keptChip") and bar.text("keptWords") == "Clear old installers · Every night at 22:00"
+    assert not bar.shown("undoButton") and not bar.shown("detailsButton")       # nothing to take back
+    bar.snap("closing-with-kept")
+    bar.click("keptStop")
+    assert bar.sent[-1] == {"type": "card_action", "card": "autopilot", "row": KEPT["name"], "action": "stop"}
+    assert not bar.shown("keptChip") and not bar.shown("closingRow")
+    _kept(bar, KEPT, changed=True, summary="Changed it.")
+    assert bar.shown("keptChip") and bar.shown("undoButton") and bar.shown("detailsButton")
+    bar.snap("closing-with-kept-and-undo")
+    bar.click("undoButton")                     # undoing the turn takes what it kept back as well
+    assert not bar.shown("keptChip")
+
+
+def test_the_chip_slides_into_the_dot_and_is_gone(bar):
+    _kept(bar, KEPT, None, {"name": 3}, "x")
+    assert len(bar.items("keptChip")) == 1
+    bar.pill.setProperty("keptAt", time.time() * 1000 - 60_000)
+    bar.pump(0.7)
+    assert not bar.shown("keptChip") and not bar.shown("closingRow") and "every night" in bar.text()
+    _kept(bar, KEPT)
+    bar.send(kind="turn_start", turn=2, prompt="next")
+    assert not bar.shown("keptChip")
+
+
+TEA = {"name": "promise-the-iso-is-done", "title": "The ISO is done", "when": "Once it is so"}
+
+
+LONG = {**KEPT, "title": "Clear old installers out of the folder Downloads"}
+
+
+@pytest.mark.parametrize("width", [380, 421, 480, 560, 640, 720, 820])
+@pytest.mark.parametrize("item", [KEPT, LONG])
+def test_a_chip_leaves_room_for_undo_and_details_and_the_warning(bar, width, item):
+    bar.win.setProperty("width", width)
+    _kept(bar, item, changed=True, irreversible=True, summary="Deleted 3 files.")
+    bar.pump(0.1)
+    line = bar.item("statusLine")
+    for b in [*bar.items("keptStop"), *bar.items("undoButton"), *bar.items("detailsButton")]:
+        x = b.mapToItem(line, QtCore.QPointF(0, 0)).x()
+        assert x + b.width() <= line.width() - 10
+    assert bar.items("keptWords")[0].width() > 60
+
+
+@pytest.mark.parametrize("width, changed", [(820, True), (380, True), (380, False), (820, False)])
+def test_two_chips_and_the_buttons_all_stay_in_the_pill(bar, width, changed):
+    bar.win.setProperty("width", width)
+    _kept(bar, KEPT, TEA, changed=changed, summary="Changed it." if changed else "")
+    bar.pump(0.1)
+    line = bar.item("statusLine")
+    inside = [*bar.items("keptStop"), *bar.items("undoButton"), *bar.items("detailsButton")]
+    assert len(inside) == (4 if changed else 2)
+    boxes = []
+    for b in inside:
+        at = b.mapToItem(line, QtCore.QPointF(0, 0))
+        assert at.x() >= 0 and at.x() + b.width() <= line.width() - 10 and at.y() + b.height() <= line.height() + 0.5
+        boxes.append(QtCore.QRectF(at.x(), at.y(), b.width(), b.height()))
+    assert not any(a.intersects(b) for i, a in enumerate(boxes) for b in boxes[i + 1:])
+    assert all(w.width() > 60 for w in bar.items("keptWords"))
+    bar.snap(f"closing-with-two-kept-{width}{'-and-undo' if changed else ''}")
+
+
+def test_two_chips_leave_together_and_do_not_come_back(bar):
+    _kept(bar, KEPT, TEA)
+    assert len(bar.items("keptChip")) == 2
+    bar.pill.setProperty("keptAt", time.time() * 1000 - 60_000)
+    bar.pump(0.2)
+    seen = []
+    for _ in range(40):
+        bar.pump(0.02)
+        seen.append([c.opacity() for c in bar.items("keptChip")])
+    assert seen[-1] == []
+    # Only ever less of them, and never one that is back after the other went.
+    sums = [sum(s) for s in seen]
+    assert sums == sorted(sums, reverse=True) and not any(len(s) == 1 for s in seen)
+    _kept(bar, KEPT, TEA)
+    bar.click("keptStop")                        # one that is stopped leaves the other where it is
+    assert len(bar.items("keptChip")) == 1
+
+
 def test_the_bars_text_is_set_in_the_themes_family(bar):
     # Every Text the bar draws, in every state that shows one: the theme's family, not whatever
     # fontconfig calls "sans". (The source check is tests/test_theme.py.)
@@ -1231,6 +1321,92 @@ def feed(bar, **msg):
     bar.pump()
 
 
+def _notice(bar, **over):
+    feed(bar, **{"type": "notice", "id": 1, "source": "mail", "line": "x", "tone": "ask", "ttl": 0, "at": 1.0,
+                 "actions": [], **over})
+
+
+def _asked_for(bar, id=1, line="Call the dentist", **over):
+    _notice(bar, id=id, source="autopilot", line=line, tone="done", keep=True, **over)
+
+
+def test_what_you_asked_to_be_told_does_not_wait_for_a_sign_in(bar):
+    bar.send(type="setup", state="signed_out", line="Claude is signed out.", actions=[])
+    assert bar.pill.property("mode") == "setup"
+    _notice(bar, id=9, line="New mail from Sam", tone="ask")
+    assert not bar.pill.property("noticeShown")               # news waits, as it did
+    _asked_for(bar)
+    assert bar.text() == "Call the dentist"
+    bar.call("dismissNotice", 1)
+    assert bar.text() == "Claude is signed out."
+    assert not bar.warnings
+
+
+def test_what_you_asked_to_be_told_comes_over_a_line_that_stays_for_its_card(bar):
+    bar.send(kind="local", turn=None, action="autopilot", phase="done", ok=True, text="1 thing runs on its own.")
+    _card_event(bar, _diagram())
+    bar.pill.setProperty("fadeAfter", 400)
+    _asked_for(bar)
+    assert bar.text() == "1 thing runs on its own."           # an answer is read first
+    bar.pump(1.0)
+    assert bar.text() == "Call the dentist" and bar.pill.property("card") is not None
+    bar.call("dismissNotice", 1)
+    bar.pump(0.1)
+    assert bar.text() == "1 thing runs on its own."
+    assert not bar.item("statusLine").findChild(QtCore.QObject, "lineTimer").property("running")
+    # A new answer has its own time again.
+    bar.send(kind="local", turn=None, action="autopilot", phase="done", ok=True, text="Paused: The site.")
+    bar.pill.setProperty("fadeAfter", 60000)
+    _asked_for(bar, id=2)
+    bar.pump(0.5)
+    assert bar.text() == "Paused: The site."
+    assert not bar.warnings
+
+
+def test_what_you_asked_to_be_told_shows_for_a_moment_while_a_turn_runs_and_after_it(bar):
+    bar.send(kind="turn_start", turn=1, prompt="install blender")
+    bar.send(kind="status", turn=1, text="Installing Blender", source="step")
+    _asked_for(bar, id=1, line="An old one", at=time.time() - 3600)     # (a bar that connects is sent what waits)
+    assert bar.text() == "Installing Blender"
+    _asked_for(bar, id=2, at=time.time())
+    assert bar.text() == "Call the dentist" and bar.pill.property("mode") == "working"
+    bar.pill.setProperty("flashFor", 200)
+    bar.pump(0.6)
+    assert bar.text() == "Installing Blender"
+    bar.send(kind="turn_end", turn=1, seconds=3, changed=False, summary="Installed Blender.")
+    assert bar.text() == "Installed Blender."
+    bar.pill.setProperty("fadeAfter", 100)
+    bar.pump(0.6)
+    assert bar.text() == "Call the dentist"                   # still there, until it is put away
+    assert not bar.warnings
+
+
+def test_a_line_that_counts_the_minutes_down_is_one_piece_of_news_during_a_turn(bar):
+    bar.send(kind="turn_start", turn=1, prompt="install blender")
+    bar.send(kind="status", turn=1, text="Installing Blender", source="step")
+    at = time.time()
+    _asked_for(bar, line="Design review in 5 min", at=at)
+    assert bar.text() == "Design review in 5 min"
+    bar.pill.setProperty("flashFor", 200)
+    bar.pump(0.6)
+    _asked_for(bar, line="Design review in 4 min", at=at)
+    assert bar.text() == "Installing Blender"                 # the turn's line is not taken again each minute
+    bar.send(kind="turn_end", turn=1, seconds=3, changed=False, summary="Installed Blender.")
+    bar.pill.setProperty("fadeAfter", 100)
+    bar.pump(0.6)
+    assert bar.text() == "Design review in 4 min"             # and it says the minutes that are left
+    assert not bar.warnings
+
+
+def test_what_you_asked_to_be_told_is_before_the_news_and_after_a_warning(bar):
+    now = time.time()
+    _asked_for(bar, id=1, at=now - 60)
+    _notice(bar, id=2, line="New mail", at=now)
+    assert bar.text() == "Call the dentist"
+    _notice(bar, id=3, line="That was not your press on Send", tone="error", at=now - 90)
+    assert bar.text() == "That was not your press on Send"
+
+
 def test_every_screens_line_shows_the_same_notice_and_the_cross_on_one_puts_it_away_on_all(bar):
     bar.win.setProperty("screens", 2)
     bar.pump(0.2)
@@ -1361,3 +1537,51 @@ def test_what_the_person_copies_goes_with_the_card_action_and_nothing_else_does(
     assert [m for m in bar.sent if m["type"] == "card_action"] == [
         {"type": "card_action", "card": "msg:n1", "action": "copy_open", "text": "Yes, the 14th."},
         {"type": "card_action", "card": "msg:n1", "action": "dismiss"}]
+
+
+OFFERS = [{"id": "back", "label": "Restart and go back", "primary": False},
+          {"id": "restart", "label": "Restart", "primary": True}]
+
+
+def test_an_updates_buttons_sit_under_its_closing_line_and_stay(bar):
+    bar.call("submit", "update")
+    bar.send(kind="turn_start", turn=1, prompt="Update")
+    bar.send(kind="turn_end", turn=1, seconds=90, changed=True, stopped=False, offers=OFFERS,
+             closing="Updated the kernel. Restart to finish: new kernel.")
+    assert bar.text() == "Updated the kernel. Restart to finish: new kernel."
+    assert bar.shown("offer_back") and bar.shown("offer_restart")
+    bar.pump(0.3)
+    bar.snap("9-update-done")
+    bar.click("offer_restart")
+    assert bar.sent[-1] == {"type": "offer", "turn": 1, "id": "restart"}
+
+
+def test_a_stopped_update_offers_to_finish_and_no_undo(bar):
+    bar.call("submit", "update")
+    bar.send(kind="turn_start", turn=2, prompt="Update")
+    bar.send(kind="turn_end", turn=2, seconds=9, changed=True, stopped=True,
+             line="Stopped after updating Arch's keys. Nothing else was updated.",
+             offers=[{"id": "finish", "label": "Finish it", "primary": True}])
+    assert bar.text().startswith("Stopped after updating")
+    assert bar.shown("offer_finish") and not bar.shown("undoButton")
+    bar.click("offer_finish")
+    assert bar.sent[-1] == {"type": "offer", "turn": 2, "id": "finish"}
+
+
+def test_the_buttons_go_with_the_next_turn(bar):
+    bar.send(kind="turn_start", turn=1, prompt="Update")
+    bar.send(kind="turn_end", turn=1, seconds=3, changed=True, offers=OFFERS, closing="Updated 3 things.")
+    bar.send(kind="turn_start", turn=2, prompt="hello")
+    assert not bar.shown("offer_back") and not bar.shown("offer_restart")
+
+
+def test_a_press_on_the_clock_asks_for_the_updates_card_and_a_second_puts_it_away(bar):
+    bar.call("toggleUpdates")
+    assert bar.sent[-1] == {"type": "updates"}
+    bar.send(type="card", card={"type": "list", "id": "updates", "source": "updates", "title": "Updates",
+                                "rows": [{"id": "all", "title": "3 updates", "actions": []}]})
+    sent = len(bar.sent)
+    bar.call("toggleUpdates")
+    assert len(bar.sent) == sent or bar.sent[-1].get("type") != "updates"
+    assert bar.pill.property("card") is None
+

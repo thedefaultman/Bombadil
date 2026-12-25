@@ -15,8 +15,10 @@ Why it is shaped this way:
 - One meeting in two calendars is one row. People invite their own other address and share calendars, and the
   day must not say that a meeting clashes with itself. Something a day long or longer (a trip, a week on call)
   clashes with nothing and ends no free time, whether its calendar calls it all-day or not.
-- A day is empty only when a look that worked says so. What could not be read, and a calendar that hides its link
-  and has no copy here, is said as that, on the card, in the line and to the agent.
+- What is due at midnight belongs to the day that ends then. A calendar writes it as 00:00 of the next day, and by
+  the time that day begins it is too late.
+- A day is empty only when a look that worked says so. What could not be read, a day the copy does not go as far as,
+  and a calendar that hides its link and has no copy here, is said as that, on the card, in the line and to the agent.
 - Titles, places and names are other people's words. They stand where a title or a name stands, plain and cut.
 - A private calendar link is a key and is never in here. The one place somebody could have pasted one is the
   words of an event, so the address of a calendar file is left out of every text.
@@ -28,6 +30,7 @@ from datetime import date, datetime, timedelta
 from urllib.parse import urlsplit
 
 from . import calls, greet
+from .connect.calendar_setup import is_private_link
 from .connect.cardmake import MAX_ROWS, MAX_SAY, ROW_SUB, card_id, first_name, preview
 from .connect.protocol import MAX_TITLE, plain_text, valid_ref, web_url
 from .greet import Fact
@@ -36,13 +39,12 @@ CARD_ID = "list:today"
 DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 BUSY = "Busy"                  # the title of an event whose calendar gives no names
-DAY_LONG = 24 * 3600
 FREE_MIN = 3600                # a gap this long is worth a row
 DUE_AHEAD = 48 * 3600
 LEAD = 5 * 60                  # a meeting line comes this long before, unless the calendar reminds by itself
 ALARM_MIN, ALARM_MAX = 1, 60   # minutes: a reminder outside these is for packing a bag, not for a call
 LATE = 5 * 60                  # a machine that wakes this long after the start still says the meeting began
-HORIZON = 45 * 86_400          # how far ahead the copy goes
+HORIZON = 45 * 86_400          # how far ahead a copy goes that is whole
 ALL_DAY_KEPT = 3               # the all-day rows a full card keeps before it cuts the end of the day
 ABOUT_KEPT = 3                 # and the rows about a calendar itself, which has no events to show
 MAX_DUE_FACTS = 3
@@ -101,9 +103,14 @@ def _day_name(day: date, today: date, start: bool = True) -> str:
 # -- words --
 
 def _keyless(value) -> str:
-    """The words without the address of a calendar file, which would be a key to the calendar."""
-    return re.sub(r"\S+", lambda m: "" if "/" in m[0] and _KEYED.search(m[0]) else m[0],
-                  str(value if value is not None else ""))
+    """The words without the address of a calendar file, which would be a key to the calendar: what the pill keeps from
+    the agent when it is typed stands in no event either, also inside another address."""
+    def word(m: re.Match) -> str:
+        said = m[0]
+        address = "/" in said or "%2f" in said.lower()
+        return "" if address and (_KEYED.search(said) or is_private_link(said)) else said
+
+    return re.sub(r"\S+", word, str(value if value is not None else ""))
 
 
 def _plain(value, limit: int) -> str:
@@ -131,7 +138,8 @@ def _address(value) -> str | None:
     return url if url and _keyless(url) else None
 
 
-def _page(event: dict) -> str | None:
+def page_of(event: dict) -> str | None:
+    """The event's own page, where a press on its row leads."""
     return _address(event.get("url"))
 
 
@@ -206,6 +214,22 @@ def _due(event: dict) -> bool:
     return event.get("due") is True
 
 
+def _by_midnight(event: dict, tz) -> bool:
+    """Whether it is due at the moment a day ends."""
+    start = event["start"]
+    return _due(event) and event["end"] == start and start == midnight(day_of(start, tz), tz)
+
+
+def _day_on(event: dict, tz) -> date:
+    """The day a timed event is on, or begins on."""
+    return day_of(event["start"] - 1 if _by_midnight(event, tz) else event["start"], tz)
+
+
+def _hour_on(event: dict, tz) -> str:
+    """When it is on that day, in a sentence."""
+    return "midnight" if _by_midnight(event, tz) else hour_of(event["start"], tz)
+
+
 def _days(event: dict, tz=None) -> tuple[date, date]:
     """The first and the last day of an all-day event. A date has no zone, so its own days are used."""
     def day(value) -> date | None:
@@ -226,10 +250,17 @@ def _running(event: dict, now: float) -> bool:
     return event["start"] <= now < event["end"]
 
 
-def _blocks(event: dict) -> bool:
+def _day_long(event: dict, tz) -> bool:
+    """Whether it lasts a day or longer by the clock on the wall: from one midnight to the next also on the day of 23
+    hours."""
+    start, end = (datetime.fromtimestamp(event[k], tz).replace(tzinfo=None) for k in ("start", "end"))
+    return end - start >= timedelta(days=1)
+
+
+def _blocks(event: dict, tz) -> bool:
     """Whether it takes a piece of the day that nothing else can have."""
     return (not _all_day(event) and not _due(event) and event.get("free") is not True
-            and 0 < event["end"] - event["start"] < DAY_LONG)
+            and event["end"] > event["start"] and not _day_long(event, tz))
 
 
 def _folded(events: list[dict]) -> list[dict]:
@@ -237,7 +268,7 @@ def _folded(events: list[dict]) -> list[dict]:
     for the same occurrence in any of them, and a copy made by hand has the same title and times. Two different
     calls are two meetings, and so are two events of one calendar."""
     def least(e: dict) -> tuple:
-        return _call(e) is None, _title(e) == BUSY, -_guests(e), _page(e) is None, e["ref"]
+        return _call(e) is None, _title(e) == BUSY, -_guests(e), page_of(e) is None, e["ref"]
 
     kept: list[dict] = []
     there: dict[tuple, set[tuple[str, str]]] = {}       # what names a meeting -> (calendar, call) of those kept
@@ -260,14 +291,14 @@ def _order(event: dict) -> tuple:
 
 def events_of(events, day: date, tz=None) -> list[dict]:
     """The events that touch `day`, one of each: all-day ones first, then by start. What began the day before
-    and still runs is here; what ended at this day's midnight is not."""
-    lo, hi = midnight(day, tz), midnight(day + timedelta(days=1), tz)
+    and still runs is here; what ended at this day's midnight, or was due then, is not."""
+    lo = midnight(day, tz)
 
     def touches(e: dict) -> bool:
         if _all_day(e):
             first, last = _days(e, tz)
             return first <= day <= last
-        return lo <= e["start"] < hi or e["start"] < lo < e["end"]
+        return _day_on(e, tz) == day or e["start"] < lo < e["end"]
 
     return sorted(_folded([e for e in events or () if _usable(e) and touches(e)]), key=_order)
 
@@ -292,12 +323,13 @@ def day_card(events, calendars, day: date, now: float, tz=None, after=()) -> dic
     is what is looked through for how the next day starts. A row's id is its event's ref; the rows of `_about`, which
     are a calendar's own, come last."""
     at = _Day(day, now, tz)
-    kept = _kept(calendars)
-    copies, about = _copies(kept), _about(kept)
+    known = kept(calendars)
+    copies, about = _copies(known), _about(known)
     todays = events_of(events, day, tz)
     orange = _next_call(todays, now) if day == at.today else None
-    lines = [_line(e, todays, at, e is orange, len(kept) > 1) for e in todays]
-    lines += [] if at.over else _free(todays, at)
+    lines = [_line(e, todays, at, e is orange, len(known) > 1) for e in todays]
+    # Nobody is told they are free of what was not read.
+    lines += _free(todays, at) if not at.over and _whole(known, day, tz) else []
     lines, more = _fit(sorted(lines, key=lambda ln: ln["at"]), MAX_ROWS - min(len(about), ABOUT_KEPT))
     rows = [ln["row"] for ln in lines]
     if not rows and any(map(_as_of, copies)):
@@ -305,15 +337,15 @@ def day_card(events, calendars, day: date, now: float, tz=None, after=()) -> dic
     rows += about[:MAX_ROWS - len(rows)]
     name = {0: "Today · ", 1: "Tomorrow · "}.get((day - at.today).days, "")
     return {"type": "list", "id": CARD_ID, "title": name + _short_day(day), "source": "calendar",
-            "layout": "day", "rows": rows, "say": _say(kept, at.today, tz), "foot": _foot(after, at, more)}
+            "layout": "day", "rows": rows, "say": _say(known, at.today, tz), "foot": _foot(after, at, more, copies)}
 
 
 def _line(e: dict, todays: list[dict], at: _Day, orange: bool, several: bool) -> dict:
     """One event as a row, with what `_fit` has to know about it."""
     due, all_day = _due(e), _all_day(e)
     past = at.over or (not all_day and _ended(e, at.now))
-    clash = [] if past or not _blocks(e) else [
-        o for o in todays if o is not e and _blocks(o) and not _ended(o, at.now)
+    clash = [] if past or not _blocks(e, at.tz) else [
+        o for o in todays if o is not e and _blocks(o, at.tz) and not _ended(o, at.now)
         and e["start"] < o["end"] and o["start"] < e["end"]]
     # What was due earlier today stays red: a calendar does not know whether it was handed in.
     gone = past and (at.over or not due)
@@ -321,9 +353,9 @@ def _line(e: dict, todays: list[dict], at: _Day, orange: bool, several: bool) ->
         "active" if not all_day and _running(e, at.now) else "ok"
     before = not all_day and e["start"] < at.lo
     whole = all_day or (before and e["end"] >= at.hi)
-    call, page = _call(e), _page(e)
-    row = {"id": e["ref"], "title": _title(e), "sub": _sub(e, at, past, clash, several),
-           "when": "all day" if whole else "00:00" if before else hour_of(e["start"], at.tz), "state": state,
+    call, page = _call(e), page_of(e)
+    when = "all day" if whole else "00:00" if before else "24:00" if _by_midnight(e, at.tz) else hour_of(e["start"], at.tz)
+    row = {"id": e["ref"], "title": _title(e), "sub": _sub(e, at, past, clash, several), "when": when, "state": state,
            "actions": [], "opens": {"kind": "url", "value": page} if page else None}
     if call and not past:
         row["actions"] = [{"id": "join", "label": "Join", "style": "primary" if orange else "quiet"}]
@@ -375,7 +407,7 @@ def _quiet_row(key: str, when: str, title: str) -> dict:
 def _free(todays: list[dict], at: _Day) -> list[dict]:
     """The stretches of an hour or more between two events that take time, without those that are over."""
     lines, end = [], None
-    for e in [e for e in todays if _blocks(e)]:
+    for e in [e for e in todays if _blocks(e, at.tz)]:
         if end is not None and e["start"] - end >= FREE_MIN and e["start"] > at.now:
             row = _quiet_row(f"free:{int(end)}", hour_of(end, at.tz), f"Free until {at.clock(e['start'])}")
             lines.append({"row": row, "at": (True, end, True), "gone": False, "whole": False, "free": True})
@@ -424,9 +456,11 @@ def next_change(events, now: float, tz=None) -> float:
 
 # -- how fresh it is --
 
-def _kept(calendars) -> list[dict]:
-    """The calendars that are connected: one still being set up is not one yet."""
-    return [c for c in calendars or () if isinstance(c, dict) and c.get("state") not in ("setup", "off")]
+def kept(calendars) -> list[dict]:
+    """The calendars that are connected. One still being set up is not one yet; one whose link is here and that could
+    not be reached so far says so in its note, and is one that was not read."""
+    return [c for c in calendars or () if isinstance(c, dict)
+            and (c.get("state") not in ("setup", "off") or (c.get("state") == "setup" and bool(c.get("note"))))]
 
 
 def _own_page(calendar: dict) -> str | None:
@@ -444,16 +478,37 @@ def _as_of(calendar: dict) -> float:
     return at if _number(at) and 0 < at <= _LAST_TIME else 0.0
 
 
+def _until(calendar: dict, tz) -> float:
+    """The time up to which a copy has everything, 0 when there is none. One that was kept before copies said so goes as
+    far from its last look as they do."""
+    if not _as_of(calendar):
+        return 0.0
+    until = calendar.get("until")
+    if _number(until) and 0 < until <= _LAST_TIME:
+        return until
+    return midnight(day_of(_as_of(calendar), tz) + timedelta(seconds=HORIZON, days=1), tz)
+
+
+def _covers(calendar: dict, day: date, tz) -> bool:
+    """Whether the copy goes to the end of that day: one that is weeks old has run out, and one with more events than
+    are kept stops before the others."""
+    return midnight(day + timedelta(days=1), tz) <= _until(calendar, tz)
+
+
 def _sure(copies: list[dict], day: date, tz) -> bool:
     """Whether a day with no events in these copies is an empty day: every look worked, and the copy it made goes
-    as far as that day (one that is weeks old has run out)."""
-    return all(c.get("state") == "ok" and _as_of(c) and day <= day_of(_as_of(c), tz) + timedelta(seconds=HORIZON)
-               for c in copies)
+    as far as that day."""
+    return all(c.get("state") == "ok" and _covers(c, day, tz) for c in copies)
+
+
+def _whole(known: list[dict], day: date, tz) -> bool:
+    """Whether all there is of a day is in the copies: none that could not be read, and none that hides its link."""
+    return len(_copies(known)) == len(known) and _sure(known, day, tz)
 
 
 def _why(calendar: dict) -> str:
-    """Why a calendar stopped, in the service's own sentence, or ""."""
-    return _plain(calendar.get("note"), ROW_SUB) if calendar.get("state") == "error" else ""
+    """Why a calendar stopped, or was not read so far, in the service's own sentence, or ""."""
+    return _plain(calendar.get("note"), ROW_SUB) if calendar.get("state") in ("error", "setup") else ""
 
 
 def _calendar_name(calendar: dict, limit: int = MAX_PLACE) -> str:
@@ -463,35 +518,35 @@ def _calendar_name(calendar: dict, limit: int = MAX_PLACE) -> str:
 def unread(calendars) -> str:
     """What says that no calendar could be read, and of the only one why: under the card's title and in the line
     beside it. "" when one was read, or none is connected."""
-    kept = _kept(calendars)
-    copies = _copies(kept)
-    if not kept or any(map(_as_of, copies)):
+    known = kept(calendars)
+    copies = _copies(known)
+    if not known or any(map(_as_of, copies)):
         return ""
     if not copies:
-        return "Your calendar hides its private link. It opens its own page." if len(kept) == 1 else \
+        return "Your calendar hides its private link. It opens its own page." if len(known) == 1 else \
             "Your calendars hide their private links. Each opens its own page."
     whose, have = ("Your calendars", "have") if len(copies) > 1 else \
-        ("Your calendar" if len(kept) == 1 else _calendar_name(copies[0], IN_SAY), "has")
+        ("Your calendar" if len(known) == 1 else _calendar_name(copies[0], IN_SAY), "has")
     lost = any(c.get("state") in ("error", "blocked") for c in copies)
     said = f"{whose} could not be read." if lost else f"{whose} {have} not been read yet."
-    return f"{said} {_why(kept[0])}".rstrip() if len(kept) == 1 else said
+    return f"{said} {_why(known[0])}".rstrip() if len(known) == 1 else said
 
 
-def _say(kept: list[dict], today: date, tz) -> str:
+def _say(known: list[dict], today: date, tz) -> str:
     """"From 2 calendars · as of 08:51 · Office could not be read": the oldest look of those that worked, and
     what could not be read. The only calendar also says why."""
-    if not kept:
+    if not known:
         return "No calendar is connected yet."
-    if sentence := unread(kept):
+    if sentence := unread(known):
         return sentence
-    copies = _copies(kept)
+    copies = _copies(known)
     read = [c for c in copies if _as_of(c)]
     good = [c for c in read if c.get("state") == "ok"]
     shown = good or read
     parts = ["From your calendar" if len(shown) == 1 else f"From {len(shown)} calendars",
              f"as of {_clock(min(map(_as_of, shown)), today, tz)}"]
     if not good:
-        parts.append((len(kept) == 1 and _why(kept[0])) or "could not be renewed")
+        parts.append((len(known) == 1 and _why(known[0])) or "could not be renewed")
     missed = [c for c in copies if c not in shown]
     parts += [_missed(c, today, tz) for c in missed] if len(missed) < 3 else [
         f"{len(missed)} more could not be read"]
@@ -502,25 +557,28 @@ def _missed(calendar: dict, today: date, tz) -> str:
     name = _calendar_name(calendar, IN_SAY)
     if _as_of(calendar):
         return f"{name} not read since {_clock(_as_of(calendar), today, tz)}"
-    return f"{name} is not read yet" if calendar.get("state") == "ok" else f"{name} could not be read"
+    return f"{name} could not be read" if calendar.get("state") in ("error", "blocked") else f"{name} is not read yet"
 
 
-def _foot(after, at: _Day, more: int) -> str:
+def _foot(after, at: _Day, more: int, copies: list[dict]) -> str:
     """How many of the day's events are not on the card, where its list ends, and then how the next day starts."""
     left = f"and {more} more {'today' if at.day == at.today else 'that day'}" if more else ""
-    return ". ".join(part for part in (left, _next_start(after, at)) if part)
+    return ". ".join(part for part in (left, _next_start(after, at, copies)) if part)
 
 
-def _next_start(after, at: _Day) -> str:
-    """How the next day that has anything at a time starts. When all it has is due, that is what is said."""
-    ahead = sorted((e for e in after or () if _usable(e) and not _all_day(e) and e["start"] >= at.hi),
-                   key=_order)
+def _next_start(after, at: _Day, copies: list[dict]) -> str:
+    """How the next day that has anything at a time starts. When all it has is due, that is what is said. A day that is
+    passed over is said to be empty by that, so nothing is said when one of them was not read."""
+    ahead = [(on, e) for e in after or () if _usable(e) and not _all_day(e) and (on := _day_on(e, at.tz)) > at.day]
     if not ahead:
         return ""
-    day = day_of(ahead[0]["start"], at.tz)
-    that_day = [e for e in ahead if day_of(e["start"], at.tz) == day]
+    day = min(on for on, _ in ahead)
+    eve = day - timedelta(days=1)
+    if eve > at.day and not _sure(copies, eve, at.tz):
+        return ""
+    that_day = sorted((e for on, e in ahead if on == day), key=_order)
     event = next((e for e in that_day if not _due(e) and e.get("free") is not True), that_day[0])
-    when = hour_of(event["start"], at.tz)
+    when = _hour_on(event, at.tz)
     if _due(event):
         return f"{_due_title(event, IN_LINE)} is due {_day_name(day, at.today, False)} at {when}"
     return f"{_day_name(day, at.today)} starts at {when} with {_title(event, IN_LINE)}"
@@ -533,16 +591,16 @@ def day_line(events, now: float, tz=None, day: date | None = None, calendars=Non
     said to be empty as far as `calendars` could be read; without them they all count as read."""
     today = day_of(now, tz)
     day = day or today
-    todays = events_of(events, day, tz)
+    todays, known = events_of(events, day, tz), kept(calendars)
     if not todays:
-        return _nothing(_kept(calendars), day, today, tz)
+        return _nothing(known, day, today, tz)
     timed = [e for e in todays if not _all_day(e) and (day != today or not _ended(e, now))]
-    timed.sort(key=lambda e: e["end"] - e["start"] >= DAY_LONG)      # a week on call is not how a day begins
+    timed.sort(key=lambda e: _day_long(e, tz))      # a week on call is not how a day begins
     whole = sorted((e for e in todays if _all_day(e)), key=lambda e: not _due(e))
     left = 0
     if timed:
         first, left = timed[0], len(timed) - 1
-        title, at = _title(first, IN_LINE), hour_of(first["start"], tz)
+        title, at = _title(first, IN_LINE), _hour_on(first, tz)
         if _due(first):
             line = f"{_due_title(first, IN_LINE)} is due at {at}"
         elif _running(first, now) or first["start"] < midnight(day, tz):
@@ -554,24 +612,28 @@ def day_line(events, now: float, tz=None, day: date | None = None, calendars=Non
         line = f"{_title(whole[0], IN_LINE)}, all day" if not _due(whole[0]) else \
             f"{_due_title(whole[0], IN_LINE)} is due{' today' if day == today else ''}"
     else:
-        line = "Nothing left today" if _sure(_copies(_kept(calendars)), day, tz) else "Nothing left that I could read"
+        return f"Nothing left today. {_pages(known)}".rstrip() if _sure(_copies(known), day, tz) else \
+            "Nothing left that I could read."
     if left:
         line += f", {'then' if timed else 'and'} {left} more"
     return f"{line}." if day == today else f"{_day_name(day, today)}: {line}."
 
 
-def _nothing(kept: list[dict], day: date, today: date, tz) -> str:
-    """The line of a day with no events, which is a free day only when every calendar says so. One that hides its
-    link says nothing of the day, so it is named."""
-    if sentence := unread(kept):
+def _pages(known: list[dict]) -> str:
+    """The calendars that hide their link, which say nothing of the day: "Office opens its own page.", or ""."""
+    hidden = [_calendar_name(c, IN_SAY) for c in known if _own_page(c)]
+    pages = "opens its own page" if len(hidden) == 1 else "open their own pages"
+    return f"{_and_more(hidden[:2], len(hidden))} {pages}." if hidden else ""
+
+
+def _nothing(known: list[dict], day: date, today: date, tz) -> str:
+    """The line of a day with no events, which is a free day only when every calendar says so."""
+    if sentence := unread(known):
         return sentence
-    if not _sure(_copies(kept), day, tz):
+    if not _sure(_copies(known), day, tz):
         return f"{NOTHING_READ}." if day == today else \
             f"{_day_name(day, today)}: {NOTHING_READ[0].lower()}{NOTHING_READ[1:]}."
-    hidden = [_calendar_name(c, IN_SAY) for c in kept if _own_page(c)]
-    pages = "opens its own page" if len(hidden) == 1 else "open their own pages"
-    return f"{NOTHING} {_day_name(day, today, False)}." + (
-        f" {_and_more(hidden[:2], len(hidden))} {pages}." if hidden else "")
+    return f"{NOTHING} {_day_name(day, today, False)}. {_pages(known)}".rstrip()
 
 
 # -- the welcome line --
@@ -583,7 +645,7 @@ def facts(events, now: float, tz=None, hours: bool = True) -> list[Fact]:
     the wrong one."""
     today = day_of(now, tz)
     out = []
-    first = next((e for e in events_of(events, today, tz) if _blocks(e) and e["start"] > now), None) if hours else None
+    first = next((e for e in events_of(events, today, tz) if _blocks(e, tz) and e["start"] > now), None) if hours else None
     if first:
         title = _title(first, IN_FACT)
         title = "A meeting" if title == BUSY else title
@@ -605,7 +667,7 @@ def _due_soon(events, now: float, tz) -> list[tuple[dict, date]]:
             day = _days(e, tz)[1]
             by = midnight(day + timedelta(days=1), tz)
         else:
-            day, by = day_of(e["start"], tz), e["start"]
+            day, by = _day_on(e, tz), e["start"]
         if now < by <= now + DUE_AHEAD:
             found.append((by, e, day))
     return [(e, day) for _, e, day in sorted(found, key=lambda f: (f[0], f[1]["ref"]))]
@@ -621,7 +683,7 @@ def _due_words(event: dict, day: date, today: date, tz) -> str:
     said = ""
     if near:
         said = greet.phrase("due_date", title=title, day=near) if _all_day(event) else \
-            greet.phrase(f"due_{near}", title=title, time=hour_of(event["start"], tz))
+            greet.phrase(f"due_{near}", title=title, time=_hour_on(event, tz))
     return said or greet.phrase("due_day", title=title, day=DAYS[day.weekday()])
 
 
@@ -710,43 +772,54 @@ def _hours(event: dict, day: date, tz) -> str:
 def day_text(events, calendars, days, now: float, tz=None) -> str:
     """The days as lines of words for the agent: how fresh each calendar is, then each day with an event a
     line, its ref last. Titles, places and names are other people's words, and the caller marks them as that. A day
-    is said to have nothing only when a calendar was read, because the model tells the person what it says."""
+    is said to have nothing only as far as the calendars were read, because the model tells the person what it says."""
     today = day_of(now, tz)
     zone = getattr(tz, "key", None) or datetime.fromtimestamp(now, tz).astimezone(tz).tzname()
     lines = [f"Now it is {_short_day(today)} {today.year}, {hour_of(now, tz)}. Times are in {zone}."]
-    kept = _kept(calendars)
-    known = any(map(_as_of, _copies(kept)))
-    for c in kept:
+    known = kept(calendars)
+    copies = _copies(known)
+    read = [c for c in copies if _as_of(c)]
+    for c in known:
         if _own_page(c):
+            opens = "The word today opens its own page" if len(known) == 1 else \
+                "Its row on the card of the word today opens its own page"
             lines.append(f"Calendar {_calendar_name(c)}: it hides its private link, so none of its events are here. "
-                         "The word today opens its own page for the person.")
+                         f"{opens} for the person.")
             continue
         as_of, ok = _as_of(c), c.get("state") == "ok"
-        read = f"as of {_clock(as_of, today, tz)}" + ("" if ok else ", could not be renewed") if as_of else \
-            "not read yet" if ok else "could not be read"
-        lines.append(f"Calendar {_calendar_name(c)}: {read}. {_plain(c.get('note'), MAX_SAY)}".rstrip())
-    empty: list[date] = []
+        fresh = f"as of {_clock(as_of, today, tz)}" + ("" if ok else ", could not be renewed") if as_of else \
+            "could not be read" if c.get("state") in ("error", "blocked") else "not read yet"
+        lines.append(f"Calendar {_calendar_name(c)}: {fresh}. {_plain(c.get('note'), MAX_SAY)}".rstrip())
+    empty: list[date] = []       # days with nothing on them that follow each other and are as well known
+    said = ""
 
     def say_empty() -> None:
         if empty:
-            lines.append(f"\nNothing on {_short_day(empty[0])}"
-                         + (f" to {_short_day(empty[-1])}." if len(empty) > 1 else "."))
+            span = _short_day(empty[0]) + (f" to {_short_day(empty[-1])}" if len(empty) > 1 else "")
+            lines.append("\n" + said.format(span))
             empty.clear()
 
     for day in days:
         todays = events_of(events, day, tz)
-        if todays or (empty and day != empty[-1] + timedelta(days=1)):
+        how = "Nothing on {}." if _whole(known, day, tz) else \
+            "Nothing on {} in what could be read, so it is not known to be free." \
+            if any(_covers(c, day, tz) for c in read) else \
+            "The copy does not go as far as {}, so it is not known to be free."
+        if todays or how != said or (empty and day != empty[-1] + timedelta(days=1)):
             say_empty()
         if not todays:
-            if known:
+            said = how
+            if read:
                 empty.append(day)
             continue
         near = {-1: " (yesterday)", 0: " (today)", 1: " (tomorrow)"}.get((day - today).days, "")
         lines.append(f"\n{_short_day(day)} {day.year}{near}")
         for e in todays:
             lines.append(" | ".join([_hours(e, day, tz), _field(_title(e, MAX_TITLE)), *_details(e)]))
+        if not all(_covers(c, day, tz) for c in read):
+            lines.append("The copy does not go to the end of this day, so there may be more on it.")
     say_empty()
-    if not known:
+    if not read:
         lines.append("\nNo calendar could be read, so nothing here says that a day is free.")
     return "\n".join(lines)
 
@@ -756,7 +829,7 @@ def event_text(event: dict, tz=None) -> str:
     can pass for a line of the event's own."""
     if not _usable(event):
         return "That event has no time I can read."
-    day = _days(event, tz)[0] if _all_day(event) else day_of(event["start"], tz)
+    day = _days(event, tz)[0] if _all_day(event) else _day_on(event, tz)
     lines = [f"title: {_field(_title(event, MAX_TITLE))}",
              f"when: {_short_day(day)} {day.year}, {_hours(event, day, tz)}", *_details(event)]
     notes = _keyless(plain_text(event.get("notes"))).strip()
@@ -766,4 +839,4 @@ def event_text(event: dict, tz=None) -> str:
 
 
 __all__ = ["CARD_ID", "day_card", "day_line", "day_of", "day_text", "event_text", "events_of", "facts", "hour_of",
-           "meeting_due", "meeting_line", "meeting_times", "midnight", "next_change", "unread"]
+           "kept", "meeting_due", "meeting_line", "meeting_times", "midnight", "next_change", "page_of", "unread"]

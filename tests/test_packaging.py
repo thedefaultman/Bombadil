@@ -4,6 +4,7 @@ Nothing here builds a package or needs pacman: the PKGBUILD's package() is run i
 and the migrate steps on a fake root with a fake systemctl. A real build and install is checked in a container by hand.
 """
 
+import configparser
 import os
 import re
 import shutil
@@ -119,7 +120,8 @@ def test_the_pkgbuild_says_what_the_package_is():
     assert "options=(!strip !debug !docs !emptydirs)" in text
     # The files a person may edit and an update must not overwrite (the sudoers file is one: a person who tightens
     # NOPASSWD keeps the rule, and the new file comes beside it as .pacnew, which sudo skips for its dot).
-    assert pkgbuild_backup() == ["etc/bombadil/config.toml", "etc/pacman.d/bombadil.conf", "etc/sudoers.d/bombadil"]
+    # The repository file with its signature policy is not here: it is Bombadil's, and an update puts it back. The channel is.
+    assert pkgbuild_backup() == ["etc/bombadil/config.toml", "etc/pacman.d/bombadil-channel", "etc/sudoers.d/bombadil"]
     assert [b for b in pkgbuild_backup() if not (PAYLOAD / b).is_file()] == []
     # The installer gets the sudoers file from the package, as pacstrap installs it, and neither copies nor rewrites it,
     # so it does not depend on an update replacing it.
@@ -253,7 +255,6 @@ def test_the_package_version_is_the_utc_day_of_the_build_time_in_every_time_zone
 LOCAL_CLOCK_STAMPS = {
     ("scripts/wsl-vm.sh", "%Y%m%d-%H%M%S"),
     ("packaging/bombadil/root/usr/bin/bombadil-install", "%Y%m%d-%H%M%S"),
-    ("packaging/bombadil/root/usr/bin/bombadil-rollback", "%Y%m%d-%H%M%S"),
     ("packaging/bombadil/root/usr/share/bombadil/migrate/run", "%Y-%m-%dT%H:%M:%S%z"),
 }
 
@@ -324,7 +325,7 @@ def test_the_iso_build_makes_the_package_and_reads_it_back_from_the_image_tree()
     assert text.index("export SOURCE_DATE_EPOCH=") < text.index('"$root/scripts/build-package.sh" "$work/repo"')
     assert '"$root/scripts/pacman-conf-with-repo.sh" "$root/iso/pacman.conf" "$profile/pacman.conf" "$work/repo"' in text
     assert 'cp -a "$work/repo" "$profile/airootfs/var/lib/bombadil/repo"' in text
-    assert 'echo bombadil >> "$profile/packages.x86_64"' in text
+    assert "for pkg in bombadil bombadil-keyring; do" in text and 'echo "$pkg" >> "$profile/packages.x86_64"' in text
     # A work directory that is reused skips pacstrap, so the build tree is removed first.
     assert text.index('rm -rf "$work/build"') < text.index("mkarchiso -v")
     # After mkarchiso, and before the image is read back, the tree is asked for what the package should have left.
@@ -349,7 +350,7 @@ def test_the_image_pacman_conf_gets_the_repository_above_core_and_the_source_fil
     section = lines.index("[bombadil]")
     assert section < lines.index("[core]") < lines.index("[extra]")
     block = lines[section:lines.index("[core]")]
-    assert block[:3] == ["[bombadil]", "SigLevel = Optional TrustAll", f"Server = file://{repo}"]
+    assert block[:3] == ["[bombadil]", "SigLevel = Never", f"Server = file://{repo}"]
     # Everything else is the source file, in order.
     assert [ln for ln in lines if ln not in block] == source.splitlines()
     # The same file again changes nothing about the source, and a file with no [core] is refused.
@@ -366,12 +367,32 @@ def test_the_image_pacman_conf_gets_the_repository_above_core_and_the_source_fil
 
 # -- the enable lists and the units -----------------------------------------------------------------------------------
 
+# Units of other packages that Bombadil turns on, and the package each is from (looked up on Arch, 2026-12-25: all three
+# have an [Install] section and are off by default there).
+def test_networkmanager_asks_nothing_of_broadcoms_own_driver_that_it_cannot_do():
+    c = configparser.ConfigParser()
+    c.read(PAYLOAD / "usr/lib/NetworkManager/conf.d/31-bombadil-broadcom-wl.conf")
+    assert {s.split("-")[0] for s in c.sections()} == {"device", "connection"}
+    assert all(c[s]["match-device"] == "driver:wl" for s in c.sections()), "every other chip keeps the defaults"
+    values = {k: v for s in c.sections() for k, v in c[s].items()}
+    assert values["wifi.scan-rand-mac-address"] == "no" and values["wifi-sec.pmf"] == "1"
+
+
+FOREIGN_UNITS = {"bluetooth.service": "bluez", "power-profiles-daemon.service": "power-profiles-daemon",
+                 "cups.socket": "cups", "linux-modules-cleanup.service": "kernel-modules-hook"}
+
+
 def test_the_enable_lists_name_units_that_exist_have_an_install_section_and_leave_out_the_ones_started_elsewhere():
     for kind in ("system", "user"):
         names = enable_list(kind)
         assert names and len(names) == len(set(names)), kind
         for name in names:
-            assert re.fullmatch(r"[\w@.-]+\.service", name), name
+            assert re.fullmatch(r"[\w@.-]+\.(service|socket|timer)", name), name
+            if kind == "system" and name in FOREIGN_UNITS:
+                # Another package's: that package is always there, or enabling the unit would fail.
+                assert FOREIGN_UNITS[name] in pkgbuild_depends(), f"{name} needs {FOREIGN_UNITS[name]}"
+                assert not (UNITS / kind / name).exists(), f"{name} is {FOREIGN_UNITS[name]}'s to ship"
+                continue
             unit = UNITS / kind / name
             assert unit.is_file(), f"{name} is listed but there is no {kind} unit of that name"
             assert has_install_section(unit), f"{name} has no [Install] section, so enabling it does nothing"
@@ -381,16 +402,18 @@ def test_the_enable_lists_name_units_that_exist_have_an_install_section_and_leav
     assert not [n for n in ("bombadil-agentd", "bombadil-shell") if has_install_section(UNITS / "user" / f"{n}.service")]
     # And the other way round: a unit with an [Install] section that nobody lists would never be turned on.
     for kind in ("system", "user"):
-        wanted = sorted(p.name for p in (UNITS / kind).glob("*.service") if has_install_section(p))
-        assert wanted == sorted(enable_list(kind)), kind
-    # The image keeps only its own two units and their links; none of the package's.
-    assert not [p for p in (AIROOTFS / "etc/systemd").rglob("bombadil-*") if p.name not in ("bombadil-live.service",)]
+        wanted = sorted(p.name for unit in ("*.service", "*.timer") for p in (UNITS / kind).glob(unit)
+                        if has_install_section(p))
+        assert wanted == sorted(set(enable_list(kind)) - set(FOREIGN_UNITS)), kind
+    assert set(FOREIGN_UNITS) <= set(enable_list("system"))
+    # The image keeps only the stick's own units and their links; none of the package's.
+    assert {p.name for p in (AIROOTFS / "etc/systemd").rglob("bombadil-*")} == {"bombadil-live.service", "bombadil-live-drivers.service"}
 
 
 def test_every_unit_starts_a_command_the_package_links_or_ships():
     commands = {p.name for p in (ROOT / "bin").iterdir() if p.is_file()} | {p.name for p in (PAYLOAD / "usr/bin").iterdir()}
-    # greetd's own command, started by the drop-in: another package's, which this one depends on.
-    foreign = {"greetd": "greetd"}
+    # greetd's own command, started by the drop-in, and hypridle's: other packages', which this one depends on.
+    foreign = {"greetd": "greetd", "hypridle": "hypridle"}
     depends = set(pkgbuild_depends())
     seen = []
     for unit in [*UNITS.rglob("*.service"), *UNITS.rglob("*.conf")]:
@@ -410,8 +433,12 @@ def test_every_unit_starts_a_command_the_package_links_or_ships():
 def test_the_greetd_drop_in_runs_greetd_with_the_packages_config_after_clearing_the_one_it_has():
     drop_in = UNITS / "system/greetd.service.d/bombadil.conf"
     lines = [ln for ln in drop_in.read_text().splitlines() if ln.strip() and not ln.startswith("#")]
-    # An empty ExecStart= first, or systemd would refuse a second command for a service that has one.
-    assert lines == ["[Service]", "ExecStart=", "ExecStart=/usr/bin/greetd -c /usr/share/bombadil/greetd/config.toml"]
+    # An empty ExecStart= first, or systemd would refuse a second command for a service that has one. The wait for the
+    # graphics driver comes before it, with "-": whatever became of it, greetd starts.
+    wait = "/usr/share/bombadil/greetd/wait-for-graphics"
+    assert lines == ["[Service]", f"ExecStartPre=-{wait}", "ExecStart=",
+                     "ExecStart=/usr/bin/greetd -c /usr/share/bombadil/greetd/config.toml"]
+    assert os.access(PAYLOAD / wait.lstrip("/"), os.X_OK)
     assert (PAYLOAD / "usr/share/bombadil/greetd/config.toml").is_file()
     assert not (AIROOTFS / "etc/greetd").exists() and not (PAYLOAD / "etc/greetd").exists()
 
@@ -429,21 +456,24 @@ def server_lines(path: Path) -> list[str]:
     return [ln for ln in path.read_text().splitlines() if ln.strip() and not ln.startswith("#")]
 
 
-def test_a_release_lists_only_the_copy_on_the_image_and_a_test_build_puts_the_laptops_host_first(tmp_path):
+def test_a_release_requires_a_signature_and_a_test_build_puts_the_laptops_host_first(tmp_path):
     conf = "etc/pacman.d/bombadil.conf"
-    # The file in the source tree is what a release ships: SigLevel and the copy on the image, and a comment first.
-    assert server_lines(PAYLOAD / conf) == ["SigLevel = Optional TrustAll", "Server = file:///var/lib/bombadil/repo"]
+    # The file in the source tree is what a release ships: every package and the database signed, the channel, and the
+    # copy on the image, with a comment first that says what the file is.
+    assert server_lines(PAYLOAD / conf) == ["SigLevel = Required DatabaseRequired", "Include = /etc/pacman.d/bombadil-channel",
+                                            "Server = file:///var/lib/bombadil/repo"]
     assert (PAYLOAD / conf).read_text().startswith("#"), "a comment says what the file is"
+    assert "TrustAll" not in (PAYLOAD / conf).read_text() and "Optional" not in (PAYLOAD / conf).read_text()
     # No file of the release names the address, bar the smoke test that reaches the host on the laptop.
     release = stage(tmp_path / "release")
     named = [p.relative_to(release).as_posix() for p in release.rglob("*")
              if p.is_file() and not p.is_symlink() and b"10.0.2.2" in p.read_bytes()]
     assert [n for n in named if n != "usr/bin/bombadil-smoke"] == []
     assert (release / conf).read_bytes() == (PAYLOAD / conf).read_bytes()
-    # A build made for a test VM lists the host first (QEMU and WSL guests see it at 10.0.2.2), then the copy.
+    # A build made for a test VM lists the host first (QEMU and WSL guests see it at 10.0.2.2), then the channel and the copy.
     dev = stage(tmp_path / "dev", dev_server=True)
-    assert server_lines(dev / conf) == ["SigLevel = Optional TrustAll", "Server = http://10.0.2.2:8123",
-                                        "Server = file:///var/lib/bombadil/repo"]
+    assert server_lines(dev / conf) == ["SigLevel = Required DatabaseRequired", "Server = http://10.0.2.2:8123",
+                                        "Include = /etc/pacman.d/bombadil-channel", "Server = file:///var/lib/bombadil/repo"]
     assert stat.S_IMODE((dev / conf).stat().st_mode) == stat.S_IMODE((release / conf).stat().st_mode)
     # That file is the only difference between the two builds.
     differ = subprocess.run(["diff", "-rq", str(release), str(dev)], capture_output=True, text=True).stdout
@@ -800,7 +830,8 @@ def test_a_unit_that_would_not_enable_stays_out_of_the_ledger_and_the_transactio
     assert r.stdout.strip() == "rc=0"
     assert r.stderr.strip().splitlines() == ["bombadil: could not enable bombadil-mail.service (user); it stays off"]
     ledger = (root / "var/lib/bombadil/enabled-units").read_text().splitlines()
-    assert "user bombadil-mail.service" not in ledger and len(ledger) == 5
+    assert "user bombadil-mail.service" not in ledger
+    assert len(ledger) == len(enable_list("system")) + len(enable_list("user")) - 1
     # The others were not held up by it, and the next upgrade tries it again.
     assert "--global enable bombadil-browserd.service" in calls(tmp_path)
     env["SYSTEMCTL_FAIL"] = ""

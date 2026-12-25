@@ -12,17 +12,25 @@
 #                                     # installed disk: it updates with pacman, checks the result, undoes it over a reboot
 #   REUSE_DISK=1 MODE=update scripts/test-vm.sh
 #                                     # the same on the disk an earlier MODE=update run left, without the install
+#   MODE=recover scripts/test-vm.sh   # install, break the installed desktop, and watch it go back on the third start
+#                                     # after two that did not work (four starts: give it a long TIMEOUT)
 #   MODE=installed scripts/test-vm.sh # boot the disk the last install run left (its second boot), at the password prompt too
 #   TIMEOUT=2400 scripts/test-vm.sh   # uses KVM if /dev/kvm exists, else software emulation (slow)
 #
 # The install modes need an ISO built with BOMBADIL_TEST_ENTRIES=1 (scripts/build-in-container.sh), which has
 # the boot entries that run them. The ISO is attached as a USB stick with 8 GB of memory, which is how the
-# installer meets copy-to-RAM on a real stick.
+# installer meets copy-to-RAM on a real stick. (MENU_DOWN counts from the first entry; the safe graphics entry sorts
+# after them all. BOMBADIL_NO_DRIVERS=1 makes that ISO about 490 MB smaller. Every mode runs on it too, but then
+# MODE=install-encrypted cannot add NVIDIA's driver from the stick, which it does when the ISO has it.)
 # MODE=update builds the package a second time (scripts/build-in-container.sh package, into out/repo) with a newer
 # release number and a commit that ends in +update, and serves out/repo on 127.0.0.1:8123 while the VM runs: QEMU's
 # user network shows the host to the guest as 10.0.2.2, which is where /etc/pacman.d/bombadil.conf looks first. That line
 # is in the file of a build made with BOMBADIL_DEV_SERVER=1 only (BOMBADIL_TEST_ENTRIES=1 implies it), and the newer package
 # is built with it too: pacman would replace the unmodified file on the disk with one that lacks the line.
+# The repository is signed, and the VM requires it (SigLevel = Required in that file). The image trusts the development key
+# in out/dev-signing, the one the build of the ISO made (scripts/build-package.sh makes it on a first build and keeps it) and
+# signed with; the newer package is built in the same checkout, so in the same folder, and is signed with the same key,
+# which is what the VM takes. A key made anew is one no image has heard of, so the run stops before it starts when it sees that.
 # QEMU's own option syntax has commas in it (-accel tcg,thread=multi); they are not array separators.
 # shellcheck disable=SC2054
 set -euo pipefail
@@ -47,6 +55,18 @@ need_entries() {  # need_entries ISO TEXT
   grep -aqF -- "$2" "$1" || { echo "$1 has no boot entry for $2: build it with BOMBADIL_TEST_ENTRIES=1 scripts/build-in-container.sh"; exit 2; }
 }
 
+# The key the newer package is signed with is the one in out/dev-signing, whatever that folder holds when it is built, and
+# the image trusts the one that signed its own repository. A folder that is gone is made anew by the build, with a key no
+# image has heard of, and the VM would refuse the update after the longest part of the run. So the folder has to be there
+# before anything is touched, and the key in it has to be one the image trusts: the smoke test of the install prints them
+# (`NOTE the image trusts FINGERPRINT...`), and when its log is here they are compared before the package is built.
+dev_key_file="$root/out/dev-signing/fingerprint"
+need_dev_key() {
+  [[ -s "$dev_key_file" ]] && return 0
+  echo "out/dev-signing holds no key, so the ISO was built with another one and the VM would refuse a package signed with a new one: build the ISO again (scripts/build-in-container.sh), which makes the key there and keeps it"
+  exit 2
+}
+
 # What this script starts in the background (the VM, the server of the update) ends with it.
 bg=()
 cleanup() { (( ${#bg[@]} == 0 )) || kill "${bg[@]}" 2>/dev/null || true; }
@@ -55,9 +75,10 @@ trap cleanup EXIT
 disk="$out/disk.qcow2"
 case "$mode" in
   live|installed) ;;
-  install|install-encrypted|refresh) rm -f "$disk"; qemu-img create -q -f qcow2 "$disk" 40G ;;
+  install|install-encrypted|refresh|recover) rm -f "$disk"; qemu-img create -q -f qcow2 "$disk" 40G ;;
   update)
     need_entries "$iso" "bombadil.smoke=install-update"
+    need_dev_key
     if [[ "${REUSE_DISK:-}" ]]; then
       [[ -f "$disk" ]] || { echo "REUSE_DISK=1 needs the disk an earlier MODE=update run left ($disk): run it once without"; exit 2; }
     else
@@ -95,6 +116,15 @@ KEYBOARD=(-device virtio-keyboard)
 # span lines (for "this, and later that").
 finished() { if [[ "${PCRE:-}" ]]; then grep -aPzq "$2" "$1"; else grep -aqE "$2" "$1"; fi; }
 
+# started_wrong_entry LOG: succeeds, and sets wrong_entry, when the smoke test of the VM says it started another mode than WANT_START.
+started_wrong_entry() {
+  local got
+  [[ -n "${WANT_START:-}" ]] || return 1
+  got=$(grep -aom1 "BOMBADIL-SMOKE: START mode=[a-z-]*" "$1" | cut -d= -f2 | tr -d '\r' || true)
+  [[ -n "$got" && "$got" != "$WANT_START" ]] || return 1
+  wrong_entry=$got
+}
+
 # type_keys TEXT: the QMP key names that type TEXT (lower case, digits, dash), then Enter.
 type_keys() {
   local t=$1 i c
@@ -108,7 +138,21 @@ type_keys() {
 # boot NAME DONE_PATTERN [qemu args...]: run one VM until the pattern shows up in its serial log.
 #   TYPE_WHEN=PATTERN TYPE_TEXT=TEXT  types TEXT once PATTERN is on the serial log (GRUB's password prompt)
 #   STOP=1                            ends the VM at the pattern instead of waiting for it to power off
+#   WANT_START=MODE                   the mode the picked menu entry has to start (the smoke test's own START line)
+# A key press the menu does not take picks the entry next to the one meant: that is seen on the START line, before
+# the smoke test has touched the disk, and the VM is started again (boot_once says which entry came up in wrong_entry).
+wrong_entry=""
 boot() {
+  local try
+  for try in 1 2 3; do
+    wrong_entry=""
+    boot_once "$@"
+    [[ -z "$wrong_entry" ]] && return 0
+    echo "$1: the menu started mode=$wrong_entry and not mode=${WANT_START}: a key press was lost. Starting again (try $try of 3)"
+  done
+  echo "$1: the menu never started mode=${WANT_START}"; exit 1
+}
+boot_once() {
   local name=$1 done=$2; shift 2
   local log="$out/$name.serial.log" qmp="$out/$name.qmp.sock"
   : > "$log"; rm -f "$qmp" "$out/$name".keys.* "$out/$name"-*.png "$out/$name"-*.png.ppm
@@ -130,6 +174,7 @@ boot() {
   fi
   local start typed=0; start=$(date +%s)
   while kill -0 $pid 2>/dev/null; do
+    started_wrong_entry "$log" && break
     finished "$log" "$done" && break
     if [[ "${TYPE_WHEN:-}" ]]; then
       # Once for every time the prompt has shown: the installed system restarts itself once (the undo applies on boot).
@@ -156,21 +201,35 @@ boot() {
     sleep 2
   done
   python3 "$root/scripts/qmp.py" "$qmp" screenshot "$out/$name-last.png" 2>/dev/null || true
-  [[ -z "${STOP:-}" ]] || kill $pid 2>/dev/null || true
+  started_wrong_entry "$log" || true
+  [[ -z "${STOP:-}" && -z "$wrong_entry" ]] || kill $pid 2>/dev/null || true
   wait $pid || true
   unset 'bg[${#bg[@]}-1]'
   echo "--- $name ---"
   grep -a "BOMBADIL-SMOKE" "$log" || echo "no smoke output; see $log"
 }
 
+# The key of the newer package is the image's: see need_dev_key. Compared when the install has printed what the image trusts.
+dev_key_is_the_images() {
+  local fpr trusted
+  fpr=$(cat "$dev_key_file")
+  trusted=$(sed -n 's/^BOMBADIL-SMOKE: NOTE the image trusts //p' "$out/live-install.serial.log" 2>/dev/null | tr -d '\r' | head -n 1 || true)
+  if [[ -n "$trusted" ]] && ! grep -qw "$fpr" <<<"$trusted"; then
+    echo "the image trusts $trusted, and out/dev-signing holds $fpr: the ISO was built with another development key, and the VM would refuse this package. Build the ISO again, or put back the folder it was built with"
+    return 2
+  fi
+}
+
 # The package the update installs: a newer build of this checkout, made in the same kind of container as the ISO and
 # served on the host's loopback. Its release number is the time now, which is above the image's (a count of commits),
-# and its commit says +update, which is how the VM tells it from the one it had.
+# and its commit says +update, which is how the VM tells it from the one it had. It is signed with the development key
+# of out/dev-signing, and the image trusts that one (need_dev_key and dev_key_is_the_images).
 serve_update() {
   local day commit server
+  dev_key_is_the_images || exit 2
   if [[ "$(basename "$iso")" =~ ^bombadil-([0-9]{4}\.[0-9]{2}\.[0-9]{2})- ]]; then day=${BASH_REMATCH[1]}; else day=$(date -u +%Y.%m.%d); fi
   commit=$(git -C "$root" rev-parse --short HEAD 2>/dev/null || echo unknown)
-  echo "Building the newer package ($commit+update, version $day) into out/repo..."
+  echo "Building the newer package ($commit+update, version $day) into out/repo, signed with the development key $(cat "$dev_key_file")..."
   BOMBADIL_DEV_SERVER=1 BOMBADIL_COMMIT="$commit+update" BOMBADIL_PKGREL="$(date +%s)" BOMBADIL_PKGVER="$day" \
     "$root/scripts/build-in-container.sh" package
   [[ -s "$root/out/repo/bombadil.db" ]] || { echo "the build left no repository in out/repo"; exit 2; }
@@ -190,7 +249,7 @@ case "$mode" in
   install)
     need_entries "$iso" "bombadil.smoke=install"
     stick_for "$iso"
-    MENU_DOWN=2 boot live-install "BOMBADIL-SMOKE: DONE" "${STICK[@]}" -drive file="$disk",if=virtio,format=qcow2 -boot menu=off -no-reboot
+    MENU_DOWN=2 WANT_START=install boot live-install "BOMBADIL-SMOKE: DONE" "${STICK[@]}" -drive file="$disk",if=virtio,format=qcow2 -boot menu=off -no-reboot
     grep -aqE "BOMBADIL-SMOKE: PASS install[[:space:]]*$" "$out/live-install.serial.log" || exit 1
     # The installed system reboots itself once (the undo applies on boot), so no -no-reboot here.
     MENU_DOWN="" boot installed "BOMBADIL-SMOKE: DONE" -drive file="$disk",if=virtio,format=qcow2
@@ -199,7 +258,7 @@ case "$mode" in
   install-encrypted)
     need_entries "$iso" "bombadil.smoke=install-encrypted"
     stick_for "$iso"
-    MENU_DOWN=3 boot live-install "BOMBADIL-SMOKE: DONE" "${STICK[@]}" -drive file="$disk",if=virtio,format=qcow2 -boot menu=off -no-reboot
+    MENU_DOWN=3 WANT_START=install-encrypted boot live-install "BOMBADIL-SMOKE: DONE" "${STICK[@]}" -drive file="$disk",if=virtio,format=qcow2 -boot menu=off -no-reboot
     grep -aqE "BOMBADIL-SMOKE: PASS install-encrypted[[:space:]]*$" "$out/live-install.serial.log" || exit 1
     # GRUB asks for the password; typed there, nothing after it may ask again (no key is typed to the initramfs).
     KEYBOARD=(-device qemu-xhci -device usb-kbd)
@@ -207,6 +266,17 @@ case "$mode" in
       MENU_DOWN="" boot installed "BOMBADIL-SMOKE: DONE" -drive file="$disk",if=virtio,format=qcow2
     grep -aq "Enter passphrase" "$out/installed.serial.log" || { echo "GRUB never asked for the password"; exit 1; }
     ! grep -aqiE "Please enter passphrase|Enter passphrase for /dev" "$out/installed.serial.log" || { echo "a second password prompt"; exit 1; }
+    logs=("$out/live-install.serial.log" "$out/installed.serial.log")
+    ;;
+  recover)
+    need_entries "$iso" "bombadil.smoke=install-recover"
+    stick_for "$iso"
+    MENU_DOWN=6 WANT_START=install-recover boot live-install "BOMBADIL-SMOKE: DONE" "${STICK[@]}" -drive file="$disk",if=virtio,format=qcow2 -boot menu=off -no-reboot
+    grep -aqE "BOMBADIL-SMOKE: PASS install-recover[[:space:]]*$" "$out/live-install.serial.log" || exit 1
+    # The installed system restarts itself three times; the third start after the first is the one GRUB sends back.
+    MENU_DOWN="" boot installed "BOMBADIL-SMOKE: DONE" -drive file="$disk",if=virtio,format=qcow2
+    grep -aq "Go back to before" "$out/installed.serial.log" || { echo "GRUB never showed the way back"; exit 1; }
+    ! grep -aqE "BOMBADIL-SMOKE: REBOOT pass=[0-9]+ fail=[1-9]" "$out/installed.serial.log" || { echo "a start before the last did not finish clean"; exit 1; }
     logs=("$out/live-install.serial.log" "$out/installed.serial.log")
     ;;
   refresh)
@@ -219,7 +289,7 @@ case "$mode" in
     grep -aqE "BOMBADIL-SMOKE: PASS install[[:space:]]*$" "$out/old-install.serial.log" || { echo "the old ISO did not install"; exit 1; }
     # 2. This ISO refreshes it, keeping the home folder.
     stick_for "$iso"
-    MENU_DOWN=4 boot refresh "BOMBADIL-SMOKE: DONE" "${STICK[@]}" -drive file="$disk",if=virtio,format=qcow2 -boot menu=off -no-reboot
+    MENU_DOWN=4 WANT_START=refresh boot refresh "BOMBADIL-SMOKE: DONE" "${STICK[@]}" -drive file="$disk",if=virtio,format=qcow2 -boot menu=off -no-reboot
     grep -aqE "BOMBADIL-SMOKE: PASS refresh-runs[[:space:]]*$" "$out/refresh.serial.log" || exit 1
     # 3. The refreshed system starts, and puts the old system back: it then starts from the same GRUB.
     MENU_DOWN="" STOP=1 PCRE=1 boot refreshed "(?s)BOMBADIL-SMOKE: REBOOT.*BOMBADIL-SMOKE: PASS bar-layer" \
@@ -244,7 +314,7 @@ case "$mode" in
     # package, updates it from the host, checks the result and undoes the update over a reboot (its second boot).
     if [[ -z "${REUSE_DISK:-}" ]]; then
       stick_for "$iso"
-      MENU_DOWN=5 boot live-install "BOMBADIL-SMOKE: DONE" "${STICK[@]}" -drive file="$disk",if=virtio,format=qcow2 -boot menu=off -no-reboot
+      MENU_DOWN=5 WANT_START=install-update boot live-install "BOMBADIL-SMOKE: DONE" "${STICK[@]}" -drive file="$disk",if=virtio,format=qcow2 -boot menu=off -no-reboot
       grep -aqE "BOMBADIL-SMOKE: PASS install[[:space:]]*$" "$out/live-install.serial.log" || exit 1
     fi
     serve_update
@@ -275,7 +345,7 @@ case "$mode" in
     need_entries "$iso" "console=ttyS0,115200 bombadil.smoke"
     # An empty disk beside the CD: the picture of the disks has something to draw (a CD alone is not a disk).
     rm -f "$out/live-scratch.qcow2"; qemu-img create -q -f qcow2 "$out/live-scratch.qcow2" 2G
-    MENU_DOWN=1 boot live "BOMBADIL-SMOKE: DONE" -cdrom "$iso" -drive file="$out/live-scratch.qcow2",if=virtio,format=qcow2 -boot d -no-reboot
+    MENU_DOWN=1 WANT_START=live boot live "BOMBADIL-SMOKE: DONE" -cdrom "$iso" -drive file="$out/live-scratch.qcow2",if=virtio,format=qcow2 -boot d -no-reboot
     logs=("$out/live.serial.log")
     ;;
 esac

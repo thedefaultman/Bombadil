@@ -38,6 +38,9 @@ NM_CONNECTIONS="${BOMBADIL_NM_CONNECTIONS:-/etc/NetworkManager/system-connection
 REFRESH_FREE_GIB=10
 # GRUB reads a typed password into a 256-byte buffer, and keeps two bytes back.
 MAX_PASSWORD=254
+# The drivers only some computers need, as package files: one folder for each set (scripts/driver-sets.sh). They are
+# read from the image and never copied to the new disk as they are (half a gigabyte).
+DRIVERS=var/lib/bombadil/drivers
 # What a restore point of the home folder does not contain: the conversation and the history (what
 # the agent did is not undone with what it changed), caches, the provider CLIs' own state, the browser
 # profile and the projects (git has those).
@@ -54,6 +57,26 @@ warn() { printf 'Note: %s\n' "$*"; }
 die()  { printf 'Error: %s\n' "$*" >&2; exit 1; }
 
 usage() { sed -n '2,11p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+
+# While the install runs the computer does not sleep: not by itself, not because the lid was closed, and not because the
+# power button was pressed (held down for long enough it still cuts the power, which is the firmware's doing).
+# systemd-inhibit holds that for as long as the command it was given runs: here a cat at the other end of a pipe from
+# this script, so it also ends when the script is killed. (Running the whole script under systemd-inhibit would be shorter, but it
+# closes every file descriptor past the first three, and the password comes on one.) Without it the install goes on.
+stay_awake() {
+  command -v systemd-inhibit >/dev/null || return 0
+  local what=sleep:idle:handle-lid-switch:handle-power-key:handle-suspend-key
+  exec {awake_fd}> >(exec systemd-inhibit --what="$what" --mode=block --who=Bombadil \
+    --why="Bombadil is being installed" cat >/dev/null 2>&1)
+  awake_pid=$!
+}
+
+may_sleep() {
+  [[ -n "${awake_pid:-}" ]] || return 0
+  exec {awake_fd}>&-
+  kill "$awake_pid" 2>/dev/null
+  awake_pid=""
+}
 
 # -- arguments, plan, password ------------------------------------------------------------------
 
@@ -127,6 +150,9 @@ stick_disk() {
 }
 
 is_block() { [[ -b "$1" ]]; }
+# Was the stick's system copied into memory at the start? Not with less than about 5 GB free: it then runs from the stick
+# to the end, and a stick that is pulled takes the restart with it.
+runs_from_memory() { mountpoint -q /run/archiso/copytoram 2>/dev/null; }
 
 # The newest kernel of the system that will be copied: the image's (the live session may have upgraded its own).
 newest_kernel() {  # newest_kernel [ROOT]
@@ -417,12 +443,25 @@ mount_root() {
   mount -o subvol=@,compress=zstd "$root_dev" "$target"
 }
 
+# What `cp -a FROM/. TO/` does, but for one folder deep inside FROM. (cp cannot leave a folder out, so the folders on
+# the way to it are copied one by one, each with its owner, mode and time.)
+copy_without() {  # copy_without FROM TO PATH
+  local from=$1 to=$2 first=${3%%/*} rest=""
+  [[ "$3" != */* ]] || rest=${3#*/}
+  find "$from" -mindepth 1 -maxdepth 1 ! -name "$first" -exec cp -a -t "$to" {} + || return 1
+  if [[ -n "$rest" && -d "$from/$first" ]]; then
+    mkdir -p "$to/$first"
+    copy_without "$from/$first" "$to/$first" "$rest" || return 1
+  fi
+  chown --reference="$from" "$to" && chmod --reference="$from" "$to" && touch --reference="$from" "$to"
+}
+
 copy_system() {
   step "Copying the system (a few minutes)"
   if [[ -n "$image" ]]; then
     # The read-only image under the live overlay: the same clean system for everyone, without what
     # the stick's own session wrote (its journal, keyring, root history, caches).
-    cp -a "$image/." "$target/"
+    if [[ -d "$image/$DRIVERS" ]]; then copy_without "$image" "$target" "$DRIVERS"; else cp -a "$image/." "$target/"; fi
   else
     warn "no system image is mounted here; copying the running system, without its own state"
     cp -ax /. "$target/"
@@ -433,9 +472,9 @@ copy_system() {
   # Live-only state and units.
   rm -rf "${target:?}/home/"* "${target:?}/boot" "$target/etc/machine-id" "$target/var/lib/systemd/random-seed" \
     "$target/etc/mkinitcpio.conf.d/archiso.conf" "$target/etc/systemd/system/serial-getty@ttyS0.service.d" \
-    "$target/etc/pacman.d/gnupg"
+    "$target/etc/pacman.d/gnupg" "$target/usr/lib/bombadil-live" "${target:?}/$DRIVERS"
   local u
-  for u in bombadil-live pacman-init; do
+  for u in bombadil-live bombadil-live-drivers pacman-init; do
     rm -f "$target"/etc/systemd/system/*.wants/"$u".service "$target/etc/systemd/system/$u.service"
   done
   # Until the install is finished this says so: a refresh that runs again starts over from the system it put aside.
@@ -542,7 +581,7 @@ CFG
 
 grub_defaults() {
   local file=$1
-  # Straight into Bombadil: no menu unless Esc is held at power-on.
+  # Straight into Bombadil: no menu unless F4 is tapped at the start (Esc too, but some laptops open their own menu with it).
   set_grub_var "$file" GRUB_TIMEOUT_STYLE hidden
   set_grub_var "$file" GRUB_TIMEOUT 1
   set_grub_var "$file" GRUB_TERMINAL_OUTPUT console
@@ -678,6 +717,115 @@ carry() {
   rm -f "$h/.local/state/bombadil/undo.json"
 }
 
+# -- the drivers only some computers need ---------------------------------------------------------------
+#
+# NVIDIA's packages switch nouveau off and Broadcom's switch the kernel's own Wi-Fi drivers off, so a set that is half
+# there is worse than none. Each one is put in by pacman from the image's files, then its module is looked for the way
+# the kernel will look for it; without it the whole set comes out again and the install goes on.
+
+# "SET<tab>DEVICE<tab>WHAT" for each set this computer needs. Asked here, on the running machine: it reads the hardware.
+needed_drivers() { PYTHONPATH="$SRC_LIB" python3 -m bombadil.hardware --drivers; }
+
+target_packages() { pacman --dbpath "$target/var/lib/pacman" -Qq 2>/dev/null | sort; }
+
+# Is there a module NAME for the new system's kernel, listed where modprobe looks and made for that kernel?
+has_module() {  # has_module RELEASE NAME
+  local magic; magic=$(chroot_run modinfo -k "$1" -F vermagic "$2" 2>/dev/null) || return 1
+  [[ "$magic" == "$1 "* ]]
+}
+
+driver_is_there() {  # driver_is_there SET RELEASE
+  case "$1" in
+    nvidia) has_module "$2" nvidia && has_module "$2" nvidia_modeset && has_module "$2" nvidia_drm ;;
+    broadcom)
+      has_module "$2" wl && return 0
+      # dkms builds this one, from a hook of pacman's, which counts a failed build as a success. Once more by hand, and
+      # for the new system's kernel by name: uname in here is the kernel the stick runs.
+      # shellcheck disable=SC2016  # the quoted script is for the bash inside the new system
+      chroot_run bash -c 'for d in /usr/src/broadcom-wl-*; do dkms add "broadcom-wl/${d##*-}" >/dev/null 2>&1; done
+        dkms autoinstall -k "$1"' _ "$2" || true
+      has_module "$2" wl ;;
+    *) return 1 ;;
+  esac
+}
+
+# Take a set out again: every package that was not there before it. Whatever pacman managed, the kernel's own
+# drivers are back on afterwards.
+drop_driver() {  # drop_driver SET PACKAGES_BEFORE
+  local new=() conf
+  case "$1" in nvidia) conf=nvidia-utils ;; *) conf=broadcom-wl-dkms ;; esac
+  # A pacman that was killed leaves its lock, which would stop every later one.
+  rm -f "$target/var/lib/pacman/db.lck"
+  mapfile -t new < <(comm -13 <(printf '%s\n' "$2") <(target_packages))
+  if (( ${#new[@]} )); then
+    chroot_run pacman -Rn --noconfirm --hookdir "$work/hooks" "${new[@]}" \
+      || chroot_run pacman -Rndd --noconfirm --hookdir "$work/hooks" "${new[@]}" || true
+  fi
+  rm -f "$target/var/lib/pacman/db.lck" "$target/usr/lib/modprobe.d/$conf.conf"
+}
+
+# Put one set in. Says why and returns 1 when it is not there afterwards.
+add_driver() {  # add_driver SET WHAT
+  local set=$1 what=$2 from="$image/$DRIVERS/$1" cache=var/cache/pacman/pkg release f before size free ok=1
+  local files=() names=() along=()
+  release=$(basename "$(dirname "$kernel")")
+  for f in "$from"/*.pkg.tar.*; do [[ ! -f "$f" || "$f" == *.sig ]] || files+=("$f"); done
+  (( ${#files[@]} )) || { warn "this USB stick does not carry $what"; return 1; }
+  # Room for the copies and for what they unpack to (three times the files), and some to spare.
+  size=$(du -cm "${files[@]}" | awk 'END { print $1 }')
+  free=$(df --output=avail -BM "$target" | tail -n 1 | tr -dc '0-9')
+  (( free >= size * 5 + 1024 )) || { warn "there is not room on the disk for $what"; return 1; }
+  # The list is what drop_driver takes the set out by: an empty one would make every package of the system part of it.
+  before=$(target_packages)
+  [[ -n "$before" ]] || { warn "the new system's list of packages cannot be read, so $what was not added"; return 1; }
+  for f in "${files[@]}"; do
+    f=${f##*/}; names+=("/$cache/$f")
+  done
+  # pacman's hook for the initramfs is left out of this transaction: boot() makes the initramfs in a moment.
+  mkdir -p "$work/hooks"; ln -sfn /dev/null "$work/hooks/90-mkinitcpio-install.hook"
+  if ! cp "${files[@]}" "$target/$cache/"; then
+    warn "$what could not be copied from the USB stick"; ok=0
+  elif ! chroot_run pacman -U --noconfirm --needed --hookdir "$work/hooks" "${names[@]}"; then
+    warn "$what could not be installed"; ok=0
+  elif ! driver_is_there "$set" "$release"; then
+    warn "$what does not work with this version of Linux ($release)"; ok=0
+  fi
+  for f in "${names[@]}"; do rm -f "$target$f"; done
+  rmdir "$target/$cache"/download-* 2>/dev/null || true   # pacman leaves an empty one behind each time
+  if (( ! ok )); then drop_driver "$set" "$before"; return 1; fi
+  # Only what was asked for counts as chosen; the rest came with it (see `pacman -Qe`).
+  if [[ -r "$from/packages" ]]; then
+    mapfile -t along < <(comm -13 <(printf '%s\n' "$before") <(target_packages) | grep -vxFf "$from/packages")
+    (( ${#along[@]} == 0 )) || chroot_run pacman -D --asdeps "${along[@]}" >/dev/null || true
+  fi
+}
+
+add_drivers() {
+  local needed lines line set device what note left
+  drivers_added=()
+  needed=$(needed_drivers) || { warn "could not tell which drivers this computer needs; it starts with the ones Linux has"; return 0; }
+  [[ -n "$needed" ]] || return 0
+  step "Adding the drivers this computer needs"
+  # All lines first: what runs in the new system would read the rest of them from the loop's input.
+  mapfile -t lines <<<"$needed"
+  for line in "${lines[@]}"; do
+    IFS=$'\t' read -r set device what <<<"$line"
+    [[ "$set" == nvidia || "$set" == broadcom ]] || continue
+    say "$device, so $what"
+    if add_driver "$set" "$what"; then
+      drivers_added+=("$set")
+    else
+      warn "the install goes on without it. Later, type \"this computer\" in the pill to see what needs a driver"
+    fi
+  done
+  # What a refresh says the old system had and this one does not: the drivers may just have come back.
+  note="$target/var/lib/bombadil/refresh-${old#@.before-refresh-}.txt"
+  if [[ "$mode" == refresh && -s "$note" ]]; then
+    left=$(comm -23 "$note" <(target_packages))
+    if [[ -n "$left" ]]; then printf '%s\n' "$left" >"$note"; else : >"$note"; fi
+  fi
+}
+
 # Restore points: one config for the system (the newest 30 turns stay) and one for the home folder.
 snapper_setup() {
   step "Setting up undo"
@@ -711,9 +859,19 @@ snapshot() {  # snapshot DESCRIPTION
 replay_stick_packages() {
   [[ -n "$image" ]] || return 0
   local cache="$STICK_CACHE" name ver files=() brought=() f c
+  # A driver from add_drivers is made for the image's Linux. A newer Linux from the stick would start without it, and
+  # with the kernel's own driver still switched off, so what has to fit together stays as it is.
+  local fixed=" linux linux-headers nvidia-open nvidia-utils "
+  # The compiler that builds Broadcom's driver takes only its own version of these.
+  [[ " ${drivers_added[*]:-} " != *" broadcom "* ]] || fixed+="libgcc libstdc++ libasan libhwasan liblsan libtsan libubsan "
+  [[ -n "${drivers_added[*]:-}" ]] || fixed=""
   # Both lists are read once (a query per package is thousands of queries); what differs is new or a new version.
   while read -r name ver; do
     [[ -n "$name" ]] || continue
+    if [[ "$fixed" == *" $name "* ]]; then
+      [[ "$name" != linux ]] || warn "Linux stays at the version the driver was made for; the next update brings both"
+      continue
+    fi
     f=""
     for c in "$cache/$name-$ver"-*.pkg.tar.*; do
       [[ -e "$c" && "$c" != *.sig ]] && { f="$c"; break; }
@@ -812,6 +970,17 @@ verify() {
     grep -qE "cryptomount -u (${luks_uuid}|${luks_uuid//-/})\$" "$cfg" || die "grub.cfg opens a different disk than the one just locked"
     [[ -s "$t/efi/grub/x86_64-efi/luks2.mod" || -s "$t/efi/grub/x86_64-efi/luks.mod" ]] || die "GRUB has no module to open the disk"
   fi
+  safe_entry "$cfg" || warn "the boot menu has no working safe graphics entry; everything else is in place"
+}
+
+# The entry for a screen that stays black starts this same system (/etc/grub.d/11_bombadil_safe_graphics).
+safe_entry() {  # safe_entry GRUB_CFG
+  local entry want
+  entry=$(sed -n "/^menuentry 'Bombadil (safe graphics)'/,/^}/p" "$1")
+  for want in ' nomodeset' 'rootflags=subvol=@' '/@/boot/vmlinuz-linux' '/@/boot/initramfs-linux.img'; do
+    grep -qF -- "$want" <<<"$entry" || return 1
+  done
+  [[ "$encrypt" != yes ]] || grep -qE "cryptomount -u (${luks_uuid}|${luks_uuid//-/})\$" <<<"$entry"
 }
 
 record() {
@@ -823,9 +992,18 @@ record() {
     # The old system's zone is kept; an install that only ever knew UTC has not been told one.
     if [[ "$zone" == UTC ]]; then zone_source="unset"; else zone_source="chosen"; fi
   fi
+  # The recovery key waits for its first showing under /var/log, which is outside every restore point, so a
+  # copy of the system never keeps it. (A refresh can bring the one an earlier install had not shown yet.)
+  local keydir="$target/var/log/bombadil" early="$target/var/lib/bombadil/recovery-key"
+  if [[ -f "$early" || -n "${recovery:-}" ]]; then
+    install -d -m 700 "$keydir"
+    [[ ! -f "$early" ]] || mv -f "$early" "$keydir/recovery-key"
+    [[ -z "${recovery:-}" ]] || (umask 077; printf '%s\n' "$recovery" >"$keydir/recovery-key")
+  fi
   INSTALL_JSON="$target/var/lib/bombadil/install.json" LAYOUT="$LAYOUT" VERSION_TEXT="$version" MODE="$mode" \
     ENCRYPTED="$encrypt" KIND="${kind:-internal}" ZONE="$zone" ZONE_SOURCE="$zone_source" \
-    RECOVERY_PENDING="$([[ -n "${recovery:-}" || -s "$target/var/lib/bombadil/recovery-key" ]] && echo 1 || echo 0)" BROUGHT="$(printf '%s\n' "${stick_brought[@]:-}")" \
+    DRIVERS_ADDED="${drivers_added[*]:-}" \
+    RECOVERY_PENDING="$([[ -s "$keydir/recovery-key" ]] && echo 1 || echo 0)" BROUGHT="$(printf '%s\n' "${stick_brought[@]:-}")" \
     KEPT_ASIDE="${old:-}" OLD_RECORD="$([[ "$mode" == refresh && -n "${old:-}" ]] && echo "$work/top/$old/var/lib/bombadil/install.json")" python3 - <<'PY'
 import json, os, time
 e = os.environ
@@ -851,6 +1029,7 @@ rec = {
     "timezone": e["ZONE"],
     "timezone_source": e["ZONE_SOURCE"],
     "packages_brought": [p for p in e["BROUGHT"].split("\n") if p],
+    "drivers": e["DRIVERS_ADDED"].split(),
     "recovery_key_pending": e["RECOVERY_PENDING"] == "1",
     "kept_aside": [p for p in (e["KEPT_ASIDE"], "@snapshots." + e["KEPT_ASIDE"] if e["KEPT_ASIDE"] else "") if p],
 }
@@ -860,10 +1039,6 @@ with open(e["INSTALL_JSON"], "w") as f:
 PY
   chmod 644 "$target/var/lib/bombadil/install.json"
   rm -f "$target/$INCOMPLETE"
-  if [[ -n "${recovery:-}" ]]; then
-    # Only until the first start shows it once.
-    (umask 077; printf '%s\n' "$recovery" >"$target/var/lib/bombadil/recovery-key")
-  fi
 }
 
 cleanup() {
@@ -885,7 +1060,8 @@ cleanup() {
   mountpoint -q "$work/top" && umount "$work/top"
   mountpoint -q "$work/esp-old" && umount "$work/esp-old"
   [[ "${opened_luks:-0}" == 1 ]] && (( ! leave )) && cryptsetup close root
-  rm -rf "$work/root.key"
+  rm -rf "$work/root.key" "$work/hooks"
+  may_sleep
   if (( rc != 0 )); then
     case "$phase:$mode" in
       checking:*) say "The install stopped before anything on the disk was changed." ;;
@@ -951,7 +1127,7 @@ ask_new_password() {
 
 # The plan, from the answers: the disk and mode, and for a fresh install the time zone and the name.
 guided() {
-  local lines count pick n path _offered bombadil encrypted what zone default_zone zone_source host model seed answer enc
+  local lines count pick n path _offered bombadil encrypted what zone default_zone zone_source host model seed answer enc why
   say "Bombadil installer"
   say ""
   say "These are the disks in this computer:"
@@ -960,7 +1136,12 @@ guided() {
     if [[ "$n" == - ]]; then say "      $path  $what"; else say "  $n)  $path  $what"; fi
   done <<<"$lines"
   count=$(awk -F'\t' '$3 == 1' <<<"$lines" | wc -l)
-  (( count > 0 )) || die "There is no disk here that Bombadil can be put on."
+  if (( count == 0 )); then
+    # A disk that is hidden (Intel RST) has a cause and a way out, which hardware.py knows.
+    why=$(PYTHONPATH="$SRC_LIB" python3 -c 'from bombadil.hardware import probe
+print(next((f" The disk {r.does}." for r in probe() if r.key == "disk" and r.state == "missing"), ""))' 2>/dev/null) || why=""
+    die "There is no disk here that Bombadil can be put on.$why"
+  fi
   pick=$(ask_number "Which disk? (1-$count) " "$count" "$([[ $count == 1 ]] && echo 1)")
   IFS=$'\t' read -r n path _offered bombadil encrypted what < <(awk -F'\t' -v n="$pick" '$1 == n' <<<"$lines")
 
@@ -1056,8 +1237,9 @@ run() {
   confirm
   phase=checking; mode=${mode:-fresh}
   trap cleanup EXIT
+  stay_awake
   mkdir -p "$work"
-  opened_luks=0; old=""; recovery=""; stick_brought=(); made_log=0; made_pkg=0; resume=0
+  opened_luks=0; old=""; recovery=""; stick_brought=(); drivers_added=(); made_log=0; made_pkg=0; resume=0
   if [[ "$mode" == refresh ]]; then
     refresh_open
     refresh_aside
@@ -1073,6 +1255,7 @@ run() {
   configure
   prepare_home
   carry
+  add_drivers
   snapper_setup
   boot
   verify
@@ -1081,9 +1264,10 @@ run() {
   snapshot "Bombadil $version, as installed" >/dev/null
   replay_stick_packages
   if (( guided_run )) && [[ -n "${recovery:-}" ]]; then
-    show_recovery_key || say "The recovery key could not be shown here; the new system keeps it in /var/lib/bombadil/recovery-key until its first start shows it."
+    show_recovery_key || say "The recovery key could not be shown here; the new system keeps it in /var/log/bombadil/recovery-key until its first start shows it."
   fi
-  say "Installed. Take out the USB stick, then Restart."
+  if runs_from_memory; then say "Installed. Take out the USB stick, then Restart."
+  else say "Installed. Restart, and take out the USB stick when the screen goes dark."; fi
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
@@ -1095,7 +1279,8 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
   run "$@" 2>&1 | tee -a "$LOG"
   rc=${PIPESTATUS[0]}
   if (( rc == 0 && guided_run )); then
-    read -r -p "Take out the USB stick, then press Enter to restart. " _ || true
+    if runs_from_memory; then read -r -p "Take out the USB stick, then press Enter to restart. " _ || true
+    else read -r -p "Press Enter to restart, and take out the USB stick when the screen goes dark. " _ || true; fi
     systemctl reboot
   fi
   exit "$rc"

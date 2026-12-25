@@ -44,7 +44,9 @@ Item {
     width: implicitWidth
     height: implicitHeight
 
-    // A ring around a dot that breathes: the machine's turn, a session working.
+    // A ring around a dot that breathes: the machine's turn, a session working. Only while it can be seen: a card
+    // folds away with what it last said, a step that was still going included, and a ring nobody sees kept the bar
+    // awake sixty times a second from the first turn until the next one (`visible` is false when a parent's is).
     component Ring: Rectangle {
         id: ring
         property real r: 8
@@ -58,8 +60,10 @@ Item {
         // Reduced motion: no breathing; the ring holds still, between its small and its large.
         scale: 1.2
         opacity: 0.6
+        readonly property bool breathing: breath.running
         ParallelAnimation {
-            running: ring.live && !Kit.Theme.reducedMotion
+            id: breath
+            running: ring.live && ring.visible && !Kit.Theme.reducedMotion
             loops: Animation.Infinite
             onStopped: { ring.scale = 1.2; ring.opacity = 0.6 }
             NumberAnimation { target: ring; property: "scale"; from: 0.7; to: 1.7; duration: 2000; easing.type: Easing.OutQuad }

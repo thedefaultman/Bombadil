@@ -270,10 +270,13 @@ shows must be there, **whole**, for its role: a line is not found among the butt
 | Where the sentences are made | By |
 |---|---|
 | A step ("Building Tickets, 140 lines", "Installing docker" and its command, the amber edge), the reply ("Installed htop."), "Stopped while installing docker.", the reason | `narrate.tool_step`, `shell_step`, `Narrator.summary`, `stopped_line`, `why_text` |
-| What the launcher answers ("Opened Tickets.", "Folded the desk.", "Here are the widgets.", "Undone. System files go back to before ...", the Brain's lines), the lines of the pictures and the widget, and what a press on the Widgets card says ("Machine stays on the desk.") | `launcher.Launcher` (its `_app`, `_widget`, `_widgets`, `_undo`, `_brain`, `_whyhere`, `doing`), `desk.Desk.apply` (`toggle`, `set`), `agentd.AgentD.picture` and `stop` |
+| What the launcher answers ("Opened Tickets.", "Folded the desk.", "Here are the widgets.", "Undone. System files go back to before ...", the Brain's lines), the lines of the pictures and the widget, and what a press on the Widgets card says ("Machine stays on the desk.") | `launcher.Launcher` (its `_app`, `_widget`, `_widgets`, `_undo`, `_brain`, `_whyhere`, `_lock`, `_password`, `_bluetooth`, `doing`), `desk.Desk.apply` (`toggle`, `set`), `agentd.AgentD.picture` and `stop` |
 | A timer's title and its ending, the Machine card's rows and its why | `jobs.timer_title` and `ending`, `vitals.Vitals` |
 | The pause and its chip words | `rest.words`, `kept`, `back` |
+| What a promise says when it comes true ("lease.pdf is in Downloads."), and Open beside it | `autopilot.Autopilot` with a `standing.Firing` of a file that landed in a watched folder |
 | The network picture and the disk picture, with their boxes and bars | `sysmap.capture_network` and `capture_disks` on the fixtures of `tests/test_sysmap.py` |
+| The picture of this computer: its title, its one box and its sentence | `sysmap.capture("computer")` on a made-up computer where everything works (`fake_sys.intel` in `tests/fake_sys.py`), with no model to its name |
+| The lock's sentence for an account with no password | the script `bombadil-lock` itself: the test reads the sentence out of it and lets the launcher say it |
 | The Watching and Now cards' labels, values and why, the strips, "On it", the buttons | the shell's own QML, driven by the harnesses of `tests/test_desk_qml.py` and `tests/test_pill_qml.py` |
 | The Widgets card: its title, the widgets it lists in its order, the words of the three parts of each control and which part is raised | the shell's own `WidgetsCard.qml`, driven by the harness of `tests/test_widgets_card_qml.py` with the rows `desk.Desk.snapshot` sends, once for the desk as it ships and once for one that keeps Machine |
 | The day the word `today` draws: "Looking at your day", the line that names the first meeting and counts the rest, the card's title, each row's time and title, and Join where a meeting has a call | `launcher.Launcher.doing`, `agenda.Agenda.word` (so `today.day_line` and `today.day_card`) on a made-up day of three at 09:41, `cards.accept`, and the shell's own `ListFace.qml`, driven by the harness of `tests/test_today_qml.py` |
@@ -285,10 +288,10 @@ What else the test holds, beyond "this sentence is said":
 - **One step is one step.** A line with a `command` has the amber edge that command has; a window is the app the
   line before it names ("Building Tickets" then a `Tickets` window); a picture is the one "Drawing ..." and
   "Showing ..." say it is; a stop is of the step that was running and an undo of what was asked.
-- **Buttons are for a turn that changed something.** Undo and Details close a turn that changed something, and the
-  test holds it both ways: a real `!command` is run through agentd and its `turn_end` (nothing changed) is given to
-  the real pill, which draws no button under it, so a bang scene shows none; and every line with buttons comes after a
-  step the narrator counts as a change.
+- **Undo and Details are for a turn that changed something.** The test holds it both ways: a real `!command` is run
+  through agentd and its `turn_end` (nothing changed) is given to the real pill, which draws no button under it, so a
+  bang scene shows none; and every line with Undo and Details comes after a step the narrator counts as a change. Open
+  is the one other button on a line: it stands beside what a promise says about a file.
 - **A finished job reads the same everywhere.** The Watching row for a job that ended reads "done in 3 min", the card
   says "finished", and the line says "Shop tests is done in 3 min.", in one beat; the scenes tests (`test_tips.py`)
   also fail on a frame where a card reads "done in" while the stone is working, or still counts ("so far", "left")
@@ -302,10 +305,13 @@ What else the test holds, beyond "this sentence is said":
 - **Pictures are the real ones.** The boxes of the network picture are a prefix of the nodes `capture_network`
   draws; the bars are filesystems `capture_disks` draws, amber exactly where it warns; the Machine card shows the
   rows the vitals make and how full each meter is; a fold shows the strips of the cards it folds; the reason is
-  what `why` answers with.
+  what `why` answers with. The picture of this computer is the one box a computer gets on which everything works, and
+  the line is its sentence.
+- **The lock asks and is answered.** The `lock` scene types `lock`, then the words that the lock's own sentence
+  quotes, then `lock` again, and only the last one locks.
 - **Typed is the tip's words.** What a scene types is the tip's `words` (a trailing `…` means more follows, and
-  `{app}` is filled), apart from the asks a stop, an undo or a pause is of, named in the test. Each goes where the
-  scene says (the launcher's `match` says a picture, a widget, a rest, an undo, a command), and the word a scene
+  `{app}` is filled), apart from the asks a stop, an undo or a pause is of and the password step of `lock`, named in
+  the test (`EXTRA`). Each goes where the scene says (the launcher's `match` says a picture, a widget, a rest, an undo, a command), and the word a scene
   completes is the word the pill completes.
 - **A `model` string is plain.** At most four lines on the card, no markdown, no second line, no emoji, a
   sentence when it is a line.
@@ -360,6 +366,7 @@ tip's words, and what it draws is what the desk draws.
 | `passwords` | the ask; the build lines; the window on its lock screen, which says it locks after 5 minutes idle; the reply | `narrate.tool_step`; the lock words and the reply are the agent's |
 | `whyhere` | a file open; "where did this come from?"; the Brain's own sentence about it; the word "brain"; the Brain window | the Brain's `focus` and `launcher._whyhere`, `_brain` |
 | `draw` | the ask; "Drawing “How a VPN works”"; four boxes; the agent's explanation | `agentd.picture`; the explanation is the agent's |
+| `tell-me-when` | the ask; "Making a note to tell you: New file in Downloads"; the reply; another window, some other work; "lease.pdf is in Downloads." with Open | `narrate.tool_step`, `standing.Firing.words` through `autopilot.Autopilot`; the reply is the agent's |
 | `today` | Super, the word, Enter; "Looking at your day"; the day in a panel, two calls with Join and a lunch; "Design review at 10:00, then 2 more." | `launcher.Launcher.doing`, `today.day_line`, `today.day_card`, the card's own QML |
 | `toolchain` | the Now card with the route and its why; an amber step with its command, the counter near 40 s; the next step; the card goes done in the same moment as "Installed rust. cargo is ready." and its Undo and Details | the Now card's own words, `narrate.shell_step`; the plan's steps and the reply are the agent's |
 | `tests` | the ask; "Watching Shop tests"; the Watching card counting; the reply; the card reads "done in 3 min" and "finished" as the line says "Shop tests is done in 3 min." | `jobs.ending`, the Watching card |
@@ -370,6 +377,9 @@ tip's words, and what it draws is what the desk draws.
 | `keep` | "widgets"; "Here are the widgets." and the Widgets card, a row for each widget with the part that is raised; Machine changes to Keep, "Machine stays on the desk."; the Machine card kept | `launcher.Launcher._widgets`, `desk.Desk.apply`, the Widgets card's own QML, `vitals.Vitals` |
 | `why` | the ask "install docker and set it up"; an amber install, counting; Super, "why"; the agent's reason, the install still going | `narrate.shell_step`, `Narrator.why_text` |
 | `undo` | an install and "Installed htop." with Undo; "undo"; "Undoing the last change"; the real undo reply | `narrate`, `launcher.Launcher._undo` |
+| `computer` | "this computer"; "Drawing this computer"; the picture with its one box, "Everything works"; "Everything works here." | `launcher`, `agentd.picture`, `sysmap.capture_computer` |
+| `lock` | "lock"; the sentence that asks for a password first; "set a password", "Opened the password."; "lock" again; "Locked." | `bombadil-lock`, `launcher.Launcher._lock`, `_password` |
+| `bluetooth` | "bluetooth"; "Opening Bluetooth", "Opened Bluetooth."; a window with the headphones that go from New to Connected | `launcher.Launcher._bluetooth`; the window's rows are examples |
 
 Where a scene is less than the whole tip, it says so here, so the next person does not take it for a mistake:
 
@@ -392,6 +402,10 @@ Where a scene is less than the whole tip, it says so here, so the next person do
   Join as the value. It leaves out the second line of a row (who is there and where), the free time between meetings,
   when the calendar was last read and the line about tomorrow, and it draws every Join grey, where the card has the
   one to press in orange ([CALENDAR.md](CALENDAR.md#the-day) has the whole card). The people and the meetings are made up.
+- `computer` is drawn for a computer on which everything works. A part that needs something would have a box of its own.
+- `lock` shows the words and not the lock screen, nor the drawer the password is typed in. On a computer whose account
+  has a password already, the first `lock` locks.
+- `bluetooth` draws the list with the `window` beat, as rows with a value, and not the program `bluetui` as it looks.
 - The example content of a window (the Tickets rows, Notes, the Brain's rows) is tagged `model`: it is the
   agent's work, not a sentence of the code.
 
@@ -431,7 +445,8 @@ Where a scene is less than the whole tip, it says so here, so the next person do
 1. Say the tip in three phases (you ask, it works, you have it) and give each a caption of at most three words.
 2. Write the beats, putting `phase = 1` and `phase = 2` on the beats that open the second and third phase. Type
    the tip's own words, and let what the machine says be what the code says: find the sentence in the code first
-   (`narrate`, `launcher`, `desk`, `jobs`, `vitals`, `rest`, `sysmap`, `today`) and copy it, with its placeholders filled.
+   (`narrate`, `launcher`, `desk`, `jobs`, `vitals`, `rest`, `sysmap`, `autopilot`, `today`) and copy it, with its
+   placeholders filled.
 3. Tag every string. Anything the code says is `template`, and it has to be the real sentence. The agent's reply,
    the example content of a window and the steps of a plan are `model`; a command's output is `output`.
 4. Run `tests/test_tip_truth.py`. A `template` string that is not a sentence the code says fails there with the

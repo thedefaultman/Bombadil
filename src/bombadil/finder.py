@@ -30,6 +30,7 @@ from . import launcher, paths
 LIMIT = 3           # chips shown
 MIN_SCORE = 0.25    # what a thing must cover of the sentence, at least
 PAST_ASKS = 400     # how far back in turns.jsonl it looks
+NOT_THEIRS = frozenset({"app", "session", "routine", "loop"})   # a row's `origin` when somebody else asked
 LABEL = 60          # a chip's label is cut to this many characters
 
 # Words that carry no meaning of their own in a request. "app" and its kin are here because every
@@ -38,6 +39,8 @@ STOP = frozenset("""a an the my me i we you your our to of for and or in on at i
 this that these those with from by as can could would should will please just some any all how what where when
 which who why about into up out open show get make give want need find look there here then so if not no""".split()
                  + ["app", "apps", "application", "program", "thing", "stuff", "one"])
+# Words that start another one and have nothing to do with it: "make it blue" does not ask for Bluetooth.
+UNRELATED = frozenset({("blue", "bluetooth")})
 _WORD = re.compile(r"[a-z0-9]+")
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
@@ -97,7 +100,7 @@ def _hit(q: str, t: str) -> float:
     if q == t:
         return 1.0
     short, long = sorted((q, t), key=len)
-    if len(short) >= 3 and long.startswith(short):
+    if len(short) >= 3 and long.startswith(short) and (short, long) not in UNRELATED:
         return 0.6
     return 0.5 if len(short) >= 5 and _one_off(q, t) else 0.0
 
@@ -149,7 +152,7 @@ def _app_things(app_list: list) -> list[Thing]:
 
 # Commands that only show something: a chip may open these. The others (undo, hide, sign in, ...) change
 # something, so a sentence that nearly names one is not offered it.
-SHOWS = frozenset({"history", "desk", "brain", "wifi", "sound", "brightness", "battery"})
+SHOWS = frozenset({"history", "desk", "brain", "wifi", "bluetooth", "sound", "brightness", "battery"})
 
 
 def _opener(words: list, kinds) -> str:
@@ -201,8 +204,8 @@ def _cut(text: str, n: int) -> str:
 
 def read_asks(path: Path | None = None, limit: int = PAST_ASKS) -> list[dict]:
     """The latest successful asks of the user, newest last, from turns.jsonl. Not what an app or a coding
-    session asked, not a "!" command, not a launcher word, not a turn that was stopped, failed or is waiting
-    for the limit to lift."""
+    session asked, not what a routine or a tap on Noticed did, not a "!" command, not a launcher word, not a turn
+    that was stopped, failed or is waiting to run again."""
     path = path or paths.turns_log()
     try:
         lines = path.read_text().splitlines()[-limit * 3:]
@@ -216,7 +219,7 @@ def read_asks(path: Path | None = None, limit: int = PAST_ASKS) -> list[dict]:
             continue
         prompt = str(e.get("prompt") or "").strip() if isinstance(e, dict) else ""
         if (not prompt or e.get("kind") or e.get("stopped") or e.get("requeued") or e.get("ok") is not True
-                or prompt.startswith(("!", "[from app"))):
+                or prompt.startswith(("!", "[from app")) or e.get("origin") in NOT_THEIRS):
             continue
         out.append(e)
     return out[-limit:]

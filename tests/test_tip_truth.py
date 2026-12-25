@@ -90,6 +90,7 @@ def said(home, monkeypatch, brain, desk, bar, widgets_card, day_bar):  # noqa: F
     s = tt.Said()
     tt.narrated(s, home)
     tt.launched(s, home, monkeypatch)
+    tt.kept(s)
     tt.rested(s)
     tt.vital(s)
     tt.drawn(s)
@@ -180,14 +181,14 @@ def test_a_typed_command_changes_nothing_so_the_pill_gives_its_output_no_buttons
 
 def test_a_line_has_buttons_only_after_a_step_that_changed_something(said):
     """Undo and Details close a turn that changed something. So a scene that draws them has shown, before, a step
-    the narrator counts as a change (it gives that step a `done`)."""
+    the narrator counts as a change (it gives that step a `done`). Open stands beside a promise's line instead."""
     seen = 0
     for row in ROWS:
         steps = []
         for b in row.beats:
             if b.get("line"):
                 steps.append(b["line"])
-            if b.get("buttons"):
+            if set(b.get("buttons") or []) - {"Open"}:
                 seen += 1
                 assert any(line in said.changes for line in steps), f"{row.id}: buttons after no step that changed anything"
     assert seen >= 5
@@ -244,6 +245,20 @@ def test_the_bars_are_the_filesystems_the_disk_picture_draws_and_the_full_one_is
         assert pct == real_pct, label
         assert (tone == ["amber"]) == warn, label
     assert next(b["picture"] for b in BY_ID["disk"].beats if b.get("picture")) == said.disks["card"]["title"]
+
+
+def test_the_picture_of_this_computer_is_the_one_that_is_drawn_when_everything_works(said):
+    beat = next(b for b in BY_ID["computer"].beats if b.get("picture"))
+    assert beat["picture"] == said.computer["card"]["title"]
+    assert beat["boxes"] == [n["label"] for n in said.computer["card"]["nodes"]] and len(beat["boxes"]) == 1
+    assert BY_ID["computer"].beats[-2]["line"] == said.computer["line"] == said.computer["card"]["say"]
+
+
+def test_the_lock_scene_sets_the_password_the_lock_asked_for_and_then_locks():
+    typed = [b["type"] for b in BY_ID["lock"].beats if "type" in b]
+    lines = [b["line"] for b in BY_ID["lock"].beats if b.get("line")]
+    assert typed == ["lock", "set a password", "lock"]
+    assert f'"{typed[1]}"' in lines[0] and lines[-1] == "Locked."
 
 
 def test_a_finished_job_reads_the_same_on_its_card_and_on_the_line(said):
@@ -348,12 +363,12 @@ def filled(words):
 
 # What else a scene types besides the tip's words: the ask a stop or an undo is of, what waits, what follows.
 EXTRA = {"esc": {"install docker and set it up"}, "pause": {"tidy my downloads", "resume claude"},
-         "whyhere": {"brain"}, "undo": {"install htop"}}
+         "whyhere": {"brain"}, "undo": {"install htop"}, "lock": {"set a password"}}
 # Where a typed string goes: the launcher's action, or "model" for a sentence for the agent.
 GOES = {"How am I connected?": "picture", "Where did my disk go?": "picture", "How's the machine?": "widget",
         "pause Claude": "rest", "resume claude": "rest", "undo": "undo", "desk": "desk", "brain": "brain",
-        "where did this come from?": "whyhere", "why": "why", "!uname -r": "bang", "widgets": "widgets",
-        "today": "messages"}
+        "where did this come from?": "whyhere", "why": "why", "!uname -r": "bang", "widgets": "widgets", "today": "messages",
+        "this computer": "picture", "lock": "lock", "set a password": "password", "bluetooth": "bluetooth"}
 
 
 def goes(text):

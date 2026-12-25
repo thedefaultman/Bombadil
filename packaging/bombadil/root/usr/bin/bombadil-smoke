@@ -16,6 +16,8 @@ diag() {
   say "DIAG $1 programs: $(for n in Hyprland quickshell foot footclient zellij; do printf '%s=%s ' "$n" "$(pgrep -x "$n" | tr '\n' ,)"; done) agentd=$(pgrep -f agentd | head -3 | tr '\n' ,) chromium=$(pgrep -xc chromium)"
 }
 wait_for() { local n=$1; shift; for _ in $(seq "$n"); do "$@" && return 0; sleep 1; done; return 1; }
+# Ask the host (scripts/test-vm.sh) for a screenshot of the VM screen.
+shot() { say "SHOT $1"; sleep "${SHOT_WAIT:-8}"; }
 # bombadil.smoke          live checks, then power off
 # bombadil.smoke=install  live checks, install to /dev/vda, power off (the host then boots the disk)
 # bombadil.smoke=install-encrypted
@@ -23,6 +25,9 @@ wait_for() { local n=$1; shift; for _ in $(seq "$n"); do "$@" && return 0; sleep
 # bombadil.smoke=refresh  on a disk an older Bombadil installed: plant a marker in its home folder, refresh, power off
 # bombadil.smoke=install-update
 #                         the same as install, but the installed system starts as `update`
+# bombadil.smoke=install-recover
+#                         the installer alone, then the installed system starts as `recover`
+# bombadil.smoke=recover  on an installed system: break its desktop, let it fail to start, and watch it go back
 # bombadil.smoke=undo     on an installed system: its layout, then an undo round trip over a reboot
 # bombadil.smoke=update   on an installed system: a pacman update from a newer build the host serves, then an undo
 #                         round trip over a reboot that brings the old build back
@@ -33,10 +38,91 @@ say "START mode=${mode:-live}"
 # something else (the update), which is what the cmdline of the installed system names.
 installed_mode=undo
 if [[ "$mode" == install-update ]]; then mode=install; installed_mode=update; fi
+[[ "$mode" == install-recover ]] && installed_mode=recover
 # The installed system is tried through a round trip over a reboot in these modes: what plays a mail account or a
 # connection on the live stick does not run there.
 round_trip=""
 [[ "$mode" == undo || "$mode" == update ]] && round_trip=1
+
+uid=$(id -u user 2>/dev/null || echo 1000)
+run="/run/user/$uid"
+sock="$run/bombadil/agentd.sock"
+# Run a command inside the user's Hyprland session (the newest: one that was killed leaves its folder behind).
+# shellcheck disable=SC2010
+as_user() {
+  sudo -u user env HOME=/home/user XDG_RUNTIME_DIR="$run" \
+    HYPRLAND_INSTANCE_SIGNATURE="$(ls -t "$run/hypr" 2>/dev/null | head -1)" \
+    WAYLAND_DISPLAY="$(cd "$run" 2>/dev/null && ls wayland-* 2>/dev/null | grep -v lock | head -1)" "$@"
+}
+# A start that fails goes back (docs/contributing/vm-testing.md). The installed system takes a restore point, masks
+# greetd (so its desktop never comes up), adds a kernel argument that stands for a bad one, and restarts until GRUB
+# goes back by itself, which must boot without that argument and write the menu again. A file in the home folder, which
+# no undo rolls back, says which start this is; the log accumulates across the restarts. Nothing here needs the
+# desktop on the two starts that have none, so this runs before the checks of a desktop and ends the script.
+if [[ "$mode" == "recover" ]]; then
+  step_file=/home/user/.bombadil-smoke-recover
+  env_has() { grub-editenv /efi/grub/grubenv list | tee /dev/stderr | grep -qx "$1"; }
+  env_get() { grub-editenv /efi/grub/grubenv list | sed -n "s/^$1=//p"; }
+  env_matches() { grub-editenv /efi/grub/grubenv list | tee /dev/stderr | grep -Eq "$1"; }
+  desktop_up() { pgrep -x Hyprland >/dev/null && [[ -S "$sock" ]]; }
+  marked_good() { env_matches '^bombadil_good=[0-9]+$' && env_has bombadil_try=0 && test -e /var/lib/bombadil/recovery/armed; }
+  greetd_is() { local o; o=$(systemctl is-enabled greetd 2>&1); echo "$o"; [[ "$o" == "$1" ]]; }
+  # A restart within 30 seconds of power-on does not count against the start (it is one on purpose), so wait it out.
+  restart_after_a_moment() {
+    echo "$1" >"$step_file"; chown user: "$step_file"
+    while (( $(cut -d. -f1 /proc/uptime) < 45 )); do sleep 3; done
+    say "REBOOT pass=$ok fail=$fail"
+    [[ "${BOMBADIL_SMOKE_NO_POWEROFF:-}" ]] || systemctl reboot
+    exit 0
+  }
+  step=$(cat "$step_file" 2>/dev/null)
+  say "recover: start ${step:-first}"
+  case "${step:-}" in
+    "")
+      check recover-desktop-up wait_for 300 desktop_up
+      check recover-initramfs bash -c 'l=$(lsinitcpio /boot/initramfs-linux.img) && grep -q "usr/lib/bombadil/recover$" <<<"$l" && grep -q initrd.target.wants/bombadil-rollback.service <<<"$l" && grep -q "usr/lib/bombadil/bin/mv$" <<<"$l"'
+      check recover-menu bash -c 'grep -q "bombadil.rollback=" /efi/grub/grub.cfg && grep -q "bombadil-step" /efi/grub/grub.cfg'
+      check recover-marked wait_for 300 marked_good
+      check recover-kernel-line-kept wait_for 60 bash -c 'grub-editenv /var/log/bombadil/boot-args.env list | grep "^bombadil_args=.*bombadil.smoke=recover"'
+      check recover-restore-point bash -c 'n=$(snapper -c root create --description "turn:1: break the desktop" --print-number) && echo "$n" >/home/user/.bombadil-smoke-recover-n'
+      check recover-break bash -c 'systemctl mask greetd && touch /etc/bombadil-smoke-broke'
+      check recover-bad-argument bash -c 'mkdir -p /etc/default/grub.d && echo '\''GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT bombadil_smoke_bad=1"'\'' >/etc/default/grub.d/zzz-smoke-bad.cfg && bombadil-grub-config && grep -q bombadil_smoke_bad /efi/grub/grub.cfg'
+      n=$(cat /home/user/.bombadil-smoke-recover-n 2>/dev/null)
+      check recover-offered wait_for 60 env_has "bombadil_t1=$n"
+      restart_after_a_moment 1 ;;
+    1)
+      check recover-first-failure-counted env_has bombadil_try=1
+      check recover-first-failure-broken greetd_is masked
+      check recover-no-desktop bash -c '! pgrep -x Hyprland'
+      restart_after_a_moment 2 ;;
+    2)
+      check recover-second-failure-counted env_has bombadil_try=2
+      check recover-bad-argument-in-use grep -w bombadil_smoke_bad=1 /proc/cmdline
+      restart_after_a_moment 3 ;;
+    3)
+      n=$(cat /home/user/.bombadil-smoke-recover-n 2>/dev/null)
+      check recover-went-back bash -c '! test -e /etc/bombadil-smoke-broke'
+      check recover-greetd-back greetd_is enabled
+      check recover-kernel-line bash -c "cat /proc/cmdline; grep -q 'bombadil.rollback=$n' /proc/cmdline && grep -q 'bombadil.auto=1' /proc/cmdline"
+      # The arguments are those that last reached the desktop, each a word of its own.
+      check recover-without-the-bad-argument bash -c "cat /proc/cmdline; grep -qw 'bombadil.smoke=recover' /proc/cmdline && ! grep -q -e bombadil_smoke_bad -e '\"' /proc/cmdline"
+      check recover-menu-written-again wait_for 600 bash -c '! grep -q bombadil_smoke_bad /efi/grub/grub.cfg && ! test -e /var/lib/bombadil/recovery/menu-due'
+      check recover-note python3 -c 'import json; d=json.load(open("/var/lib/bombadil/recovery/note.json")); print(d); assert d["ok"] and d["auto"] and d["kind"] == "change" and d["label"] == "break the desktop", d'
+      check recover-keeps-the-broken-root bash -c 'top=$(mktemp -d); mount -o subvolid=5 "$(findmnt -no SOURCE / | sed "s/\[.*//")" "$top" && ls -d "$top"/@.undone-* && test -e "$(ls -d "$top"/@.undone-* | tail -n 1)/etc/bombadil-smoke-broke"; r=$?; umount "$top"; exit $r'
+      check recover-desktop-back wait_for 300 desktop_up
+      check recover-marked-again wait_for 300 marked_good
+      # The line that says what happened is on the bar's line, and stays until the person puts it away.
+      line_has_the_way_back() { as_user timeout 10 quickshell ipc -p /usr/share/bombadil/shell/shell.qml call line state | tee /dev/stderr | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(not any(n["source"] == "recovery" for n in d["notices"]))'; }
+      check recover-line wait_for 120 line_has_the_way_back
+      SHOT_WAIT=10 shot recover-line
+      rm -f "$step_file" /home/user/.bombadil-smoke-recover-n ;;
+    *)
+      check recover-step-known false ;;
+  esac
+  say "DONE pass=$ok fail=$fail"
+  [[ "${BOMBADIL_SMOKE_NO_POWEROFF:-}" ]] || systemctl poweroff
+  exit 0
+fi
 
 check user-exists id user
 check tools-installed bash -c 'command -v Hyprland quickshell python3 chromium agentd bombadil bombadil-app bombadil-os-mcp'
@@ -50,16 +136,6 @@ check mako-is-not-installed bash -c '! command -v mako'
 check pyside6-imports python3 -c 'import PySide6.QtQml, PySide6.QtQuick'
 check greetd-active wait_for 60 systemctl is-active --quiet greetd
 check hyprland-running wait_for 120 pgrep -x Hyprland
-uid=$(id -u user 2>/dev/null || echo 1000)
-run="/run/user/$uid"
-sock="$run/bombadil/agentd.sock"
-# Run a command inside the user's Hyprland session.
-# shellcheck disable=SC2010
-as_user() {
-  sudo -u user env HOME=/home/user XDG_RUNTIME_DIR="$run" \
-    HYPRLAND_INSTANCE_SIGNATURE="$(ls "$run/hypr" 2>/dev/null | head -1)" \
-    WAYLAND_DISPLAY="$(cd "$run" 2>/dev/null && ls wayland-* 2>/dev/null | grep -v lock | head -1)" "$@"
-}
 # Call one os-mcp tool the way the agent would.
 mcp_call() {
   printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' \
@@ -89,8 +165,6 @@ drawer_gone() {
   python3 -c 'import json,sys; c, m = json.loads(sys.argv[1]), json.loads(sys.argv[2]); sys.exit(any(x["class"] == "bombadil-details" for x in c) or any((x.get("specialWorkspace") or {}).get("name") == "special:details" for x in m))' "$c" "$m"
 }
 grab() { as_user grim /tmp/smoke.png && test -s /tmp/smoke.png; }
-# Ask the host (scripts/test-vm.sh) for a screenshot of the VM screen.
-shot() { say "SHOT $1"; sleep "${SHOT_WAIT:-8}"; }
 # Ask the host to press keys on the VM's keyboard, over QMP: "meta_l" taps Super, "meta_l+esc"
 # is Super+Escape, "b r o w s e r ret" types a word and Enter.
 nkeys=0
@@ -109,6 +183,15 @@ check agentd-socket wait_for 90 test -S "$sock"
 check quickshell-running wait_for 60 pgrep -x quickshell
 # Right after login Hyprland can be too busy to answer for a while (the bar is still starting).
 check hypr-config-ok wait_for 6 no_config_errors
+# The idle watch dims, locks and darkens the screen when nobody is there, and nobody is here: these checks can take longer
+# than the ten minutes it waits, and then the pictures are black and a lock screen gets the keys. So it is looked at
+# first, and then stopped for the rest of the run.
+check laptop-idle-watch-running wait_for 60 as_user systemctl --user is-active --quiet bombadil-idle.service
+sleep 3
+# hypridle says so when it does not know a word of its config, and goes on without it.
+idle_config_ok() { local o; o=$(journalctl -b --no-pager -o cat _SYSTEMD_USER_UNIT=bombadil-idle.service 2>&1); tail -n 5 <<<"$o"; ! grep -Eiq 'config error|error in config|does not exist|invalid' <<<"$o"; }
+check laptop-idle-config-ok idle_config_ok
+as_user systemctl --user stop bombadil-idle.service
 check bar-layer wait_for 30 has_layer bombadil-bar
 check virtual-display-size virtual_display_size
 check audio-output wait_for 60 audio_sink
@@ -180,7 +263,7 @@ picture() {
   [[ "$1" != boot ]] || (( $(grep -oE '\\n[0-9.]+ (s|ms|min): ' <<<"$out" | wc -l) >= 3 ))
 }
 check os-mcp-lists-pictures bash -c 'printf "%s\n" "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}" | timeout 20 bombadil-os-mcp | grep -q system_map'
-for kind in network boot disks sound screens; do check "picture-$kind" picture "$kind"; done
+for kind in network boot disks sound screens computer; do check "picture-$kind" picture "$kind"; done
 check picture-service picture service systemd-logind
 shot picture
 
@@ -226,7 +309,10 @@ wait_for 240 calm || say "NOTE the machine was still busy when the keys went in"
 keys meta_l+ret
 check super-return-terminal wait_for 60 has_client 'c["class"]=="foot" and not c["workspace"]["name"].startswith("special:")'
 check super-return-puts-the-drawer-away wait_for 30 drawer_away browser
-as_user pkill -x foot
+# (That one only. `foot --server`, which the session starts for the coding sessions' windows, stays: the checks of the
+# sessions and of the mail engine's windows below open theirs on it, as the desktop does.)
+as_user pkill -xf foot
+check terminal-server-stays pgrep -u user -xf 'foot --server'
 as_user bombadil ask '!sleep 300' >/tmp/smoke.bang.log 2>&1 &
 check bang-turn-running wait_for 30 pgrep -f -x "sleep 300"
 shot pill-working
@@ -460,21 +546,26 @@ if [[ -z "$round_trip" ]]; then
   : >/tmp/smoke.mail.log
   # Thunderbird's windows map while the pill holds the keyboard (a tap on Super), as they do when the engine
   # starts or a compose window opens under someone typing: "silent" has to leave the keyboard where it is, and
-  # the word typed next has to reach the pill (the pill gives the keyboard back after 20 s, so this goes at once).
-  # The pill gives the keyboard back 20 s after the tap (shell.qml), and a slow machine needs most of that for two
-  # terminal windows to map, so the host gets 4 s, not 8, to press each of these two. The times are printed.
+  # the rest of the word has to reach the pill. The pill gives the keyboard back 20 s after the tap, and 60 s after
+  # the last letter once there is one (shell.qml). So the word is begun first, the windows come from the foot server
+  # that runs already (terminal-server-stays), since a slow machine needs a minute to start two terminals, and the
+  # times are printed.
   before=$(launcher_done browser "Opened the browser")
-  { sleep 4; as_user foot --app-id Thunderbird -e sleep 120 & as_user foot --app-id org.mozilla.Thunderbird -e sleep 120 & wait; } >/dev/null 2>&1 &
   tap_at=$SECONDS
   KEYS_WAIT=4 keys meta_l
+  KEYS_WAIT=4 keys b r o w
+  typed_at=$SECONDS
+  for class in Thunderbird org.mozilla.Thunderbird; do
+    as_user footclient --app-id "$class" sleep 1200 >/dev/null 2>&1 &
+  done
   check mail-engine-window-hidden wait_for 60 engine_window_hidden
-  say "NOTE the windows were hidden $((SECONDS - tap_at)) s after the tap (the pill keeps the keyboard 20 s)"
-  KEYS_WAIT=4 keys b r o w s e r ret
+  say "NOTE the windows were hidden $((SECONDS - typed_at)) s after the letters (the pill keeps the keyboard 60 s)"
+  KEYS_WAIT=4 keys s e r ret
   check mail-engine-window-keeps-the-keyboard wait_for 60 launcher_ran browser "Opened the browser" "$before"
   say "NOTE the word was answered $((SECONDS - tap_at)) s after the tap"
   launcher_ran browser "Opened the browser" "$before" || say "DIAG the word did not reach the pill; active window: $(hypr_json activewindow | python3 -c 'import json,sys; print(json.load(sys.stdin).get("class"))' 2>&1)"
   check mail-engine-browser-hide mcp_call hide_panel '{"name":"browser"}'
-  pkill -u user -f '^foot --app-id (org\.mozilla\.)?Thunderbird -e sleep 120$'
+  pkill -u user -fx 'sleep 1200'
   # The setup line owns the pill's line until an AI is signed in, and a notice waits behind it (it is shown only
   # on an idle line), so the notice checks run with the stand-in provider, which needs no sign-in.
   check mail-agentd-signed-in restart_agentd BOMBADIL_PROVIDER=fake
@@ -734,6 +825,27 @@ sleep 30
 check idle-cpu idle_share
 say "NOTE $(tr '\n' ' ' </tmp/smoke.idle-cpu.log)"
 
+# Bombadil's own checks (docs/LOOP.md): what agentd and the bar say about themselves is where the loop reads it, and
+# a crash must leave a core dump for it to find. A fresh beat is one under 75 s old (the bar sends one every 30 s).
+loopdir=/home/user/.local/state/bombadil/loop
+bar_alive_fresh() { python3 -c 'import json,sys,time; b=json.load(open(sys.argv[1])); sys.exit(time.time()-b["alive_at"]>75)' "$loopdir/bar.json"; }
+check loop-agentd-json wait_for 30 test -s "$loopdir/agentd.json"
+check loop-bar-hello wait_for 60 bash -c "grep -q '\"hello\"' $loopdir/signals.jsonl"
+check loop-bar-alive wait_for 60 bar_alive_fresh
+# systemd takes a dump in one of two ways: the kernel starts systemd-coredump for each, or (from systemd 263, where
+# systemd-coredumpd.service is on, as systemd's own presets have it on the stick's first boot) writes to its socket.
+coredump_handler() {
+  local p; p=$(sysctl -n kernel.core_pattern 2>&1); echo "core_pattern: $p"
+  [[ "$p" == "|"*/systemd-coredump\ * || "$p" == @*/run/systemd/coredump* ]]
+}
+check coredump-handler coredump_handler
+# The prober runs (agentd starts its unit), what the commands say of the loop answers, and the
+# doctor's live look, which takes up to a minute, finds nothing wrong. The tool reads the counts.
+check loop-probe-unit-active wait_for 60 as_user systemctl --user is-active --quiet bombadil-probe.service
+check loop-status-answers as_user timeout 60 bombadil loop status
+check loop-doctor-live as_user timeout 180 bombadil doctor --live
+check loop-asks-tool mcp_call asks '{}'
+
 # The package. Bombadil is a pacman package on the stick and on an installed system alike, so every mode runs
 # these: what it owns, that its commands are links and not loose copies, what it turned on, and what it changed
 # in files other packages own.
@@ -750,7 +862,19 @@ version_has_its_shape() {
   o=$(as_user bombadil version 2>&1); echo "$o"; [[ "$o" =~ $re ]]
 }
 repo_above_core() { awk '/^\[bombadil\]/ { b = NR } /^\[core\]/ { c = NR } END { exit !(b && c && b < c) }' /etc/pacman.conf; }
-repo_has_its_servers() { local o; o=$(pacman-conf -r bombadil Server 2>&1); echo "$o"; grep -qx 'file:///var/lib/bombadil/repo' <<<"$o"; }
+# The servers in the order pacman asks them: the host of the VM first (every image and update this script runs on is a test
+# build, and a test build lists it; a release never does), the copy on the image last, which a computer with no network falls
+# back to. The channel's server, when the build was given an address for releases, is between the two.
+repo_has_its_servers() {
+  local o; o=$(pacman-conf -r bombadil Server 2>&1); echo "$o"
+  [[ "$(head -n 1 <<<"$o")" == http://10.0.2.2:8123 && "$(tail -n 1 <<<"$o")" == file:///var/lib/bombadil/repo ]]
+}
+# What a signed image has: pacman is asked for the SigLevel of Bombadil's repository the way it reads the file, and wants a
+# signature on every package and on the database, with nothing optional and no key trusted merely for being there.
+repo_requires_signatures() {
+  local o; o=$(pacman-conf -r bombadil SigLevel 2>&1); echo "$o"
+  grep -qx PackageRequired <<<"$o" && grep -qx DatabaseRequired <<<"$o" && ! grep -Eq 'Optional|TrustAll' <<<"$o"
+}
 # Where the image was built is a path on another machine: nothing under /etc may still name it.
 no_build_path_in_etc() { local o; o=$(grep -rIl /tmp/bombadil-work /etc 2>/dev/null); echo "${o:-none}"; [[ -z "$o" ]]; }
 # pacman reads the copy on the image as the user alpm, which has to get through every directory on the way.
@@ -758,23 +882,125 @@ repo_db_readable_by_everyone() {
   local m; m=$(stat -L -c %a /var/lib/bombadil/repo/bombadil.db 2>&1); echo "mode $m"
   [[ "$m" =~ ^[0-7]+$ ]] && (( m % 10 >= 4 )) && as_user test -r /var/lib/bombadil/repo/bombadil.db
 }
+# `bombadil-channel` says which releases this computer takes: a build made with no address for releases (the test builds
+# are) has no server in the channel file and says so; one that has a server says its last word, stable or testing.
+channel_answers() {
+  local o rc line chan=/etc/pacman.d/bombadil-channel
+  o=$(bombadil-channel 2>&1); rc=$?; echo "$o"
+  (( rc == 0 )) || return 1
+  line=$(grep -E '^[[:space:]]*Server[[:space:]]*=' "$chan" | head -n 1)
+  if [[ -z "$line" ]]; then grep -q 'no releases from the internet' <<<"$o"
+  else [[ "$o" == "${line##*/}" ]]; fi
+}
+# The signing. Bombadil's repository is signed, and pacman is told to require it (SigLevel in /etc/pacman.d/bombadil.conf), so
+# the machine has to hold the key. The keyring package carries it, and the stick's pacman-init.service and the installer both
+# run `pacman-key --populate`, which loads every keyring in /usr/share/pacman/keyrings into pacman's own.
+keyring_dir=/usr/share/pacman/keyrings
+owned_by_keyring() { local o; o=$(pacman -Qoq "$1" 2>/dev/null); echo "$1: $o"; [[ "$o" == bombadil-keyring ]]; }
+keyring_owns_its_files() { local f; for f in bombadil.gpg bombadil-trusted bombadil-revoked; do owned_by_keyring "$keyring_dir/$f" || return 1; done; }
+keyring_complete() { local o rc; o=$(pacman -Qk bombadil-keyring 2>&1); rc=$?; echo "$o"; (( rc == 0 )) && grep -q ' 0 missing files' <<<"$o"; }
+# Every key the keyring trusts (a line FINGERPRINT:4: in bombadil-trusted) is in pacman's keyring, and valid there: a key that
+# is only there is not enough, pacman takes a signature from a key it holds with full validity (the key signed locally by the
+# keyring's master key, which `pacman-key --populate` does) and from no other.
+keyring_is_loaded() {
+  local trusted="$keyring_dir/bombadil-trusted" fpr gpgdir v n=0
+  [[ -s "$trusted" ]] || { echo "no $trusted"; return 1; }
+  gpgdir=$(pacman-conf GPGDir)
+  while IFS=: read -r fpr _; do
+    [[ -n "$fpr" ]] || continue
+    n=$((n + 1))
+    pacman-key --list-keys "$fpr" >/dev/null 2>&1 || { echo "$fpr is not in pacman's keyring: run pacman-key --populate bombadil"; return 1; }
+    v=$(gpg --homedir "$gpgdir" --batch --with-colons --list-keys "$fpr" 2>/dev/null | awk -F: '$1 == "pub" { print $2; exit }')
+    echo "$fpr: validity ${v:-unknown} (f is full, u is ultimate)"
+    [[ "$v" == f || "$v" == u ]] || return 1
+  done <"$trusted"
+  (( n > 0 ))
+}
+# The copy of the repository on the image is signed, and the machine's own keyring agrees: every package and both databases have a
+# signature that `pacman-key --verify` accepts. The names are the ones pacman reads (bombadil.db and bombadil.files are links to
+# the files that end in .tar.zst). A few seconds at most: it hashes the packages once.
+signed_copy_verifies() {
+  local repo=/var/lib/bombadil/repo f n=0 keyring=0 other=0
+  for f in "$repo"/*.pkg.tar.* "$repo/bombadil.db" "$repo/bombadil.files"; do
+    [[ "$f" == *.sig || ! -e "$f" ]] && continue
+    n=$((n + 1))
+    case "${f##*/}" in bombadil-keyring-*.pkg.tar.*) keyring=1 ;; *.pkg.tar.*) other=1 ;; esac
+    [[ -s "$f.sig" ]] || { echo "${f##*/} has no signature"; return 1; }
+    pacman-key --verify "$f.sig" >/dev/null 2>&1 || { echo "the signature of ${f##*/} does not verify:"; pacman-key --verify "$f.sig" 2>&1 | tail -n 4; return 1; }
+  done
+  echo "$n files of $repo have a signature that verifies"
+  (( keyring && other )) && [[ -e "$repo/bombadil.db" && -e "$repo/bombadil.files" ]]
+}
+# What pacman does with what is not signed, in a scratch repository of the same kind as the copy on the image (its database and
+# the keyring package, the two smallest files) and read with the machine's own rules: the SigLevel of Bombadil's repository file and
+# the keys in pacman's keyring. pacman -U would not do: LocalFileSigLevel lets it take an unsigned file. A control comes first,
+# the copy as it is, so that a refusal is the signature's and not the scratch repository's. All of it takes a fraction of a
+# second where it is run natively; the NOTE after the check says how long it took here. Over ten seconds, leave it to
+# tests/repo/e2e.sh, which does the same against a repository of its own.
+scratch=/tmp/smoke-signatures
+scratch_pac() { pacman --config "$scratch/pacman.conf" --dbpath "$scratch/db" --cachedir "$scratch/cache" --logfile "$scratch/pacman.log" --noconfirm "$@"; }
+scratch_repo() {
+  local repo=/var/lib/bombadil/repo
+  rm -rf "$scratch"; mkdir -p "$scratch/repo" "$scratch/db" "$scratch/cache" || return 1
+  chmod 755 "$scratch" "$scratch/repo"; chmod 777 "$scratch/cache"   # pacman downloads as its own user (DownloadUser)
+  cp -L "$repo/bombadil.db" "$repo/bombadil.db.sig" "$scratch/repo/" && cp "$repo"/bombadil-keyring-*.pkg.tar.* "$scratch/repo/" || return 1
+  # Bombadil's repository file with its own servers swapped for the scratch one: its SigLevel is what is tried.
+  grep -vE '^[[:space:]]*(Server|Include)[[:space:]]*=' /etc/pacman.d/bombadil.conf >"$scratch/bombadil.conf" \
+    && echo "Server = file://$scratch/repo" >>"$scratch/bombadil.conf" || return 1
+  { awk '/^\[/ { options = ($0 == "[options]") } options' /etc/pacman.conf; printf '\n[bombadil]\nInclude = %s\n' "$scratch/bombadil.conf"; } >"$scratch/pacman.conf"
+}
+refusals() {
+  local t0=$SECONDS repo=/var/lib/bombadil/repo home="$scratch/foreign"
+  scratch_repo || { echo "could not make the scratch repository"; return 1; }
+  if ! { scratch_pac -Sy && scratch_pac -Sw bombadil-keyring; } >"$scratch/control.log" 2>&1; then
+    echo "the control, the signed copy as it is, was refused:"; tail -n 6 "$scratch/control.log"; return 1
+  fi
+  echo "control: the signed copy is read, and its package is taken"
+  # A package with no signature.
+  rm -f "$scratch/cache"/* "$scratch"/repo/bombadil-keyring-*.sig
+  if scratch_pac -Sw bombadil-keyring >"$scratch/unsigned-package.log" 2>&1; then echo "a package with no signature was taken"; return 1; fi
+  echo "a package with no signature is refused: $(grep -m1 '^error' "$scratch/unsigned-package.log")"
+  # A database with no signature.
+  cp "$repo"/bombadil-keyring-*.pkg.tar.*.sig "$scratch/repo/"
+  rm -rf "$scratch/db/sync" "$scratch/repo/bombadil.db.sig"
+  if scratch_pac -Sy >"$scratch/unsigned-db.log" 2>&1; then echo "a database with no signature was read"; return 1; fi
+  echo "a database with no signature is refused: $(grep -m1 '^error' "$scratch/unsigned-db.log")"
+  # A signature by a key this machine does not hold. pacman itself would go and look the key up on a keyserver, which this has
+  # no business with, so the machine's keyring is asked directly.
+  mkdir -m 700 "$home"
+  GNUPGHOME="$home" gpg --batch --quiet --passphrase '' --pinentry-mode loopback --quick-generate-key "Somebody else" ed25519 cert,sign never 2>/dev/null \
+    && cp "$repo"/bombadil-keyring-*.pkg.tar.zst "$scratch/foreign.pkg" \
+    && GNUPGHOME="$home" gpg --batch --yes --quiet --detach-sign --output "$scratch/foreign.pkg.sig" "$scratch/foreign.pkg" 2>/dev/null
+  gpgconf --homedir "$home" --kill gpg-agent 2>/dev/null
+  [[ -s "$scratch/foreign.pkg.sig" ]] || { echo "could not make a signature by another key"; return 1; }
+  if pacman-key --verify "$scratch/foreign.pkg.sig" >/dev/null 2>&1; then echo "a signature by a key the machine does not hold verified"; return 1; fi
+  echo "a signature by a key this machine does not hold is refused"
+  echo "took $((SECONDS - t0)) s"
+}
+unsigned_is_refused() { local rc; refusals; rc=$?; rm -rf "$scratch"; return $rc; }
 # The units the package turns on once (usr/share/bombadil/enable.system and enable.user), and the ledger that says it did.
 ledger=/var/lib/bombadil/enabled-units
-six_units=("system bombadil-brain-watch.service" "system bombadil-connect.service" "system bombadil-smoke.service"
-           "user bombadil-brain.service" "user bombadil-browserd.service" "user bombadil-mail.service")
-ledger_has_the_six() { local got want; got=$(sort "$ledger" 2>&1); want=$(printf '%s\n' "${six_units[@]}" | sort); echo "$got"; [[ "$got" == "$want" ]]; }
+listed_units=("system bombadil-brain-watch.service" "system bombadil-connect.service" "system bombadil-smoke.service"
+              "system bombadil-boot-snapshot.service" "system bombadil-boot-ok.service"
+              "system bluetooth.service" "system power-profiles-daemon.service" "system cups.socket"
+              "system bombadil-updates-check.timer" "system linux-modules-cleanup.service"
+              "user bombadil-brain.service" "user bombadil-browserd.service" "user bombadil-mail.service")
+ledger_has_the_listed() { local got want; got=$(sort "$ledger" 2>&1); want=$(printf '%s\n' "${listed_units[@]}" | sort); echo "$got"; [[ "$got" == "$want" ]]; }
 # unit_checks PREFIX [UNIT]: the package's units are as it left them. UNIT is one that was turned off by hand: it still is.
-# bombadil-agentd and bombadil-shell have no [Install] section (Hyprland starts them), so they read "static".
+# bombadil-agentd, bombadil-shell, bombadil-idle (Hyprland starts them), bombadil-lock (bombadil-lock does) and
+# bombadil-probe (agentd does) have no [Install] section, so they read "static".
 unit_checks() {
   local p=$1 off=${2:-} u
-  for u in bombadil-brain-watch bombadil-connect bombadil-smoke; do
-    check "$p-system-unit-$u-enabled" prints enabled systemctl is-enabled "$u.service"
+  for u in bombadil-brain-watch.service bombadil-connect.service bombadil-smoke.service bluetooth.service \
+           power-profiles-daemon.service cups.socket bombadil-boot-snapshot.service bombadil-boot-ok.service linux-modules-cleanup.service; do
+    check "$p-system-unit-${u%.*}-enabled" prints enabled systemctl is-enabled "$u"
   done
+  check "$p-system-timer-updates-check-enabled" prints enabled systemctl is-enabled bombadil-updates-check.timer
   for u in bombadil-brain bombadil-browserd bombadil-mail; do
     if [[ "$u.service" == "$off" ]]; then check "$p-user-unit-$u-stays-off" prints disabled as_user systemctl --user is-enabled "$u.service"
     else check "$p-user-unit-$u-enabled" prints enabled as_user systemctl --user is-enabled "$u.service"; fi
   done
-  for u in bombadil-agentd bombadil-shell; do check "$p-user-unit-$u-static" prints static as_user systemctl --user is-enabled "$u.service"; done
+  for u in bombadil-agentd bombadil-probe bombadil-shell bombadil-idle bombadil-lock; do check "$p-user-unit-$u-static" prints static as_user systemctl --user is-enabled "$u.service"; done
 }
 greetd_runs_the_packages_config() { local o; o=$(systemctl show -p ExecStart greetd 2>&1); echo "$o"; grep -qF /usr/share/bombadil/greetd/config.toml <<<"$o"; }
 os_release_has_the_logo() { grep -hxE 'LOGO="?bombadil"?' /usr/lib/os-release /etc/os-release 2>/dev/null | grep -q .; }
@@ -800,10 +1026,21 @@ check package-nothing-loose-in-local-bin nothing_loose_in_local_bin
 check package-version-line version_has_its_shape
 check package-repo-above-core repo_above_core
 check package-repo-has-its-servers repo_has_its_servers
+check package-repo-requires-signatures repo_requires_signatures
 check package-no-build-path-in-etc no_build_path_in_etc
 check package-repo-db-readable-by-everyone repo_db_readable_by_everyone
+check package-owns-channel owned_by_bombadil /etc/pacman.d/bombadil-channel
+check package-channel-answers channel_answers
+# The keys, which the host reads from the NOTE line: the update it serves has to be signed by one of them (scripts/test-vm.sh).
+check package-keyring-owns-its-files keyring_owns_its_files
+check package-keyring-no-missing-files keyring_complete
+check package-keyring-is-loaded keyring_is_loaded
+say "NOTE the image trusts $(cut -d: -f1 "$keyring_dir/bombadil-trusted" 2>/dev/null | tr '\n' ' ')"
+check package-signed-copy-verifies signed_copy_verifies
+check package-unsigned-is-refused unsigned_is_refused
+say "NOTE $(tr '\n' ' ' </tmp/smoke.package-unsigned-is-refused.log)"
 unit_checks package
-check package-ledger-has-the-six-units ledger_has_the_six
+check package-ledger-has-the-listed-units ledger_has_the_listed
 check package-greetd-runs-the-packages-config greetd_runs_the_packages_config
 check package-os-release-logo os_release_has_the_logo
 check package-browser-env grep -qx 'BROWSER=/usr/bin/bombadil-browser' /etc/environment
@@ -812,6 +1049,114 @@ check package-sudoers-mode prints 440 stat -c %a /etc/sudoers.d/bombadil
 check package-hypr-part-loaded wait_for 60 hypr_loads_the_part
 check package-hypr-binds wait_for 30 bombadil_binds
 check package-hypr-config-clean wait_for 30 no_config_errors
+
+# A laptop: its keys, the lock, sleep and the drivers. This machine is a virtual one, so what a battery, a lid, a radio or
+# a graphics card does is not seen here (docs/architecture/hardware.md says what only a real laptop can show).
+laptop_tools() {
+  local b missing=""
+  for b in hyprlock hypridle brightnessctl playerctl powerprofilesctl bluetoothctl bluetui upower fwupdmgr smartctl \
+           bombadil-lock bombadil-sleep bombadil-key; do command -v "$b" >/dev/null || missing+=" $b"; done
+  echo "missing:${missing:- none}"; [[ -z "$missing" ]]
+}
+check laptop-tools-installed laptop_tools
+# logind took the drop-ins: the lid sleeps. The power button of a virtual machine is its host's "shut down", so it stays.
+logind_says() { local o; o=$(busctl get-property org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager "$1" 2>&1); echo "$1: $o"; [[ "$o" == "s \"$2\"" ]]; }
+check laptop-lid-sleeps logind_says HandleLidSwitch suspend
+check laptop-power-button-of-a-vm-powers-off logind_says HandlePowerKey poweroff
+# "power saver" in the pill: agentd is a user service with no session of its own, and may set it all the same.
+power_setting() {
+  local p; for p in power-saver balanced; do
+    as_user systemd-run --user --wait --pipe --quiet powerprofilesctl set "$p" || return 1
+    [[ "$(as_user powerprofilesctl get)" == "$p" ]] || { as_user powerprofilesctl get; return 1; }
+  done
+}
+check laptop-power-setting wait_for 30 power_setting
+# What the installer asks: which driver sets does this computer need? None, in a machine with neither chip.
+no_drivers_needed() { local o rc; o=$(PYTHONPATH=/usr/share/bombadil/src python3 -m bombadil.hardware --drivers 2>&1); rc=$?; echo "rc=$rc $o"; (( rc == 0 )) && [[ -z "$o" ]]; }
+check laptop-needs-no-drivers no_drivers_needed
+
+if [[ "$mode" =~ ^(install|live|)$ ]]; then
+  # The driver sets on the stick are for the kernel on the stick (an image built with BOMBADIL_NO_DRIVERS has none).
+  driver_sets=/var/lib/bombadil/drivers
+  nvidia_set_fits() { bsdtar -tf "$driver_sets"/nvidia/nvidia-open-[0-9]*.pkg.tar.zst | grep "^usr/lib/modules/$(uname -r)/.*/nvidia\.ko"; }
+  broadcom_set_is_whole() { ls "$driver_sets"/broadcom/{broadcom-wl-dkms,linux-headers,dkms,gcc}-[0-9]*.pkg.tar.zst; }
+  if [[ -d "$driver_sets" ]]; then
+    check drivers-nvidia-fits-the-kernel nvidia_set_fits
+    check drivers-broadcom-is-whole broadcom_set_is_whole
+  else
+    say "SKIP drivers: this image was built without the driver sets"
+  fi
+
+  # A volume key changes the level itself (bombadil-key), and the line shows it.
+  volume() { as_user wpctl get-volume @DEFAULT_AUDIO_SINK@; }
+  volume_moved() { local v; v=$(volume); echo "$1 then $v"; [[ -n "$v" && "$v" != "$1" ]]; }
+  as_user wpctl set-volume @DEFAULT_AUDIO_SINK@ 0.40
+  level_before=$(volume)
+  wait_for 240 calm || say "NOTE the machine was still busy when the keys went in"
+  KEYS_WAIT=2 keys volumeup
+  SHOT_WAIT=1 shot volume-key
+  check laptop-volume-key wait_for 30 volume_moved "$level_before"
+  # (The line is gone again after 1.5 s; the bar still knows what it showed last.)
+  level_shown() { local o; o=$(as_user timeout 10 quickshell ipc -p /usr/share/bombadil/shell/shell.qml call level state); echo "$o"; grep -q '"kind":"volume"' <<<"$o"; }
+  check laptop-volume-key-shows wait_for 30 level_shown
+
+  # The lid with another screen, on the real Hyprland: a made-up built-in screen goes off and comes back. (This machine has
+  # no lid, so the two actions are run by hand; that the switch itself arrives is for a real laptop.)
+  inner_on() { hypr_json monitors | grep '"name": "eDP-1"'; }
+  inner_gone() { local o; o=$(hypr_json monitors) && ! grep '"name": "eDP-1"' <<<"$o"; }
+  as_user hyprctl output create headless eDP-1
+  check laptop-lid-second-screen wait_for 30 inner_on
+  as_user bombadil-key lid-close
+  check laptop-lid-close-turns-it-off wait_for 90 inner_gone
+  as_user bombadil-key lid-open
+  check laptop-lid-open-brings-it-back wait_for 90 inner_on
+  as_user hyprctl output remove eDP-1
+  wait_for 120 calm || say "NOTE the machine was still busy after the second screen"
+
+  # The lock. The stick's account has no password: nothing locks, and it says what to do.
+  lock_refuses() { local o rc; o=$(as_user bombadil-lock 2>&1); rc=$?; echo "rc=$rc $o"; (( rc == 3 )) && grep -q 'set a password' <<<"$o" && ! pgrep -x hyprlock; }
+  session_locked() { local o; o=$(hypr_json locked); echo "$o"; grep -Eq '"locked": *true' <<<"$o"; }
+  session_open() { local o; o=$(hypr_json locked); echo "$o"; grep -Eq '"locked": *false' <<<"$o" && ! pgrep -x hyprlock; }
+  # Another hyprlock than PID $1.
+  drawn_again() { local p; p=$(pgrep -x hyprlock); echo "$1 then $p"; [[ -n "$p" && "$p" != "$1" ]]; }
+  if [[ "$(passwd -S user | awk '{print $2}')" == P ]]; then
+    say "SKIP lock: the account has a password already"
+  else
+    check lock-needs-a-password lock_refuses
+    echo user:smoke | chpasswd
+    check lock-locks as_user bombadil-lock
+    check lock-holds-the-screen wait_for 90 session_locked
+    wait_for 120 calm || say "NOTE the machine was still busy when the password went in"
+    shot locked
+    keys n o ret
+    sleep 6
+    check lock-refuses-a-wrong-password session_locked
+    # The lock is the compositor's: with the program that draws it gone the screen stays locked, and it is drawn again.
+    lock_pid=$(pgrep -x hyprlock)
+    pkill -9 -x hyprlock
+    check lock-survives-a-crash session_locked
+    check lock-is-drawn-again wait_for 60 drawn_again "$lock_pid"
+    sleep 8
+    keys s m o k e ret
+    check lock-opens-with-the-password wait_for 90 session_open
+    # Hyprland itself can crash while the screen is locked. Its own starter brings it back without Bombadil's config, where
+    # a second lock screen is refused unless bombadil-lock allows it, and then no password would open the computer.
+    if [[ "$mode" != install ]]; then
+      desktop_again() { local p; p=$(pgrep -x Hyprland); echo "$1 then $p"; [[ -n "$p" && "$p" != "$1" ]]; }
+      check lock-locks-again as_user bombadil-lock
+      desktop_pid=$(pgrep -x Hyprland)
+      kill -9 "$desktop_pid"
+      check lock-desktop-comes-back wait_for 120 desktop_again "$desktop_pid"
+      check lock-holds-after-a-desktop-crash wait_for 120 session_locked
+      wait_for 120 calm || say "NOTE the machine was still busy when the password went in"
+      shot locked-after-a-crash
+      keys s m o k e ret
+      check lock-opens-after-a-desktop-crash wait_for 90 session_open
+    fi
+    passwd -d user >/dev/null
+    shot unlocked
+  fi
+fi
 
 # What the installer must refuse, and what it must do, from the live system (a USB-attached ISO is /dev/sda
 # when the host attaches it that way; a CD has no disk, and the check is then skipped).
@@ -826,6 +1171,11 @@ if [[ "$mode" == "install" ]]; then
   check install bash -c "BOMBADIL_INSTALL_CMDLINE='$cmdline_installed' bombadil-install /dev/vda --yes"
 fi
 
+if [[ "$mode" == "install-recover" ]]; then
+  check booted-in-uefi no_uefi_needed
+  check install-recover bash -c "BOMBADIL_INSTALL_GRUB_SERIAL=1 BOMBADIL_INSTALL_CMDLINE='$cmdline_installed' bombadil-install /dev/vda --yes"
+fi
+
 if [[ "$mode" == "install-encrypted" ]]; then
   check booted-in-uefi no_uefi_needed
   [[ -z "$stick" ]] || check install-refuses-the-stick stick_refused
@@ -838,7 +1188,10 @@ if [[ "$mode" == "install-encrypted" ]]; then
 {"disk": "/dev/vda", "timezone": "Europe/Lisbon", "timezone_source": "detected", "hostname": "smoke-laptop", "keymap": "us",
  "carry": [".claude", ".config/bombadil"]}
 PLAN
-  check install-encrypted bash -c "BOMBADIL_INSTALL_GRUB_SERIAL=1 BOMBADIL_INSTALL_CMDLINE='$cmdline_installed' \
+  # As on a laptop with an NVIDIA chip: this computer has none, so the installer is told to add that driver. It comes from
+  # the stick (no network is needed), and what is installed has to start here all the same, on a screen of another kind.
+  add=none; [[ -d /var/lib/bombadil/drivers/nvidia ]] && add=nvidia
+  check install-encrypted bash -c "BOMBADIL_DRIVERS=$add BOMBADIL_INSTALL_GRUB_SERIAL=1 BOMBADIL_INSTALL_CMDLINE='$cmdline_installed' \
     bombadil-install --plan /tmp/smoke-plan.json --password-fd 3 3< <(printf '%s\n' 'correct-horse-battery-staple')"
 fi
 
@@ -900,13 +1253,34 @@ layout_checks() {
   check layout-snapper bash -c 'snapper list-configs | grep -qw root && snapper list-configs | grep -qw home && snapper -c root --csvout get-config | grep -q "^NUMBER_LIMIT,30"'
   check layout-home-subvolumes bash -c 'for d in .cache .claude .codex .config/chromium Projects; do btrfs subvolume show "/home/user/$d" >/dev/null || exit 1; done'
   check layout-time-sync systemctl is-enabled systemd-timesyncd
+  # The boot menu Esc shows has the way out of a black screen, on this same system and disk.
+  safe_graphics_entry() { sed -n "/^menuentry 'Bombadil (safe graphics)'/,/^}/p" /efi/grub/grub.cfg | tee /dev/stderr | grep -q 'subvol=@.* nomodeset'; }
+  check layout-safe-graphics-entry safe_graphics_entry
+  # The way back from a failed start (docs/architecture/recovery.md): the swap is in the initramfs, the menu names
+  # the ways back, and this start, once the desktop is up, is marked as the last one that worked.
+  check layout-recovery-initramfs bash -c 'l=$(lsinitcpio /boot/initramfs-linux.img) && grep -q "usr/lib/bombadil/recover$" <<<"$l" && grep -q initrd.target.wants/bombadil-rollback.service <<<"$l" && grep -q "usr/lib/bombadil/bin/mv$" <<<"$l"'
+  check layout-recovery-menu bash -c 'grep -q "bombadil.rollback=" /efi/grub/grub.cfg && grep -q "bombadil-good" /efi/grub/grub.cfg && grub-editenv /efi/grub/grubenv list >/dev/null'
+  marked_good() { grub-editenv /efi/grub/grubenv list | tee /dev/stderr | grep -q '^bombadil_good=' && test -e /var/lib/bombadil/recovery/armed; }
+  check layout-recovery-marked wait_for 180 marked_good
+  # The drivers the installer added are the ones it wrote down, each with its module for this kernel. Their files, and what
+  # only the stick does with them, did not come along.
+  drivers_recorded() { python3 -c 'import json; print(" ".join(json.load(open("/var/lib/bombadil/install.json"))["drivers"]))'; }
+  drivers_are_whole() {
+    local d; d=$(drivers_recorded) || return 1
+    echo "recorded: ${d:-none}"
+    [[ ! -e /var/lib/bombadil/drivers && ! -e /usr/lib/bombadil-live && ! -e /etc/systemd/system/bombadil-live-drivers.service ]] || return 1
+    ! ls /var/cache/pacman/pkg/nvidia-* 2>/dev/null || return 1
+    if [[ " $d " == *" nvidia "* ]]; then pacman -Q nvidia-open nvidia-utils && modinfo -F vermagic nvidia | grep "^$(uname -r) "
+    else ! pacman -Q nvidia-utils 2>/dev/null; fi
+  }
+  check layout-drivers drivers_are_whole
   # The package's tmpfiles.d line makes the linger file; nothing else does.
   check layout-linger bash -c 'loginctl show-user user -p Linger --value | grep -qx yes && test -e /var/lib/systemd/linger/user'
   if [[ "$enc" == True ]]; then
     check layout-encrypted bash -c 'cryptsetup status root | grep -q "type: *LUKS2"'
     check layout-three-ways-in bash -c 'dev=$(cryptsetup status root | awk "/device:/ {print \$2}"); [[ "$(cryptsetup luksDump "$dev" | grep -cE "^ +[0-9]+: luks2")" == 3 ]]'
     check layout-key-in-initramfs bash -c 'lsinitcpio /boot/initramfs-linux.img | grep -q etc/cryptsetup-keys.d/root.key'
-    check layout-recovery-key-waits bash -c 'test "$(stat -c %a /var/lib/bombadil/recovery-key)" = 600'
+    check layout-recovery-key-waits bash -c 'test "$(stat -c %a /var/log/bombadil/recovery-key)" = 600 && bombadil-recovery-key show | grep -q "\"qr\": \[\"1"'
     check layout-record-encrypted python3 -c 'import json; d=json.load(open("/var/lib/bombadil/install.json")); assert d["encrypted"] and d["recovery_key_pending"] and d["timezone_source"] == "detected" and d["timezone"] == "Europe/Lisbon", d'
     check layout-hostname bash -c '[[ "$(cat /etc/hostname)" == smoke-laptop ]]'
     check layout-carry-list bash -c 'test "$(cat /home/user/.claude/credentials.json)" = stick-login && test ! -e /home/user/Apps/demo && test ! -e /home/user/Notes'
@@ -966,8 +1340,10 @@ fi
 
 # The update (docs/contributing/vm-testing.md). The host serves a newer build of the package at 10.0.2.2:8123 (scripts/test-vm.sh),
 # and pacman installs it as the machine's own update does. The VM has no route to the Arch mirrors, so this run's
-# pacman.conf holds the [options] of the real one and only the [bombadil] section. The restore point comes first and the
-# unit is turned off after it, so the undo that ends the run takes both back. The second boot checks that the old
+# pacman.conf holds the [options] of the real one and only the [bombadil] section, whose SigLevel (Required, from
+# /etc/pacman.d/bombadil.conf) is the machine's own: the package the host serves is signed with the development key the
+# image was built with, which the image trusts, and an update that installs has been checked against it. The restore point comes
+# first and the unit is turned off after it, so the undo that ends the run takes both back. The second boot checks that the old
 # build is back; what the first boot saw is kept in the home folder for it, which the undo does not roll back.
 if [[ "$mode" == "update" ]]; then
   update_conf=/tmp/update-pacman.conf
@@ -977,11 +1353,32 @@ if [[ "$mode" == "update" ]]; then
   version_now() { as_user bombadil version 2>&1; }
   same_as() { echo "now: $1"; echo "was: $2"; [[ "$1" == "$2" ]]; }
   host_serves_the_package() { python3 -c 'import urllib.request as u; u.build_opener(u.ProxyHandler({})).open("http://10.0.2.2:8123/bombadil.db", timeout=30).read(1)'; }
+  # The database comes with its signature, or pacman, which requires one, would never take what the host serves.
+  host_serves_a_signature() { python3 -c 'import urllib.request as u; u.build_opener(u.ProxyHandler({})).open("http://10.0.2.2:8123/bombadil.db.sig", timeout=30).read(1)'; }
   write_update_conf() {
     awk '/^\[/ { options = ($0 == "[options]") } options' /etc/pacman.conf >"$update_conf" && grep -q '^\[options\]' "$update_conf" \
       && printf '\n[bombadil]\nInclude = /etc/pacman.d/bombadil.conf\n' >>"$update_conf"
   }
-  update_package() { local rc; pacman --config "$update_conf" -Syu --noconfirm >/tmp/update-pacman.log 2>&1; rc=$?; tail -n 25 /tmp/update-pacman.log; return $rc; }
+  # What pacman says when it does not trust a signature. An update that fails with one of these says whose fault it probably is:
+  # a package signed by a key the image does not hold (the build that served it used another development key than the image's).
+  signature_trouble='unknown trust|invalid or corrupted|PGP signature|missing from keyring|required key|is unknown|could not be looked up|failed retrieving file .*[.]sig'
+  update_package() {
+    local rc
+    pacman --config "$update_conf" -Syu --noconfirm >/tmp/update-pacman.log 2>&1; rc=$?
+    tail -n 25 /tmp/update-pacman.log
+    if (( rc != 0 )) && grep -Eiq "$signature_trouble" /tmp/update-pacman.log; then
+      echo "pacman refused a signature: what the host serves must be signed with the development key the image was built with (out/dev-signing)"
+    fi
+    return $rc
+  }
+  # The log of that update shows pacman checked what it installed: the bombadil repository is in it, it went through "checking
+  # package integrity" (which, with SigLevel Required, is where the signature is verified), and it says nothing of trust.
+  signature_was_checked() {
+    local log=/tmp/update-pacman.log
+    grep -Eq '^[[:space:]]*bombadil[[:space:]]' "$log" || { echo "the log never names the bombadil repository"; return 1; }
+    grep -q 'checking package integrity' "$log" || { echo "pacman did not check the package it installed"; return 1; }
+    ! grep -Eiq "$signature_trouble" "$log" || { grep -Ei "$signature_trouble" "$log" | head -n 3; return 1; }
+  }
   # The commit of the served build ends in +update (scripts/test-vm.sh names it so).
   version_is_the_served_build() { local o; o=$(version_now); echo "now: $o"; echo "was: $was_version"; [[ "$o" != "$was_version" && "$o" == *"+update)"* ]]; }
   package_version_changed() { local o; o=$(pacman -Q bombadil 2>/dev/null); echo "now: $o"; echo "was: $was_package"; [[ "$o" != "$was_package" ]]; }
@@ -997,13 +1394,19 @@ if [[ "$mode" == "update" ]]; then
     check update-turn-a-unit-off systemctl --global disable "$off_unit"
     check update-unit-is-off prints disabled as_user systemctl --user is-enabled "$off_unit"
     check update-host-serves-the-package host_serves_the_package
+    check update-host-serves-a-signature host_serves_a_signature
     check update-conf-written write_update_conf
     log_lines=0; [[ -f "$migrate_log" ]] && log_lines=$(wc -l <"$migrate_log")
     check update-pacman-runs update_package
+    check update-signature-was-checked signature_was_checked
     check update-version-is-the-served-build version_is_the_served_build
     check update-package-version-changed package_version_changed
     check update-package-owns-agentd owned_by_bombadil /usr/bin/agentd
     check update-package-no-missing-files package_complete
+    # The new package carries the repository file too, and the keys stay: an update must not loosen what a computer requires.
+    check update-repo-requires-signatures repo_requires_signatures
+    check update-repo-has-its-servers repo_has_its_servers
+    check update-keyring-is-loaded keyring_is_loaded
     check update-agentd-is-a-link test -L /usr/bin/agentd
     check update-migrate-log-clean migrate_log_clean "$log_lines"
     check update-hyprland-runs pgrep -x Hyprland
@@ -1012,7 +1415,7 @@ if [[ "$mode" == "update" ]]; then
     check update-bar-answers wait_for 30 bar_answers
     unit_checks update "$off_unit"
     check update-ledger-unchanged ledger_unchanged
-    check update-ledger-has-the-six-units ledger_has_the_six
+    check update-ledger-has-the-listed-units ledger_has_the_listed
     check update-undo as_user bombadil undo
     reboot_for_phase_two
   fi

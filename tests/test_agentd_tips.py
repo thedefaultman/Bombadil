@@ -31,7 +31,7 @@ from test_agentd import (
 from test_agentd_connect import day_of_one_meeting
 from test_jobs import Systemd
 
-from bombadil import agentd, apps, paths, procs, providers
+from bombadil import agentd, apps, paths, procs, providers, tips
 from bombadil.jobs import Jobs
 from bombadil.tips import Tip, Tips, read_table
 
@@ -43,6 +43,7 @@ PICTURE = {"card": {"type": "diagram", "text": "a picture"}}
 def quiet_machine(monkeypatch):
     monkeypatch.setattr(agentd.sysmap, "snapshot", lambda *a, **k: {})
     monkeypatch.setattr(agentd, "TIPS_TURN_AFTER", TIP_DELAY)
+    monkeypatch.setattr(tips, "has_bluetooth", lambda radios=None: False)   # (whatever runs the tests may have one)
 
 
 class Day:
@@ -408,7 +409,7 @@ async def test_list_is_answered_on_that_connection_and_holds_what_this_machine_b
     # connected it offers to connect one.
     assert ids == ["make-an-app", "picture", "esc", "timer", "machine", "bang",
                    "passwords",
-                   "whyhere", "draw", "today", "toolchain", "disk", "pause", "keep", "why"]
+                   "whyhere", "draw", "tell-me-when", "today", "toolchain", "disk", "pause", "keep", "why", "computer"]
     assert [t["tried"] for t in answer["list"]][:3] == [False, True, False]
     assert not any(t["new"] for t in answer["list"])
     pause = next(t for t in answer["list"] if t["id"] == "pause")
@@ -472,7 +473,8 @@ async def test_a_tips_button_summons_the_pill_with_tip_true_and_unedited_words_t
     other_r, other_w = await _connect(d)
     await _events_until(other_r, _card)
     await _say(other_w, {"type": "summon", "text": "Set a 25 minute timer", "tip": True, "id": "timer"})
-    assert await _summoned(r) == {"type": "summon", "text": "Set a 25 minute timer", "tip": True}
+    # (id: agentd's own count of the summons, which the bar answers; never the tip's id)
+    assert await _summoned(r) == {"type": "summon", "id": 1, "text": "Set a 25 minute timer", "tip": True}
     await _ask(w, "Set a 25 minute timer for tea")                       # edited: the person's own ask
     await _read_until(r, "turn_end")
     assert d.tips.state.tried == []
@@ -480,11 +482,11 @@ async def test_a_tips_button_summons_the_pill_with_tip_true_and_unedited_words_t
     await _read_until(r, "turn_end")
     assert d.tips.state.tried == ["timer"]
     await _say(other_w, {"type": "summon", "text": "About ~/a.pdf: "})    # the Brain's: no tip, as it was
-    assert (await _summoned(r)) == {"type": "summon", "text": "About ~/a.pdf: "}
+    assert (await _summoned(r)) == {"type": "summon", "id": 2, "text": "About ~/a.pdf: "}
     await _say(other_w, {"type": "summon", "text": "x", "tip": "yes", "id": "bang"})   # only true is true
-    assert (await _summoned(r)) == {"type": "summon", "text": "x"}
+    assert (await _summoned(r)) == {"type": "summon", "id": 3, "text": "x"}
     await _say(other_w, {"type": "summon", "tip": True})
-    assert (await _summoned(r)) == {"type": "summon", "tip": True}
+    assert (await _summoned(r)) == {"type": "summon", "id": 4, "tip": True}
     other_w.close(), w.close()
     server.cancel()
 
@@ -525,7 +527,7 @@ async def test_with_tips_off_nothing_is_sent_and_nothing_is_kept(home, monkeypat
     # (what agentd says to every client on connecting, the coding sessions among it, is not what this is about)
     # A window that asks for the list is answered, with nothing in it: it must not be left waiting on a socket.
     assert [m for m in await _heard(r) if m["type"] in ("summon", "tips")] == [
-        {"type": "tips", "list": []}, {"type": "summon", "text": "hi", "tip": True}]
+        {"type": "tips", "list": []}, {"type": "summon", "id": 1, "text": "hi", "tip": True}]
     await _ask(w, "tell me a joke")
     await _read_until(r, "turn_end")
     assert not paths.tips_file().exists()
@@ -725,6 +727,8 @@ async def _typed(d, w, r, text):
     ("tickets", ["open-app"]), ("open tickets", ["open-app"]), ("close tickets", []),
     ("how am I connected", ["picture"]), ("where did my disk go", ["picture", "disk"]),
     ("widgets", ["keep"]), ("show my widgets", ["keep"]),
+    ("this computer", ["computer", "picture"]), ("does my wifi work", ["picture"]),
+    ("lock", ["lock"]), ("set a password", []), ("bluetooth", ["bluetooth"]),
     ("brain", []), ("history", []), ("tell me about desks", None)])
 async def test_a_launcher_word_that_worked_tries_the_tip_it_is(home, monkeypatch, typed, tried):
     apps.create("Tickets", "import QtQuick\nItem {}\n")
@@ -944,8 +948,11 @@ async def test_a_plan_of_two_steps_is_a_card_seen(home):
     server, r, w, _ = await _serve(d)
     assert d.tips.state.desk_seen is False and "desk" not in [t["id"] for t in d.tips.listing()]
     await _ask(w, "install ffmpeg and open the browser")
-    await _events_until(r, lambda m: m.get("kind") == "plan")
-    assert d.tips.state.desk_seen is True
+    # (the plan comes a step at a time, and one step is no card; it is told first, and the card is noted right after)
+    await _events_until(r, lambda m: m.get("kind") == "plan" and len(m["steps"]) >= 2)
+    async with asyncio.timeout(5):      # the plan is told first, and the card is noted right after it
+        while not d.tips.state.desk_seen:
+            await asyncio.sleep(0.01)
     assert "desk" in [t["id"] for t in d.tips.listing()]
     await _say(w, {"type": "stop"})
     await _read_until(r, "turn_end")

@@ -5,6 +5,7 @@ import sys
 import textwrap
 import threading
 import time
+from datetime import UTC, datetime
 
 import pytest
 
@@ -199,6 +200,11 @@ def test_stop_lets_pacman_finish_its_package_before_the_rest_stops(tmp_path):
     ("user.slice/user-1000.slice/user@1000.service/app.slice/bombadil-turn-1-2-3.scope", True),
     # a coding session is an agent's hands as much as a turn is: what only the person does is refused to it
     ("user.slice/user-1000.slice/user@1000.service/bombadil-dev-acme.slice/bombadil-dev-acme-main-ab12cd.scope", True),
+    # and so are what an agent left to run on its own: a job, a timer's command, the check of a promise or a watcher
+    ("user.slice/user-1000.slice/user@1000.service/app.slice/bombadil-job-3f9a01.service", True),
+    ("user.slice/user-1000.slice/user@1000.service/app.slice/bombadil-timer-3f9a01.service", True),
+    ("user.slice/user-1000.slice/user@1000.service/app.slice/bombadil-promise-tea.service", True),
+    ("user.slice/user-1000.slice/user@1000.service/app.slice/bombadil-watch-new-pdfs-first.service", True),
     ("user.slice/user-1000.slice/user@1000.service/app.slice/app-foot-4242.scope", False),
     ("user.slice/user-1000.slice/user@1000.service/bombadil-shell.service", False),
     ("user.slice/user-1000.slice/user@1000.service/bombadil-dev-acme.slice/bombadil-viewer.scope", False),
@@ -215,3 +221,118 @@ def test_a_process_in_a_turn_or_a_coding_session_is_the_agents(tmp_path, monkeyp
         assert procs.cgroup_of(77) == root / where
     with pytest.raises(OSError):   # a process whose cgroup cannot be read is not told apart, and in_turn_scope says so
         procs.in_turn_scope(78)
+
+
+@pytest.mark.parametrize("cmdline, log_lines, at, expected", [
+    # pacman has said it is running and begun a transaction since it started: it is changing the system
+    ("pacman\0-Syu\0--noconfirm", ["[PACMAN] Running 'pacman -Syu'", "[ALPM] transaction started"], 1, True),
+    # still only syncing and downloading: nothing is changed yet, so stopping is safe
+    ("pacman\0-Syu", ["[PACMAN] Running 'pacman -Syu'", "[PACMAN] synchronizing package lists"], 1, False),
+    # a download-only run never installs, whatever the log says
+    ("pacman\0-Suw\0--noconfirm", ["[PACMAN] Running 'pacman -Suw'", "[ALPM] transaction started"], 1, False),
+    ("pacman\0-S\0--downloadonly\0x", ["[PACMAN] Running 'pacman -S x'", "[ALPM] transaction started"], 1, False),
+    # the last lines are an earlier run's: this pacman has not written yet
+    ("pacman\0-S\0x", ["[PACMAN] Running 'pacman -S y'", "[ALPM] transaction started"], -3600, False),
+])
+def test_an_install_is_told_apart_by_pacmans_own_log(monkeypatch, tmp_path, cmdline, log_lines, at, expected):
+    started = 1_800_000_000.0
+    monkeypatch.setattr(procs, "started_at", lambda p: started)
+    stamp = datetime.fromtimestamp(started + at, UTC).strftime("%Y-%m-%dT%H:%M:%S+0000")
+    log = tmp_path / "pacman.log"
+    log.write_text("".join(f"[{stamp}] {line}\n" for line in log_lines))
+    pacman = procs.Proc(10, 1, 0, 1, "pacman", cmdline)
+    assert procs.installing([pacman], log) is expected
+    assert procs.installing([], log) is False
+    assert procs.installing([pacman], tmp_path / "no-such-log") is False
+
+
+
+INSTALLING_PACMAN = textwrap.dedent("""
+    import signal, sys, time
+    log, events, name = sys.argv[1:4]
+    def note(s):
+        open(events, "a").write(f"{name}-{s}\\n")
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(sig, lambda *_: note("signalled"))
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%S+0000", time.gmtime())
+    open(log, "a").write(f"[{stamp}] [PACMAN] Running 'pacman -Syu'\\n[{stamp}] [ALPM] transaction started\\n")
+    note("started")
+    time.sleep(1.0)
+    note("done")
+""")
+
+
+def test_a_long_transaction_is_still_an_install(monkeypatch, tmp_path):
+    """Thousands of lines after "Running": the line is far behind the end of the log, and pacman is still at it."""
+    started = 1_800_000_000.0
+    monkeypatch.setattr(procs, "started_at", lambda p: started)
+    stamp = datetime.fromtimestamp(started + 1, UTC).strftime("%Y-%m-%dT%H:%M:%S+0000")
+    log = tmp_path / "pacman.log"
+    log.write_text(f"[{stamp}] [PACMAN] Running 'pacman -Syu'\n"
+                   + "".join(f"[{stamp}] [ALPM] upgraded package-{n} (1.0-1 -> 1.0-2)\n" for n in range(3000)))
+    pacman = procs.Proc(10, 1, 0, 1, "pacman", "pacman\0-Syu")
+    assert log.stat().st_size > 3 * 65536
+    assert procs.installing([pacman], log) is True
+    # Rotated away mid-run: transaction lines written since it started are taken for its own.
+    log.write_text(f"[{stamp}] [ALPM] upgraded package-1 (1.0-1 -> 1.0-2)\n")
+    assert procs.installing([pacman], log) is True
+    # A download beside an install does not hide the install.
+    log.write_text(f"[{stamp}] [PACMAN] Running 'pacman -Syu'\n[{stamp}] [ALPM] transaction started\n")
+    download = procs.Proc(11, 1, 0, 1, "pacman", "pacman\0-Suw")
+    assert procs.installing([download, pacman], log) is True
+
+
+def _events(path, want, seconds=5.0):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if path.exists() and want in path.read_text().split():
+            return True
+        time.sleep(0.05)
+    return False
+
+
+@pytest.mark.parametrize("shell", ["sh", "bash"])
+def test_stop_holds_the_shell_so_the_next_command_never_starts(monkeypatch, tmp_path, shell):
+    """"pacman -Syu && reboot": the install finishes, and what the line would run next does not. (bash goes on after a
+    SIGINT when the command it waited for ended well, so the shell is killed.)"""
+    pacman = tmp_path / "pacman"
+    pacman.symlink_to(sys.executable)
+    script, log, events = tmp_path / "pacman.py", tmp_path / "pacman.log", tmp_path / "events"
+    script.write_text(INSTALLING_PACMAN)
+    monkeypatch.setattr(procs, "PACMAN_LOG", log)
+    one = f"{pacman} {script} {log} {events}"
+    root = subprocess.Popen([shell, "-c", f"{one} first && touch {tmp_path}/after && {one} second"],
+                            start_new_session=True)
+    threading.Thread(target=root.wait, daemon=True).start()
+    try:
+        assert _events(events, "first-started")
+        said = []
+        procs.Stopper(grace=0.5).stop(root.pid, notify=said.append)
+        time.sleep(0.5)
+        assert said == ["Finishing the install first"]
+        assert events.read_text().split() == ["first-started", "first-done"]
+        assert not (tmp_path / "after").exists()
+    finally:
+        for pid in _pids_running(str(script)):
+            os.kill(pid, signal.SIGKILL)
+
+
+def test_stop_waits_for_the_next_install_too_and_never_signals_it(monkeypatch, tmp_path):
+    """A program that is not a shell starts a second install as the first ends: that one is waited for as well."""
+    pacman = tmp_path / "pacman"
+    pacman.symlink_to(sys.executable)
+    script, log, events = tmp_path / "pacman.py", tmp_path / "pacman.log", tmp_path / "events"
+    script.write_text(INSTALLING_PACMAN)
+    monkeypatch.setattr(procs, "PACMAN_LOG", log)
+    runs = f"[{str(pacman)!r}, {str(script)!r}, {str(log)!r}, {str(events)!r}]"
+    cli = f"import subprocess\nfor n in ('first', 'second'):\n    subprocess.run({runs} + [n])\n"
+    root = subprocess.Popen([sys.executable, "-c", cli], start_new_session=True)
+    threading.Thread(target=root.wait, daemon=True).start()
+    try:
+        assert _events(events, "first-started")
+        procs.Stopper(grace=0.5).stop(root.pid)
+        assert _events(events, "second-done") or "second-started" not in events.read_text()
+        assert "signalled" not in events.read_text()
+    finally:
+        for pid in _pids_running(str(script)):
+            os.kill(pid, signal.SIGKILL)

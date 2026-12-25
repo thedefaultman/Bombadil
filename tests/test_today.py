@@ -146,6 +146,66 @@ def test_what_was_due_earlier_today_stays_red_because_a_calendar_does_not_know_i
     assert rows(card([essay]))[0] == ("all day", "Essay 2", "due · Canvas", "bad")
 
 
+REPORT = event(6, "Lab report 3 is due", at(0, 0, 1), due=True, calendar="Moodle")      # as Moodle writes Tuesday's end
+
+
+def test_what_is_due_at_midnight_is_on_the_day_that_ends_then_and_on_no_other():
+    lecture, tomorrow = event(7, "BIO 201 lecture", at(9), at(10, 30)), DAY + timedelta(days=1)
+    c = card([lecture, REPORT, DECK, ROADMAP], at(18), after=[REPORT, ROADMAP])
+    assert rows(c)[1:] == [("17:00", "Q4 deck to Priya", "was due · Work", "bad"),
+                           ("24:00", "Lab report 3 is due", "due · Moodle", "bad")]
+    assert c["foot"] == "Tomorrow starts at 09:30 with Roadmap review"
+    assert today.next_change([REPORT], at(18), LISBON) == at(0, 0, 1)
+    # Once it is midnight it is over, with its day.
+    assert rows(card([REPORT], at(0, 5, 1), day=tomorrow))[0][1] == "Nothing on your calendar"
+    assert today.day_line([REPORT], at(0, 5, 1), LISBON) == "Nothing on your calendar today."
+    assert rows(card([REPORT], at(9, 0, 1))) == [("24:00", "Lab report 3 is due", "was due · Moodle", "gone")]
+    # Only what is due: a meeting at midnight begins the day, and so does what has a length.
+    for begins in ({**REPORT, "due": False}, {**REPORT, "end": at(1, 0, 1)}):
+        assert today.events_of([begins], DAY, LISBON) == [] != today.events_of([begins], tomorrow, LISBON)
+
+
+def test_what_is_due_at_midnight_is_said_to_be_due_at_midnight():
+    now, wednesday = at(18), DAY + timedelta(days=1)
+    essay = event(8, "Essay 2", at(0, 0, 2), due=True)
+    assert today.day_line([REPORT, ROADMAP], now, LISBON) == "Lab report 3 is due at midnight."
+    assert today.day_line([essay], now, LISBON, wednesday) == "Tomorrow: Essay 2 is due at midnight."
+    assert [f.text for f in today.facts([REPORT, essay], now, LISBON)] == [
+        "Lab report 3 is due today at midnight", "Essay 2 is due tomorrow at midnight"]
+    assert [f.text for f in today.facts([essay], at(8), LISBON)] == ["Essay 2 is due tomorrow at midnight"]
+    assert [f.text for f in today.facts([event(8, "Essay 2", at(0, 0, 3), due=True)], at(8, 0, 1), LISBON)] == [
+        "Essay 2 is due tomorrow at midnight"]
+    assert today.facts([REPORT], now, LISBON, hours=False) == [] == today.facts([REPORT], at(0, 0, 1), LISBON)
+
+
+def test_the_foot_names_what_is_due_at_the_next_midnight_with_its_own_day():
+    def foot(*events):
+        return card([], at(18), after=events)["foot"]
+    essay = event(8, "Essay 2", at(0, 0, 2), due=True)
+    assert foot(REPORT) == ""                                       # it is on the card itself
+    assert foot(REPORT, essay) == "Essay 2 is due tomorrow at midnight"
+    assert foot(event(9, "Night train", at(0, 0, 2), at(6, 0, 2)), essay) == "Essay 2 is due tomorrow at midnight"
+    assert foot(essay, ROADMAP) == "Tomorrow starts at 09:30 with Roadmap review"
+    assert foot({**essay, "start": at(0, 0, 3), "end": at(0, 0, 3)}) == "Essay 2 is due on Thursday at midnight"
+
+
+def test_the_agent_reads_what_is_due_at_midnight_under_its_own_day():
+    text = today.day_text([REPORT], [calendar()], [DAY, DAY + timedelta(days=1)], at(18), LISBON).split("\n")
+    assert text[3:] == ["Tue 30 Sep 2025 (today)", f"due midnight | Lab report 3 is due | calendar: Moodle | ref: {REPORT['ref']}",
+                        "", "Nothing on Wed 1 Oct."]
+    assert "when: Tue 30 Sep 2025, due midnight" in today.event_text(REPORT, LISBON)
+
+
+@pytest.mark.parametrize("day", [date(2026, 3, 29), date(2026, 10, 25)])
+def test_a_midnight_is_the_end_of_a_day_of_any_length(day):
+    due = event(6, "Lab report 3", today.midnight(day + timedelta(days=1), LISBON), due=True)
+    assert [today.events_of([due], day + timedelta(days=n), LISBON) for n in (-1, 0, 1)] == [[], [due], []]
+    beirut = ZoneInfo("Asia/Beirut")                                # its day has no 00:00, and begins all the same
+    first = event(6, "Lab report 3", today.midnight(date(2026, 3, 29), beirut), due=True)
+    assert today.events_of([first], date(2026, 3, 28), beirut) == [first]
+    assert today.events_of([first], date(2026, 3, 29), beirut) == []
+
+
 def test_two_events_that_overlap_name_each_other_and_only_while_both_are_ahead():
     shift = event(6, "Café shift", at(17), at(20), on=2, calendar="Shifts", place="Rua Augusta")
     study = event(7, "Study block", at(19), at(21))
@@ -396,7 +456,8 @@ def test_a_hidden_calendar_is_a_quiet_row_that_opens_its_page_and_no_failure():
     assert [(r["id"], r["opens"], r["actions"]) for r in c["rows"][-2:]] == [
         ("page:calendar:c2", {"kind": "url", "value": "https://outlook.office.com/calendar/view/day"}, []),
         ("page:calendar:c3", {"kind": "url", "value": google}, [])]
-    assert rows(card(MAYA))[:6] == rows(c)[:6]                                      # the day itself is as it was
+    # The day itself is as it was, but for the stretches it was said to be free: nobody knows that of Office's day.
+    assert rows(c)[:-2] == [r for r in rows(card(MAYA)) if not r[1].startswith("Free")] != rows(card(MAYA))
     alone = card([], calendars=[hidden(), hidden(3, "Google Calendar", google)], after=[ROADMAP])
     assert [r["opens"]["value"] for r in alone["rows"]] == ["https://outlook.office.com/calendar/view/day", google]
     assert rows(card([], calendars=[calendar(), hidden()])) == [
@@ -452,11 +513,11 @@ def test_the_hour_that_happens_twice_is_two_hours_of_free_time_and_the_one_that_
         return datetime(day.year, day.month, day.day, hour, minute, tzinfo=UTC).timestamp()
     autumn = date(2026, 10, 25)            # at 02:00 the clock goes back to 01:00, which is 01:00 UTC
     a, b = event(6, "Before", utc(autumn, 0) - 1800, utc(autumn, 0)), event(7, "After", utc(autumn, 2), utc(autumn, 3))
-    c = card([a, b], utc(autumn, 0) - 7200, day=autumn)
+    c = card([a, b], utc(autumn, 0) - 7200, [calendar(as_of=utc(autumn, 0) - 7200)], day=autumn)
     assert [r[:2] for r in rows(c)] == [("00:30", "Before"), ("01:00", "Free until 02:00"), ("02:00", "After")]
     spring = date(2026, 3, 29)             # at 01:00 it goes to 02:00
     a, b = event(6, "Before", utc(spring, 0), utc(spring, 0, 45)), event(7, "After", utc(spring, 1, 15), utc(spring, 2))
-    c = card([a, b], utc(spring, 0) - 7200, day=spring)
+    c = card([a, b], utc(spring, 0) - 7200, [calendar(as_of=utc(spring, 0) - 7200)], day=spring)
     assert [r[:2] for r in rows(c)] == [("00:00", "Before"), ("02:15", "After")]      # half an hour, whatever the clock says
 
 
@@ -504,8 +565,57 @@ def test_the_line_is_what_is_on_or_next_and_how_much_follows(hour, line):
 def test_a_day_that_is_over_is_over_as_far_as_the_calendars_could_be_read():
     def line(*calendars):
         return today.day_line(MAYA, at(18), LISBON, calendars=calendars)
-    assert line(calendar()) == line(calendar(), hidden()) == "Nothing left today."
+    assert line(calendar()) == "Nothing left today."
+    assert line(calendar(), hidden()) == "Nothing left today. Office opens its own page."
     assert line(calendar(), calendar(2, "Office", "error", 0)) == "Nothing left that I could read."
+    assert line(calendar(), unreached()) == "Nothing left that I could read."
+
+
+UNREACHED = "I can't reach that calendar yet. I'll keep trying."
+
+
+def unreached(n=2, name="School"):
+    """One whose private link is stored and that no look has reached so far."""
+    return calendar(n, name, "setup", 0, note=UNREACHED)
+
+
+def test_a_calendar_that_was_never_reached_is_one_that_was_not_read_and_an_abandoned_setup_is_none():
+    c = card([], calendars=[calendar(), unreached()])
+    assert c["say"] == "From your calendar · as of 08:51 · School is not read yet"
+    assert rows(c) == [("", "Nothing on the calendars I could read", "", "gone"), ("", "School", UNREACHED, "gone")]
+    assert today.day_line([], at(8, 55), LISBON, calendars=[calendar(), unreached()]) == \
+        "Nothing on the calendars I could read."
+    text = today.day_text([], [calendar(), unreached()], [DAY], at(8, 55), LISBON).split("\n")
+    assert f"Calendar School: not read yet. {UNREACHED}" in text
+    assert text[-1] == "Nothing on Tue 30 Sep in what could be read, so it is not known to be free."
+    assert today.unread([unreached(1)]) == f"Your calendar has not been read yet. {UNREACHED}"
+    walked_off = calendar(3, "Calendar", "setup", 0)
+    assert today.kept([calendar(), walked_off]) == [calendar()]
+    assert rows(card([], calendars=[calendar(), walked_off])) == [("", "Nothing on your calendar", "", "gone")]
+
+
+def test_a_day_is_said_to_be_free_only_when_all_of_it_is_known():
+    def free(*calendars):
+        return [r[1] for r in rows(card(MAYA, calendars=calendars)) if r[1].startswith("Free")]
+    assert free(calendar()) == free(calendar(), calendar(2, "Home")) == ["Free until 13:00", "Free until 15:30"]
+    for other in (hidden(), unreached(), calendar(2, "Office", "error", 0, note=GONE),
+                  calendar(2, "Office", "error", at(18, 0, -1), note=GONE), calendar(2, "Office", as_of=0)):
+        assert free(calendar(), other) == [], other
+
+
+def test_a_day_of_twenty_three_hours_is_a_whole_day_like_any_other():
+    berlin = ZoneInfo("Europe/Berlin")
+    for day in (date(2026, 3, 28), date(2026, 3, 29), date(2026, 10, 25)):
+        def then(hour, days=0, day=day):
+            d = day + timedelta(days=days)
+            return datetime(d.year, d.month, d.day, hour, tzinfo=berlin).timestamp()
+        out, brunch, tea = (event(1, "Out of office", then(0), then(0, 1)), event(2, "Brunch", then(11), then(13)),
+                            event(3, "Tea", then(17), then(18)))
+        now = then(8)
+        c = card([out, brunch, tea], now, [calendar(as_of=now)], day, berlin)
+        assert not [r for r in c["rows"] if r["state"] == "warn"], day
+        assert "Free until 17:00" in [r["title"] for r in c["rows"]], day
+        assert today.day_line([out, brunch, tea], now, berlin).startswith("Brunch at 11:00"), day
 
 
 def test_the_line_of_a_day_with_no_times_and_of_other_days():
@@ -695,7 +805,8 @@ def test_the_agents_text_has_a_day_a_heading_and_an_event_a_line_with_the_ref_la
     lines = text.split("\n")
     assert lines[:3] == ["Now it is Tue 30 Sep 2025, 08:55. Times are in Europe/Lisbon.", "Calendar Work: as of 08:51.",
                          "Calendar Office: could not be read. This calendar hides its private link."]
-    assert "Nothing on Mon 29 Sep." in lines and "Nothing on Thu 2 Oct to Sat 4 Oct." in lines
+    open_end = " in what could be read, so it is not known to be free."
+    assert f"Nothing on Mon 29 Sep{open_end}" in lines and f"Nothing on Thu 2 Oct to Sat 4 Oct{open_end}" in lines
     assert "Tue 30 Sep 2025 (today)" in lines and "Wed 1 Oct 2025 (tomorrow)" in lines
     assert f"10:00 to 10:50 | Design review | call: Meet | with: Priya Shah, Leo Park, Marcus Webb and 3 more | " \
            f"calendar: Work | ref: {REVIEW['ref']}" in lines
@@ -716,7 +827,10 @@ def test_the_agent_is_not_told_that_a_day_is_free_when_no_calendar_was_read():
     office = ("Calendar Office: it hides its private link, so none of its events are here. "
               "The word today opens its own page for the person.")
     assert text(hidden()) == [office, *none]
-    assert text(calendar(), hidden()) == ["Calendar Work: as of 08:51.", office, "", "Nothing on Tue 30 Sep to Wed 1 Oct."]
+    beside = office.replace("The word today opens", "Its row on the card of the word today opens")
+    unsure = "Nothing on Tue 30 Sep to Wed 1 Oct in what could be read, so it is not known to be free."
+    assert text(calendar(), hidden()) == ["Calendar Work: as of 08:51.", beside, "", unsure]
+    assert text(calendar()) == ["Calendar Work: as of 08:51.", "", "Nothing on Tue 30 Sep to Wed 1 Oct."]
 
 
 def test_a_title_cannot_make_a_line_or_a_field_of_its_own_and_a_day_apart_is_not_run_together():
@@ -819,3 +933,76 @@ def test_an_empty_day_changes_at_midnight_also_on_the_day_the_clocks_do():
     late = datetime(2025, 10, 26, 0, 30, tzinfo=LISBON).timestamp()          # 25 hours long
     assert today.next_change([], late, LISBON) == datetime(2025, 10, 27, tzinfo=LISBON).timestamp()
     assert today.next_change([whole(9, "Offsite")], at(9), LISBON) == at(0, days=1)
+
+
+def test_the_agent_is_told_how_far_a_copy_goes():
+    def text(as_of, *days, state="ok"):
+        return today.day_text([], [calendar(as_of=as_of, state=state)], days, at(8), LISBON).split("\n")[3:]
+    short = "The copy does not go as far as {}, so it is not known to be free."
+    old = at(8, 0, -60)
+    assert text(old, DAY, DAY + timedelta(days=1), state="error") == [short.format("Tue 30 Sep to Wed 1 Oct")]
+    edge = DAY + timedelta(days=45)
+    assert text(at(8), edge, edge + timedelta(days=1)) == ["Nothing on Fri 14 Nov.", "", short.format("Sat 15 Nov")]
+
+
+def test_a_copy_says_nothing_of_the_days_after_it_ends():
+    """One with more events than are kept goes to the first that was left out, however new it is."""
+    cut = calendar(until=at(11, 0, 3))
+    short = "The copy does not go as far as {}, so it is not known to be free."
+    days = [DAY + timedelta(days=n) for n in range(1, 6)]
+    text = today.day_text([ROADMAP], [cut], days, at(8, 55), LISBON).split("\n")
+    assert text[3].startswith("Wed 1 Oct 2025") and text[5:] == [
+        "", "Nothing on Thu 2 Oct.", "", short.format("Fri 3 Oct to Sun 5 Oct")]
+    some = "Nothing on the calendars I could read"
+    for n, said in ((1, "Nothing on your calendar"), (2, "Nothing on your calendar"), (3, some), (4, some)):
+        assert rows(card([], calendars=[cut], day=DAY + timedelta(days=n)))[0][1] == said, n
+    assert today.day_line([], at(8), LISBON, days[3], [cut]) == "Saturday: nothing on the calendars I could read."
+    # The foot passes over no day that nobody read: that would say it is empty. The very next one passes over none.
+    def foot(n, calendars):
+        return card([], after=[event(6, "Standup", at(9, 15, n), at(9, 30, n))], calendars=calendars)["foot"]
+    assert foot(3, [cut]) == "Friday starts at 09:15 with Standup"
+    assert foot(4, [cut]) == foot(4, [cut, calendar(2, "Home")]) == ""
+    assert foot(1, [calendar(until=at(12))]) == "Tomorrow starts at 09:15 with Standup"
+    assert foot(4, [calendar()]) == "Saturday starts at 09:15 with Standup"
+    # Beside a calendar that goes on, the day is as unknown.
+    both = today.day_text([], [cut, calendar(2, "Home")], days[3:4], at(8, 55), LISBON).split("\n")
+    assert both[-1] == "Nothing on Sat 4 Oct in what could be read, so it is not known to be free."
+
+
+def test_a_day_that_is_not_whole_in_the_copy_is_told_so_and_never_free_in_between():
+    busy = [event(6, "Room A", at(9), at(10)), event(7, "Room B", at(12), at(13))]
+    cut = calendar(until=at(13))
+    assert rows(card(busy, calendars=[cut])) == [("09:00", "Room A", "", "ok"), ("12:00", "Room B", "", "ok")]
+    assert today.day_line(busy, at(14), LISBON, calendars=[cut]) == "Nothing left that I could read."
+    text = today.day_text(busy, [cut], [DAY], at(8, 55), LISBON).split("\n")
+    assert text[-1] == "The copy does not go to the end of this day, so there may be more on it."
+    assert "The copy does not go" not in today.day_text(busy, [calendar()], [DAY], at(8, 55), LISBON)
+
+
+def test_a_copy_that_does_not_say_how_far_it_goes_is_taken_to_go_as_far_as_copies_go():
+    last, after = DAY + timedelta(days=45), DAY + timedelta(days=46)
+    for until in ({}, {"until": 0}, {"until": None}, {"until": float("nan")}, {"until": True}, {"until": at(0, 0, 46)}):
+        said = [rows(card([], calendars=[calendar(**until)], day=day))[0][1] for day in (last, after)]
+        assert said == ["Nothing on your calendar", "Nothing on the calendars I could read"], until
+    # Looked at again without being read again, a copy ends where it ended.
+    seen = calendar(as_of=at(8), until=at(0, 0, 45))
+    assert today.day_text([], [seen], [last], at(8), LISBON).endswith(
+        "The copy does not go as far as Fri 14 Nov, so it is not known to be free.")
+
+
+def test_no_shape_of_a_private_link_is_said_whatever_field_it_stands_in():
+    from urllib.parse import quote
+    links = [PRIVATE, "webcal://p12-caldav.icloud.com/published/2/MTIzNDU2Nzg5MDEyMzQ1Njc4OTAx",
+             "https://outlook.office365.com/owa/calendar/0123abcd@example.com/4567ef0123456789abcdef/calendar.ics",
+             f"https://school.example.com/feeds/calendars/user_{KEY}.ics",
+             f"https://cloud.example.com/remote.php/dav/public-calendars/{KEY}?export"]
+    links += [f"https://eur01.safelinks.example.com/?url={quote(links[2], safe='')}&data=05", quote(links[0], safe="")]
+    for link in links:
+        e = event(1, f"Ours {link}", at(10), at(11), place=link, notes=f"See {link} for more.", url=link,
+                  people=[link], calendar=link)
+        made = json.dumps([card([e], calendars=[calendar(name=link), calendar(2, "Home")]), today.event_text(e, LISBON),
+                           today.day_text([e], [calendar(name=link)], [DAY], at(8), LISBON),
+                           today.day_line([e], at(8), LISBON), today.meeting_line(e, at(9, 55))])
+        for secret in (KEY, "MTIzNDU2Nzg5", "4567ef0123456789"):
+            assert secret not in made, link
+        assert "for more." in made and "Ours" in made

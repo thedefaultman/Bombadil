@@ -179,6 +179,9 @@ def test_an_app_that_never_loaded_shows_its_errors_until_fixed(home):
         write("main.qml", (d / "main.qml").read_text().replace("required property int count; ", ""))
         out["fixed"] = [wait_for(lambda: host.loaded), host.error_view is None, label(), reloads(),
                         host.window.width(), host.window.height()]
+        out["running"] = status()
+        host.close()
+        out["closed"] = status()
     """)
     loaded, view, visible, errors = out["start"]
     assert not loaded and view and visible
@@ -188,6 +191,9 @@ def test_an_app_that_never_loaded_shows_its_errors_until_fixed(home):
     assert out["required"] == [True, False, True]      # created, then refused: still the error list
     # The first good load takes the size the app asks for.
     assert out["fixed"] == [True, True, "hello v1 ", 1, 420, 300]
+    # Closed on purpose, and it says so: without that a probe would take it for an app that went by itself.
+    assert "closed" not in out["running"]
+    assert out["closed"]["closed"] is True and out["closed"]["showing"] == "current"
 
 
 def test_a_window_root_is_recreated_on_reload(home):
@@ -227,6 +233,17 @@ def test_an_app_waits_longer_than_qt_does_for_a_slow_compositor_to_answer_a_fram
     monkeypatch.setenv("QT_WAYLAND_FRAME_CALLBACK_TIMEOUT", "5000")
     engine.configure(check=True)
     assert os.environ["QT_WAYLAND_FRAME_CALLBACK_TIMEOUT"] == "5000"
+
+
+def test_an_app_keeps_qts_own_clock_for_animations(monkeypatch):
+    # The other one (QSG_USE_SIMPLE_ANIMATION_DRIVER=1) draws every window of a program again for each step of any
+    # animation in it (tests/test_bar_clock.py).
+    from bombadil.appkit import engine
+    for name in ("BOMBADIL_CHECK", "QT_QPA_PLATFORM"):
+        monkeypatch.setenv(name, os.environ.get(name, ""))
+    monkeypatch.delenv("QSG_USE_SIMPLE_ANIMATION_DRIVER", raising=False)
+    engine.configure(check=True)
+    assert "QSG_USE_SIMPLE_ANIMATION_DRIVER" not in os.environ
 
 
 def test_check_renders_through_the_runtime(home, tmp_path):
