@@ -964,6 +964,139 @@ async def test_a_notification_that_is_not_one_is_ignored(home, person, junk):
     await _stop_all(r, w, server)
 
 
+# -- the day --
+
+OUTLOOK = ("https://outlook.live.com/owa/calendar/00000000-0000-0000-0000-000000000000/"
+           "0d3a9e1c-1fa2-41a0-8a0f-bbc4a3b8a1d8/cid-6D5F4F7A1B2C3D4E/calendar.ics")
+LINK = "https://calendar.example.com/ical/maya%40acme.test/private-0123456789abcdef0123456789abcdef/basic.ics"
+
+
+def day_of_one_meeting(connect):
+    start = (int(time.time()) // 3600 + 1) * 3600
+    event = {"ref": "calendar:c1/00000000000000aa", "connection": "calendar:c1", "calendar": "Work",
+             "title": "Design review", "start": start, "end": start + 1800, "all_day": False, "first_day": None,
+             "last_day": None, "due": False, "place": "", "people": ["Priya Shah"], "guests": 1, "answer": "yes",
+             "free": False, "call": {"service": "meet", "url": "https://meet.google.com/abc-defg-hij"},
+             "url": "https://calendar.example.com/e/1", "alarm": None, "notes": ""}
+    connect.answer("events", {"events": [event], "more": False, "calendars": [
+        {"connection": "calendar:c1", "name": "Work", "provider": "google", "state": "ok", "note": "",
+         "as_of": time.time(), "page": None}]})
+    connect.answer("event", {"event": event})
+    return event
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("word", ["today", "what's on today?", "calendar"])
+async def test_today_is_a_card_from_the_copy_and_never_a_turn(home, connect, person, word):
+    day_of_one_meeting(connect)
+    d, _ = make()
+    server, r, w = await _start(d)
+    await _ask(w, word)
+    msgs = await _events_until(r, is_done)
+    shown = next(m["card"] for m in msgs if m.get("type") == "card")
+    assert shown["id"] == "list:today" and shown["layout"] == "day"
+    assert "meet.google.com" not in json.dumps(msgs)          # the card says there is a call, never its address
+    assert msgs[-1]["ok"] is True and d.turns == 0 and d.notes[-1].endswith("showed the day's meetings")
+    assert connect.asked("events")[0]["fresh"] is True
+    await _stop_all(r, w, server)
+
+
+@pytest.mark.asyncio
+async def test_join_on_the_day_card_opens_the_call_and_points(home, connect, person):
+    event = day_of_one_meeting(connect)
+    d, _ = make()
+    opened, pointed = [], []
+    d.agenda._open_call, d.agenda._open_tabs = opened.append, frozenset
+    d.agenda._point = lambda url, service, before: pointed.append(service)
+    server, r, w = await _start(d)
+    await _ask(w, "today")
+    await _events_until(r, is_done)
+    await _say(w, {"type": "card_action", "card": "list:today", "row": event["ref"], "action": "join"})
+    said = (await _events_until(r, lambda m: m.get("action") == "connections"))[-1]
+    assert said["text"] == "Opening Meet. Joining is yours."
+    await until(lambda: pointed)
+    assert opened == ["https://meet.google.com/abc-defg-hij"] and pointed == ["meet"]
+    await _stop_all(r, w, server)
+
+
+@pytest.mark.asyncio
+async def test_join_from_inside_a_turns_scope_opens_nothing(home, connect, agent):
+    event = day_of_one_meeting(connect)
+    d, _ = make()
+    opened = []
+    d.agenda._open_call = opened.append
+    server, r, w = await _start(d)
+    await _say(w, {"type": "card_action", "card": "list:today", "row": event["ref"], "action": "join"})
+    await _say(w, {"type": "status"})
+    await _events_until(r, lambda m: m.get("type") == "status")
+    await asyncio.sleep(0.1)
+    assert opened == [] and connect.asked("event") == []
+    await _stop_all(r, w, server)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("typed", [LINK, f"  {LINK}\n", f"here is my calendar {LINK}", LINK.replace("https", "webcal"),
+                                   f"link:{LINK}", OUTLOOK, f"connect my calendar {OUTLOOK[:-3]}html"])
+async def test_a_private_link_typed_in_the_pill_is_connected_and_is_in_no_log_and_never_a_turn(
+        home, connect, person, typed, capsys):
+    row = {"id": "calendar:c1", "kind": "calendar", "service": "calendar", "name": "Work", "state": "ok", "note": ""}
+    connect.answer("add_connection", {**row, "state": "setup"})
+    connect.answer("store_secret", {"stored": True})
+    connect.answer("connections", {"connections": [row]})
+    d, _ = make()
+    server, r, w = await _start(d)
+    r2, w2 = await _client(d.socket_path)
+    await _ask(w, typed)
+    msgs = await _events_until(r, lambda m: m.get("type") == "notice" and "is connected" in m["line"], 8)
+    link, keys = (OUTLOOK, ("0d3a9e1c", "owa/")) if "outlook" in typed else (LINK, ("private-", "basic.ics"))
+    assert connect.asked("store_secret")[0]["value"] == link
+    assert d.turns == 0 and not d.pending and d.notes == []
+    await _say(w2, {"type": "status"})
+    others = await _events_until(r2, lambda m: m.get("type") == "status")
+    out = capsys.readouterr()
+    said = json.dumps(msgs) + json.dumps(others) + out.out + out.err
+    assert not [key for key in keys if key in said]
+    assert [f for f in files_under(paths.state_dir()) if keys[0].encode() in f.read_bytes()] == []
+    await _stop_all(r, w, server)
+
+
+@pytest.mark.asyncio
+async def test_a_private_link_from_inside_a_turns_scope_connects_nothing(home, connect, agent):
+    d, _ = make()
+    server, r, w = await _start(d)
+    await _ask(w, LINK)
+    heard = await _events_until(r, lambda m: m.get("kind") == "error")
+    assert "yours to do" in heard[-1]["text"] and connect.asked("add_connection") == [] and d.turns == 0
+    await _stop_all(r, w, server)
+
+
+@pytest.mark.asyncio
+async def test_connect_calendar_asks_which_and_starts_nothing_by_itself(home, connect, person):
+    d, _ = make()
+    server, r, w = await _start(d)
+    await _ask(w, "connect calendar")
+    msgs = await _events_until(r, is_done)
+    [n] = [m for m in msgs if m.get("type") == "notice"]
+    assert [a["label"] for a in n["actions"]] == ["Google", "Outlook", "Another"]
+    assert connect.asked("add_connection") == [] and d.turns == 0
+    await _stop_all(r, w, server)
+
+
+@pytest.mark.asyncio
+async def test_a_push_of_the_calendars_draws_an_open_day_again(home, connect, person):
+    event = day_of_one_meeting(connect)
+    d, _ = make()
+    server, r, w = await _start(d)
+    await watching(connect)
+    await _ask(w, "today")
+    await _events_until(r, is_done)
+    connect.answer("events", {**connect.results["events"], "events": [{**event, "title": "Design review, moved"}]})
+    connect.push({"push": "calendar", "connection": "calendar:c1"})
+    shown = await card(r, lambda c: c["id"] == "list:today")
+    assert "Design review, moved" in json.dumps(shown["rows"])
+    await _stop_all(r, w, server)
+
+
 # -- what is not kept --
 
 @pytest.mark.asyncio
@@ -975,7 +1108,8 @@ async def test_what_the_agent_read_in_messages_is_in_no_log_and_is_not_sent_to_t
                    _call("t5", "Bash", command="ls"), _result("t5", "file-from-ls"),
                    _call("t6", "mcp__bombadil-os__message_thread", ref="x"),
                    _result("t6", "That is not a message ref.", True),
-                   _call("t7", "mcp__bombadil-os__mail_read", id="a1/k1"), _result("t7", BODY))
+                   _call("t7", "mcp__bombadil-os__mail_read", id="a1/k1"), _result("t7", BODY),
+                   _call("t8", "mcp__bombadil-os__calendar"), _result("t8", BODY))
     d, _ = make(Scripted(script))
     server, r, w = await _start(d)
     await _ask(w, "what needs me in slack?")
@@ -983,7 +1117,7 @@ async def test_what_the_agent_read_in_messages_is_in_no_log_and_is_not_sent_to_t
     results = {m["id"]: m["output"] for m in msgs if m.get("kind") == "tool_result"}
     assert results == {"t1": connect_tools.NOT_KEPT, "t2": connect_tools.NOT_KEPT, "t3": connect_tools.NOT_KEPT,
                        "t4": "1 connection.", "t5": "file-from-ls", "t6": "That is not a message ref.",
-                       "t7": agentd.MAIL_NOT_KEPT}
+                       "t7": agentd.MAIL_NOT_KEPT, "t8": connect_tools.NOT_KEPT}
     assert "wire details" not in json.dumps(msgs)
     files = files_under(paths.state_dir())
     assert any(b"file-from-ls" in f.read_bytes() for f in files)          # what is not read from people is logged

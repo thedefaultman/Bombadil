@@ -787,13 +787,15 @@ ShellRoot {
                                     if (text !== "") deskState.closeWidgets()
                                 }
                                 // Tab takes the suggested name: "pass" + Tab = "passwords". In an empty
-                                // pill it walks to the next session waiting for you.
+                                // pill it walks to the next session waiting for you; with no session, it goes on
+                                // to a list card that is up (the day's Join), and Shift+Tab there comes back.
                                 Keys.onTabPressed: {
                                     if (text === "" && devState.sessions.length > 0) {
                                         devState.next()
                                         root.release()
                                         return
                                     }
+                                    if (text === "" && cardHost.item && cardHost.item.focusList(input)) return
                                     const rest = pillState.completion(text)
                                     if (rest) text = text + rest
                                 }

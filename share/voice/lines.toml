@@ -56,6 +56,12 @@ failed = "{title} failed"
 requests_finished = "{n} requests finished"
 requests_failed = "{n:A request failed/# requests failed}"
 more = "{n} more"
+meeting = "{title} at {time}"
+due_today = "{title} is due today at {time}"
+due_tomorrow = "{title} is due tomorrow at {time}"
+due_date = "{title} is due {day}"
+due_day = "{title} is due on {day}"
+drafts = "{n:A draft waits/# drafts wait} for your press"
 
 # Per voice and per situation: "none" is the line when there is nothing to report and "facts"
 # the line when there is. Slots: {opener} {n} {body} {invite}. The situations: first (right after

@@ -9,6 +9,14 @@ import Bombadil as Kit
 // in amber, bad a cross in red, new a dot in orange (something that just appeared), gone a dash and a dim title (a
 // service not connected yet is not struck out: it is there to be connected), active a ring in blue. A button asks agentd for its action on that row (`card_action`); a row that
 // opens a card or a page asks to open it. Nothing here changes anything itself.
+//
+// With `layout: "day"` the rows are a schedule (today.py): the time stands first, in a column of its own, in place of
+// the mark, and what a row is shows beside it as a shape and in its second line as words: due a red bar and "due", now
+// a bright bar, a bright time and "now, until 10:50", a clash an amber triangle and "Clash: ...". What is over, and a
+// stretch that is free, is only quieter. Orange is the one Join to press and nothing else.
+//
+// Tab in the pill's empty field comes in here (`focusFirst`). The row that has the keyboard is always in view, and a
+// list that is drawn again keeps the keyboard and the place where the person was: a day changes while it is read.
 FocusScope {
     id: face
     objectName: "listFace"
@@ -16,6 +24,8 @@ FocusScope {
     required property var pill
     property var card: null
     property int maxHeight: 440
+    readonly property bool day: !!card && card.layout === "day"
+    readonly property string foot: card && card.foot ? String(card.foot) : ""
 
     // A list from JSON, or one a model handed on (a row's own `actions` arrive as a sequence, not an Array).
     function _list(v) {
@@ -24,7 +34,21 @@ FocusScope {
 
     property var _rows: []
     readonly property string _sig: JSON.stringify(card ? _list(card.rows) : [])
-    function _refresh() { _rows = card ? _list(card.rows) : [] }
+    // The rows are all made anew when one of them changed (a meeting began, a calendar was read), so what a person had of
+    // the same list is taken here and given back.
+    function _refresh() {
+        const again = _placed !== "" && _placed === _which()
+        const held = again && _on !== null && _on.activeFocus, row = _row, action = _action, back = _back
+        const y = scroll.flick.contentY
+        _keep = again && (held || !day || Math.abs(y - _within(_put)) > 1) ? y : -1
+        _rows = card ? _list(card.rows) : []
+        if (held) {
+            // (a meeting that is over has no Join: its row gets the keyboard then, and never another meeting's Join)
+            const r = _itemOf(row), it = r ? r.part(action) || r.part("") : null
+            if (it) { it.forceActiveFocus(); _back = back }
+        }
+        Qt.callLater(_place)
+    }
     on_SigChanged: _refresh()
     Component.onCompleted: _refresh()
 
@@ -48,42 +72,136 @@ FocusScope {
         default: return "check"
         }
     }
+    // Where the rows start when there are more than fit: a day at what is on or next, with the end of what is over still
+    // showing above it; any other list at its top. The same list drawn again is left where it was, a day once the
+    // person has scrolled in it or is in it with the keyboard. One that was put away starts anew when it comes back.
+    property string _placed: ""     // the list that has its places ("" = none that is up)
+    property real _put: 0           // where this file started the rows
+    property real _keep: -1         // where the person had them when they were drawn again (-1: start them)
+    readonly property bool _up: !!face.pill.card
+    on_UpChanged: {
+        _placed = ""
+        if (_up) Qt.callLater(_place)
+        else if (face.activeFocus) face.pill.handOff()      // (Esc, or agentd took it: nothing here is left to press)
+    }
+    // (every day is the card `list:today`: the title says which one)
+    function _which() { return card ? card.id + "\n" + card.title : "" }
+    function _within(y) { return Math.max(0, Math.min(y, scroll.flick.contentHeight - scroll.flick.height)) }
+    function _place() {
+        rows.parent.ensurePolished()    // the rows are new and have no places before this
+        if (_keep < 0) {
+            const at = day ? _rows.findIndex(r => r.state !== "gone" && /^\d/.test(r.when || "")) : -1
+            _put = at > 0 ? rows.itemAt(at).y - Kit.Theme.pad : 0
+        }
+        scroll.flick.contentY = _within(_keep < 0 ? _put : _keep)
+        _keep = -1
+        _placed = _up ? _which() : ""
+        if (_on !== null && _on.activeFocus) _show(_itemOf(_row))
+    }
+
+    // The keyboard: what has it (a row, or a button in one), and where Shift+Tab goes back to while it is still where
+    // Tab from the pill put it.
+    property Item _on: null
+    property string _row: ""        // the row's id
+    property string _action: ""     // the button's, or "" for the row itself
+    property Item _back: null
+    function _itemOf(id) { return rows.itemAt(_rows.findIndex(r => r.id === id)) }
+    function _took(item, id, action) {
+        _on = item; _row = id; _action = action; _back = null
+        _show(_itemOf(id))
+        face.pill.typing()          // (moving about in a list is no pause: the bar keeps the keyboard)
+    }
+    function _show(row) {
+        const flick = scroll.flick
+        rows.parent.ensurePolished()
+        if (row.y < flick.contentY) flick.contentY = row.y
+        else if (row.y + row.height > flick.contentY + flick.height) flick.contentY = row.y + row.height - flick.height
+    }
+    // To the one button to press (Join), else to the first row that opens something and is not over. `from` is the
+    // field the person came from. False when there is nothing here to go to.
+    function focusFirst(from) {
+        const main = r => _list(r.actions).find(a => a.style === "primary")
+        const r = _rows.find(main) || _rows.find(r => r.opens && r.state !== "gone") || _rows.find(r => r.opens)
+        const it = r ? _itemOf(r.id).part(main(r) ? main(r).id : "") : null
+        if (!it) return false
+        it.forceActiveFocus(Qt.TabFocusReason)
+        _back = from
+        return true
+    }
+    function _goBack(event) {
+        event.accepted = _back !== null
+        if (_back !== null) _back.forceActiveFocus(Qt.BacktabFocusReason)
+    }
+    // A page or a call opens in a window of its own, which must be able to take the keyboard.
+    function _letGo() { if (face.activeFocus) face.pill.handOff() }
+
+    // The time column, as wide as "all day" (the font has one width for every character), so the times line up.
+    readonly property real _timeWidth: Math.ceil(digit.advanceWidth
+                                                 * _rows.reduce((n, r) => Math.max(n, (r.when || "").length), 7))
+    TextMetrics {
+        id: digit
+        font.family: Kit.Theme.monoFamily
+        font.pixelSize: Kit.Theme.captionSize
+        text: "0"
+    }
     // What a click on the row does: a card is opened by agentd (it knows what the row stands for); a page or a
     // file is opened as a box of a picture opens it.
     function open(row) {
         if (!row.opens) return
         if (row.opens.kind === "card") face.pill.cardAction(face.card.id, "open", row.id)
-        else face.pill.openThing(row.opens)
+        else { _letGo(); face.pill.openThing(row.opens) }
     }
 
-    implicitHeight: scroll.implicitHeight
+    implicitHeight: scroll.y + scroll.implicitHeight + (foot === "" ? 0 : below.height)
     Keys.onEscapePressed: face.pill.dismissCard()
+
+    // The line under a day's title; the rows have one between them.
+    Rectangle {
+        objectName: "dayLine"
+        visible: face.day
+        anchors { left: parent.left; right: parent.right; top: parent.top
+                  leftMargin: Kit.Theme.gap; rightMargin: Kit.Theme.gapSmall + 2 }
+        height: 1
+        color: Kit.Theme.border
+    }
 
     CardScroll {
         id: scroll
-        anchors { left: parent.left; right: parent.right; top: parent.top }
+        anchors { left: parent.left; right: parent.right; top: parent.top; topMargin: face.day ? 1 : 0 }
         maxHeight: face.maxHeight
-        spacing: 2
+        spacing: face.day ? 0 : 2
 
         Repeater {
+            id: rows
             model: face._rows
             Rectangle {
                 id: row
                 required property var modelData
+                required property int index
                 readonly property bool openable: !!modelData.opens
                 readonly property string rowState: modelData.state || "ok"
+                readonly property bool clash: face.day && rowState === "warn"
                 objectName: "listRow"
                 Layout.fillWidth: true
-                implicitHeight: Math.max(Kit.Theme.rowHeight, line.implicitHeight + 2 * Kit.Theme.gapSmall)
+                // (a row of a day is as tall as its words, so a free stretch takes less of the card than a meeting)
+                implicitHeight: face.day ? Math.max(Kit.Theme.controlHeight, line.implicitHeight + Kit.Theme.pad)
+                              : Math.max(Kit.Theme.rowHeight, line.implicitHeight + 2 * Kit.Theme.gapSmall)
                 radius: Kit.Theme.radiusSmall
                 color: area.hovered && openable ? Kit.Theme.raised : "transparent"
                 border.width: activeFocus ? Kit.Theme.focusRing : 0
                 border.color: Kit.Theme.borderActive
                 activeFocusOnTab: openable
+                onActiveFocusChanged: if (activeFocus) face._took(row, modelData.id, "")
+                // What takes the keyboard here: the row itself (""), or the button with this id; null when it cannot.
+                function part(action) {
+                    if (action === "") return openable ? row : null
+                    return buttons.itemAt(face._list(modelData.actions).findIndex(a => a.id === action))
+                }
                 Accessible.role: openable ? Accessible.Button : Accessible.StaticText
-                Accessible.name: modelData.title + (modelData.sub ? ", " + modelData.sub : "")
-                              + (modelData.when ? ", " + modelData.when : "")
-                opacity: rowState === "gone" ? 0.7 : 1
+                Accessible.name: (face.day && modelData.when ? modelData.when + ", " : "")
+                              + modelData.title + (modelData.sub ? ", " + modelData.sub : "")
+                              + (!face.day && modelData.when ? ", " + modelData.when : "")
+                opacity: rowState === "gone" && !face.day ? 0.7 : 1
 
                 HoverHandler { id: area; cursorShape: row.openable ? Qt.PointingHandCursor : Qt.ArrowCursor }
                 TapHandler {
@@ -94,15 +212,49 @@ FocusScope {
                 Keys.onReturnPressed: if (openable) face.open(modelData)
                 Keys.onEnterPressed: if (openable) face.open(modelData)
                 Keys.onSpacePressed: if (openable) face.open(modelData)
+                Keys.onBacktabPressed: event => face._goBack(event)
 
+                Rectangle {
+                    visible: face.day && row.index > 0 && !row.activeFocus
+                    anchors { left: line.left; right: line.right; top: parent.top }
+                    height: 1
+                    color: Kit.Theme.border
+                }
                 RowLayout {
                     id: line
                     anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter
-                              leftMargin: Kit.Theme.gap; rightMargin: Kit.Theme.gap }
+                              leftMargin: Kit.Theme.gap; rightMargin: face.day ? Kit.Theme.gapSmall + 2 : Kit.Theme.gap }
                     spacing: Kit.Theme.gap
 
+                    // A day's row: the time, on the title's own line, and the bar of what is due or on now. (A row that
+                    // has no time says something about the whole day, and stands where the times do.)
+                    Item {
+                        visible: face.day && time.text !== ""
+                        Layout.preferredWidth: face._timeWidth + Kit.Theme.gapSmall + 5
+                        Layout.fillHeight: true
+                        Layout.rightMargin: -Kit.Theme.gapSmall / 2
+                        Text {
+                            id: time
+                            objectName: "rowTime"
+                            y: words.y + title.y + title.baselineOffset - baselineOffset
+                            text: row.modelData.when || ""
+                            color: row.rowState === "active" ? Kit.Theme.fg : Kit.Theme.muted
+                            font.family: Kit.Theme.monoFamily
+                            font.pixelSize: Kit.Theme.captionSize
+                            textFormat: Text.PlainText
+                        }
+                        Rectangle {
+                            objectName: "rowBar"
+                            visible: row.rowState === "bad" || row.rowState === "active"
+                            anchors.right: parent.right
+                            y: words.y
+                            width: 3; height: words.height; radius: width / 2
+                            color: row.rowState === "bad" ? Kit.Theme.bad : Kit.Theme.fg
+                        }
+                    }
                     // The mark: a shape and a colour.
                     Item {
+                        visible: !face.day
                         Layout.preferredWidth: Kit.Theme.textSize + 2
                         Layout.preferredHeight: Kit.Theme.textSize + 2
                         Layout.alignment: Qt.AlignVCenter
@@ -123,23 +275,27 @@ FocusScope {
                         }
                     }
                     ColumnLayout {
+                        id: words
                         Layout.fillWidth: true
                         spacing: 1
                         Text {
+                            id: title
                             objectName: "rowTitle"
                             Layout.fillWidth: true
                             text: row.modelData.title
                             color: row.rowState === "gone" ? Kit.Theme.muted : Kit.Theme.fg
                             font.family: Kit.Theme.fontFamily
                             font.pixelSize: Kit.Theme.textSize
-                            font.weight: row.rowState === "new" ? Font.DemiBold : Font.Medium
+                            font.weight: row.rowState === "new" ? Font.DemiBold
+                                       : row.rowState === "gone" && face.day ? Font.Normal : Font.Medium
                             textFormat: Text.PlainText
                             elide: Text.ElideRight
                         }
                         Text {
                             objectName: "rowSub"
-                            visible: text !== ""
+                            visible: text !== "" || row.clash
                             Layout.fillWidth: true
+                            leftPadding: row.clash ? clashMark.size + Kit.Theme.gapSmall : 0
                             text: row.modelData.sub || ""
                             color: Kit.Theme.muted
                             font.family: Kit.Theme.fontFamily
@@ -148,11 +304,25 @@ FocusScope {
                             wrapMode: Text.Wrap
                             maximumLineCount: 2
                             elide: Text.ElideRight
+                            Kit.Icon {
+                                id: clashMark
+                                objectName: "clashMark"
+                                visible: row.clash
+                                y: Math.round((metrics.height - size) / 2)
+                                name: "alert-triangle"
+                                size: Kit.Theme.smallSize
+                                color: Kit.Theme.warn
+                                FontMetrics {
+                                    id: metrics
+                                    font.family: Kit.Theme.fontFamily
+                                    font.pixelSize: Kit.Theme.smallSize
+                                }
+                            }
                         }
                     }
                     Text {
                         objectName: "rowWhen"
-                        visible: text !== ""
+                        visible: text !== "" && !face.day
                         Layout.alignment: Qt.AlignVCenter
                         text: row.modelData.when || ""
                         color: Kit.Theme.muted
@@ -161,19 +331,57 @@ FocusScope {
                         textFormat: Text.PlainText
                     }
                     Repeater {
+                        id: buttons
                         model: face._list(row.modelData.actions)
                         CardButton {
+                            id: button
                             required property var modelData
                             objectName: "rowAction"
                             Layout.alignment: Qt.AlignVCenter
                             compact: true
                             tone: modelData.style === "primary" ? "primary" : "quiet"
                             label: modelData.label
-                            onActivated: face.pill.cardAction(face.card.id, modelData.id, row.modelData.id)
+                            Accessible.name: face.day ? label + " " + row.modelData.title + ", " + row.modelData.when
+                                                      : label
+                            onActiveFocusChanged: if (activeFocus) face._took(button, row.modelData.id, modelData.id)
+                            Keys.onBacktabPressed: event => face._goBack(event)
+                            onActivated: {
+                                if (face.day) face._letGo()
+                                face.pill.cardAction(face.card.id, modelData.id, row.modelData.id)
+                            }
                         }
                     }
                 }
             }
+        }
+    }
+
+    // One plain line under the rows (how tomorrow starts).
+    Item {
+        id: below
+        visible: face.foot !== ""
+        anchors { left: parent.left; right: parent.right; top: scroll.bottom }
+        height: footText.implicitHeight + Kit.Theme.gapSmall + 4
+        Rectangle {
+            visible: face.day
+            anchors { left: parent.left; right: parent.right; top: parent.top
+                      leftMargin: Kit.Theme.gap; rightMargin: Kit.Theme.gapSmall + 2 }
+            height: 1
+            color: Kit.Theme.border
+        }
+        Text {
+            id: footText
+            objectName: "listFoot"
+            anchors { left: parent.left; right: parent.right; bottom: parent.bottom
+                      leftMargin: Kit.Theme.gap; rightMargin: Kit.Theme.gap }
+            text: face.foot
+            color: Kit.Theme.muted
+            font.family: Kit.Theme.fontFamily
+            font.pixelSize: Kit.Theme.smallSize
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            maximumLineCount: 2
+            elide: Text.ElideRight
         }
     }
 }

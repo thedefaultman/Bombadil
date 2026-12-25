@@ -16,7 +16,8 @@ QtObject {
     // A card with a box wants the keyboard: the person pressed Reply and this is the card that came of it, or
     // clicked in a box. The bar takes the keyboard on the screen they are on and gives it to the box.
     signal cardKeys()
-    // The person typed in a card's box: whoever holds the keyboard for it (the bar's idle timer) starts waiting again.
+    // The person typed in a card's box, or moved in a list with the keyboard: whoever holds the keyboard for it (the
+    // bar's idle timer) starts waiting again.
     signal typing()
     // agentd asked what to call the user: the card is up and wants the keyboard.
     signal asked()

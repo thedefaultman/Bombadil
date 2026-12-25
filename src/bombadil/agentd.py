@@ -274,10 +274,11 @@ import urllib.parse
 from dataclasses import replace
 from pathlib import Path
 
-from . import (browser, cards, config, dev, finder, homefix, hypr, launcher, narrate, notifications, outbox, paths, procs,
+from . import (agenda, browser, cards, config, dev, finder, homefix, hypr, launcher, narrate, notifications, outbox, paths, procs,
                providers, rest, signin, snapshots, sysmap, version, voice, watch)
 from .away import Away
 from .brain import client as brain_client
+from .connect import calendar_setup
 from .connect import cardmake as connect_cards
 from .connect import tools as connect_tools
 from .connect import watch as connect_watch
@@ -359,7 +360,8 @@ CONNECT_PRESSED = {"slack_reply": "the person pressed Send on your reply",
                    "task_create": "the person pressed Create on your new task",
                    "task_comment": "the person pressed Comment on your comment"}
 # What a launcher word about messages or connections is told to the next turn as (never what it showed).
-CONNECT_NOTES = {"unread": "showed the unread messages", "connected": "showed what is connected"}
+CONNECT_NOTES = {"unread": "showed the unread messages", "connected": "showed what is connected",
+                 "today": "showed the day's meetings"}
 # What a click on a Machine row opens (vitals.py names the rows that open anything).
 VITALS_OPENS = {"disk": "disks"}
 # The desk's ops that the line above the pill answers for: the Widgets card's presses (and the Tips card's x).
@@ -451,6 +453,7 @@ class AgentD:
         self._seen: dict = {}
         self._resume_notes: dict[int, list[str]] = {}   # waiting turn -> what its cut-off tries had done
         self._cut: list[str] = []
+        self._ask_notes: dict[int, str] = {}        # waiting turn -> what whoever asked for it adds to its words
         self._turn_asked_by: str | None = None
         self._rest_cur: rest.Rest | None = None     # why the provider rests, while access is "resting"
         self._found: dict[int, list[finder.Match]] = {}   # what the finder offered for a waiting ask, by turn
@@ -490,8 +493,9 @@ class AgentD:
         self.outbox.proposals.on_change = self._proposal_changed
         self.connect_says = connect_watch.Says(self.notices, self.outbox, self._connect_card, self._connect_say,
                                                self.open_url, self._card_is_open)
-        self.connect = connect_tools.Broker(self.connect_says, mail=self.mail)
-        self._connect_watch = connect_watch.Watch(self.connect_says.push)
+        self.agenda = agenda.Agenda(self.connect_says, self._ask_for_a_meeting)   # the day (docs/CALENDAR.md)
+        self.connect = connect_tools.Broker(self.connect_says, mail=self.mail, show_day=self.agenda.show)
+        self._connect_watch = connect_watch.Watch(self._connect_push)
         self.notifier = notifications.Notifier(self.notices, self._enqueue_all, self._connect_card)
         self._open_card: dict | None = None         # the message, task or list card the bar was last given, as made
         # The machine's readings. BOMBADIL_VITALS=0 turns the card off (the tests do, so nothing reads /proc).
@@ -673,6 +677,10 @@ class AgentD:
             text = str(msg.get("text", "")).strip()
             if not text:
                 await self._send(writer, {"type": "event", "kind": "error", "text": "empty prompt"})
+                return
+            link = calendar_setup.private_link(text)
+            if link is not None:   # before anything counts, matches, logs or queues the words
+                await self._calendar_link(link, writer)
                 return
             await self._typed(msg, writer)
             if not msg.get("asked_by") and _app_of(text) is None and await self._persons(writer):
@@ -1715,7 +1723,9 @@ class AgentD:
             elif not self.notifier.copy_open(card):
                 await self._connect_say("The app that sent that is not holding it any more.", False)
         else:
-            await self.connect_says.card_action(card, row if isinstance(row, str) and row else None, action)
+            row = row if isinstance(row, str) and row else None
+            if not await self.agenda.card_action(card, row, action):
+                await self.connect_says.card_action(card, row, action)
 
     async def _notification(self, msg: dict, writer: asyncio.StreamWriter):
         """A notification from the bar's server. It is other programs' words, said as a notice; one from a process of
@@ -1754,13 +1764,51 @@ class AgentD:
         """One line in the pill about connections, from nobody's turn."""
         await self.event("local", turn=None, action="connections", phase="done", ok=ok, text=text)
 
+    async def _connect_push(self, msg: dict):
+        """What the connection service says unasked: messages and connections are Says's, the calendar is the agenda's."""
+        await self.connect_says.push(msg)
+        await self.agenda.push(msg)
+
+    async def _ask_for_a_meeting(self, prompt: str, note: str = ""):
+        """Brief me: a turn a press asked for. Its words are agentd's and not typed by the person, and `asked_by` says
+        so, so nothing in it counts as their word for an address or a place. The note is for that turn alone, however
+        many wait before it, and holds what the sentence does not say."""
+        self.next_id += 1
+        if note:
+            self._ask_notes[self.next_id] = note
+        self.asked_by[self.next_id] = "meetings"
+        if self.current is not None or self.pending or not self._runnable(prompt):
+            await self.broadcast({"type": "event", "kind": "queued", "turn": self.next_id, "prompt": prompt})
+        self.pending.append((self.next_id, prompt))
+        self._wake.set()
+        await self.broadcast(self._status())
+
+    async def _calendar_link(self, link: str, writer: asyncio.StreamWriter):
+        """A private calendar link was typed or pasted into the pill. It is a key: it goes to the connection service
+        and not to the model, the log or another client."""
+        if not await self._persons(writer):
+            await self._send(writer, {"type": "event", "kind": "error",
+                                      "text": "Connecting a calendar is yours to do. It cannot be done from an "
+                                              "agent's turn."})
+            return
+        await self._send(writer, {"type": "local", "action": "connect"})
+        self._background(self._take_calendar_link(link))
+
+    async def _take_calendar_link(self, link: str):
+        """The bar is waiting for its line to be answered, so it is, and what becomes of the link is a notice."""
+        await self.event("local", turn=None, action="connect", target="calendar", phase="done", ok=True,
+                         text="That is a calendar's private link. I kept it from the AI.")
+        await self.agenda.take_link(link)
+
     async def _connect_word(self, action: launcher.Action, typed: str):
         """A launcher word about messages or connections ("slack", "what is connected", "connect linear"): a card or
         the start of a setup, with the connection service asked from a thread and never waited for."""
         await self.event("local", turn=None, action=action.kind, target=action.target, verb=action.verb,
                          phase="start", text=self.launcher.doing(action))
         try:
-            ok, text = await self.connect_says.word(action.kind, action.target)
+            words = self.agenda.word(action.kind, action.target, action.tool) \
+                if action.target in ("today", "calendar") else self.connect_says.word(action.kind, action.target)
+            ok, text = await words
         except Exception as e:  # noqa: BLE001 - one plain line, whatever broke
             print(f"agentd: {action.kind} word: {type(e).__name__}: {e}", file=sys.stderr)
             ok, text = False, f"{self.launcher.failed(action)}: {launcher._reason(e)}"
@@ -1769,8 +1817,10 @@ class AgentD:
         if ok:
             said = f"started connecting {action.title}" if action.kind == "connect" else CONNECT_NOTES[action.target]
             self.notes = [*self.notes, f"{typed!r}: {said}"][-10:]
+        # The line for the day names a meeting, which is somebody else's words and is not kept.
+        kept = "Showed the day." if ok and action.target == "today" else text[:200]
         self._log_line({"t": time.time(), "kind": "local", "prompt": typed, "action": action.kind,
-                        "target": action.target, "result": text[:200], "ok": ok})
+                        "target": action.target, "result": kept, "ok": ok})
 
     # -- things that never wait for the model --
 
@@ -2811,6 +2861,8 @@ class AgentD:
             self.turn_logs.pop(old, None)
         # Turns run in the order they were asked, so a mark left by one that was unqueued is dead.
         self.asked_by = {i: who for i, who in self.asked_by.items() if i > self.current}
+        waiting = {i for i, _prompt in self.pending}     # one that a limit stopped waits again, under its old number
+        self._ask_notes = {i: note for i, note in self._ask_notes.items() if i >= self.current or i in waiting}
         # Something true on screen before snapper, which can take a second.
         await self.event("turn_start", prompt=prompt, snapshot=None, asked_by=asked_by)
         await self.broadcast(self._status())
@@ -2862,10 +2914,12 @@ class AgentD:
             cmd = ["sh", "-c", prompt[1:]]
             source = providers.Shell()
         else:
+            if self.current in self._ask_notes:
+                turn.prompt = f"[{self._ask_notes[self.current]}]\n\n{prompt}"
             if self.notes:
                 # Open, undo and the rest happened without the model; tell it before it acts.
                 turn.prompt = ("[Done by the user without you since your last turn: "
-                               + "; ".join(self.notes) + "]\n\n" + prompt)
+                               + "; ".join(self.notes) + "]\n\n" + turn.prompt)
                 self._turn_notes, self.notes = self.notes, []
             cut = self._resume_notes.pop(self.current, None)
             if cut:

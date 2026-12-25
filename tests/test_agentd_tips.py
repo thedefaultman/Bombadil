@@ -12,6 +12,7 @@ import time
 from datetime import date
 
 import pytest
+from connect_agentd_stub import connect_paths, connect_service  # noqa: F401  (fixtures)
 from test_agentd import (
     DESK_TURN,
     ONE_TURN,
@@ -27,6 +28,7 @@ from test_agentd import (
     _say,
     _start_job,
 )
+from test_agentd_connect import day_of_one_meeting
 from test_jobs import Systemd
 
 from bombadil import agentd, apps, paths, procs, providers
@@ -402,10 +404,11 @@ async def test_list_is_answered_on_that_connection_and_holds_what_this_machine_b
     answer = (await _events_until(app_r, _list))[-1]
     ids = [t["id"] for t in answer["list"]]
     # The fake AI is on, nothing else: no app, no project, no installed disk, no card seen. The desk can keep a
-    # widget, so that tip is here (the word "widgets" is a launcher word).
+    # widget, so that tip is here (the word "widgets" is a launcher word), and "today" is one too: with no calendar
+    # connected it offers to connect one.
     assert ids == ["make-an-app", "picture", "esc", "timer", "machine", "bang",
                    "passwords",
-                   "whyhere", "draw", "toolchain", "disk", "pause", "keep", "why"]
+                   "whyhere", "draw", "today", "toolchain", "disk", "pause", "keep", "why"]
     assert [t["tried"] for t in answer["list"]][:3] == [False, True, False]
     assert not any(t["new"] for t in answer["list"])
     pause = next(t for t in answer["list"] if t["id"] == "pause")
@@ -736,6 +739,45 @@ async def test_a_launcher_word_that_worked_tries_the_tip_it_is(home, monkeypatch
     else:
         await _typed(d, w, r, typed)
     assert sorted(d.tips.state.tried) == sorted(tried)
+    w.close()
+    server.cancel()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("typed", ["today", "Today?", "my day", "calendar"])
+async def test_the_day_drawn_by_the_word_tries_the_tip_that_teaches_it(home, connect, typed):
+    """`local:messages:today` is what agentd's own `local` event leaves for the word (`_connect_word`), whichever of
+    its words was typed, once the connection service has answered with a day and the card is up."""
+    day_of_one_meeting(connect)
+    d = machine()
+    server, r, w, _ = await _serve(d)
+    await _ask(w, typed)
+    msgs = await _events_until(r, _done)
+    assert msgs[-1]["action"] == "messages" and msgs[-1]["target"] == "today" and msgs[-1]["ok"] is True
+    assert any(m.get("type") == "card" for m in msgs)
+    await asyncio.sleep(0.05)
+    assert d.tips.state.tried == ["today"]
+    w.close()
+    server.cancel()
+
+
+@pytest.mark.asyncio
+async def test_the_word_for_the_day_with_no_calendar_offers_one_and_is_tried_only_by_the_tips_button(home, connect):
+    """Nothing is connected: the word says so and asks which calendar to connect, which is not the day, so the word
+    alone is no try. The tip's own button is, as for every tip: the person sent the words it put in the pill."""
+    connect.answer("events", {"events": [], "more": False, "calendars": []})
+    d = machine()
+    server, r, w, _ = await _serve(d)
+    await _ask(w, "today")
+    msgs = await _events_until(r, _done)
+    assert msgs[-1]["ok"] is False and msgs[-1]["text"] == "No calendar is connected yet."
+    [asked] = [m for m in msgs if m.get("type") == "notice"]
+    assert [a["label"] for a in asked["actions"]] == ["Google", "Outlook", "Another"]
+    await asyncio.sleep(0.05)
+    assert d.tips.state.tried == []
+    await _say(w, {"type": "summon", "text": "today", "tip": True, "id": "today"})
+    await _typed(d, w, r, "today")
+    assert d.tips.state.tried == ["today"]
     w.close()
     server.cancel()
 

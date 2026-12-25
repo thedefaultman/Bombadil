@@ -13,7 +13,9 @@ that is how the sign-in finds its tab, notices it was closed, and reads a code f
 
 import http.client
 import json
+import re
 import shutil
+import string
 import subprocess
 import sys
 import time
@@ -45,6 +47,20 @@ def command() -> list[str]:
             f"--user-data-dir={profile_dir()}", f"--remote-debugging-port={DEBUG_PORT}",
             "--no-first-run", "--no-default-browser-check",
             "--password-store=basic", "--hide-crash-restore-bubble"]
+
+
+def app_command(url: str) -> list[str]:
+    """One page in a window of its own (a video call: calls.py), in the panel's profile, so it is signed in where the
+    panel is. Letters outside ASCII are escaped: Chromium opened an address that had one in the panel instead."""
+    return [*command(), f"--app={urllib.parse.quote(url, safe=string.punctuation)}"]
+
+
+def app_class(url: str) -> str:
+    """What Hyprland calls the window `app_command(url)` opens: chrome-<host>__<path>-Default, whatever --class says
+    (seen on Chromium under Wayland, whether it was running or not). The query is not in it."""
+    parts = urllib.parse.urlsplit(url)
+    path = urllib.parse.quote(parts.path, safe=string.punctuation)
+    return "chrome-{}_{}-Default".format(parts.hostname or "", re.sub(r'["*/:<>?\\|]', "_", path))
 
 
 class DevTools:
@@ -168,7 +184,8 @@ def open_url(url: str, hyprland=None, devtools: DevTools | None = None, spawn=su
         return None
     if hyprland.available:
         try:
-            hyprland.panel("browser", show=True, wait=wait)
+            # A tab has its window, or one on the way: starting the panel's app as well would open an empty second one.
+            hyprland.panel("browser", show=True, wait=wait, launch=tab is None)
         except (RuntimeError, OSError, subprocess.SubprocessError) as e:
             print(f"browser: could not slide the panel in: {e}", file=sys.stderr)
         if gone():   # called off while the panel was sliding in

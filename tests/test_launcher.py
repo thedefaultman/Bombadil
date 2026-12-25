@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import pytest
 from mail_stub import mail_service  # noqa: F401 - the `mail` fixture
@@ -1300,6 +1301,9 @@ def test_tips_says_plainly_when_the_window_cannot_open(home, brain_lx, monkeypat
     ("whats connected", "connected", "Connected here"), ("What's connected?", "connected", "Connected here"),
     ("what’s connected", "connected", "Connected here"), ("what is connected", "connected", "Connected here"),
     ("show connections", "connected", "Connected here"), ("go to the connections", "connected", "Connected here"),
+    ("today", "today", "today"), ("Today.", "today", "today"), ("show today", "today", "today"),
+    ("my day", "today", "today"), ("what's on today?", "today", "today"), ("What do I have today?", "today", "today"),
+    ("open my calendar", "today", "today"), ("calendar", "today", "today"), ("open the calendar", "today", "today"),
 ])
 def test_the_words_for_messages_and_connections_open_their_cards(home, text, target, title):
     a = launcher.match(text, _apps(home))
@@ -1328,6 +1332,32 @@ def test_a_sentence_about_messages_or_connections_is_the_agents(home, text):
     assert a is None or a.kind not in ("messages", "connect"), text
 
 
+@pytest.mark.parametrize("text, provider", [
+    ("connect calendar", ""), ("Connect my calendar.", ""), ("connect a calendar", ""),
+    ("connect google calendar", "google"), ("connect my Google calendar", "google"),
+    ("connect outlook", "outlook"), ("connect outlook calendar", "outlook")])
+def test_connect_calendar_starts_its_setup_on_the_service_it_names(home, text, provider):
+    a = launcher.match(text, _apps(home))
+    assert a is not None
+    assert (a.kind, a.target, a.verb, a.title, a.tool) == ("connect", "calendar", "open", "your calendar", provider)
+
+
+@pytest.mark.parametrize("text", [
+    "what is on today in berlin", "today is my birthday", "my day off", "add a meeting to my calendar",
+    "what do i have today after three", "calendar for october", "close today", "connect the calendar to my phone",
+    "disconnect calendar", "what do i have tomorrow"])
+def test_a_sentence_about_the_day_is_the_agents(home, text):
+    a = launcher.match(text, _apps(home))
+    assert a is None or a.kind not in ("messages", "connect"), text
+
+
+def test_an_app_of_yours_called_calendar_opens_with_its_own_name_and_the_day_keeps_its_words(home):
+    mine = [*_apps(home), apps.App("calendar", home / "Calendar.qml", "Calendar")]
+    a = launcher.match("calendar", mine)
+    assert (a.kind, a.target) == ("app", "calendar")
+    assert launcher.match("today", mine).target == launcher.match("my calendar", mine).target == "today"
+
+
 def _every_other_word():
     tables = [launcher.PANEL_WORDS, launcher.WIDGET_WORDS, launcher.CORE_COMMANDS, launcher.BRAIN_COMMANDS,
               launcher.UTILITY_COMMANDS, launcher.MAIL_WORDS, launcher.PROVIDER_WORDS, launcher.REST_TARGETS,
@@ -1346,8 +1376,18 @@ def test_no_word_for_messages_or_connections_is_another_words_or_a_built_in_apps
         len(ws) for ws in launcher.CONNECT_VIEWS.values())            # and no word in both views
 
 
+def test_a_planner_of_yours_opens_by_its_name_and_today_is_always_the_card():
+    mine = [apps.App("my-day", Path("MyDay.qml"), "My Day"), apps.App("my-calendar", Path("MyCal.qml"), "My Calendar")]
+    for typed, name in [("my day", "my-day"), ("open my day", "my-day"), ("My-Day", "my-day"),
+                        ("my calendar", "my-calendar"), ("open my calendar", "my-calendar")]:
+        found = launcher.match(typed, mine)
+        assert (found.kind, found.target) == ("app", name), typed
+    assert launcher.match("today", mine).target == launcher.match("what's on today", mine).target == "today"
+    assert launcher.match("my day", []).target == "today"
+
+
 def test_no_other_word_is_taken_for_one_of_them(home):
-    for word in sorted(_every_other_word()):
+    for word in sorted(_every_other_word() - {launcher.CALENDAR}):      # "calendar" is the day's card on purpose
         a = launcher.match(word, [])
         assert a is None or a.kind not in ("messages", "connect"), word
 

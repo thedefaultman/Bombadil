@@ -617,14 +617,14 @@ def test_the_connect_skill_reaches_both_clis_and_names_the_tools_the_contract_gi
     contract = (ROOT / "docs/CONNECT.md").read_text()
     start = contract.index("**The agent's tools**")
     tools = re.findall(r"^\| `(\w+)\(", contract[start:contract.index("A turn that has called", start)], re.MULTILINE)
-    assert set(tools) == {"messages_unread", "message_thread", "tasks_waiting", "connections", "propose"}
+    assert set(tools) == {"messages_unread", "message_thread", "tasks_waiting", "calendar", "connections", "propose"}
     for tool in tools:
         assert f"`{tool} " in skill, tool
     for kind in driver.KINDS:
         assert f"`{kind}`" in skill, kind
     # The words that start a setup are the contract's, no more and no fewer.
     words = set(re.findall(r"`connect (\w+)`", contract[contract.index("**Launcher words**"):]))
-    assert words == set(re.findall(r"`connect (\w+)`", skill)) and len(words) == 6
+    assert words == set(re.findall(r"`connect (\w+)`", skill)) and len(words) == 7
     skel = PAYLOAD / "etc/skel"
     for where in (".claude/skills", ".agents/skills"):
         link = skel / where / "bombadil-connect"

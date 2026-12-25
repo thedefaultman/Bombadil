@@ -33,6 +33,7 @@ Everything about how Bombadil is designed, how it is built and how to build on i
 | Noticing repeated asks, self-checks | In progress | [loop](architecture/loop.md) |
 | Mail in its own window, with Thunderbird as the unseen engine | Partly shipped | [mail](architecture/mail.md), contract [MAIL.md](MAIL.md) |
 | Slack and the work tools (Notion, Linear, Jira, Todoist, ClickUp) as one line and one card, a reply or a ticket that leaves only on the person's press, and a service of its own that keeps the keys | Shipped | [connect](architecture/connect.md), contract [CONNECT.md](CONNECT.md) |
+| The day, from the word `today`: the person's meetings and what is due as one card with a Join button, from calendars connected by their private link and kept as a copy on the machine; the line before each meeting is designed | Partly shipped | [today and the calendar](architecture/calendar.md), contract [CALENDAR.md](CALENDAR.md) |
 | When the AI's plan runs out | Partly shipped | [poor man switch](architecture/poor-man-switch.md) |
 | Bombadil installed on a disk, encrypted or plain: the guided, planned and whole-disk install, the refresh that keeps the home folder, the GRUB screen and remote control, and Bombadil as a pacman package that an installed machine updates with `pacman -Syu` (what it owns, the migrate and homefix steps, the config split, versions); the install card and updates as a turn are designed | Partly shipped | [installed OS](architecture/installed-os.md) |
 | What the desktop costs when nothing is happening, and the watch that keeps it low | Shipped | [idle cost](architecture/idle-cost.md), contract [IDLE-COST.md](IDLE-COST.md) |
@@ -42,7 +43,7 @@ A row that names a contract has a flat page in `docs/` that holds the exact wire
 ## I want to know how it should look and feel
 
 - [The interaction model](ux/README.md): the surfaces, the stone's states, one conversation, and a gallery of screens.
-- [Flows](ux/flows.md): first boot, sign-in, a turn, undo, building an app, coding sessions, the Away card, a message and its reply, connecting a service, keeping a widget on the desk, and what the person sees when something fails.
+- [Flows](ux/flows.md): first boot, sign-in, a turn, undo, building an app, coding sessions, the Away card, a message and its reply, connecting a service, keeping a widget on the desk, the day and joining a call, connecting a calendar, and what the person sees when something fails.
 - [Keys, timings and limits](ux/keys-and-timings.md): every key, duration and limit, with where it is defined.
 - [The design system](design-system/README.md): colour, type, shape, motion, icons and the tokens that carry them.
 - [Brand assets](brand/README.md): the mark and its files.
@@ -63,5 +64,5 @@ A row that names a contract has a flat page in `docs/` that holds the exact wire
 - [Documenting your piece](contributing/documenting.md): where things go, the shape of a page, diagrams, what must never be committed, and the checker.
 - [Writing a design brief](contributing/design-briefs.md).
 - [Testing the whole system in a VM](contributing/vm-testing.md): the smoke test that boots the real image, its modes (live, install, refresh, update), what it covers and its traps.
-- [The Mail contract](MAIL.md), [the brain contract](BRAIN.md), [the Tips contract](TIPS.md), [the tip scenes contract](TIP-SCENES.md), [the messages and connections contract](CONNECT.md), [Motion, and reduced motion](MOTION.md) and [what the desktop costs when nothing is happening](IDLE-COST.md): the exact wire formats, states and rules that comments in the code point to. The pages for [Mail](architecture/mail.md), [the brain](architecture/brain.md), [Tips](architecture/tips.md), [messages and connections](architecture/connect.md) and [idle cost](architecture/idle-cost.md) say how each piece works; these say what it promises.
+- [The Mail contract](MAIL.md), [the brain contract](BRAIN.md), [the Tips contract](TIPS.md), [the tip scenes contract](TIP-SCENES.md), [the messages and connections contract](CONNECT.md), [the calendar contract](CALENDAR.md), [Motion, and reduced motion](MOTION.md) and [what the desktop costs when nothing is happening](IDLE-COST.md): the exact wire formats, states and rules that comments in the code point to. The pages for [Mail](architecture/mail.md), [the brain](architecture/brain.md), [Tips](architecture/tips.md), [messages and connections](architecture/connect.md), [today and the calendar](architecture/calendar.md) and [idle cost](architecture/idle-cost.md) say how each piece works; these say what it promises.
 - `docs/screens/` and `docs/mail/screens/`: the screenshots the pages show. `docs/tools/check_docs.py`: the docs checker (`python3 docs/tools/check_docs.py --mermaid`).

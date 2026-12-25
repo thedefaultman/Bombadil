@@ -1,9 +1,9 @@
 # Cards and pictures
 
 > **Status:** Partly shipped
-> **Code:** `src/bombadil/cards.py`, `src/bombadil/cardtools.py`, `src/bombadil/connect/cardmake.py`, `src/bombadil/sysmap.py`, `src/bombadil/narrate.py`, `src/bombadil/pager.py`, `src/bombadil/mcp_server.py`, `src/bombadil/launcher.py`, `src/bombadil/agentd.py`, `src/bombadil/watch.py`, `src/bombadil/providers.py`, `src/bombadil/config.py`, `bin/bombadil`, `shell/CardHost.qml`, `shell/CardBox.qml`, `shell/CardButton.qml`, `shell/CardScroll.qml`, `shell/MessageFace.qml`, `shell/TaskFace.qml`, `shell/ListFace.qml`, `shell/Draft.qml`, `shell/DraftBar.qml`, `shell/StatusLine.qml`, `shell/PillState.qml`, `shell/DeskState.qml`, `shell/shell.qml`, `share/qml/Bombadil/Diagram.qml`, `share/hypr/bombadil.lua`
+> **Code:** `src/bombadil/cards.py`, `src/bombadil/cardtools.py`, `src/bombadil/connect/cardmake.py`, `src/bombadil/today.py`, `src/bombadil/sysmap.py`, `src/bombadil/narrate.py`, `src/bombadil/pager.py`, `src/bombadil/mcp_server.py`, `src/bombadil/launcher.py`, `src/bombadil/agentd.py`, `src/bombadil/watch.py`, `src/bombadil/providers.py`, `src/bombadil/config.py`, `bin/bombadil`, `shell/CardHost.qml`, `shell/CardBox.qml`, `shell/CardButton.qml`, `shell/CardScroll.qml`, `shell/MessageFace.qml`, `shell/TaskFace.qml`, `shell/ListFace.qml`, `shell/Draft.qml`, `shell/DraftBar.qml`, `shell/StatusLine.qml`, `shell/PillState.qml`, `shell/DeskState.qml`, `shell/shell.qml`, `share/qml/Bombadil/Diagram.qml`, `share/hypr/bombadil.lua`
 > **Design:** [Riding with Bombadil, piece 1](../design/passenger-brief.md#1-why-and-after-reading-what) and [piece 2](../design/passenger-brief.md#2-pictures-from-the-machine), [How Bombadil should feel, piece 5](../design/ux-brief.md#5-answers-you-can-touch), [Messages and connections](../design/messages-and-connections.md)
-> **Verified:** 2026-11-12 against `main` at `7d37bc5`, for what changed since `7d17600`, read in the code and not run: the Tips row of the table (`shell/TipsCard.qml`, `share/qml/Bombadil/TipScene.qml`, `share/qml/Bombadil/TipScene.js` and `src/bombadil/tip_scene.py` for what the scenes use, the `tried_when` of the tips that name a picture in `share/tips/tips.toml`) and the list of the desk's cards. The figures of a bar of fixed height in Known gaps were read from [IDLE-COST](../IDLE-COST.md#a-fixed-height-bar-costs-nothing-extra) and not measured again. The rest of the page keeps its earlier check, which was made on 2026-11-08 against `main` at `7176e55`. The change since that commit (a picture beside a window up to 560 px wide, the scale for the captures' time, the smoke's calm wait and retries) was added and checked against the code at `9d5c729`; the rest of the page was not read again. The change since `f0485c2` (the `message`, `task` and `list` cards, how a card is checked, their faces and the box with its button, the keyboard and the screen a card with a box has, and what puts a card away) was added and checked against the code at `24c836c`; the rest of the page was not read again. On 2026-11-13, in the merge of `main` (`dbad5ec`) into the installed-OS branch (`ff02c26`), the `layers` animation row and the drawer-rule row were rewritten against `share/hypr/bombadil.lua` and the stub that loads it, and the two `bombadil-smoke` paths now point at `packaging/bombadil/root/usr/bin/`; the rest of the page was not read again.
+> **Verified:** 2026-11-12 against `main` at `7d37bc5`, for what changed since `7d17600`, read in the code and not run: the Tips row of the table (`shell/TipsCard.qml`, `share/qml/Bombadil/TipScene.qml`, `share/qml/Bombadil/TipScene.js` and `src/bombadil/tip_scene.py` for what the scenes use, the `tried_when` of the tips that name a picture in `share/tips/tips.toml`) and the list of the desk's cards. The figures of a bar of fixed height in Known gaps were read from [IDLE-COST](../IDLE-COST.md#a-fixed-height-bar-costs-nothing-extra) and not measured again. The rest of the page keeps its earlier check, which was made on 2026-11-08 against `main` at `7176e55`. The change since that commit (a picture beside a window up to 560 px wide, the scale for the captures' time, the smoke's calm wait and retries) was added and checked against the code at `9d5c729`; the rest of the page was not read again. The change since `f0485c2` (the `message`, `task` and `list` cards, how a card is checked, their faces and the box with its button, the keyboard and the screen a card with a box has, and what puts a card away) was added and checked against the code at `24c836c`; the rest of the page was not read again. On 2026-11-13, in the merge of `main` (`dbad5ec`) into the installed-OS branch (`ff02c26`), the `layers` animation row and the drawer-rule row were rewritten against `share/hypr/bombadil.lua` and the stub that loads it, and the two `bombadil-smoke` paths now point at `packaging/bombadil/root/usr/bin/`; the rest of the page was not read again. The list card's `layout` and `foot`, the source `calendar`, the action `join` and the day as text were added on 2026-12-25, read in the code of the branch of the pull request that adds them.
 
 A card is validated data that the shell draws above the status line. The machine and the agent draw one kind,
 `diagram`, in four fixed shapes (`chain`, `layers`, `compare`, `timeline`). The person's connections make three more,
@@ -11,8 +11,8 @@ A card is validated data that the shell draws above the status line. The machine
 person presses (see [connections](connect.md)). Every finished card carries a `text` twin of itself (a draft that is
 still streaming does not). Cards come from five places: the agent (`show_card`), the machine itself (`system_map`),
 exact questions typed in the pill such as "how am I connected" (no turn, no model), the receipt that follows a turn,
-and the connection service, from which agentd makes a `message`, `task` or `list` card. The agent cannot draw one of
-those three. The same piece keeps why the agent did each step (`because`) and what it had read from outside (`after`),
+and the connection service, from which agentd makes a `message`, `task` or `list` card, the day among the lists. The
+agent cannot draw one of those three. The same piece keeps why the agent did each step (`because`) and what it had read from outside (`after`),
 so a person can see the road without asking. Nothing in it asks a model: pictures of the machine are read from real
 commands, and a reason is the agent's own sentence from just before it acted.
 
@@ -23,6 +23,7 @@ commands, and a reason is the agent's own sentence from just before it acted.
 | `diagram` card, four shapes, text twin | Shipped | `cards.py`, `Diagram.qml`, `CardHost.qml` |
 | Tools `show_card` and `system_map`, which draw diagrams and nothing else | Shipped | `cardtools.py`, registered from `mcp_server.py` |
 | `message`, `task` and `list` cards from the person's connections: their checks, the faces, the box and the button that only the person presses | Shipped | `cards.py`, `connect/cardmake.py`, `CardHost.qml`, `MessageFace.qml`, `TaskFace.qml`, `ListFace.qml`, `Draft.qml`, `DraftBar.qml`. The connection side is in [connections](connect.md) |
+| The day: a `list` card whose rows are a schedule, with a line under the title, `Join` on a call and a last line for how the next day starts | Shipped | `today.py` (`day_card`), `cards.py` (`LAYOUTS`), `ListFace.qml`, `CardHost.qml`. What it is made from is in [the calendar contract](../CALENDAR.md#the-day) |
 | Picture words typed in the pill | Shipped | `launcher.py` (`PICTURE_PHRASES`), `agentd.py` (`picture`) |
 | Streaming a card a box at a time | Shipped for Claude only | `cards.py` (`CardStream`), `agentd.py` |
 | Receipts, a before and after of what a turn changed | Shipped | `sysmap.py` (`receipt`), `agentd.py` (`_receipt`) |
@@ -241,14 +242,15 @@ reserves room for link labels of about 14 characters, so the finished chain does
 A `message`, `task` or `list` card is made by agentd from what the connection service, the mail service or a proposal
 says (`connect/cardmake.py`: `message_card`, `notification_card`, `task_card`, `unread_card`, `connected_card`) and
 checked again by `cards.accept`, which sends it to the validator of its kind (`validate_message`, `validate_task`,
-`validate_list`; `cards.KINDS`, `cards.VALIDATORS`). Where the words come from, what a proposal is and how a press is
+`validate_list`; `cards.KINDS`, `cards.VALIDATORS`). The day is a `list` card too, made by `today.day_card` from the copy of
+the person's calendars. Where the words come from, what a proposal is and how a press is
 sent are in [connections](connect.md) and in [the contract](../CONNECT.md#cards); this page is the card.
 
 | Field of every kind | Rule |
 |---|---|
-| `id` | required: letters, digits and `_ . : @ / + = -`, up to 200. The id is stable per thing (`msg:<ref>`, `task:<ref>`, `list:unread`, `list:connected`), so showing the same thing again swaps the card in place |
+| `id` | required: letters, digits and `_ . : @ / + = -`, up to 200. The id is stable per thing (`msg:<ref>`, `task:<ref>`, `list:unread`, `list:connected`, `list:today`), so showing the same thing again swaps the card in place |
 | `title` | required, up to 80 characters. A longer title is cut with an ellipsis, not refused (a diagram's is an error) |
-| `source` | required: `connect`, `notification` or `mail` |
+| `source` | required: `connect`, `notification`, `mail` or `calendar` |
 | `say` | optional, one sentence, cut at 160 characters |
 | `open` | `message` and `task`: what the card's own "Open in <via>" button opens, checked like a diagram box's `opens` |
 
@@ -256,7 +258,7 @@ sent are in [connections](connect.md) and in [the contract](../CONNECT.md#cards)
 |---|---|
 | `message` | `thread`: the last 6 messages, oldest first (a longer thread is cut at its start). Each has `ref` (such as `slack:T1/C1/1700000000.000100`), `ts` (seconds since 1970, not negative), `from` (up to 120 characters, "Someone" when empty), `text` (up to 4000, line breaks kept, at most one blank line in a row), `mine` and `unread` (true only for `true`). `reply`: the draft, or none |
 | `task` | `service` (required, up to 40 characters), `status` (60), `why` (240), `fields` and `proposal` (required: a draft of kind `task_create` or `task_comment`; a `reply` is read as it). At most 12 `fields`, each `key` (starts with a letter, up to 40, unique), `label` (required, 40), `value` and `edit` (`line`, `text`, `date` or none: a box the person can write in, or a row only the service can change) |
-| `list` | `rows`, at most 12 (more is an error). Each has `id` (unique), `title` (required, 80), `sub` (240), `when` (24), `state` (one of the six states of a diagram box, `ok` unless given) and `opens`: `{"kind": "card", "value": <card or row id>}` or what a diagram box opens. At most 2 `actions` per row, each `id` one of `open`, `disconnect`, `connect`, `copy_open` or `dismiss`, `label` (required, 24) and `style` (`primary` or `quiet`) |
+| `list` | `rows`, at most 12 (more is an error). Each has `id` (unique), `title` (required, 80), `sub` (240), `when` (24), `state` (one of the six states of a diagram box, `ok` unless given) and `opens`: `{"kind": "card", "value": <card or row id>}` or what a diagram box opens. At most 2 `actions` per row, each `id` one of `open`, `disconnect`, `connect`, `copy_open`, `dismiss` or `join`, `label` (required, 24) and `style` (`primary` or `quiet`). Optional and in the card only when given: `layout`, which can only be `day` (anything else is an error), and `foot`, one plain line under the rows, cut at 160 |
 
 The draft of a card (a message's `reply`, a task's `proposal`) is where the person's words and the button stand:
 
@@ -282,22 +284,24 @@ other than what would go must never light the button. Each validator returns eve
 
 What both the picture and the twin say is worked out once, so they cannot disagree: `via` (the source word on the
 card's head: "Slack" for a message, the service for a task, the app a notification came from, "Mail" for source `mail`,
-"Connections" for a list), `when` on each message (the time today, the weekday and time within six days, else the day
+"Calendar" for source `calendar`, "Connections" for any other list), `when` on each message (the time today, the weekday and time within six days, else the day
 and month), `button`, and `lines` on a message and a task: the two sentences a draft can say that the receipt does not,
 `sending` ("Sending…") and `unknown` ("I can't tell whether that went. Look in <via> before you press again."), so a
 face that hears of a change of state without another card says them in the words the twin does. `text` is the card in
 words: a message reads one line per message (who, when, `unread`, the text), then `say`, `Reply: <content>`, the
 draft's warnings, state line and note, `Button: <label>` and `Open in <via>`; a task reads its status, `why` and
-`label: value` per box or row; a list reads one line per row with its state in words and its button labels.
+`label: value` per box or row; a list reads one line per row with its state in words and its button labels. A day reads as it is drawn: `say` under the
+title, then each row from its time, then `foot`. A row's state is added (`clash`, `due`, `now`) only when its second line
+does not say it already.
 
-The agent can read and propose through the five connection tools (see [connections](connect.md)), and `propose` puts a
+The agent can read and propose through the six connection tools (see [connections](connect.md)), and `propose` puts a
 draft in a card's box that only the person can send. It cannot draw one of these cards: `show_card` refuses any `kind`
 but `diagram`, and the socket refuses the three kinds from a client (see How it works).
 
 #### What the bar draws
 
-`CardHost.qml` picks the face by the card's `type`; `shell.qml` gives a `message` or `task` card at most 560 px and a
-`list` 480 (`CardHost.preferredWidth`). Each face scrolls its own rows (`CardScroll`) inside what the host leaves
+`CardHost.qml` picks the face by the card's `type`; `shell.qml` gives a `message` card, a `task` card or a day at most 560 px
+and any other `list` 480 (`CardHost.preferredWidth`). Each face scrolls its own rows (`CardScroll`) inside what the host leaves
 (`bodyMax`: the host's cap of 60 percent of the screen's height, less 120 px, and at least 160 px), so the box and the
 button stay in view.
 
@@ -306,6 +310,7 @@ button stay in view.
 | `MessageFace.qml` | the thread (who or "You", when, the text as plain text; an unread message has the kit's dot; it starts at its newest message and does not rebuild while the thread is unchanged), the reply box (`CardBox`), the warnings, state and button of the draft (`DraftBar`) and "Open in <via>". A card with no `reply` has no box, only its way out |
 | `TaskFace.qml` | the status and `why`, then each field as a labelled row: a box where `edit` is set (one line for `line`, up to six for `text`, a `YYYY-MM-DD` hint for `date`), plain text where only the service can change it, and the draft's button. The boxes are rebuilt only when the fields change, never for a draft that did. The words go to agentd as an object `{key: text}` with `""` for a box nobody typed in |
 | `ListFace.qml` | a row each: a mark for its state in the kit's colours and never colour alone (`ok` a tick, `warn` a triangle, `bad` a cross, `new` a dot, `gone` a dash and a dim title, `active` a ring), the title, its line under it (two lines at most), `when` and up to two buttons. A button asks agentd for its action on that row (`card_action`). A row with `opens` opens on a click, Enter or Space: a `card` is opened by agentd, anything else the way a diagram box is (`PillState.openThing`). Nothing in the face changes anything itself |
+| `ListFace.qml`, `layout` `day` | the same rows as a schedule. The time is first, in a column, in place of the mark; `bad` is a red bar, `active` an orange bar, `warn` an amber triangle beside the second line, and `gone` is only quieter. A day longer than the card starts at what is on or next. `say` stands under the title (`CardHost.qml`, two lines) and `foot` under the rows, and neither scrolls with them |
 
 #### The box and the button
 
@@ -410,7 +415,7 @@ flowchart LR
 
 `Diagram` emits `picked(node)` for every tap on a box and `opened(target)` when the box has `opens`. `CardHost` listens
 to `opened` only. The faces of the connection cards send a `card_action` message (`open`, `disconnect`, `connect`,
-`copy_open` or `dismiss`, with the card and, for a row, the row) for a button, and for a list row that opens a card; a
+`join`, `copy_open` or `dismiss`, with the card and, for a row, the row) for a button, and for a list row that opens a card; a
 row or a receipt link that names a page or a file goes through `PillState.openThing` like a box, and agentd handles
 the actions (see [connections](connect.md)). `PillState.openThing` sends nothing while the socket is down (it flashes "Not connected to the agent
 yet."). A `turn` target first gives the keyboard back so the drawer can take it (`handOff`) and sends
@@ -959,8 +964,9 @@ which an adapter reports its account's limit (`Provider.limit` and `Provider.wai
 
 | File | Covers |
 |---|---|
-| `tests/test_cards.py` | validation limits and errors, `opens`, `layers` ranking, text twins, `accept`, `partial_diagram` and `CardStream`; for the connection kinds, the limits, plain text, a draft's content refused and not cleaned, keys that are dropped, and `diagrams_only` |
+| `tests/test_cards.py` | validation limits and errors, `opens`, `layers` ranking, text twins, `accept`, `partial_diagram` and `CardStream`; for the connection kinds, the limits, plain text, a draft's content refused and not cleaned, keys that are dropped, `diagrams_only`, and a list's `layout` and `foot` with a day as text |
 | `tests/test_cardmake.py` | `connect/cardmake.py`: the cards made from a message, a notification, a task, a proposal and the two lists |
+| `tests/test_today.py` | `today.py`: the day's card for every state of an event, the rows a full day drops, the line, the foot, and the same day as text for the agent |
 | `tests/test_cardtools.py` | the two tools' inputs and results, delivery and every failure note (a `message`, `task` or `list` kind refused with its reason), a card crossing a real socket |
 | `tests/test_sysmap.py` | each parser on captured output (the C-locale boot tree, `blame`, PipeWire levels, escaped unit names), each capture's card and errors, the unit lookup and its kept list, budgets, the scale (`BOMBADIL_BUDGET_SCALE`: its limits, that a budget asked for is exact, the provider connection's time), `receipt` |
 | `tests/test_mcp_server.py` (`test_codex_hands_a_slow_machines_capture_scale_to_the_tool_too`) | `BOMBADIL_BUDGET_SCALE` is in `providers.MCP_ENV` |
@@ -970,6 +976,7 @@ which an adapter reports its account's limit (`Provider.limit` and `Provider.wai
 | `tests/test_agentd.py` | a card reaching every bar, `card_ack`, streaming and taking a draft back, picture words, receipts, clicks, `why`, `verb` on a launcher event |
 | `tests/test_launcher.py` | picture phrases, a service typed with capitals, the drawer and what each `opens.kind` runs |
 | `tests/test_connect_cards_qml.py` | the faces of the three connection kinds in an offscreen window, driven by agentd's messages: the host choosing a face by type, the thread, the box, what goes to agentd for a key (`edit`, `shown`, `open`) and for a press (one message with the fingerprint, an unknown outcome, a press out when the socket drops), the keyboard that goes to the card of a Reply and not to an agent's, a card with a box on one screen, Esc and a discarded draft, a list's rows and buttons, Tab order |
+| `tests/test_today_qml.py` | the day's card in an offscreen window: its times, states, foot, `Join`, keyboard and scroll, and a plain list drawn as before |
 | `tests/test_pill_qml.py` | the card lifecycle in the shell (one card at a time whatever its kind, a connection card with no id not drawn, the line state that names the card), hover and fade, `because` and `after` on the line, a card placed in one resize, a picture that keeps its line, a full-screen window, a window the launcher opens and a window that opens (`windowOpened`: not a card just drawn or just clicked in, not a draft) |
 | `tests/test_desk_qml.py` (`test_a_window_that_opens_puts_the_picture_away_and_one_that_goes_or_moves_does_not`, `test_a_picture_beside_a_window_is_wider_than_the_pill`, `test_a_picture_beside_a_window_takes_what_the_rails_leave_on_a_smaller_screen`) | `DeskState` emitting `windowOpened` only when the list of windows grew, wired to `PillState` as `shell.qml` does; `pictureWidth` is the pill's with no window, 560 beside a window and 100 under a full-screen one, and what the rails leave on a 1280 px screen (`stageRoom` 624, picture 560) and a 1024 px one (368) |
 | `tests/test_iso_profile.py` | the smoke's `picture()` function run in bash with os-mcp stood in for: three tries at 1, 4 and 12 times the time with a wait for calm before each new one, one try when the capture works, three when it never answers, one for a picture in the wrong shape (the boot included); `calm` defined once and waited for before the pictures |

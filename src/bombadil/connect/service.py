@@ -3,7 +3,8 @@
 Slack, Linear and the other services are reached through drivers (driver.py); this module knows nothing about any of
 them. It answers agentd, the window and the launcher in JSON lines, as mail's service does: {"id", "op", ...} gets
 {"id", "ok": true, "result"} or {"id", "ok": false, "error": "a sentence", "code"}, and after "subscribe" it pushes
-"message", "task" and "connection". docs/CONNECT.md has the ops; each is one `_op_<name>` here.
+"message", "task", "connection" and "calendar". docs/CONNECT.md has the ops, and docs/CALENDAR.md the two of the
+calendar copy (`events` and `event`); each is one `_op_<name>` here.
 
 Why it is shaped this way:
 
@@ -12,7 +13,9 @@ Why it is shaped this way:
   value, hands it to the driver's own `Secrets`, and says only that it did.
 - Nothing of anyone else's is kept. Messages live in a ring in memory (at most 500, none older than 14 days) and go
   with the process; what is written down is the connections, their tokens, a time per conversation and the ids
-  of the presses already performed. Tasks are not kept at all: `tasks` asks the drivers.
+  of the presses already performed. Tasks are not kept at all: `tasks` asks the drivers. The one exception is the
+  calendar, which has to answer with no network: calstore.py keeps its events of the next weeks in a file of
+  their own, and Disconnect deletes them.
 - The press is the only way out. `perform` does one thing for one press, and only when every check holds (see
   `_op_perform`): who pressed, that it was not the agent, that it is for exactly what was shown, that a connection
   can do it and which one, and that it was not done already or is not being done. It calls the driver once; what the
@@ -21,7 +24,8 @@ Why it is shaped this way:
 - A driver is one connection's whole life: it is built from the record, started, and started again with a growing
   pause (2 s to a minute) when it did not start or says it died. A driver that is not there only makes its own
   connection an error. Nothing a driver does can stall the loop: every call to one has a time limit, and every
-  subscriber has a writer of its own with a queue that is cut when it falls behind.
+  subscriber has a writer of its own with a queue that is cut when it falls behind. A calendar can be thousands of
+  events and 30 MB of a stranger's words, so they are cleaned on another thread, and calendar.db has one of its own.
 - What is said about a connection, in an answer, a push or the log, is its own words and codes, never a driver's
   exception text or a secret: a driver's exceptions are logged by type alone, since what they hold is not known.
 """
@@ -29,6 +33,7 @@ Why it is shaped this way:
 import asyncio
 import contextlib
 import fcntl
+import functools
 import importlib
 import json
 import math
@@ -41,17 +46,20 @@ import sqlite3
 import struct
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from .. import paths, plaintext, procs
 from . import driver as drv
 from . import protocol
+from .calstore import CalStore
 from .protocol import (
     AGENT,
     ALREADY,
     BAD_REQUEST,
     BLOCKED,
     BUSY,
+    CALENDAR,
     CHANGED,
     CODES,
     INTERNAL,
@@ -87,20 +95,23 @@ IDLE_S = 600.0            # a connection that is not waiting for pushes and says
 MAX_NOTE = 200
 MAX_SECRET = 2000
 MAX_CONTENT = 100_000
+MAX_EVENTS = 2000         # of one calendar in the window
 UID_RANGE = (1000, 59999)
 
 OPS = ("status", "connections", "add_connection", "remove_connection", "store_secret", "messages", "thread", "seen",
-       "tasks", "perform", "subscribe", "fake_inject")
+       "tasks", "events", "event", "perform", "subscribe", "fake_inject")
 # What a process inside an agent's turn may not ask for even on the socket, where agentd's tools would never: a
 # connection is the person's to make, change and put away, and what they have read is theirs to say.
 PERSONS_ONLY = {"add_connection": "Connecting something", "remove_connection": "Disconnecting something",
                 "store_secret": "Giving a token", "seen": "Saying what has been read"}
 SERVICE_NAMES = {"slack": "Slack", "linear": "Linear", "notion": "Notion", "jira": "Jira", "todoist": "Todoist",
-                 "clickup": "ClickUp"}
+                 "clickup": "ClickUp", "calendar": "Calendar"}
 # Drivers are imported by name when they are first needed, so one that is not written yet or whose package is not
 # installed costs its own connection and nothing else.
-REGISTRY = {"slack": "bombadil.connect.slack:SlackDriver", "mcp": "bombadil.connect.mcpconn:McpDriver"}
-FAKE_REGISTRY = {"slack": "bombadil.connect.fake:FakeDriver", "mcp": "bombadil.connect.fake:FakeDriver"}
+REGISTRY = {"slack": "bombadil.connect.slack:SlackDriver", "mcp": "bombadil.connect.mcpconn:McpDriver",
+            "calendar": "bombadil.connect.caldriver:CalendarDriver"}
+FAKE_REGISTRY = {"slack": "bombadil.connect.fake:FakeDriver", "mcp": "bombadil.connect.fake:FakeDriver",
+                 "calendar": "bombadil.connect.fake:FakeCalendar"}
 NOT_DONE = "Nothing was done."
 UNKNOWN_SENTENCE = str(drv.UnknownOutcome())
 
@@ -131,6 +142,12 @@ def _epoch(req: dict, name: str) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
         raise _bad(f"“{name}” is a time in seconds since 1970.")
     return float(value)
+
+
+def _needed_epoch(req: dict, name: str) -> float:
+    if req.get(name) is None:
+        raise _bad("Say from when and to when.")
+    return _epoch(req, name)
 
 
 def _flag(req: dict, name: str) -> bool:
@@ -218,6 +235,12 @@ def _step(raw) -> dict | None:
     if isinstance(point, dict) and one_line(point.get("text"), 60):
         step["point"] = {"text": one_line(point["text"], 60), "label": one_line(point.get("label"), 60)}
     return step
+
+
+def _clean_events(raws: list, connection: str) -> list[dict]:
+    """The events a calendar's driver handed over, made plain. Character by character where a stranger wrote in
+    emoji, so 2000 of them can take seconds: never on the loop."""
+    return [event for event in (protocol.clean_event(raw, connection) for raw in raws) if event]
 
 
 def _receipt(result) -> dict:
@@ -335,6 +358,8 @@ class Live:
         self.ready = asyncio.Event()     # a first start has been tried
         self.died = asyncio.Event()      # the driver said it died
         self.removed = False
+        self.asked = False               # somebody was given a calendar's copy and waits for a newer one
+        self.page = ("", "")             # of a calendar that hides its link: its page, and whose it is
 
     @property
     def id(self) -> str:
@@ -358,6 +383,9 @@ class Service:
         self.uids = _uid_range(os.environ.get("BOMBADIL_CONNECT_UIDS")) if uids is None else uids
         self.in_turn = in_turn or turn_scope
         self.store: Store | None = None
+        self.calendars: CalStore | None = None
+        self._copying: ThreadPoolExecutor | None = None    # the one thread calendar.db is used from
+        self._remade = 0                                   # how often calendar.db had been made again when last asked
         self.lives: dict[str, Live] = {}
         self.ring: dict[str, dict] = {}            # ref -> message, as cleaned (its `unread` is worked out when it is read)
         self.seen: dict[str, float] = {}           # conversation key -> the time of the last message the person saw
@@ -380,9 +408,14 @@ class Service:
             self.store = Store(self.db_path)
             if self.fake:
                 self._seed_fake()
+                if os.environ.get("BOMBADIL_CONNECT_FAKE_CALENDAR") == "1":
+                    self._seed_fake_calendar()
             self.seen = self.store.seen_times()
             self.store.prune_performed(self.clock() - PERFORMED_KEEP_S)
             self.lives = {r["id"]: Live(r) for r in self.store.connections()}
+            self.calendars = CalStore(self.state_dir / "calendar.db")
+            self.calendars.keep_only(self.lives)
+            self._copying, self._remade = ThreadPoolExecutor(1, "calendar"), self.calendars.remade
             server = await self._listen()
             log(f"keeping {self.db_path}, answering on {self.socket_path}")
             for live in self.lives.values():
@@ -411,6 +444,17 @@ class Service:
                                           fake.WORKSPACE, "ok", "", now)
                 self.store.add_connection("mcp:linear", "mcp", "linear", SERVICE_NAMES["linear"], "ok", "", now + 0.001)
             self.store.set_meta("fake_seeded", "1")
+
+    def _seed_fake_calendar(self) -> None:
+        """A calendar beside them, for whoever asks for one (BOMBADIL_CONNECT_FAKE_CALENDAR=1). Once only, too."""
+        if self.store.get_meta("fake_calendar_seeded"):
+            return
+        from . import fake
+        after = [r["created"] + 1e-6 for r in self.store.connections()]
+        with self.store.tx():
+            self.store.add_connection(f"{CALENDAR}:c{self.store.next_number(CALENDAR)}", CALENDAR, CALENDAR,
+                                      fake.CALENDAR_NAME, "ok", "", max([self.clock(), *after]))
+            self.store.set_meta("fake_calendar_seeded", "1")
 
     def _take_locks(self) -> None:
         """One service per database and one per socket: two on the same tokens and press list would each believe
@@ -467,8 +511,11 @@ class Service:
             peer.close()
         await asyncio.gather(*(peer.stopped() for peer in peers), return_exceptions=True)
         await asyncio.gather(*(self._stop_driver(live) for live in self.lives.values()), return_exceptions=True)
-        if self.store is not None:
-            self.store.close()
+        if self._copying is not None:
+            self._copying.shutdown(cancel_futures=True)
+        for store in (self.store, self.calendars):
+            if store is not None:
+                store.close()
         try:
             if self._sock_ino is not None and os.stat(self.socket_path).st_ino == self._sock_ino:
                 self.socket_path.unlink()
@@ -513,13 +560,17 @@ class Service:
     def _emitter(self, live: Live):
         generation = live.generation
 
-        def emit(push) -> None:
-            if live.removed or live.generation != generation:
-                return   # a driver that was stopped, or replaced, says nothing
+        def speaks() -> bool:
+            return not live.removed and live.generation == generation
+
+        def emit(push) -> asyncio.Task | None:
+            if not speaks():
+                return None   # a driver that was stopped, or replaced, says nothing
             try:
-                self._take(live, push)
+                return self._take(live, push, speaks)
             except Exception as e:  # noqa: BLE001 - what a driver says is never worth the loop
                 log(f"{live.id}: could not take a push ({type(e).__name__})")
+                return None
         return emit
 
     async def _keep(self, live: Live) -> None:
@@ -554,7 +605,10 @@ class Service:
             return None
         live.generation += 1
         try:
-            driver = live.cls(dict(live.record), self.store.secrets(live.id), self._emitter(live), self.clock)
+            record = dict(live.record)
+            if record["kind"] == CALENDAR:
+                record["as_of"] = (await self._on_file(self.calendars.calendar, live.id) or {}).get("as_of", 0.0)
+            driver = live.cls(record, self.store.secrets(live.id), self._emitter(live), self.clock)
             live.driver = driver
             await asyncio.wait_for(driver.start(), START_S)
         except asyncio.CancelledError:
@@ -612,7 +666,9 @@ class Service:
 
     # -- what drivers say --
 
-    def _take(self, live: Live, push) -> None:
+    def _take(self, live: Live, push, speaks) -> asyncio.Task | None:
+        """One push of a driver's. `speaks()` is whether that driver is still the one to be heard. For a calendar's copy
+        it gives back what ends when the copy is kept."""
         kind = push.get("push") if isinstance(push, dict) else None
         if kind == "state":
             # the workspace's name, which a driver learns once it is in, comes in the push or in its own record
@@ -627,8 +683,62 @@ class Service:
             item = protocol.clean_task({**(push.get("item") or {}), "service": live.record["service"]}, live.id)
             if item is not None:
                 self._broadcast({"push": "task", "item": item})
+        elif kind in ("copy", "copy_seen", "page") and live.record["kind"] == CALENDAR:
+            return self._spawn(self._take_copy(live, kind, push, speaks))
         elif kind == "died":
             live.died.set()
+        return None
+
+    async def _take_copy(self, live: Live, kind: str, push: dict, speaks) -> None:
+        """What a calendar's driver read, made plain and kept, and then the push. There is one when the events are not
+        what they were, and also when they are but a card says how old they are: somebody asked for what is newest and
+        was given the copy as it was, or the calendar could not be read until now. The driver waits for this, so what
+        stops the driver, or gives it another link, stops this too."""
+        try:
+            changed = await self._keep_copy(live, kind, push, speaks)
+        except Exception as e:  # noqa: BLE001 - a full disk, say: what was there stands, with the age it had
+            log(f"{live.id}: could not keep the calendar copy ({type(e).__name__})")
+            if speaks():
+                self._safe(live, "lost", None)
+            return
+        if changed is None or not speaks():
+            return
+        if changed or (kind != "page" and (live.asked or live.record["state"] != "ok")):
+            self._broadcast({"push": "calendar", "connection": live.id})
+        live.asked = False
+
+    async def _keep_copy(self, live: Live, kind: str, push: dict, speaks) -> bool | None:
+        """Whether the events are not what they were, or None when nothing was kept."""
+        copy = push.get("copy") if isinstance(push.get("copy"), dict) else push
+        as_of = min(self.clock(), max(0.0, protocol.finite(copy.get("as_of"))))
+        provider = copy.get("provider") if copy.get("provider") in protocol.PROVIDERS else "other"
+        if kind == "page":
+            live.page = protocol.web_url(push.get("page")) or "", provider
+            return await self._on_file(self.calendars.set_page, live.id, *live.page)
+        if kind == "copy_seen":
+            if await self._on_file(self.calendars.touch, live.id, as_of):
+                return False
+            self._safe(live, "lost", None)
+            return None
+        raws = copy.get("events") if isinstance(copy.get("events"), list) else []
+        events = await asyncio.to_thread(_clean_events, raws[:MAX_EVENTS], live.id)
+        if not speaks():
+            return None
+        return await self._on_file(self.calendars.replace, live.id, events, name=one_line(copy.get("name")),
+                                   provider=provider, as_of=as_of)
+
+    async def _on_file(self, work, *args, **more):
+        """`work(...)` on the thread calendar.db is used from. There is one, so what is asked first is done first: a
+        Disconnect deletes what the look before it was still writing."""
+        try:
+            return await asyncio.get_running_loop().run_in_executor(self._copying,
+                                                                    functools.partial(work, *args, **more))
+        finally:
+            if self._remade != self.calendars.remade:     # and with it went the copy of every calendar
+                self._remade = self.calendars.remade
+                for live in self.lives.values():
+                    if live.record["kind"] == CALENDAR:
+                        self._safe(live, "lost", None)
 
     def _set_state(self, live: Live, state, note: str = "", name=None) -> None:
         if state not in drv.STATES:
@@ -798,8 +908,8 @@ class Service:
 
     async def _op_add_connection(self, req, peer):
         service = req.get("service")
-        if service not in protocol.SERVICES:
-            raise _bad("I can connect Slack, Linear, Notion, Jira, Todoist and ClickUp.")
+        if service not in (*protocol.SERVICES, CALENDAR):
+            raise _bad("I can connect Slack, Linear, Notion, Jira, Todoist, ClickUp and calendars.")
         if service != "slack" and f"mcp:{service}" in self.lives:
             return self._out(self.lives[f"mcp:{service}"])
         if len(self.lives) >= MAX_CONNECTIONS:
@@ -808,6 +918,8 @@ class Service:
             cid, kind = f"slack:w{self.store.next_number('slack')}", "slack"
             while cid in self.lives:   # a number a store of an older kind has used
                 cid = f"slack:w{self.store.next_number('slack')}"
+        elif service == CALENDAR:
+            cid, kind = f"{CALENDAR}:c{self.store.next_number(CALENDAR)}", CALENDAR
         else:
             cid, kind = f"mcp:{service}", "mcp"
         created = max([self.clock(), *(live.record["created"] + 1e-6 for live in self.lives.values())])   # in order
@@ -829,12 +941,16 @@ class Service:
             live.task.cancel()
             await asyncio.gather(live.task, return_exceptions=True)
         await self._stop_driver(live)   # first: a driver that is stopping must not write its secrets back
+        if live.record["kind"] == CALENDAR:     # before the link: on a full disk this is what makes room for that
+            await self._on_file(self.calendars.forget, live.id)
         self.store.remove_connection(live.id)
         for ref in [r for r, m in self.ring.items() if m["connection"] == live.id]:
             del self.ring[ref]
         self.seen = self.store.seen_times()
         live.record["state"], live.record["note"] = "off", "Disconnected."
         self._push_connection(live)
+        if live.record["kind"] == CALENDAR:
+            self._broadcast({"push": "calendar", "connection": live.id})
         return {}
 
     async def _op_store_secret(self, req, peer):
@@ -844,12 +960,18 @@ class Service:
         name, value = req.get("name"), req.get("value")
         if not isinstance(name, str) or not isinstance(value, str):
             raise _bad("Say which secret it is, and its value.")
-        rules = getattr(live.driver or live.cls, "secret_rules", None) or {}
+        driver = live.driver or live.cls
+        rules = getattr(driver, "secret_rules", None) or {}
         if name not in rules:
             raise Refusal(REFUSED, "That connection does not take that.")
-        if not (value.startswith(rules[name]) and len(value) <= MAX_SECRET and value.isprintable()
-                and value == value.strip()):
-            raise _bad("That is not the kind of token I need. Copy it again.")
+        if len(value) <= MAX_SECRET and value.isprintable() and value == value.strip():
+            value = driver.clean_secret(name, value)
+        else:
+            value = ""
+        if not value or not value.startswith(rules[name]):
+            raise _bad(driver.bad_secret)
+        if live.record["kind"] == CALENDAR and self._held(live, name, value):
+            raise Refusal(REFUSED, "That calendar is already connected.")
         self.store.secrets(live.id).set(name, value)
         if live.driver is not None:
             try:
@@ -863,12 +985,17 @@ class Service:
                 live.died.set()   # it is built again, from what is stored
         return {"stored": True}
 
+    def _held(self, live: Live, name: str, value: str) -> bool:
+        """Whether another calendar already has this link, or this page."""
+        return any(self.store.secrets(other.id).get(name) == value for other in self.lives.values()
+                   if other is not live and other.record["kind"] == CALENDAR)
+
     # -- ops: reading --
 
     async def _op_messages(self, req, peer):
         unread, since = _flag(req, "unread"), _epoch(req, "since")
         limit = _int(req, "limit", 50, 1, 100)
-        lives = self._ordered()
+        lives = [live for live in self._ordered() if live.record["kind"] != CALENDAR]   # nobody writes to one
         if req.get("connection") is not None:
             wanted = _connection_id(req, "connection")
             if wanted not in self.lives:
@@ -966,7 +1093,7 @@ class Service:
         if service is not None and service not in protocol.SERVICES:
             raise _bad("Say which service.")
         limit = _int(req, "limit", 30, 1, 100)
-        lives = [live for live in self._ordered() if live.record["kind"] != "slack"
+        lives = [live for live in self._ordered() if live.record["kind"] not in ("slack", CALENDAR)
                  and service in (None, live.record["service"])]
         asked = [live for live in lives if live.record["state"] == "ok"]
         answers = await asyncio.gather(*(self._ask(live, "tasks", limit) for live in asked))
@@ -982,6 +1109,55 @@ class Service:
                 items += [t for t in (protocol.clean_task({**raw, "service": live.record["service"]}, live.id)
                                       for raw in got[live.id] if isinstance(raw, dict)) if t]
         return {"items": items[:limit], "skipped": skipped}
+
+    # -- ops: the calendar copy --
+
+    async def _op_events(self, req, peer):
+        """What is on the calendars between two times, from the copy and at once. `fresh` has the calendars looked at
+        again behind the answer: what that finds is a push, one also when it is the same as before."""
+        start, end = _needed_epoch(req, "from"), _needed_epoch(req, "to")
+        if end < start:
+            raise _bad("“to” is before “from”.")
+        limit, fresh = _int(req, "limit", 200, 1, 500), _flag(req, "fresh")
+        lives = [live for live in self._ordered() if live.record["kind"] == CALENDAR]
+        wanted = None
+        if req.get("connection") is not None:
+            wanted = _connection_id(req, "connection")
+            if wanted not in (live.id for live in lives):
+                raise Refusal(NOT_FOUND, "There is no such calendar.")
+
+        def read() -> tuple:
+            rows = self.calendars.events(start, end, limit, [live.id for live in lives if wanted in (None, live.id)])
+            return *rows, {live.id: self.calendars.calendar(live.id) or {} for live in lives}
+        events, more, kept = await self._on_file(read)
+        lives = [live for live in lives if not live.removed]     # one can have been disconnected meanwhile
+        answer = {"events": [self._event_out(e) for e in events if e["connection"] in self.lives], "more": more,
+                  "calendars": [self._calendar_out(live, kept[live.id]) for live in lives]}
+        for live in lives:
+            if fresh and wanted in (None, live.id) and self._safe(live, "nudge", False):
+                live.asked = True
+        return answer
+
+    async def _op_event(self, req, peer):
+        ref = req.get("ref")
+        if not protocol.valid_ref(ref):
+            raise _bad("Say which event.")
+        event = await self._on_file(self.calendars.event, ref)
+        if event is None or event["connection"] not in self.lives:
+            raise Refusal(NOT_FOUND, "That is not on the calendar any more.")
+        return {"event": self._event_out(event)}
+
+    def _event_out(self, event: dict) -> dict:
+        """An event as it is kept, with its calendar's name of today."""
+        return {**event, "calendar": self.lives[event["connection"]].record["name"]}
+
+    def _calendar_out(self, live: Live, kept: dict) -> dict:
+        record, page, provider = live.record, kept.get("page"), kept.get("provider")
+        if record["state"] == "blocked" and live.page[0]:     # its driver says it once, and the file can be lost
+            page, provider = live.page
+        return {"connection": live.id, "name": record["name"], "provider": provider or "other",
+                "state": record["state"], "note": record["note"], "as_of": kept.get("as_of", 0.0),
+                "page": (page or None) if record["state"] == "blocked" else None}
 
     async def _op_subscribe(self, req, peer):
         peer.subscribe()

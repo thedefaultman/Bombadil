@@ -11,7 +11,8 @@ Layout is fixed and never a force layout: the same data always draws the same pi
 
 Three more kinds come from connections, never from the agent's drawing tool: a `message` (the last
 messages of a thread and a reply box), a `task` (a work item with boxes for what is sent) and a
-`list` (rows with a mark and up to two buttons). They are made by agentd (connect/cardmake.py) and
+`list` (rows with a mark and up to two buttons, or with `layout` "day" a schedule whose rows are led
+by their time). They are made by agentd (connect/cardmake.py, today.py) and
 checked here again, whoever made them, so nothing malformed reaches the bar. Other people's words
 are in them: every text is cut to its limit and made plain (no control, invisible or
 direction-changing characters). The one exception is the content of a reply, which is what would be
@@ -238,7 +239,7 @@ def validate_diagram(spec: dict) -> tuple[dict | None, list[str]]:
 # -- the kinds that come from connections: message, task, list --
 
 KINDS = ("message", "task", "list")
-CARD_SOURCES = ("connect", "notification", "mail")
+CARD_SOURCES = ("connect", "notification", "mail", "calendar")
 REPLY_KINDS = ("slack_reply", "task_create", "task_comment", "copy")     # `copy` is no send: see the shell
 PROPOSAL_STATES = ("open", "sending", "sent", "unknown", "discarded")
 WARNING_KINDS = {
@@ -248,7 +249,8 @@ WARNING_KINDS = {
     "tainted": "I wrote this after reading what other people sent. Read it before you press Send.",
 }
 EDITS = ("line", "text", "date")
-ACTIONS = ("open", "disconnect", "connect", "copy_open", "dismiss")     # what a button may ask agentd for
+ACTIONS = ("open", "disconnect", "connect", "copy_open", "dismiss", "join")     # what a button may ask agentd for
+LAYOUTS = ("day",)          # how a list is drawn when it is not a plain one: a day, with the time first
 ROW_STYLES = ("primary", "quiet")
 BUTTONS = {"slack_reply": "Send", "copy": "Copy and open", "task_create": "Create", "task_comment": "Comment"}
 VIA = {"slack": "Slack", "linear": "Linear", "notion": "Notion", "jira": "Jira", "todoist": "Todoist",
@@ -332,6 +334,8 @@ def _via(card: dict) -> str:
         return (card.get("reply") or {}).get("where") or "Notification"
     if source == "mail":
         return "Mail"
+    if source == "calendar":
+        return "Calendar"
     if card.get("type") == "task":
         return VIA.get(card.get("service", ""), str(card.get("service", "")).capitalize())
     if card.get("type") == "list":
@@ -589,11 +593,20 @@ def _row_opens(opens, at: str, errors: list[str]) -> dict | None:
 
 
 def validate_list(spec, now: float | None = None) -> tuple[dict | None, list[str]]:
-    """The list card for this input, or the errors to fix."""
+    """The list card for this input, or the errors to fix. `layout` and `foot` (a plain line under the rows) are in the
+    card only when they were given."""
     if not isinstance(spec, dict):
         return None, ["the card must be an object"]
     errors: list[str] = []
     card = _common(spec, "list", errors)
+    layout = spec.get("layout")
+    if layout not in (None, "", *LAYOUTS):
+        errors.append(f"layout must be {' or '.join(LAYOUTS)}, or left out for a plain list")
+    elif layout:
+        card["layout"] = layout
+    foot = _line(spec.get("foot"), MAX_SAY)
+    if foot:
+        card["foot"] = foot
     rows_in = spec.get("rows")
     if rows_in is None:
         rows_in = []
@@ -745,6 +758,8 @@ def rank_layers(nodes: list[dict], links: list[dict]) -> list[dict]:
 SENDING_LINE = "Sending…"
 UNKNOWN_LINE = "I can't tell whether that went. Look in {via} before you press again."
 LIST_STATE_WORDS = {"warn": "needs a look", "bad": "not working", "new": "new", "gone": "not connected", "active": "in use"}
+# On a day a row's second line mostly says it already ("due", "Clash: ...", "now, until 10:50"); past and free say so.
+DAY_STATE_WORDS = {"warn": "clash", "bad": "due", "active": "now"}
 
 
 def _state_lines(via: str) -> dict:
@@ -817,17 +832,24 @@ def _twin_task(card: dict) -> str:
 
 
 def _twin_list(card: dict) -> str:
+    """The rows as lines. A day reads as it is drawn: how fresh it is under the title, then each row from its time."""
+    day = card.get("layout") == "day"
     lines = [card.get("title", "")]
+    if day and card.get("say"):
+        lines.append(card["say"])
     for r in card.get("rows") or []:
         line = r["title"] + (f" ({r['sub']})" if r.get("sub") else "")
         if r.get("when"):
-            line += f", {r['when']}"
-        if LIST_STATE_WORDS.get(r.get("state")):
-            line += f" [{LIST_STATE_WORDS[r['state']]}]"
+            line = f"{r['when']} {line}" if day else f"{line}, {r['when']}"
+        word = (DAY_STATE_WORDS if day else LIST_STATE_WORDS).get(r.get("state"))
+        if word and not (day and word in r["sub"].lower()):
+            line += f" [{word}]"
         if r.get("actions"):
             line += ": " + ", ".join(a["label"] for a in r["actions"])
         lines.append(line)
-    if card.get("say"):
+    if card.get("foot"):
+        lines.append(card["foot"])
+    if card.get("say") and not day:
         lines.append(card["say"])
     return "\n".join(lines).strip()
 

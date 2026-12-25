@@ -652,6 +652,53 @@ def test_a_list_card_drops_every_key_it_does_not_know():
     assert set(c["rows"][0]["actions"][0]) == {"id", "label", "style"}
 
 
+def schedule(**over):
+    """A day as today.py makes it."""
+    c = {"type": "list", "id": "list:today", "title": "Today · Tue 30 Sep", "source": "calendar", "layout": "day",
+         "say": "From your calendar · as of 08:51", "foot": "Tomorrow starts at 09:30 with Roadmap review",
+         "rows": [{"id": "calendar:c1/00000000000000a1", "title": "Design review", "sub": "Meet · Priya, Leo and 4 more",
+                   "when": "10:00", "state": "ok", "actions": [{"id": "join", "label": "Join", "style": "primary"}],
+                   "opens": {"kind": "url", "value": "https://calendar.example.com/event/1"}},
+                  {"id": "free:1759226400", "title": "Free until 15:30", "sub": "", "when": "14:00", "state": "gone",
+                   "actions": [], "opens": None},
+                  {"id": "calendar:c1/00000000000000a2", "title": "Q4 deck to Priya", "sub": "due · Work",
+                   "when": "17:00", "state": "bad", "actions": [], "opens": None}]}
+    c.update(over)
+    return c
+
+
+def test_a_day_is_a_list_with_a_layout_and_a_foot_and_its_text_leads_with_the_times():
+    c = accepted(schedule())
+    assert c["layout"] == "day" and c["via"] == "Calendar" and c["source"] == "calendar"
+    assert c["rows"][0]["actions"] == [{"id": "join", "label": "Join", "style": "primary"}]
+    assert c["text"].splitlines() == [
+        "Today · Tue 30 Sep", "From your calendar · as of 08:51",
+        "10:00 Design review (Meet · Priya, Leo and 4 more): Join", "14:00 Free until 15:30",
+        "17:00 Q4 deck to Priya (due · Work)", "Tomorrow starts at 09:30 with Roadmap review"]
+
+
+def test_the_text_of_a_day_says_a_state_its_second_line_does_not():
+    row = {**schedule()["rows"][1], "title": "A", "when": "09:00"}
+    rows = [{**row, "id": f"r{i}", "state": s} for i, s in enumerate(("bad", "warn", "active", "ok", "gone"))]
+    text = accepted(schedule(rows=rows))["text"].splitlines()[2:-1]
+    assert text == ["09:00 A [due]", "09:00 A [clash]", "09:00 A [now]", "09:00 A", "09:00 A"]
+
+
+@pytest.mark.parametrize("layout", ["week", "DAY", 1, ["day"], {"day": True}])
+def test_a_layout_that_is_not_one_is_refused(layout):
+    assert any("layout must be day" in e for e in refused(schedule(layout=layout)))
+
+
+def test_a_plain_list_has_no_new_keys_and_a_foot_is_one_plain_line_where_it_was_given():
+    for empty in ({}, {"layout": None, "foot": None}, {"layout": "", "foot": " \n "}):
+        assert accepted(listing(**empty)) == accepted(listing())
+    assert not {"layout", "foot"} & set(accepted(listing()))
+    c = accepted(listing(foot="Tomorrow\u202e starts\nat 09:30 " + "x" * 300))
+    assert c["foot"].startswith("Tomorrow starts at 09:30 x") and len(c["foot"]) == 160 and "layout" not in c
+    assert c["text"].splitlines()[-2:] == [c["foot"], "2 unread messages, newest first."]
+    assert accepted(work(layout="day", foot="x")) == accepted(work())       # the other kinds know neither
+
+
 def test_the_three_kinds_leave_the_diagram_path_as_it_was():
     c = accepted(diagram())
     assert c["type"] == "diagram" and "via" not in c and "lines" not in c

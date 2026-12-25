@@ -8,7 +8,8 @@ import Bombadil as Kit
 // The three kinds that come from the person's connections have a face of their own beside it: a message
 // (the thread and a box to reply in), a task (its fields and a button) and a list (rows with buttons).
 // One at a time. This file only holds the card: the title, where it came from, the ×, the face by the
-// card's type, and the sentence under it. Esc or × puts it away; a box that names something opens it.
+// card's type, and the sentence under it (a day's says how fresh it is, so it stands under the title). Esc or ×
+// puts it away; a box that names something opens it.
 //
 // A card with a box in it is not drawn on every screen the way a picture is: two boxes for one draft would
 // be two people typing into one proposal. `onThisScreen` says which screen has it (shell.qml).
@@ -28,10 +29,11 @@ Rectangle {
     property var last: null
     onCurrentChanged: if (current) last = current
     readonly property string kind: last && last.type ? String(last.type) : ""
+    readonly property bool day: kind === "list" && last.layout === "day"
     readonly property bool shown: !!current && !suppressed && (onThisScreen || kind === "diagram")
     readonly property bool partial: !!(last && last.partial)
     // A card of the person's connections is about as wide as its words need (a diagram takes the width it is given).
-    readonly property int preferredWidth: kind === "message" || kind === "task" ? 560 : kind === "list" ? 480 : 0
+    readonly property int preferredWidth: kind === "message" || kind === "task" || day ? 560 : kind === "list" ? 480 : 0
     readonly property int bodyMax: Math.max(160, maxHeight - 120)
 
     // The keyboard goes to the card's box (the bar was just given it): false when this card has none.
@@ -40,6 +42,10 @@ Rectangle {
         if (f && f.focusBox) { f.focusBox(); return true }
         return false
     }
+
+    // Tab in the pill's empty field (`from`) goes on to a list that is up, and Shift+Tab there leads back. False when
+    // no list is here, or nothing in it can be opened.
+    function focusList(from) { return shown && kind === "list" && !!face.item && face.item.focusFirst(from) }
 
     // The height is not animated. The bar's window is as tall as its contents, so a height that
     // grows over a few frames resizes the window every frame (each resize is a blip on the screen,
@@ -125,6 +131,21 @@ Rectangle {
             }
         }
 
+        Text {
+            objectName: "cardUnder"
+            Layout.fillWidth: true
+            Layout.topMargin: -8     // as close to the title as a second line of it
+            visible: host.day && text !== ""
+            text: host.last && host.last.say ? host.last.say : ""
+            font.family: Kit.Theme.fontFamily
+            color: Kit.Theme.muted
+            font.pixelSize: Kit.Theme.smallSize
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            maximumLineCount: 2
+            elide: Text.ElideRight
+        }
+
         Flickable {
             id: flick
             objectName: "cardScroll"
@@ -152,6 +173,9 @@ Rectangle {
             id: face
             objectName: "cardFace"
             Layout.fillWidth: true
+            // A day's times stand under its title: a row's own margins (where it lights up) reach into the card's.
+            Layout.leftMargin: host.day ? -Kit.Theme.gap : 0
+            Layout.rightMargin: host.day ? -Kit.Theme.gapSmall - 2 : 0
             visible: status === Loader.Ready
             sourceComponent: host.kind === "message" ? messageFace
                            : host.kind === "task" ? taskFace
@@ -164,7 +188,7 @@ Rectangle {
         Text {
             objectName: "cardSay"
             Layout.fillWidth: true
-            visible: !!(host.last && host.last.say)
+            visible: !host.day && !!(host.last && host.last.say)
             text: host.last && host.last.say ? host.last.say : ""
             font.family: Kit.Theme.fontFamily
             color: Kit.Theme.fg

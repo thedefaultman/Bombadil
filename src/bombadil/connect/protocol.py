@@ -1,20 +1,21 @@
 """What every part of connections agrees on: error codes, refs, and how somebody else's words are made plain.
 
 Other people write the messages, names and titles that pass through here (a Slack message, a ticket's title, a
-notification's text), so nothing in this module trusts its input. The service runs every Message and Task a driver
-hands over through `clean_message` and `clean_task`, so what reaches agentd, the model and the bar has no control,
-invisible or direction-changing characters, is cut to a known size, and has only the keys of the shapes in
-`driver.py`. A ref is checked before a key is taken out of it.
+notification's text, an invitation), so nothing in this module trusts its input. The service runs every Message, Task
+and Event a driver hands over through `clean_message`, `clean_task` and `clean_event`, so what reaches agentd, the
+model and the bar has no control, invisible or direction-changing characters, is cut to a known size, and has only the
+keys of the shapes in `driver.py`. A ref is checked before a key is taken out of it.
 """
 
 import json
 import math
 import re
 import sys
+from datetime import date
 from urllib.parse import urlsplit
 
-from .. import plaintext
-from .driver import KINDS, MESSAGE_KEYS, STATES, TASK_KEYS  # noqa: F401  (re-exported for callers)
+from .. import calls, plaintext
+from .driver import EVENT_KEYS, KINDS, MESSAGE_KEYS, STATES, TASK_KEYS  # (re-exported for callers)
 
 # What a request that failed says in `code`, next to the sentence in `error`.
 NO_CONNECTION = "no_connection"
@@ -35,8 +36,11 @@ CODES = (NO_CONNECTION, NOT_FOUND, BAD_REQUEST, REFUSED, AGENT, BLOCKED, AUTH, R
          BUSY, CHANGED, UNKNOWN_OUTCOME, INTERNAL)
 
 SERVICES = ("slack", "linear", "notion", "jira", "todoist", "clickup")
+CALENDAR = "calendar"        # a connection of its own kind (docs/CALENDAR.md): nothing in it is a message or a task
 CONVERSATION_KINDS = ("dm", "group", "channel", "private")
 SOURCES = ("slack", "notification")
+PROVIDERS = ("google", "outlook", "canvas", "moodle", "icloud", "other")     # whose calendar it is, by its link
+ANSWERS = ("yes", "no", "maybe", "waiting", "")
 
 MAX_LINE = 1 << 20           # a request or a push is at most this long
 MAX_TEXT = 4000              # a message's text
@@ -46,13 +50,19 @@ MAX_REASON = 80
 MAX_FIELDS = 6
 MAX_REF = 200
 MAX_URL = 2000
+MAX_PEOPLE = 10              # guests an event names; how many there are is a number beside them
+MAX_GUESTS = 100_000
+MAX_ALARM = 1440             # minutes: a reminder more than a day ahead is not one for the meeting
+MAX_TIME = 1e11              # a time past the year 5000 is a mistake or a joke, and is not one every calendar can show
 
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f  \ud800-\udfff]")   # not \t or \n
 _CONTROL_LINE = re.compile(r"[\x00-\x1f\x7f-\x9f  \ud800-\udfff]")
 _REF = re.compile(r"[a-z]{2,12}:[A-Za-z0-9_.:@/+=-]{1,%d}" % (MAX_REF - 13))
 _ID = re.compile(r"[A-Za-z0-9_.:@/+=-]{1,80}")
-_CONNECTION_ID = re.compile(r"(slack|mcp):[A-Za-z0-9_.-]{1,60}")
+_CONNECTION_ID = re.compile(r"(slack|mcp|calendar):[A-Za-z0-9_.-]{1,60}")
 _PROPOSAL_ID = re.compile(r"[A-Za-z0-9_-]{1,40}")
+_EVENT_REF = re.compile(r"(calendar:[A-Za-z0-9_.-]{1,60})/[0-9a-f]{16}")
+_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
 def log(text) -> None:
@@ -117,6 +127,12 @@ def valid_proposal_id(value) -> bool:
     return isinstance(value, str) and _PROPOSAL_ID.fullmatch(value) is not None
 
 
+def event_connection(ref) -> str | None:
+    """`calendar:c1/<16 hex>` -> "calendar:c1", the connection an event's ref belongs to. None when it is not one."""
+    match = _EVENT_REF.fullmatch(ref) if isinstance(ref, str) else None
+    return match[1] if match else None
+
+
 def slack_ref(team: str, channel: str, ts: str) -> str:
     """`slack:<team>/<channel>/<ts>`: a Slack message is named by its workspace, its conversation and its time."""
     return f"slack:{team}/{channel}/{ts}"
@@ -143,10 +159,11 @@ def conversation_key(ref: str) -> str:
 
 # -- shapes --
 
-def _number(value, default: float = 0.0) -> float:
+def finite(value, default: float = 0.0) -> float:
+    """A number as a float, or `default` for what is not one (the ones JSON cannot hold among them)."""
     try:
         n = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):   # (a number in JSON may have a thousand digits)
         return default
     return n if math.isfinite(n) else default
 
@@ -178,7 +195,7 @@ def clean_message(raw, connection: str) -> dict | None:
         "thread": thread if valid_ref(thread) else None,
         "from": _person(raw.get("from")),
         "text": text,
-        "ts": _number(raw.get("ts")),
+        "ts": finite(raw.get("ts")),
         "mentions_me": bool(raw.get("mentions_me")),
         "mine": bool(raw.get("mine")),
         "reason": one_line(raw.get("reason"), MAX_REASON),
@@ -217,6 +234,59 @@ def clean_task(raw, connection: str) -> dict | None:
     }
 
 
+def _day(value) -> str | None:
+    try:
+        return value if isinstance(value, str) and _DAY.fullmatch(value) and date.fromisoformat(value) else None
+    except ValueError:
+        return None
+
+
+def _place(value) -> str:
+    """Where an event is, without the address of its call: that is the event's `call`, and Join opens it."""
+    text = one_line(value, MAX_URL)
+    while (found := calls.find_call(text)) is not None:
+        text = text.replace(found["url"], " ")
+    return one_line(text, MAX_TITLE)
+
+
+def clean_event(raw, connection: str, calendar: str = "") -> dict | None:
+    """The Event a calendar's driver gave, as the service keeps it and passes it on (see `clean_message`): only the
+    keys of `EVENT_KEYS`, `connection` and `calendar` the service's own. None when its ref is not one of this
+    connection's, when it has no time, or when it is a whole day that names none."""
+    if not isinstance(raw, dict) or event_connection(raw.get("ref")) != connection:
+        return None
+    start, end = finite(raw.get("start"), -1.0), finite(raw.get("end"), -1.0)
+    all_day = bool(raw.get("all_day"))
+    first, last = (_day(raw.get("first_day")), _day(raw.get("last_day"))) if all_day else (None, None)
+    if not 0 <= start <= MAX_TIME or (all_day and first is None):
+        return None
+    names = (one_line(p, MAX_NAME) for p in (raw.get("people") if isinstance(raw.get("people"), list) else [])[:100])
+    people = [name for name in names if name][:MAX_PEOPLE]
+    alarm = finite(raw.get("alarm"), -1.0)
+    call = raw.get("call") if isinstance(raw.get("call"), dict) else {}
+    return {
+        "ref": raw["ref"],
+        "connection": connection,
+        "calendar": one_line(calendar, MAX_NAME),
+        "title": one_line(raw.get("title"), MAX_TITLE) or "Busy",
+        "start": start,
+        "end": min(MAX_TIME, max(start, end)),
+        "all_day": all_day,
+        "first_day": first,
+        "last_day": max(first, last or first) if all_day else None,
+        "due": bool(raw.get("due")),
+        "place": _place(raw.get("place")),
+        "people": people,
+        "guests": int(min(MAX_GUESTS, max(len(people), finite(raw.get("guests"))))),
+        "answer": raw.get("answer") if raw.get("answer") in ANSWERS else "",
+        "free": bool(raw.get("free")),
+        "call": calls.call_of(call.get("url")),
+        "url": web_url(raw.get("url")),
+        "alarm": int(alarm) if 0 <= alarm <= MAX_ALARM else None,
+        "notes": plain_text(raw.get("notes")),
+    }
+
+
 # -- framing --
 
 def encode(obj: dict) -> bytes:
@@ -236,4 +306,4 @@ def answer_error(rid, sentence: str, code: str = INTERNAL) -> dict:
     return {"id": rid, "ok": False, "error": one_line(sentence, 300) or "That did not work.", "code": code}
 
 
-__all__ = ["KINDS", "MESSAGE_KEYS", "STATES", "TASK_KEYS"]
+__all__ = ["EVENT_KEYS", "KINDS", "MESSAGE_KEYS", "STATES", "TASK_KEYS"]

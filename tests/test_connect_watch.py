@@ -672,6 +672,28 @@ async def test_slack_setup_picks_up_a_connection_that_was_begun_and_never_finish
 
 
 @pytest.mark.asyncio
+async def test_a_calendar_that_hides_its_link_is_no_trouble_and_one_that_stops_working_is(h):
+    cal = connection("calendar:c1", service="calendar", name="Office")
+    await h.says.push({"push": "connection", "connection": {**cal, "state": "blocked", "note": "It hides its link."}})
+    assert h.live() == []
+    await h.says.push({"push": "connection", "connection": {**cal, "state": "error", "note": "Connect it again."}})
+    assert h.lines_of() == ["Calendar: Office: Connect it again."]
+    await h.says.push({"push": "connection", "connection": {**cal, "state": "blocked", "note": "It hides its link."}})
+    assert h.live() == []                                                   # it has its page now: the warning goes
+
+
+@pytest.mark.asyncio
+async def test_trouble_that_is_being_said_already_is_not_said_a_second_time(h):
+    bad = connection("calendar:c1", service="calendar", state="error", note="That link does not lead to a calendar.")
+    h.says.quiet.add("calendar:c1")
+    await h.says.push({"push": "connection", "connection": bad})
+    assert h.live() == []
+    h.says.quiet.clear()
+    await h.says.push({"push": "connection", "connection": bad})
+    assert len(h.live()) == 1
+
+
+@pytest.mark.asyncio
 async def test_a_second_connect_slack_while_it_runs_changes_nothing(tmp_path):
     setup = Setup(["Open the page."], wait=True)
     h = Harness(tmp_path, setup=setup)

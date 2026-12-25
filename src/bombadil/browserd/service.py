@@ -17,9 +17,12 @@ Why it is shaped this way:
   failing closed) is refused too: the one caller there is, agentd, is no turn's process, and a turn that could ask
   would choose the pages and, through `take`, the token a connection is given.
 - A token goes one way. `take` runs the regex over the page's text and the values of its visible fields and hands
-  the first match straight to the connection service's `store_secret`. The value is never returned, logged, put in an
-  exception text or kept after the call; the answer says only whether it was stored, and why not in a sentence. `read` hides
-  anything shaped like a Slack token too, so no answer of this service carries one.
+  the first match straight to the connection service's `store_secret` (the next one only when that one is `refused`: a
+  page of Outlook's lists every calendar the person published, and another connection may hold the first). The value is
+  never returned, logged, put in an exception text or kept after the call; the answer says only whether it was stored,
+  and why not in a sentence. Anything shaped like a Slack token or a calendar's private address is hidden in every
+  address, title and text that goes back (a page with no title of its own is named by its address), so no answer of
+  this service carries one.
 - A page's words are other people's words: `read` answers them with `untrusted: true`, made plain (no control or
   direction-changing characters), and nothing here acts on them.
 - A request with no `tab` is about the page `open` made last. When that page has been closed it is gone, said once
@@ -35,6 +38,7 @@ Why it is shaped this way:
 import asyncio
 import contextlib
 import fcntl
+import itertools
 import json
 import math
 import os
@@ -90,9 +94,15 @@ MAX_SELECTOR = 200
 MAX_LABEL = 60
 MAX_PATTERN = 300
 MAX_SECRET = 1000          # a match longer than this is not a token
+MAX_TAKES = 8              # how many matches `take` offers the connection service, when it refuses one after the other
 LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
 
 _TOKEN_SHAPE = re.compile(r"\bx(?:app|ox[a-z])-[A-Za-z0-9-]{8,}")
+# The part of a private calendar address that is the key: Google's, the file and the page Outlook publishes, a school's,
+# Nextcloud's.
+_LINK_KEY = re.compile(r"\bprivate-[0-9a-f]{8,}|(?<=owa/calendar/)[^\s\"'<>]{1,600}\.(?:ics|html)"
+                       r"|(?<=feeds/calendars/)[\w-]{8,}|(?<=authtoken=)\w{8,}|(?<=/public-calendars/)\w{8,}",
+                       re.IGNORECASE)
 _TAB_ID = re.compile(r"[A-Za-z0-9_.-]{1,80}")
 _NAME = re.compile(r"[a-z][a-z_]{0,39}")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
@@ -190,7 +200,26 @@ def _web_url(value) -> str:
 
 
 def hide_tokens(text: str) -> str:
-    return _TOKEN_SHAPE.sub("[token hidden]", text)
+    return _LINK_KEY.sub("[link hidden]", _TOKEN_SHAPE.sub("[token hidden]", text))
+
+
+def _address(value) -> str:
+    """A page's address as it goes back to a caller."""
+    return one_line(hide_tokens(str(value or "")), protocol.MAX_URL)
+
+
+def _title(value) -> str:
+    return one_line(hide_tokens(str(value or "")), 200)
+
+
+def _matches(pattern: re.Pattern, chunks):
+    """Everything in the page's `chunks` that is what to take, in the page's order, each once."""
+    seen = set()
+    for chunk in chunks if isinstance(chunks, list) else ():
+        for match in pattern.finditer(chunk) if isinstance(chunk, str) else ():
+            if match.group(0) and match.group(0) not in seen:
+                seen.add(match.group(0))
+                yield match.group(0)
 
 
 class Service:
@@ -489,11 +518,11 @@ class Service:
             if tab is None:
                 raise Refusal(NO_TAB, "The page did not open.")
         self.current = tab["id"]
-        return {"tab": {"id": tab["id"], "url": one_line(tab.get("url") or url, protocol.MAX_URL)}}
+        return {"tab": {"id": tab["id"], "url": _address(tab.get("url") or url)}}
 
     async def _op_tabs(self, req) -> dict:
-        return {"tabs": [{"id": t["id"], "url": one_line(t.get("url"), protocol.MAX_URL),
-                          "title": one_line(t.get("title"), 200)} for t in await self._tabs()]}
+        return {"tabs": [{"id": t["id"], "url": _address(t.get("url")), "title": _title(t.get("title"))}
+                         for t in await self._tabs()]}
 
     async def _op_read(self, req) -> dict:
         selector = _selector(req)
@@ -505,7 +534,7 @@ class Service:
         if not value.get("found"):
             raise Refusal(NOT_FOUND, "Nothing on the page matches that.")
         text = hide_tokens(str(value.get("text") or ""))
-        return {"url": one_line(value.get("url"), protocol.MAX_URL), "title": one_line(value.get("title"), 200),
+        return {"url": _address(value.get("url")), "title": _title(value.get("title")),
                 "text": plain_text(text, overlay.MAX_TEXT), "untrusted": True}
 
     async def _op_find(self, req) -> dict:
@@ -552,7 +581,7 @@ class Service:
         timeout = _seconds(req, "timeout", WAIT_DEFAULT_S, 0.0, WAIT_MAX_S)
         deadline = time.monotonic() + timeout
         session = await self._session(await self._target(req))
-        url = ""
+        url = ""        # the real one, for the pattern; what goes back is `_address` of it
         while True:
             try:
                 value = await self._run(session, "probe", {"text": text})
@@ -560,12 +589,13 @@ class Service:
                 if e.code != PAGE:   # a page mid-navigation is not an answer yet; a page that is gone is
                     raise
                 value = {}
-            url = one_line(value.get("url"), protocol.MAX_URL) if value else url
-            if value and (pattern is None or pattern.search(url)) and (text is None or value.get("has") is True):
-                return {"matched": True, "url": url}
+            url = str(value.get("url") or "") if value else url
+            if value and (pattern is None or pattern.search(one_line(url, protocol.MAX_URL))) \
+                    and (text is None or value.get("has") is True):
+                return {"matched": True, "url": _address(url)}
             left = deadline - time.monotonic()
             if left <= 0:
-                return {"matched": False, "url": url}
+                return {"matched": False, "url": _address(url)}
             await asyncio.sleep(min(POLL_S, left))
 
     async def _op_take(self, req) -> dict:
@@ -583,27 +613,27 @@ class Service:
                                                     "field_max": overlay.MAX_FIELD})
         if where is not None and not where.search(str(page.get("url") or "")):
             return {"stored": False, "found": False, "why": NOTHING}
-        value = None
-        for chunk in page.get("chunks") or []:
-            match = pattern.search(chunk) if isinstance(chunk, str) else None
-            if match and match.group(0):
-                value = match.group(0)
-                break
-        if value is None or len(value) > MAX_SECRET:
-            return {"stored": False, "found": False, "why": NOTHING}
-        try:
-            await asyncio.to_thread(self.connect.request, "store_secret", 10.0, connection=into["connection"],
-                                    name=into["name"], value=value)
-        except connect_client.ConnectUnavailable as e:
-            return {"stored": False, "found": True, "why": str(e)}
-        except connect_client.ConnectError as e:
-            sentence = str(e)
-            return {"stored": False, "found": True,
-                    "why": "Connections would not take it." if value in sentence else sentence}
-        except Exception as e:  # noqa: BLE001 - the kind only: what was being stored must not reach a log
-            log(f"take: {type(e).__name__}")
-            return {"stored": False, "found": True, "why": "Connections could not take it just now."}
-        return {"stored": True}
+        answer = {"stored": False, "found": False, "why": NOTHING}
+        for value in itertools.islice(_matches(pattern, page.get("chunks")), MAX_TAKES):
+            if len(value) > MAX_SECRET:
+                return answer
+            try:
+                await asyncio.to_thread(self.connect.request, "store_secret", 10.0, connection=into["connection"],
+                                        name=into["name"], value=value)
+            except connect_client.ConnectUnavailable as e:
+                return {"stored": False, "found": True, "why": str(e)}
+            except connect_client.ConnectError as e:
+                sentence = str(e)
+                answer = {"stored": False, "found": True,
+                          "why": "Connections would not take it." if value in sentence else sentence}
+                if e.code != REFUSED:
+                    return answer
+            except Exception as e:  # noqa: BLE001 - the kind only: what was being stored must not reach a log
+                log(f"take: {type(e).__name__}")
+                return {"stored": False, "found": True, "why": "Connections could not take it just now."}
+            else:
+                return {"stored": True}
+        return answer
 
 
 def _port(value: str | None) -> int:

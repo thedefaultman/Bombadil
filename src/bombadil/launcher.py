@@ -7,8 +7,8 @@ only with a verb ("show machine", "hide now", "keep machine on the desk"): a bar
 ordinary word for the agent. "widgets" opens the card where each widget is kept, shown when needed or
 put away. Mail is one more app with its own words ("mail", "email", "inbox"): the Mail window opens on
 every inbox at once, and the service behind it is asked, never waited for. Messages and connections have
-words too ("slack", "unread", "connections", "connect linear"): they open a card or start a setup, which
-agentd does, since the connection service is asked there and never waited for.
+words too ("slack", "unread", "connections", "connect linear"), and so has the day ("today", "connect calendar"):
+they open a card or start a setup, which agentd does, since the connection service is asked there and never waited for.
 Everything else goes to the agent. The list is deliberately exact (after lowercasing and
 trimming, with an optional "open"/"close" in front): a parser that guesses would give the machine
 two brains that sometimes disagree.
@@ -32,7 +32,7 @@ from . import apps, browser, dev, hypr, paths, remote, snapshots, sysmap, versio
 from .brain import client as brain_client
 from .brain import this
 from .connect.cardmake import SERVICE_TITLES
-from .connect.protocol import SERVICES
+from .connect.protocol import CALENDAR, SERVICES
 from .desk import WIDGETS, Desk
 from .mail import client as mail_client
 
@@ -106,6 +106,7 @@ UTILITY_COMMANDS = {
     "remote": ["remote", "remote control", "start remote control", "remote session", "start a remote session"],
     "install": ["install", "install bombadil", "install on this computer", "install to disk", "install this"],
     "voice": ["voice"],   # agentd opens the name and voice card itself
+    CALENDAR: ["calendar"],   # the day's card, as "today" is
     # Which Bombadil this is, read from two small files with no model (version.py). It is typed, not completed.
     "version": ["version", "what version is this", "what version", "which version"],
 }
@@ -124,10 +125,16 @@ MAIL_SHADOWED = "an app of yours called mail stands in front of Mail; rename it 
 # ones that start connecting a service. They are matched before the person's own apps, as Mail's are, so that each
 # always means the same thing; none is the name of a built-in app, so apps.RESERVED has nothing to add for them.
 CONNECT_VIEWS = {"unread": ["slack", "messages", "unread", "what did i miss", "what did i miss on slack"],
-                 "connected": ["connections", "connected", "whats connected", "what is connected"]}
-CONNECT_TITLES = {"unread": "your unread messages", "connected": "Connected here"}
+                 "connected": ["connections", "connected", "whats connected", "what is connected"],
+                 "today": ["today", "my day", "my calendar", "whats on today", "what is on today",
+                           "what do i have today"]}
+CONNECT_TITLES = {"unread": "your unread messages", "connected": "Connected here", "today": "today"}
 CONNECT_VERB = "connect"
-CONNECT_ENTRIES = {"messages": "Messages", "connections": "Connections"}   # what Tab offers, by name
+CONNECT_ENTRIES = {"messages": "Messages", "connections": "Connections", "today": "Today"}   # what Tab offers, by name
+# "connect calendar" asks which; naming one starts on its page.
+CALENDAR_WORDS = {"": ["calendar", "my calendar", "a calendar"],
+                  "google": ["google calendar", "my google calendar"],
+                  "outlook": ["outlook", "outlook calendar", "my outlook calendar"]}
 # An app of yours named like one of these words cannot be opened from the pill any more, so Tab does not offer it.
 CONNECT_CLAIMED = frozenset(w for words in CONNECT_VIEWS.values() for w in words)
 # Pictures of the machine, drawn from the machine (sysmap) with no model: whole questions people
@@ -175,7 +182,7 @@ APP_WIDGETS = {w for w in WIDGETS if w in TIPS_COMMANDS}
 # Not offered as completions: Tab should never land on these by accident, and a question
 # is typed rather than completed.
 NO_COMPLETE = {"restart", "shutdown", "lock", "stop", "volume_up", "volume_down", "mute", "unmute",
-               "why", "whyhere", "version"}
+               "why", "whyhere", "version", CALENDAR}
 VOLUME_STEP = "5%"
 
 DETAILS_CLASS = "bombadil-details"
@@ -422,7 +429,7 @@ def match(text: str, app_list: list | None = None, dev_names=None, busy: bool = 
     if tips:
         return Action(tips, title="Tips")
     connect = _connect_action(apostrophe) if apostrophe.isascii() else None
-    if connect is not None:
+    if connect is not None and not (connect.target == "today" and _own_day(t, app_list)):
         return connect
     for verbs, verb in ((OPEN_VERBS, "open"), (CLOSE_VERBS, "close"), (HIDE_VERBS, "hide"), ((), "open")):
         word = _strip_verb(t, verbs) if verbs else (t[4:] if t.startswith("the ") else t)
@@ -443,8 +450,16 @@ def match(text: str, app_list: list | None = None, dev_names=None, busy: bool = 
         if verb == "open":
             util = _lookup(word, UTILITY_COMMANDS)
             if util and (verbs or word == t):
-                return Action(util)
+                # "calendar" alone is the day too, unless an app of yours has that name.
+                return Action("messages", "today", "open", CONNECT_TITLES["today"]) if util == CALENDAR else Action(util)
     return _widget_action(t, app_list) if plain and not raw.endswith("?") else None
+
+
+def _own_day(t: str, app_list: list) -> bool:
+    """Whether "my day" or "open my calendar" names an app of the person's. A planner is a thing people make, and it
+    opens by its name. "today" is the card's alone: no app can be called that (apps.CLAIMED)."""
+    words = [_strip_verb(t, OPEN_VERBS), t.removeprefix("the ")]
+    return any(word and _key(word) != "today" and _find_app(word, app_list) is not None for word in words)
 
 
 def _connect_action(t: str) -> Action | None:
@@ -455,6 +470,10 @@ def _connect_action(t: str) -> Action | None:
     service = t[len(CONNECT_VERB) + 1:] if t.startswith(CONNECT_VERB + " ") else None
     if service in SERVICES:
         return Action("connect", service, "open", SERVICE_TITLES.get(service, service.capitalize()))
+    if service is not None:
+        for provider, words in CALENDAR_WORDS.items():
+            if service in words:
+                return Action("connect", CALENDAR, "open", "your calendar", tool=provider)
     for verbs in (OPEN_VERBS, ()):
         word = _strip_verb(t, verbs) if verbs else t.removeprefix("the ")
         view = _lookup(word, CONNECT_VIEWS) if word else None
@@ -582,7 +601,8 @@ class Launcher:
                 return f"Keeping {action.title} on the desk"
             return f"Putting {action.title} " + ("on the desk" if action.verb == "open" else "away")
         if action.kind == "messages":
-            return f"Opening {action.title}" if action.target == "connected" else "Looking at your messages"
+            return {"connected": f"Opening {action.title}", "today": "Looking at your day"}.get(
+                action.target, "Looking at your messages")
         if action.kind == "connect":
             return f"Setting up {action.title}"
         return {"undo": "Undoing the last change", "history": "Opening the history", "hide": "Putting things away",
@@ -615,7 +635,8 @@ class Launcher:
             return (f"Could not put {action.title or action.target} "
                     + ("on the desk" if action.verb == "open" else "away"))
         if action.kind == "messages":
-            return "Could not open what is connected" if action.target == "connected" else "Could not read your messages"
+            return {"connected": "Could not open what is connected", "today": "Could not read your calendar"}.get(
+                action.target, "Could not read your messages")
         if action.kind == "connect":
             return f"Could not set up {action.title}"
         return {"undo": "Could not undo", "history": "Could not open the history", "hide": "Could not put things away",
