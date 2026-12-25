@@ -1069,6 +1069,8 @@ def _os_tool(tool: str, a: dict) -> Step | None:
         return Step("Looking at what waits on you")
     if tool == "connections":
         return Step("Checking what is connected")
+    if tool == "calendar":
+        return Step("Looking at your calendar")
     if tool == "propose":
         return Step(_PROPOSE_WORDS.get(str(a.get("kind") or ""), "Drafting a reply"))
     return None
@@ -1550,7 +1552,8 @@ MAX_READS = 50
 # What the tools that read other people's messages and tasks say they read: (label, kind, outside).
 CONNECT_READS = {"mcp__bombadil-os__messages_unread": ("your messages", "messages", True),
                  "mcp__bombadil-os__message_thread": ("a conversation", "messages", True),
-                 "mcp__bombadil-os__tasks_waiting": ("what waits on you", "tasks", True)}
+                 "mcp__bombadil-os__tasks_waiting": ("what waits on you", "tasks", True),
+                 "mcp__bombadil-os__calendar": ("your calendar", "calendar", True)}
 _LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "[::1]", "0.0.0.0"}
 # What prints a file. Codex reads with these (and `sed` without -i), having no Read tool of its own.
 _READ_PROGS = {"cat", "less", "more", "head", "tail", "bat", "batcat", "zcat", "xxd", "hexdump", "nl", "tac", "sed"}

@@ -508,7 +508,7 @@ ShellRoot {
             }
             Connections {
                 target: pillState
-                function onTyping() { if (win.summoned) idle.restart() }
+                function onTyping() { if (idle.running) idle.restart() }     // (a card may have stopped it)
             }
             Connections {
                 target: loopState
@@ -644,6 +644,7 @@ ShellRoot {
                     id: statusLine
                     pill: pillState
                     here: win.welcomeHere
+                    field: input
                     level: levelState
                     // (a screen unplugged meanwhile: show it everywhere, not nowhere)
                     levelHere: levelState.screen === "" || levelState.screen === win.modelData.name || !root.hasScreen(levelState.screen)
@@ -880,11 +881,12 @@ ShellRoot {
                                 anchors.fill: parent
                                 enabled: !win.capsule   // hidden in the capsule: nothing can be typed blind
                                 // While a coding session waits for you, the empty pill says so ("reviewer on
-                                // Bombadil: run the migration?") and Tab goes there; else, while the AI rests,
-                                // it says what still works and when asks run.
+                                // Bombadil: run the migration?") and Tab goes there (or to a notice that is on the
+                                // line); else, while the AI rests, it says what still works and when asks run.
                                 placeholderText: pillState.face === "starting" ? "Starting"
                                                  : (!root.connected ? "Waiting for agentd…"
-                                                    : (devState.line !== "" ? devState.line + "   ⇥"
+                                                    : (devState.line !== ""
+                                                       ? devState.line + (pillState.noticeShown ? "" : "   ⇥")
                                                        : (pillState.restHint || "Ask anything")))
                                 color: Kit.Theme.fg
                                 placeholderTextColor: devState.line !== "" && root.connected && pillState.face !== "starting"
@@ -911,10 +913,13 @@ ShellRoot {
                                 // A summon counts as worked once the input really has the keyboard.
                                 onActiveFocusChanged: if (activeFocus && win.summoned) loopState.inputFocused()
                                 // Tab takes the suggested name: "pass" + Tab = "passwords". In an empty
-                                // pill it goes up to the rows of a list card, or walks to the next session waiting for you.
+                                // pill it goes on to the rows of a list card that is up (a day's Join), else to the
+                                // chips of the notice on the line (a meeting's Join), and Shift+Tab there comes back;
+                                // else it walks to the next session waiting for you.
                                 Keys.onTabPressed: {
                                     if (text === "" && cardHost.item && cardHost.item.shown && cardHost.item.kind === "list"
-                                            && cardHost.item.focusBox()) return
+                                            && cardHost.item.focusFrom(input)) return
+                                    if (text === "" && statusLine.focusNotice()) return
                                     if (text === "" && devState.sessions.length > 0) {
                                         devState.next()
                                         root.release()
@@ -922,6 +927,11 @@ ShellRoot {
                                     }
                                     const rest = pillState.completion(text)
                                     if (rest) text = text + rest
+                                }
+                                // (Shift+Tab leaves typed words alone too: past them is a notice's cross, on a narrow
+                                // line as well, where the chips stand under it.)
+                                Keys.onBacktabPressed: event => {
+                                    event.accepted = text !== "" || statusLine.focusNotice(true)
                                 }
                                 // Esc puts the Widgets card away first, whatever is running: it is the card on top, and
                                 // it can be open while a turn works (a launcher word does not wait for a turn), so the

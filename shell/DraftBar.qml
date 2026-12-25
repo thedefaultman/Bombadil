@@ -42,7 +42,7 @@ ColumnLayout {
             if (!draft.hasText || copied) return
             copied = true
             copyTimer.restart()
-            pill.copyOpen(card.id, draft.current)
+            if (pill.copyOpen(card.id, draft.current)) draft.taken()
             return
         }
         draft.press()

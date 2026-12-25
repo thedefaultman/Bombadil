@@ -218,6 +218,22 @@ def key(k):
     run("wtype", "-s", "200", "-k", k)
 
 
+def key_shot(k, name):
+    """Press `k`, and take the picture while the keyboard that pressed it is still there. wtype's keyboard goes when
+    wtype ends, and with no keyboard on the bar's window Qt draws no ring round what has the focus in it."""
+    p = subprocess.Popen(["wtype", "-s", "200", "-k", k, "-s", "2500"], env=env)
+    time.sleep(1.3)
+    shot(name)
+    p.wait(10)
+
+
+def ring_pixels(name, rows):
+    """How many pixels in these rows are the colour of the keyboard's ring (Theme.borderActive)."""
+    from PySide6.QtGui import QImage
+    img = QImage(str(OUT / f"{name}.png"))
+    return sum(img.pixelColor(x, y).name() == "#4a525c" for y in range(*rows) for x in range(img.width()))
+
+
 def api_models():
     try:
         return [json.loads(line).get("model") for line in (OUT / "api-requests.jsonl").read_text().splitlines()]
@@ -2357,6 +2373,104 @@ check("a task card is drawn by the shell, with its comment box and no lit button
       st.get("card") and st["card"]["type"] == "task" and not st["card"]["draft"]["ready"], st.get("card"))
 key("Escape")
 
+# 31b. The day (docs/CALENDAR.md), on the same fakes: `today` with no calendar asks which one to connect, the private
+# link is given with the keyboard alone, the day is a card, and the line before a meeting comes with Join. There is no
+# systemd here, so the meeting's time is marked as come by hand (as in 13b), and chromium is a stand-in that writes
+# down what it was asked to open.
+def notice_of(line, since, timeout=15):
+    return wait(lambda m: m.get("type") in ("notice", "notices") and line in json.dumps(m, ensure_ascii=False), timeout, since)
+
+
+def shown_lines():
+    return [x["line"] for x in pill_state().get("notices", [])]
+
+
+asked_of_chromium = Path("/tmp/chromium-asked")
+run("sudo", "tee", "/usr/local/bin/chromium", input='#!/bin/sh\necho "$@" >> /tmp/chromium-asked\n')
+run("sudo", "chmod", "755", "/usr/local/bin/chromium")
+private_link = "https://calendar.google.com/calendar/ical/alex%40example.com/private-" + "0123456789abcdef" * 2 + "/basic.ics"
+time.sleep(0.8)
+n = mark()
+summon()
+typ("today")
+key("Return")
+got = notice_of("Which calendar shall I connect?", n)
+check("`today` with no calendar asks which one to connect, without the model", got
+      and [a["label"] for a in got["actions"]] == ["Google", "Outlook", "Another"], got)
+st = until_state(lambda st: st.get("noticeShown"), 3)     # at once: the words of the answer do not stand before it
+check("the question is on the line with its buttons, and no older card is over it",
+      st.get("noticeShown") and st["notices"][0]["line"].startswith("Which calendar") and st.get("card") is None, st)
+summon()
+key_shot("Tab", "61-which-calendar")
+key("Tab")
+key("Tab")
+key("Return")
+got = notice_of("then press Use it", n)
+check("Tab goes over the chips of the line, and Enter presses the one it is on", got
+      and [a["label"] for a in got["actions"]] == ["Use it", "Cancel"], got)
+subprocess.run(["wl-copy"], input=private_link, text=True, env=env, check=False, stdout=subprocess.DEVNULL,
+               stderr=subprocess.DEVNULL)
+summon()                                                  # (a press gives the keyboard back to the windows)
+key_shot("Tab", "62-copied-link")
+key("Return")
+got = notice_of("is connected. Say today.", n, 30)
+check("the copied link connects the calendar, and says so", got and got["tone"] == "done", got or shown_lines())
+check("the private link is in nothing that agentd says to the bar", "private-" not in json.dumps(events[n:]),
+      [m for m in events[n:] if "private-" in json.dumps(m)][:1])
+n = mark()
+summon()
+typ("today")
+key("Return")
+c = wait(lambda m: m.get("type") == "card" and m["card"].get("id") == "list:today", 15, n)
+time.sleep(1.5)
+shot("63-today")
+rows = {r["title"]: r for r in (c or {"card": {"rows": []}})["card"]["rows"]}
+check("`today` draws the day as a card, with Join on the calls", "Design review" in rows
+      and [a["label"] for a in rows["Design review"]["actions"]] == ["Join"] and "Launch standup" in rows, sorted(rows))
+summon()
+key_shot("Tab", "63-today-keyboard")
+before, now = (ring_pixels(name, (0, 680)) for name in ("63-today", "63-today-keyboard"))
+check("Tab goes from the empty pill to a row of the card, and a ring shows where the keyboard is", now > before + 60,
+      (before, now))
+key("Escape")
+check("Esc on the card puts it away", until_state(lambda st: st.get("card") is None, 5).get("card") is None)
+
+n = mark()
+meetings = registry.own("meetings", "Meeting lines", "before each meeting, no AI", True)
+registry.schedule(meetings, [time.time() + 2])
+time.sleep(2.5)
+registry.mark_due(meetings.name)
+send({"type": "standing-fire"})
+got = notice_of("Design review", n)
+check("the line before a meeting has the minutes, the service, Join and Brief me", got
+      and re.fullmatch(r"Design review in \d+ min · Meet", got["line"]) and got["keep"] is True
+      and [a["label"] for a in got["actions"]] == ["Join", "Brief me"], got)
+until_state(lambda st: st.get("noticeShown"))
+summon()
+key_shot("Tab", "64-meeting-line")
+key("Return")
+check("Enter on Join opens the call in a window of its own", until(
+    lambda: asked_of_chromium.exists() and "--app=https://meet.google.com/abc-defg-hij" in asked_of_chromium.read_text(), 10),
+      asked_of_chromium.read_text() if asked_of_chromium.exists() else "nothing was opened")
+check("and the line goes", until(lambda: not [ln for ln in shown_lines() if "Design review" in ln], 5), shown_lines())
+n = mark()
+summon()
+typ("autopilot")
+key("Return")
+listed = wait(lambda m: m.get("type") == "card" and (m.get("card") or {}).get("id") == "autopilot", 15, n)
+own = [r for r in ((listed or {}).get("card") or {}).get("rows", []) if r["title"] == "Meeting lines"]
+check("autopilot lists the meeting lines, which can be paused and not stopped",
+      own and [a["label"] for a in own[0]["actions"]] == ["Pause"], own)
+summon()
+key("Escape")
+registry.remove(meetings.name)
+said = say_to_connect("connections")
+for conn in said.get("result", said).get("connections", []):
+    if conn.get("service") == "calendar":
+        check("the service lets the calendar go", say_to_connect("remove_connection", id=conn["id"]).get("ok") is True)
+run("sudo", "rm", "-f", "/usr/local/bin/chromium")
+time.sleep(0.5)
+
 qml_errors = [ln for ln in re.sub(r"\x1b\[[0-9;]*m", "", (OUT / "quickshell-connect.log").read_text()).splitlines()
               if re.search(r"\.qml\[|\.qml:\d+|Unable to assign|is not defined|TypeError|ERROR", ln)]
 check("the shell logged no QML errors while connections were on screen", not qml_errors, "; ".join(qml_errors[:3]))
@@ -2594,6 +2708,9 @@ check("and the stone knocks for it, the same message the desk's Needs you reads"
 run("swaymsg", '[app_id="bombadil-session-spike-reviewer"] kill')
 time.sleep(1.5)
 shot("36-your-turn-line")
+for x in pill_state().get("notices", []):   # (Tab goes to a notice on the line first)
+    send({"type": "notice_dismiss", "id": x["id"]})
+until_state(lambda st: not st.get("notices"), 5)
 summon()
 key("Tab")
 time.sleep(1)

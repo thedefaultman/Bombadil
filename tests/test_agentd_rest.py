@@ -293,6 +293,42 @@ async def test_a_turn_cut_off_partway_says_what_it_changed_and_its_rerun_is_told
 
 
 @pytest.mark.asyncio
+async def test_what_a_press_adds_to_its_ask_is_told_again_when_a_limit_stopped_that_turn(home, monkeypatch):
+    monkeypatch.setattr(rest, "RESET_GRACE", 0.0)
+    cli = Cli(home, wait=1.5, mode="partial")
+    d = agentd.AgentD(Scripted(cli.script), agentd._NoSnapshots())
+    server, r, w = await _start(d)
+    await d._ask_as("meetings", "Brief me for my 10:00 meeting", note="The meeting they mean is calendar:c1/00aa.")
+    await _until(r, _resting)
+    cli.mode = "ok"
+    await _until(r, _ready, timeout=10)
+    await _until(r, _ended)
+    assert len(cli.prompts) == 2 and all("The meeting they mean is calendar:c1/00aa." in p for p in cli.prompts)
+    await _stop(server, w)
+
+
+@pytest.mark.asyncio
+async def test_what_a_press_adds_to_its_ask_is_told_to_that_turn_alone(home, monkeypatch):
+    monkeypatch.setattr(rest, "RESET_GRACE", 0.0)
+    cli = Cli(home, wait=1.5, mode="partial")
+    d = agentd.AgentD(Scripted(cli.script), agentd._NoSnapshots())
+    server, r, w = await _start(d)
+    await _ask(w, "make me a habit tracker")
+    await _until(r, lambda m: m.get("kind") == "turn_start")
+    await _ask(w, "rename my holiday photos")
+    await _until(r, lambda m: m.get("kind") == "queued")
+    await d._ask_as("meetings", "Brief me for my 10:00 meeting", note="The meeting they mean is calendar:c1/00aa.")
+    cli.mode = "ok"
+    ended = 0
+    while ended < 3:
+        ended += not (await _until(r, _ended, timeout=10))[-1].get("requeued")
+    told = [p for p in cli.prompts if "calendar:c1/00aa" in p]
+    assert told and all(p.endswith("Brief me for my 10:00 meeting") for p in told)
+    assert d._ask_notes.keys() <= {3} and not [p for p in cli.prompts if "Done by the user" in p]
+    await _stop(server, w)
+
+
+@pytest.mark.asyncio
 async def test_a_second_refusal_adds_to_what_the_rerun_is_told_without_repeating_itself(home, monkeypatch):
     monkeypatch.setattr(rest, "RESET_GRACE", 0.0)
     cli = Cli(home, wait=1.0, mode="partial")

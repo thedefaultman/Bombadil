@@ -1,7 +1,7 @@
 """The real sentences a tip's scene may show, made by the code that says them (tests/test_tip_truth.py).
 
 A scene is a storyboard, so it could show a line the machine never says. This module calls the real functions
-(narrate, launcher, desk, jobs, vitals, rest, sysmap, agentd and the shell's own QML) with fixture inputs and
+(narrate, launcher, desk, jobs, vitals, rest, sysmap, today, agentd and the shell's own QML) with fixture inputs and
 writes down what they said, by the place a scene shows it: a line above the pill, a command, a card's title,
 a row, a strip. The truth test then holds every `template` string of every scene to those pools, whole, so a
 changed real line fails the test, and a scene that shows words no code says fails it too.
@@ -14,15 +14,18 @@ import json
 import re
 import tempfile
 from collections import defaultdict
+from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from bombadil import (
+    agenda,
     agentd,
     apps,
     autopilot,
+    cards,
     desk,
     jobs,
     launcher,
@@ -33,6 +36,7 @@ from bombadil import (
     snapshots,
     standing,
     sysmap,
+    today,
     vitals,
 )
 
@@ -134,11 +138,11 @@ def launched(said, home, monkeypatch):
     """The launcher's words for what it does: its lines while it works, what it answers, and where words go."""
     routes = {}
     for words in ("How am I connected?", "Where did my disk go?", "How's the machine?", "pause Claude",
-                  "resume Claude", "undo", "desk", "widgets", "brain", "where did this come from?", "this computer",
-                  "lock", "set a password", "bluetooth"):
+                  "resume Claude", "undo", "desk", "widgets", "brain", "where did this come from?", "today",
+                  "this computer", "lock", "set a password", "bluetooth"):
         routes[words] = launcher.match(words, [SimpleNamespace(name="tickets", title="Tickets")], busy=True)
     said.routes = routes
-    for action in (routes["How am I connected?"], routes["Where did my disk go?"], routes["undo"],
+    for action in (routes["How am I connected?"], routes["Where did my disk go?"], routes["undo"], routes["today"],
                    routes["this computer"], routes["lock"], routes["bluetooth"]):
         said.add("line", launcher.Launcher.doing(action), f"launcher.Launcher.doing({action.kind})")
     # "Opened Tickets.": the drawer's answer is not the sentence; the launcher's is.
@@ -486,6 +490,70 @@ def widgets_says(said, card):
                 said.widgets.part[state] = label
                 if item.property("color").name(QtGui.QColor.HexArgb) == raised:
                     said.widgets.raised[name][title] = label
+
+
+# A made-up day (nobody's calendar): two calls and a lunch, with less than an hour between one and the next, so the card
+# has a row for each of them and no free stretch.
+DAY = date(2026, 10, 6)
+
+
+def _on(day, hour, minute=0):
+    return today.midnight(day) + hour * 3600 + minute * 60
+
+
+def _event(n, title, start, minutes, call=None, people=()):
+    """An event as the connection service answers it (connect/driver.py, EVENT_KEYS)."""
+    return {"ref": f"calendar:c1/{n:016x}", "connection": "calendar:c1", "calendar": "Work", "title": title,
+            "start": start, "end": start + minutes * 60, "all_day": False, "first_day": None, "last_day": None,
+            "due": False, "place": "", "people": list(people), "guests": len(people), "answer": "", "free": False,
+            "call": call, "url": f"https://calendar.example.com/event/{n}", "alarm": None, "notes": ""}
+
+
+EVENTS = [
+    _event(1, "Design review", _on(DAY, 10), 50, {"service": "meet", "url": "https://meet.google.com/abc-defg-hij"},
+           ["Priya Shah", "Leo Park"]),
+    _event(2, "1:1 with Leo", _on(DAY, 11, 30), 30,
+           {"service": "meet", "url": "https://meet.google.com/bcd-efgh-ijk"}, ["Leo Park"]),
+    _event(3, "Lunch with Priya", _on(DAY, 12, 30), 45, people=["Priya Shah"])]
+
+
+def day_says(said, bar):
+    """What the word "today" says and draws at 09:41 of the made-up day, the time the scene's own pill shows: the line
+    by agentd's code for the word (agenda.Agenda, so today.day_line), the card by today.day_card, checked as agentd
+    checks it and drawn by the shell's own QML (tests/test_today_qml.py). A row is its time and its title, side by
+    side, and its button."""
+    from test_today_qml import inside, rows_of
+
+    shown = []
+
+    class Says:
+        async def request(self, op, seconds, **args):
+            assert op == "events"
+            return {"events": EVENTS, "more": False, "calendars": [
+                {"connection": "calendar:c1", "name": "Work", "provider": "google", "state": "ok", "note": "",
+                 "as_of": _on(DAY, 9, 37), "page": None}]}
+
+        async def card(self, card):
+            shown.append(card)
+            return True
+
+    word = said.routes["today"]
+    ok, line = asyncio.run(agenda.Agenda(Says(), clock=lambda: _on(DAY, 9, 41)).word(word.kind, word.target, word.tool))
+    assert ok and len(shown) == 1
+    said.add("line", line, "agenda.Agenda.word (today.day_line)")
+    card, errors = cards.accept(shown[0])
+    assert errors == [], errors
+    bar.card(card)
+    title = bar.text("cardTitle")
+    said.add("window", title, "the day's card (today.day_card, shell/CardHost.qml)")
+    said.day = SimpleNamespace(line=line, title=title, rows=[], text=card["text"].splitlines())
+    for row in rows_of(bar):
+        words = " ".join(inside(row, name)[0].property("text") for name in ("rowTime", "rowTitle"))
+        buttons = [b.property("label") for b in inside(row, "rowAction")]
+        said.add("label", words, "a row of the day's card (shell/ListFace.qml)")
+        for label in buttons:
+            said.add("value", label, "a button on a row of the day's card (shell/ListFace.qml)")
+        said.day.rows.append([words, *buttons] if buttons else words)
 
 
 def pill_says(said, bar):

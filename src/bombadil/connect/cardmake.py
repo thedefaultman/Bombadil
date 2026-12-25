@@ -24,7 +24,7 @@ import hashlib
 import re
 import time
 
-from .protocol import one_line, plain_text, web_url
+from .protocol import CALENDAR, one_line, plain_text, web_url
 
 MAX_TITLE = 80
 MAX_SAY = 160
@@ -38,10 +38,11 @@ MAX_NAME = 24               # a first name in one of Bombadil's own sentences
 _CARD_ID = re.compile(r"[A-Za-z0-9_.:@/+=-]{1,200}")   # as cards.py takes them
 _KEY = re.compile(r"[A-Za-z][A-Za-z0-9_.-]{0,39}")
 
-SERVICE_TITLES = {"slack": "Slack", "linear": "Linear", "notion": "Notion", "jira": "Jira", "todoist": "Todoist",
-                  "clickup": "ClickUp"}
-OFFERS = {"slack": "Direct messages, mentions and threads.", "linear": "Issues assigned to you.",
-          "notion": "Makes pages and comments when you press.", "jira": "Issues assigned to you.",
+SERVICE_TITLES = {"slack": "Slack", CALENDAR: "Calendar", "linear": "Linear", "notion": "Notion", "jira": "Jira",
+                  "todoist": "Todoist", "clickup": "ClickUp"}
+OFFERS = {"slack": "Direct messages, mentions and threads.", CALENDAR: "Your meetings and what is due.",
+          "linear": "Issues assigned to you.", "notion": "Makes pages and comments when you press.",
+          "jira": "Issues assigned to you.",
           "todoist": "Tasks assigned to you and due soon.", "clickup": "Tasks assigned to you."}
 CONNECTION_STATES = {"ok": "ok", "signin": "active", "setup": "active", "blocked": "warn", "error": "bad",
                      "off": "gone"}
@@ -98,9 +99,12 @@ def service_title(service) -> str:
 
 
 def connection_title(conn: dict) -> str:
-    """"Slack in Acme" for a workspace, "Linear" for a tool."""
+    """"Slack in Acme" for a workspace, "Linear" for a tool, "Calendar: Work" for a calendar. One that is called a
+    calendar already ("Google Calendar") says so itself."""
     service, name = conn.get("service"), one_line(conn.get("name"), 40)
     base = service_title(service)
+    if service == CALENDAR and name:
+        return name if base.lower() in name.lower() else f"{base}: {name}"
     return f"{base} in {name}" if service == "slack" and name else base
 
 
@@ -309,8 +313,10 @@ def row_for(key: str, title: str, sub: str, state: str, action: str, label: str)
 
 
 def connected_card(connections: list[dict], accounts: list[dict] | None = None, say: str = "") -> dict:
-    """"Connected here": each mail account, each Slack workspace and each tool, with what it reads, how it is and a
-    Disconnect; and a quiet Connect for each service that is not connected yet."""
+    """"Connected here": each mail account, each Slack workspace, each calendar and each tool, with what it reads, how
+    it is and a Disconnect; and a quiet Connect for each service that is not connected yet, and for a calendar that
+    stopped, as its row says to connect it again. What is connected comes first, so it is the offers that go when there
+    are more rows than a card holds."""
     rows = []
     for a in accounts or []:
         if not isinstance(a, dict) or not a.get("id"):
@@ -321,21 +327,25 @@ def connected_card(connections: list[dict], accounts: list[dict] | None = None, 
             one_line(a.get("note"), ROW_SUB) or ACCOUNT_WAITING.get(state, "Not working yet.")
         rows.append(row_for(f"mail:{one_line(a['id'], 30)}", a.get("email") or a.get("name") or "Mail account", sub,
                             ACCOUNT_STATES[state], "disconnect", "Disconnect"))
-    live = set()
+    live, stopped = set(), set()
     for c in connections:
         if not isinstance(c, dict) or not c.get("id"):
             continue
         state = c.get("state") if c.get("state") in CONNECTION_STATES else "error"
         if state != "off":
             live.add(c.get("service"))
+        if state == "error" and c.get("service") == CALENDAR:
+            stopped.add(CALENDAR)
         steps = c.get("steps") if isinstance(c.get("steps"), list) else []
         step = next((s.get("say") for s in steps if isinstance(s, dict) and s.get("say")), "")
-        sub = one_line(c.get("reads"), ROW_SUB) if state == "ok" else \
+        # A calendar can work and still have something to say: how old its copy is, or that it gives busy times only.
+        said = c.get("note") if c.get("service") == CALENDAR else ""
+        sub = one_line(said or c.get("reads"), ROW_SUB) if state == "ok" else \
             one_line(c.get("note") or step, ROW_SUB) or "Not working yet."
         rows.append(row_for(f"conn:{one_line(c['id'], 34)}", connection_title(c), sub, CONNECTION_STATES[state],
                             "disconnect", "Disconnect"))
     for service, title in SERVICE_TITLES.items():
-        if service not in live:
+        if service not in live - stopped:
             rows.append(row_for(f"add:{service}", title, OFFERS.get(service, "What waits on you there."), "gone",
                                 "connect", "Connect"))
     return list_card(CONNECTED_ID, "Connected here", rows,

@@ -167,7 +167,7 @@ def _reads_a_pipe(pid: int) -> bool:
 
 
 def cgroup_of(pid: int) -> Path | None:
-    """The cgroup v2 directory of a process, when it is an agent's scope of ours (a turn's or a coding session's)."""
+    """The cgroup v2 directory of a process, when it is an agent's scope of ours (`AGENT_SCOPES`)."""
     try:
         for line in (PROC / str(pid) / "cgroup").read_text().splitlines():
             if line.startswith("0::"):
@@ -179,7 +179,7 @@ def cgroup_of(pid: int) -> Path | None:
 
 
 def in_turn_scope(pid: int) -> bool:
-    """Is this process inside an agent turn's scope? `cgroup_of` says "no" for a process whose cgroup it cannot read,
+    """Is this process inside a scope of the agent's? `cgroup_of` says "no" for a process whose cgroup it cannot read,
     which would let one that cannot be told pass for the person, so the file is read first: what cannot be read
     raises, and the caller refuses that as the agent's."""
     (PROC / str(pid) / "cgroup").read_text()

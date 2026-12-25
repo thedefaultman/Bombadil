@@ -17,6 +17,7 @@ this code is an error the service reports and stops on: it holds the only copy o
 went, so it is never quietly replaced.
 """
 
+import contextlib
 import os
 import re
 import sqlite3
@@ -93,6 +94,7 @@ class Store:
             self.db.row_factory = sqlite3.Row
             self.db.execute(f"PRAGMA busy_timeout={BUSY_MS}")
             self.db.execute("PRAGMA journal_mode=WAL")
+            self.db.execute("PRAGMA secure_delete=ON")     # a key that is deleted is written over, not only let go of
             # A press is written down before the service asks the driver, and that has to survive a power cut.
             self.db.execute("PRAGMA synchronous=FULL")
             self._migrate()
@@ -188,6 +190,12 @@ class Store:
         with self.tx():
             for table, column in (("secrets", "connection"), ("seen", "connection"), ("connections", "id")):
                 self._run(f"DELETE FROM {table} WHERE {column} = ?", (cid,))
+        self.settle()
+
+    def settle(self) -> None:
+        """Empty the write-ahead log into the database. Until then a key that was deleted is still in that file."""
+        with contextlib.suppress(sqlite3.Error):
+            self.db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
 
     def next_number(self, counter: str) -> int:
         """The next number of a counter that never goes back: `slack:w3` is not used twice, even after it is gone."""

@@ -277,6 +277,26 @@ beats = [
 ]
 
 [[tip]]
+id = "today"
+section = "work"
+order = 7
+line = "Say today to see your day and join a call."
+words = "today"
+marks = []
+needs = []
+card = true
+tried_when = ["local:messages:today"]
+captions = ["You ask", "It works", "You have it"]
+beats = [
+  { key = "super" },
+  { type = "today" },
+  { key = "enter", phase = 1 },
+  { stone = "rest", line = "Looking at your day", tag = "template" },
+  { line = "Design review at 10:00, then 2 more.", window = "Today · Tue 6 Oct", tag = "template", rows = [["10:00 Design review", "Join"], ["11:30 1:1 with Leo", "Join"], "12:30 Lunch with Priya"], phase = 2 },
+  { hold = 3000 },
+]
+
+[[tip]]
 id = "toolchain"
 section = "code"
 order = 1

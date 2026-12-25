@@ -16,7 +16,10 @@ Files: `src/bombadil/agentd.py`, `providers.py`, `watch.py`, `loop/signals.py`.
   ([the two numbers](../architecture/agentd.md#one-turn)); the loop reads `id` and never `n`.
 - **`origin`** comes from the prompt message (`typed`, `button`, `app`, `session`, `routine`,
   `loop`, `retry`, `cli`; anything else is ignored), else `app` for a text starting `[from app `,
-  else `typed`. It follows the queued turn, not the connection.
+  else `typed`. It follows the queued turn, not the connection. A turn with an `asked_by` is written as
+  `session` whatever it came with: a coding session's, a process of an agent's, and one a press on a notice
+  asked for (`_ask_as`: `Fix` in Autopilot, `Brief me` before a meeting). A routine's run is the exception: it is
+  written as `routine`.
 - **`requeued`** is written when the turn will run again: the account's limit stopped it, or it found the login
   gone and the sign-in brings it back. The row is not how the ask ended, so nothing counts it. Clients see the
   second run under the same `turn`, but its row has an `id` and an `n` of its own, so the two do not join by them.
@@ -27,7 +30,9 @@ Files: `src/bombadil/agentd.py`, `providers.py`, `watch.py`, `loop/signals.py`.
   is reduced by `cached_input_tokens`). `cost` is what the CLI reports as dollars; Codex reports none.
   Codex says no model: it is filled only when one is configured.
 - **`drift`** is `{"<type>": n}`, only when non-empty, at most 20 distinct types (then `"other"`).
-- **Local rows** always carry `v, verb, via, word, of, of_snapshot` (null when not applicable).
+- **Local rows** of a launcher action carry `v, verb, via, word, of, of_snapshot` (null when not applicable).
+  Every other local row has only `v`, which `_log_line` adds: a gesture at the desk, a job, a press, the words
+  `voice` and `autopilot`, what Autopilot said or stopped, the AI card's switch and a boot.
   `verb` is the action's verb for an app or panel (`open`, `close`, `hide`; read before the launcher
   runs, which may turn a panel's close into hide) and the action's name for everything else
   (`undo`, `stop`, `history`, `wifi`, ...). `via` is `word` when the action carries a non-empty

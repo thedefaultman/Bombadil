@@ -2,7 +2,7 @@
 a command's output (docs/TIP-SCENES.md, "The truth rule").
 
 A storyboard could show a line the real machine never says, and the day a real line changes it would go on
-showing the old one. So the sentences of narrate, launcher, desk, jobs, vitals, rest, sysmap, agentd and the
+showing the old one. So the sentences of narrate, launcher, desk, jobs, vitals, rest, sysmap, today, agentd and the
 shell's own QML are made here by calling the real functions with fixture inputs (tests/tip_truth.py), and every
 `template` string of every scene is held to them, whole. A real line that changes fails here, in the scene that
 shows it. What the code cannot be asked is named below, one string at a time, with why.
@@ -22,6 +22,7 @@ import tip_truth as tt
 from test_brain_focus import brain  # noqa: F401  (a fixture)
 from test_desk_qml import app, desk  # noqa: F401  (fixtures)
 from test_pill_qml import bar  # noqa: F401  (a fixture)
+from test_today_qml import bar as day_bar  # noqa: F401  (a fixture)
 from test_widgets_card_qml import card as widgets_card  # noqa: F401  (a fixture)
 
 from bombadil import desk as desk_module
@@ -88,7 +89,7 @@ def fields(tip):
 
 
 @pytest.fixture
-def said(home, monkeypatch, brain, desk, bar, widgets_card):  # noqa: F811
+def said(home, monkeypatch, brain, desk, bar, widgets_card, day_bar):  # noqa: F811
     """Everything the code says, by where it is said: the real functions called with fixture inputs."""
     s = tt.Said()
     tt.narrated(s, home)
@@ -102,6 +103,7 @@ def said(home, monkeypatch, brain, desk, bar, widgets_card):  # noqa: F811
     tt.shell_says(s)
     tt.desk_says(s, desk, s.touched)
     tt.widgets_says(s, widgets_card)
+    tt.day_says(s, day_bar)
     tt.bang_ends(s, bar, monkeypatch)
     tt.pill_says(s, bar)
     tt.buttons(s)
@@ -300,6 +302,21 @@ def test_the_widgets_card_in_the_scene_follows_the_desks_order_and_says_the_part
     assert [r for r in pressed["rows"] if r not in opened["rows"]] == [["Machine", said.widgets.part["keep"]]]
 
 
+def test_the_day_in_the_scene_is_the_whole_card_the_word_draws_and_the_line_counts_its_meetings(said):
+    """The word "today" draws a made-up day of three: the scene has every row of that card in its order, Join on the
+    ones that have a call and nowhere else, and the line that names the first and counts the rest."""
+    beats = BY_ID["today"].beats
+    drawn = next(b for b in beats if tip_scene.shows_window(b))
+    assert drawn["window"] == said.day.title and drawn["rows"] == said.day.rows and drawn["line"] == said.day.line
+    joins = [r[1] for r in drawn["rows"] if isinstance(r, list)]
+    assert joins == ["Join"] * sum(1 for e in tt.EVENTS if e["call"]) and len(joins) < len(drawn["rows"])
+    assert drawn["line"].endswith(f"then {len(drawn['rows']) - 1} more.")
+    # The card's own words for a reader that has no picture say each row the same way: its time, then its title.
+    for row in drawn["rows"]:
+        assert any(ln.startswith(row if isinstance(row, str) else row[0]) for ln in said.day.text), row
+    assert [b for b in beats if "line" in b][-1] is drawn                      # and the scene ends on the day
+
+
 def test_the_stop_is_of_the_step_that_was_running_and_undo_is_of_what_was_asked(said):
     esc = BY_ID["esc"].beats
     step = next(b for b in esc if b.get("command"))["line"]
@@ -368,7 +385,7 @@ EXTRA = {"esc": {"install docker and set it up"}, "pause": {"tidy my downloads",
 # Where a typed string goes: the launcher's action, or "model" for a sentence for the agent.
 GOES = {"How am I connected?": "picture", "Where did my disk go?": "picture", "How's the machine?": "widget",
         "pause Claude": "rest", "resume Claude": "rest", "undo": "undo", "desk": "desk", "brain": "brain",
-        "where did this come from?": "whyhere", "why": "why", "!uname -r": "bang", "widgets": "widgets",
+        "where did this come from?": "whyhere", "why": "why", "!uname -r": "bang", "widgets": "widgets", "today": "messages",
         "this computer": "picture", "lock": "lock", "set a password": "password", "bluetooth": "bluetooth"}
 
 
