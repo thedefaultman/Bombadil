@@ -309,6 +309,29 @@ async def test_the_providers_own_event_does_not_put_its_general_words_over_the_n
         await bar.end()
 
 
+@pytest.mark.asyncio
+async def test_the_line_does_not_say_that_it_clicks_what_it_leaves_to_them_or_looks_at_a_page_they_have(browserd):
+    """A call that is about to be refused is no step."""
+    async with Bar() as bar:
+        async def event(tool, n):
+            await bar.d._on_event({"kind": "tool", "name": f"mcp__bombadil-os__browser_{tool}", "input": {"ref": "e1"},
+                                   "id": f"t{n}"}, None, {}, None, False)
+        await bar.ask("write to alex")
+        await bar.tool("look")
+        browserd.stop_at("hands_click", "leaving", "Send")
+        await event("click", 1)
+        await bar.tool("click", ref="e1")
+        await until(lambda: bar.lines()[-1] == "That button is yours to press")
+        await event("look", 2)
+        await until(lambda: bar.lines()[-1] == "Looking at the page")        # the hands are still its own
+        browserd.takes()
+        await until(lambda: bar.lines()[-1] == "You have the browser")
+        await event("look", 3)
+        await bar.hears(lambda m: m.get("kind") == "tool" and m["id"] == "t3")
+        assert bar.lines()[-1] == "You have the browser"
+        await bar.end()
+
+
 # -- who has the browser --
 
 @pytest.mark.asyncio
@@ -537,6 +560,27 @@ async def test_a_turn_that_a_limit_cut_off_runs_again_without_the_browser_they_t
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("op, args, told", [("click", {"ref": "e1"}, True), ("scroll", {"to": "down"}, False)])
+async def test_a_turn_that_a_limit_cut_off_is_told_that_it_had_pressed_something(browserd, person, home, monkeypatch, op,
+                                                                                 args, told):
+    """Nothing on this computer changed by it, and the token would be made twice."""
+    monkeypatch.setattr(rest, "RESET_GRACE", 0.0)
+    async with Bar(Scripted(LIMIT)) as bar:
+        await bar.ask("make me a token on example.com")
+        await bar.tool("look")
+        await bar.tool(op, **args)
+        (home / "mode").write_text("x")
+        _go_on(bar)
+        await bar.hears(lambda m: m.get("kind") == "turn_end" and m.get("requeued"))
+        await bar.hears(lambda m: m.get("kind") == "turn_start")
+        said = await _next(bar)
+        assert said.startswith("[The last try stopped at a usage limit after: clicking or typing on a page in the "
+                               "browser. Check what is done before redoing it.]") is told
+        assert said.endswith("make me a token on example.com")
+        await bar.end()
+
+
+@pytest.mark.asyncio
 async def test_a_turn_that_a_lost_login_cut_off_runs_again_without_the_browser_too(browserd, person, home, monkeypatch):
     class Gone(Scripted):
         def signed_out(self, text):
@@ -559,27 +603,6 @@ async def test_a_turn_that_a_lost_login_cut_off_runs_again_without_the_browser_t
         await bar.hears(lambda m: m.get("kind") == "turn_start")
         await _next(bar)
         ok, text = await bar.tool("look")
-@pytest.mark.asyncio
-@pytest.mark.parametrize("op, args, told", [("click", {"ref": "e1"}, True), ("scroll", {"to": "down"}, False)])
-async def test_a_turn_that_a_limit_cut_off_is_told_that_it_had_pressed_something(browserd, person, home, monkeypatch, op,
-                                                                                 args, told):
-    """Nothing on this computer changed by it, and the token would be made twice."""
-    monkeypatch.setattr(rest, "RESET_GRACE", 0.0)
-    async with Bar(Scripted(LIMIT)) as bar:
-        await bar.ask("make me a token on example.com")
-        await bar.tool("look")
-        await bar.tool(op, **args)
-        (home / "mode").write_text("x")
-        _go_on(bar)
-        await bar.hears(lambda m: m.get("kind") == "turn_end" and m.get("requeued"))
-        await bar.hears(lambda m: m.get("kind") == "turn_start")
-        said = await _next(bar)
-        assert said.startswith("[The last try stopped at a usage limit after: clicking or typing on a page in the "
-                               "browser. Check what is done before redoing it.]") is told
-        assert said.endswith("make me a token on example.com")
-        await bar.end()
-
-
         assert not ok and "at example.com" in text and bar.d.hands.wheel["on"]
         await bar.end()
 
@@ -756,6 +779,24 @@ async def test_a_link_the_turn_opens_takes_its_own_hand_off_the_page_first(brows
 
 
 @pytest.mark.asyncio
+async def test_a_link_the_turn_opens_does_not_cover_a_button_that_waits_for_them(browserd, scope):
+    """It would take the row with it, and the turn ends by saying that the button is ready."""
+    async with Bar() as bar:
+        await bar.ask("write to alex")
+        await bar.tool("look")
+        browserd.stop_at("hands_click", "leaving", "Send")
+        await bar.tool("click", ref="e1")
+        scope(TURNS)
+        await _say(bar.tool_w, {"type": "open_url", "url": "https://example.org/x"})
+        got = (await _events_until(bar.tool_r, lambda m: m.get("type") == "open-result"))[-1]
+        assert got["ok"] is False and "Send" not in got["text"] and got["text"].startswith(
+            "The browser waits for the user to press a button there at example.com, so that link was not opened over it.")
+        scope(None)
+        await bar.end()
+        assert bar.d.panel.urls == [] and bar.said(type="wheel") == [{**ROW, "line": "Yours: Send"}]
+
+
+@pytest.mark.asyncio
 async def test_the_persons_own_link_does_not_take_the_hand_off_the_page(browserd, person):
     async with Bar() as bar:
         await bar.ask("look at this page")
@@ -799,24 +840,6 @@ async def test_a_button_they_pressed_during_the_turn_leaves_no_row_after_it(brow
         await bar.ask("write to alex")
         await bar.tool("look")
         browserd.stop_at("hands_click", "leaving", "Send")
-@pytest.mark.asyncio
-async def test_a_link_the_turn_opens_does_not_cover_a_button_that_waits_for_them(browserd, scope):
-    """It would take the row with it, and the turn ends by saying that the button is ready."""
-    async with Bar() as bar:
-        await bar.ask("write to alex")
-        await bar.tool("look")
-        browserd.stop_at("hands_click", "leaving", "Send")
-        await bar.tool("click", ref="e1")
-        scope(TURNS)
-        await _say(bar.tool_w, {"type": "open_url", "url": "https://example.org/x"})
-        got = (await _events_until(bar.tool_r, lambda m: m.get("type") == "open-result"))[-1]
-        assert got["ok"] is False and "Send" not in got["text"] and got["text"].startswith(
-            "The browser waits for the user to press a button there at example.com, so that link was not opened over it.")
-        scope(None)
-        await bar.end()
-        assert bar.d.panel.urls == [] and bar.said(type="wheel") == [{**ROW, "line": "Yours: Send"}]
-
-
         await bar.tool("click", ref="e1")
         await bar.hears(lambda m: m.get("line") == "Yours: Send")
         browserd.presses()

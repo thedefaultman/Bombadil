@@ -2176,14 +2176,17 @@ class AgentD:
 
     def _wheel_changed(self, state: dict):
         """Who has the browser changed: every client's row says so, and the running turn's line once (not
-        again when they go on to another site with it). What was asked up to now was asked before it was so,
-        and does not give the browser back however late it runs (`_worker`)."""
+        again when they go on to another site with it; a button's name is on the row alone, as lines are
+        logged). What was asked up to now was asked before it was so, and does not give the browser back
+        however late it runs (`_worker`)."""
         before, self._wheel_line = self._wheel_line, state["line"]
         if state["on"] and state["line"] != before:
             self._wheel_at = self.next_id
         self._enqueue_all({"type": "wheel", **state})
-        if state["line"] == browser_tools.YOURS != before and self.current is not None and not self.stopping:
-            self._background(self._step_line(browser_tools.YOURS))
+        if state["on"] and state["line"] != before and self.current is not None and not self.stopping:
+            # (Else "Clicking on the page" would stand there of a button that was not pressed.)
+            mine = state["line"] == browser_tools.YOURS
+            self._background(self._step_line(browser_tools.YOURS if mine else browser_tools.THEIRS_TO_PRESS))
 
     async def _proposal_op(self, msg: dict, writer: asyncio.StreamWriter):
         """The box of a reply or a task on a card (proposals.py). Every one is the person's own act (a draft made
@@ -3784,7 +3787,10 @@ class AgentD:
         except Exception as e:  # noqa: BLE001 - odd input costs a line, never the turn
             print(f"agentd: narrate {kind}: {type(e).__name__}: {e}", file=sys.stderr)
             line = None
-        if line is not None and not self.stopping:
+        # ("Looking at the page" is not true of a browser that the person has: that call is about to get a no.)
+        if line is not None and not self.stopping and not (
+                kind == "tool" and self.hands.refuses
+                and str(ev.get("name") or "").rsplit("__", 1)[-1] in browser_tools.TOOLS):
             await self._narrated(line)
         if self._files is not None:
             try:
