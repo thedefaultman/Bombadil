@@ -173,6 +173,8 @@ FocusScope {
     }
 
     implicitHeight: scroll.y + scroll.implicitHeight + (foot === "" ? 0 : below.height)
+    // All of it, were there room: what a short screen goes by (CardHost.least).
+    readonly property real natural: scroll.y + scroll.flick.contentHeight + (foot === "" ? 0 : below.height)
     Keys.onEscapePressed: {
         if (face.card.id === "holding") face.pill.closeAi()     // (the AI card came with it, from the same click)
         face.pill.dismissCard()

@@ -47,8 +47,20 @@ Rectangle {
     // A card of the person's connections is about as wide as its words need (a diagram takes the width it is given).
     readonly property int preferredWidth: kind === "message" || kind === "task" || day ? 560 : kind === "list" ? 480 : 0
     readonly property int bodyMax: Math.max(160, maxHeight - 120)
-    // With less than this a card gets no smaller: the body has its floor, a reply its box and buttons.
-    readonly property int least: 290
+    // On a short screen (CardRoom.qml) a card with a box, which a person types into, is never made smaller: the
+    // recovery key card makes way instead. A list and a picture scroll, and the least one takes is all of itself
+    // where it is small, else 290 px, below which its body gets no smaller.
+    readonly property bool boxed: kind === "message" || kind === "task"
+    readonly property int least: Math.min(290, Math.ceil(chrome + natural))
+    readonly property real natural: kind !== "list" ? diagram.implicitHeight : face.item && face.item.natural || 0
+    readonly property real chrome: {    // around the body: the margins, the title and the sentences
+        let h = 28
+        for (let i = 0; i < content.children.length; i++) {
+            const c = content.children[i]
+            if (c !== flick && c !== face && c.visible) h += c.implicitHeight + content.spacing
+        }
+        return h
+    }
 
     // The keyboard goes to the card's box (the bar was just given it), or to the rows of a list. False when this card
     // has none. `focusFrom` is Tab in the pill's empty `field`: Shift+Tab in the rows leads back to it.

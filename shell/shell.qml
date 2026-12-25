@@ -611,7 +611,9 @@ ShellRoot {
                 id: cardRoom
                 stack: column; picture: cardHost; aside: recoveryCard
                 screenHeight: modelData.height
-                least: cardHost.item && cardHost.item.shown ? cardHost.item.least : 0
+                shrinks: !(cardHost.item && cardHost.item.boxed)
+                least: !(cardHost.item && cardHost.item.shown) ? 0
+                       : cardHost.item.boxed ? cardHost.item.implicitHeight : cardHost.item.least
             }
 
             ColumnLayout {

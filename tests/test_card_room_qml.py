@@ -20,7 +20,7 @@ QtGui = pytest.importorskip("PySide6.QtGui", exc_type=ImportError)
 QtQml = pytest.importorskip("PySide6.QtQml", exc_type=ImportError)
 QtQuick = pytest.importorskip("PySide6.QtQuick", exc_type=ImportError)
 
-from test_connect_cards_qml import NOW, STUBS, message_card, task_card  # noqa: E402
+from test_connect_cards_qml import NOW, STUBS, list_card, message_card, reply_block, task_card  # noqa: E402
 from test_today import DAY, LISBON, at, calendar, event  # noqa: E402
 
 from bombadil import cards, today  # noqa: E402
@@ -44,7 +44,8 @@ Window {
         objectName: "cardRoom"
         stack: column; picture: cardHost; aside: recoveryCard
         screenHeight: w.height
-        least: cardHost.shown ? cardHost.least : 0
+        shrinks: !cardHost.boxed
+        least: !cardHost.shown ? 0 : cardHost.boxed ? cardHost.implicitHeight : cardHost.least
     }
     ColumnLayout {
         id: column
@@ -195,16 +196,52 @@ def test_on_a_screen_too_short_for_both_the_key_card_waits(bar_at, height):
     assert bar.warnings == []
 
 
+def messages(n, words=1):
+    return [{"ref": f"slack:w1/C1/1700000000.0001{i:02}", "from": "Priya Shah", "text": "Can we lock the 14th? " * words,
+             "ts": NOW - 600 + i, "mine": False, "unread": False} for i in range(n)]
+
+
 @pytest.mark.parametrize("make", [message_card, task_card])
-def test_a_card_with_a_box_fits_over_the_key_card_too(bar_at, make):
+def test_a_short_card_with_a_box_and_the_key_card_are_both_there(bar_at, make):
     bar = bar_at(768)
     bar.key()
-    thread = [{"ref": f"slack:w1/C1/1700000000.0001{n:02}", "from": "Priya Shah", "text": "Can we lock the 14th? " * 4,
-               "ts": NOW - 600 + n, "mine": False, "unread": False} for n in range(8)]
-    bar.card(make(thread=thread) if make is message_card else make())
+    bar.card(make(thread=messages(2)) if make is message_card else make())
     bar.snap(make.__name__)
     assert bar.key_up() and bar.item("cardHost").property("shown")
     assert bar.taken() <= 768 + MARGIN
+    assert bar.warnings == []
+
+
+@pytest.mark.parametrize("make", [message_card, task_card])
+def test_a_card_with_a_box_is_never_made_smaller_and_the_key_card_waits(bar_at, make):
+    bar = bar_at(768)
+    bar.key()
+    bar.meeting()
+    draft = " ".join(["The 14th works for us, and legal has signed it off."] * 8)
+    long = make(thread=messages(6, 6), reply=reply_block(proposal="p9", content=draft, warnings=["tainted"], by="agent")) \
+        if make is message_card else make(status="Waiting on Marcus Webb for the last two numbers. " * 3)
+    bar.card(long)
+    bar.snap(f"long-{make.__name__}")
+    assert not bar.key_up() and bar.item("cardHost").property("maxHeight") == 461    # its six tenths, as ever
+    assert bar.taken() <= 768 + MARGIN
+    bar.close_card()
+    assert bar.key_up()
+    assert bar.warnings == []
+
+
+def test_a_small_picture_or_a_short_list_leaves_the_key_card_be(bar_at):
+    bar = bar_at(720)
+    bar.key()
+    bar.meeting()
+    spec = {"shape": "chain", "title": "How a VPN works", "say": "Everything goes through the tunnel.",
+            "nodes": [{"label": "Laptop"}, {"label": "Tunnel"}, {"label": "Internet"}]}
+    picture, errors = cards.validate_diagram(spec)
+    assert picture is not None, errors
+    bar.card({**picture, "id": "card-1"})
+    bar.snap("small-picture")
+    assert bar.key_up() and bar.item("cardHost").property("shown") and bar.taken() <= 720 + MARGIN
+    bar.card(list_card())
+    assert bar.key_up() and bar.item("cardHost").property("shown") and bar.taken() <= 720 + MARGIN
     assert bar.warnings == []
 
 
@@ -221,6 +258,8 @@ def test_the_bar_is_wired_this_way():
     shell = (SHELL / "shell.qml").read_text()
     assert re.search(r"CardRoom \{\s+id: cardRoom\s+stack: column; picture: cardHost; aside: recoveryCard\s+"
                      r"screenHeight: modelData.height\s+"
-                     r"least: cardHost.item && cardHost.item.shown \? cardHost.item.least : 0", shell)
+                     r"shrinks: !\(cardHost.item && cardHost.item.boxed\)\s+"
+                     r"least: !\(cardHost.item && cardHost.item.shown\) \? 0\s+"
+                     r": cardHost.item.boxed \? cardHost.item.implicitHeight : cardHost.item.least", shell)
     assert 'Binding { target: cardHost.item; property: "maxHeight"; value: cardRoom.most;' in shell
     assert "crowded: cardRoom.crowded" in shell
