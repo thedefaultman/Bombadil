@@ -346,6 +346,8 @@ class Hand:
             self._hears = {h for h in self._hears if data not in (None, h[1])}
             if self._wanted is not None and data in (None, self._wanted["el"].frame):
                 self._vanished()
+            elif self._wanted is not None and self._wanted["el"].frame != tab.main:
+                self.hands.spawn(self._still_waits())
         elif what == "leaving":
             self._leaves(data)
         elif what == "navigated":
@@ -617,6 +619,18 @@ class Hand:
         if self.holder == "person":
             self.why = "gone"
         self._unwant()
+
+    async def _still_waits(self) -> None:
+        """A frame has gone. Was the button that waits in one that was inside it?"""
+        wanted, tab = self._wanted, self.tab
+        if wanted is None or tab is None or tab.gone:
+            return
+        with contextlib.suppress(cdp.CdpError, Asked):
+            try:
+                await tab.handle(wanted["el"])
+            except Stale:
+                if self._wanted is wanted:
+                    self._vanished()
 
     async def _again(self) -> None:
         """The page has drawn the button that waits anew: it is the new one that waits now."""

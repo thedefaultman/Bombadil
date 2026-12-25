@@ -59,6 +59,11 @@ draw();
 addEventListener('keydown', function (e) { if (e.key === 'Enter' && e.ctrlKey) { letter.remove(); document.title = 'SENT'; } });
 </script>""",
     "/framed": """<title>Framed</title><iframe id=f src="{other}/letter" style="width:500px;height:200px"></iframe>""",
+    "/deep": """<title>Deep</title><iframe id=f src="{other}/within" style="width:600px;height:300px"></iframe>""",
+    "/within": """<iframe src="/letter" style="width:500px;height:200px"></iframe>
+<script>onmessage = function () { location = '/two'; };</script>""",
+    "/pops": """<title>Pops</title><style>[data-shut] #sheet { display: none }</style><div id=pop popover>
+<textarea aria-label=Message></textarea><button id=send>Send</button></div><div id=sheet><button>Post</button></div>""",
     "/hears": "<title>Hears</title>" + STOPPER % "'pointerdown','keydown','pointermove','wheel','mousedown'"
               + "<button onclick=\"document.title = 'pressed'\">Hello</button><input id=i aria-label=Box>",
     "/deaf": "<title>Deaf</title>" + STOPPER % "'pointerdown','pointermove','pointerrawupdate','pointerup','mousemove'"
@@ -405,6 +410,31 @@ def test_a_button_in_a_frame_of_another_site_that_goes_is_noticed_too(stage):
     stage.js("f.remove()")
     until(lambda: stage.state()["wants"] is None, 3, "nobody to wait for it")
     assert stage.state()["why"] == "gone" and stage.state()["did"][-1] == GONE
+
+
+@pytest.mark.parametrize("how", ["f.contentWindow.postMessage('go', '*')", "f.src = '/two'"])
+def test_a_button_in_a_frame_goes_with_the_frame_round_that(stage, how):
+    wait_at_send(stage, "/deep")
+    stage.js(how)
+    until(lambda: stage.state()["wants"] is None, 3, "nobody to wait for it")
+    assert stage.state()["did"] == [GONE]
+
+
+@pytest.mark.parametrize("name, shut, back", [
+    ("Send", "pop.hidePopover()", "pop.showPopover()"),
+    ("Post", "document.body.dataset.shut = 1", "delete document.body.dataset.shut")])
+def test_a_button_that_is_put_out_of_sight_with_nothing_changed_round_it_is_noticed(stage, name, shut, back):
+    stage.open("/pops")
+    stage.js("pop.showPopover()" if name == "Send" else "0")
+    assert stage.hand("click", ref=stage.ref(f'"{name}"'))["stop"]["button"] == name
+    stage.js(shut)
+    time.sleep(0.5)
+    stage.js(back)              # not for long, and it goes on waiting
+    time.sleep(handpage.GONE_S + 0.3)
+    assert stage.state()["wants"] == name
+    stage.js(shut)
+    until(lambda: stage.state()["wants"] is None, 3, "nobody to wait for it")
+    assert stage.state()["did"] == [{"did": "gone", "name": name}]
 
 
 def test_what_the_machine_put_away_itself_is_no_riddle(stage):

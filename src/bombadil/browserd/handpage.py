@@ -163,18 +163,22 @@ _INSTALL = r"""
     return out;
   }
   function want(el, b) {
-    if (wanted) { wanted.eye.disconnect(); clearTimeout(wanted.timer); }
+    if (wanted) { wanted.eye.disconnect(); wanted.size.disconnect(); clearTimeout(wanted.timer); }
     wanted = null;
     if (!el) return true;
     wanted = {el: el, enter: b.enter, root: el.getRootNode(), at: middle(el), since: 0, timer: 0,
-      names: [tidy(b.name), tidy(called(el, el))], eye: new MutationObserver(touched)};
+      names: [tidy(b.name), tidy(called(el, el))], eye: new MutationObserver(touched),
+      size: new ResizeObserver(function () { touched([]); })};
     wanted.old = new WeakSet(alike());
     watchOver();
     return true;
   }
-  // Only what the button is in is looked at, one by one: none of it can go, or be put out of sight, unseen.
+  // Only what the button is in is looked at, one by one: none of it can go, or be put out of sight, unseen. What a
+  // style sheet or a popover hides changes nothing there, and has no size any more.
   function watchOver() {
     wanted.eye.disconnect();
+    wanted.size.disconnect();
+    wanted.size.observe(wanted.el);
     for (var n = wanted.el; n; n = n.parentNode || n.host) {
       wanted.eye.observe(n, n.nodeType === 1 && n !== wanted.el
         ? {childList: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'open']}
