@@ -12,7 +12,8 @@
 # what they miss. The keys of a site:
 #
 #   hosts     where it is: "mail.example.com" is that address, "*.example.com" is example.com and everything under it,
-#             and "canvas.*" is any address that begins with canvas. In small letters.
+#             and "canvas.*" is any address that begins with canvas. In small letters. "*" is any address at all, for a
+#             program that people run on their own: such a site needs paths, and may have only buttons.
 #   paths     only on pages whose address has one of these pieces after the host. Leave it out for the whole site.
 #   buttons   what a button that reaches people is called there, as the page writes it. Capitals do not matter, and a
 #             longer name that begins with it counts ("Save" is "Save changes" too, and is not "Save settings").
@@ -117,6 +118,12 @@ hosts = ["calendar.google.com"]
 buttons = ["Save", "Don't send", "Yes", "Maybe", "No", "Delete event", "Delete task", "Email guests"]
 stays = ["Create", "Join with Google Meet"]
 
+# Nextcloud's calendar, which people run on an address of their own, mails the guests when it saves.
+[[site]]
+hosts = ["*"]
+paths = ["/apps/calendar/"]
+buttons = ["Save", "Update", "Update this occurrence", "Update this and all future", "Delete"]
+
 
 # -- chat and calls --
 
@@ -182,6 +189,13 @@ buttons = ["Take the quiz", "Take the quiz again", "Resume quiz", "Begin", "Save
 # finish are general words (docs). The page after Submit assignment asks once more, and its button is Continue.
 [[site]]
 hosts = ["moodle.*", "*.moodlecloud.com"]
+buttons = ["Save changes", "Attempt quiz", "Attempt quiz now", "Re-attempt quiz", "Start attempt",
+           "Continue your attempt", "Mark as done", "Finish attempt"]
+
+# Most schools have their Moodle on an address of their own, where only the path tells what it is.
+[[site]]
+hosts = ["*"]
+paths = ["/mod/assign/", "/mod/quiz/", "/mod/forum/", "/mod/workshop/"]
 buttons = ["Save changes", "Attempt quiz", "Attempt quiz now", "Re-attempt quiz", "Start attempt",
            "Continue your attempt", "Mark as done", "Finish attempt"]
 
@@ -318,6 +332,14 @@ buttons = ["Merge", "Set to auto-merge", "Create merge request", "Create issue",
            "Reopen issue", "Start thread", "Add comment now", "Start a review", "Add to review", "Commit changes",
            "Commit", "Resolve thread", "Mark as ready", "Star"]
 enter = "newline"
+
+# GitLab on an address of its own.
+[[site]]
+hosts = ["*"]
+paths = ["/-/merge_requests", "/-/issues", "/-/work_items"]
+buttons = ["Merge", "Set to auto-merge", "Create merge request", "Create issue", "Close issue", "Close merge request",
+           "Reopen issue", "Start thread", "Add comment now", "Start a review", "Add to review", "Resolve thread",
+           "Mark as ready"]
 
 
 # -- social sites --

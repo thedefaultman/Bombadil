@@ -533,12 +533,18 @@ class _JoinedWords:
 
 # -- the sites --
 
+ANYWHERE = "*"             # a program people run on their own address, known by its paths
+
+
 def _host(value: str) -> str:
     return str(value or "").strip().lower().rstrip(".").partition(":")[0]
 
 
 def _host_rule(pattern: str) -> str:
-    """"mail.example.com" is that host, "*.example.com" is example.com and all under it, "canvas.*" any canvas."""
+    """"mail.example.com" is that host, "*.example.com" is example.com and all under it, "canvas.*" any canvas, and "*"
+    any host at all."""
+    if pattern == ANYWHERE:
+        return r".+"
     front, back = pattern.startswith("*."), pattern.endswith(".*")
     middle = re.escape(pattern[2 if front else 0:-2 if back else None])
     return (r"(?:.+\.)?" if front else "") + middle + (r"\..+" if back else "")
@@ -552,6 +558,7 @@ class _Site:
 
         spec = spec | {k: all_of(spec[k]) for k in ("buttons", "stays") if k in spec}
         self.hosts = re.compile("|".join(_host_rule(h) for h in spec["hosts"]))
+        self.anywhere = ANYWHERE in spec["hosts"]
         self.paths = tuple(p.lower() for p in spec.get("paths", ()))
         self.enter, self.typing = spec.get("enter", ""), spec.get("typing", "")
         self.stays, self.boxes = _Names(spec.get("stays", ())), _Names(spec.get("boxes", ()))
@@ -712,9 +719,11 @@ class _Look:
     @cached_property
     def sites(self) -> tuple[list[_Site], list[_Site]]:
         """The rules for the frame the control is in, the most exact first, and those for the page round that frame.
-        Only the page's path is known, so in a frame a rule for part of a site counts for the whole of it."""
+        Only the page's path is known, so in a frame a rule for part of a site counts for the whole of it. One for any
+        host counts by its path alone."""
         host, path = self.host or self.top, str(self.t.path or "").lower()
-        own = [s for s in self._table._sites if s.hosts.fullmatch(host) and (self.framed or s.is_here(path))]
+        own = [s for s in self._table._sites
+               if s.hosts.fullmatch(host) and ((self.framed and not s.anywhere) or s.is_here(path))]
         own.sort(key=lambda s: not s.paths)
         round_it = [s for s in self._table._sites if self.framed and s.hosts.fullmatch(self.top) and s.is_here(path)]
         return own, round_it
@@ -1149,8 +1158,10 @@ def _checked(raw: dict, where: str) -> dict:
         keys(site, at, ("hosts", "paths", "buttons", "stays", "enter", "boxes", "typing"), ("hosts",))
         words(site, at, "hosts", phrases=False)
         for host in site["hosts"]:
-            if not _HOST.fullmatch(host):
+            if host != ANYWHERE and not _HOST.fullmatch(host):
                 bad(f"{at} hosts has {host!r}: write mail.example.com, *.example.com or mail.*, in small letters.")
+        if ANYWHERE in site["hosts"] and not ("paths" in site and set(site) <= {"hosts", "paths", "buttons"}):
+            bad(f"{at} hosts has '*', which is any host: it needs paths then, and may have only buttons.")
         words(site, at, "paths", phrases=False)
         for path in site.get("paths", ()):
             if not path.startswith("/"):

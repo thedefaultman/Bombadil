@@ -1064,6 +1064,20 @@ def test_a_page_with_words_in_it_makes_more_buttons_the_persons():
     assert [n for n in names if not TABLE.click(button(n, typed=True))] == []
 
 
+def test_a_program_on_an_address_of_its_own_is_known_by_its_paths():
+    def of(name, path, top="www.example.org", **more):
+        return TABLE.click(button(name, host="www.example.org", top_host=top, path=path, **more))
+    for name, path in (("Save changes", "/mod/assign/view.php"), ("Save changes", "/school/mod/forum/post.php"),
+                       ("Merge", "/acme/site/-/merge_requests/12"), ("Start thread", "/acme/site/-/issues/3"),
+                       ("Save", "/index.php/apps/calendar/dayGridMonth/now"), ("Delete", "/apps/calendar/edit/1")):
+        assert of(name, path).why == "leaving", name
+        assert of(name, "/settings") is None, name
+        # What is in a frame has another address, and the page's path says nothing of it.
+        assert of(name, "/settings", top="example.com") is None, name
+    assert of("Next page", "/mod/quiz/attempt.php") is None
+    assert of("Save changes", "/user/preferences.php", form=True, submit=True, form_writes=True, typed=True) is None
+
+
 def test_a_link_to_the_page_where_money_is_moved_only_opens_it():
     names = ("Make a transfer", "Move money", "Set up a standing order", "File a claim", "Start a return",
              "Merge pull request #12 from alex/readme", "Resolve conflicts")
@@ -1339,6 +1353,9 @@ WRONG = {
     "a host with an address in it": ('\n[[site]]\nhosts = ["https://a.example.com/"]\nbuttons = ["Go"]\n',
                                      "hosts has 'https://a.example.com/'"),
     "a host that is everything": ('\n[[site]]\nhosts = ["*"]\nstays = ["Send"]\n', "hosts has '*'"),
+    "a host that is everything, with no path": ('\n[[site]]\nhosts = ["*"]\nbuttons = ["Merge"]\n', "hosts has '*'"),
+    "a host that is everything, with keys": (
+        '\n[[site]]\nhosts = ["*"]\npaths = ["/chat/"]\nbuttons = ["Go"]\nenter = "newline"\n', "hosts has '*'"),
     "a host in capitals": ('\n[[site]]\nhosts = ["A.example.com"]\nbuttons = ["Go"]\n', "hosts has 'A.example.com'"),
     "a site that says nothing": (SITE, "says nothing: give it buttons, stays, enter or typing."),
     "a path without its slash": (SITE + 'paths = ["mail"]\nbuttons = ["Go"]\n',
