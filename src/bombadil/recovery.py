@@ -65,6 +65,7 @@ class Paths:
         self.state = root / "var/lib/bombadil/recovery"
         self.armed = self.state / "armed"         # this system can mark a start as good (GRUB reads it)
         self.untried = self.state / "untried"     # a way back put this system in and it has not reached the desktop
+        self.menu_due = self.state / "menu-due"   # bombadil-rollback swapped this root in: the menu is another's
         self.switched_off = root / "var/log/bombadil/recovery-off"   # `bombadil-boot off`; in @log, so no undo lifts it
         self.note = self.state / "note.json"      # what the last way back undid
         self.run = root / "run/bombadil-recovery"
@@ -357,10 +358,14 @@ class Recovery:
         rows = self.rows_by_point()
         taken = [(s, row_of(s, rows)) for s in reversed(self.changes_since(n, points, include=not start))]
         undone = [(row or {}).get("prompt") or s["description"] for s, row in taken]
-        # For agentd, which pauses what these turns set up in Autopilot and the routines that changed the system.
-        turns = [[turn, _epoch(s["date"])] for s, _ in taken if (turn := turn_number(s["description"])) is not None]
+        # For agentd, which pauses what could redo the change: the routines whose runs changed the system, and what
+        # any turn since then set up that runs something, also a turn that itself changed nothing.
+        turns = [[turn, _epoch(s["date"])] for s in points
+                 if (s["number"] > n or (not start and s["number"] == n))
+                 and (turn := turn_number(s["description"])) is not None]
         routines = sorted({str(row["routine"]) for _, row in taken
-                           if row and row.get("routine") and (row.get("undo") or row.get("provider") == "shell")})
+                           if row and row.get("routine")
+                           and (row.get("undo") or row.get("irreversible") or row.get("provider") == "shell")})
         note = {
             "id": _read(self.p.boot_id) or str(int(self.now())),
             "at": int(self.now()),
@@ -380,8 +385,20 @@ class Recovery:
         self.p.rolled_back.unlink(missing_ok=True)
         if note["ok"]:
             self._write_undo_marker(n, label)
-            # The menu on the EFI partition was written by the system that was put away; write it from this one.
-            self.run(["bombadil-grub-config", "--if-installed"])
+
+    def write_menu(self) -> None:
+        """bombadil-rollback swapped this root in (a way back, or an undo), so the menu on the EFI partition was
+        written by another one. Write it from this one. Here and not in `early`: the desktop waits for that, and it
+        is stopped after 30 seconds. Asked again at every start until it has worked."""
+        if not self.p.menu_due.is_file():
+            return
+        # After an undo, until the restart, / is the root that was put away: its menu would start it again.
+        if self.run(["findmnt", "-no", "FSROOT", "/"]).stdout.strip() != "/@":
+            return
+        if self.run(["bombadil-grub-config"]).returncode == 0:
+            self.p.menu_due.unlink(missing_ok=True)
+        else:
+            self.out("The boot menu could not be written again; the next start tries once more.")
 
     def undone_from(self) -> int | None:
         """The restore point the last undo went back to (launcher.py's marker), or None."""
@@ -471,12 +488,6 @@ class Recovery:
         if not self.installed():
             return False
         self.ensure_env()
-        if not self.enabled():
-            self.off()
-            return False
-        if not self.desktop_expected():
-            self.write_env({TRY: "0"})
-            return False
 
         def stopped(*_):
             self.forgive()
@@ -484,6 +495,13 @@ class Recovery:
 
         previous = signal.signal(signal.SIGTERM, stopped)
         try:
+            self.write_menu()     # whether or not the desktop comes up, and with recovery off too
+            if not self.enabled():
+                self.off()
+                return False
+            if not self.desktop_expected():
+                self.write_env({TRY: "0"})
+                return False
             deadline = self.clock() + wait
             since: tuple[float, str, str] | None = None   # (first seen, the bar's process, what was seen)
             while self.clock() < deadline:

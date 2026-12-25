@@ -106,7 +106,7 @@ if [[ "$mode" == "recover" ]]; then
       check recover-kernel-line bash -c "cat /proc/cmdline; grep -q 'bombadil.rollback=$n' /proc/cmdline && grep -q 'bombadil.auto=1' /proc/cmdline"
       # The arguments are those that last reached the desktop, each a word of its own.
       check recover-without-the-bad-argument bash -c "cat /proc/cmdline; grep -qw 'bombadil.smoke=recover' /proc/cmdline && ! grep -q -e bombadil_smoke_bad -e '\"' /proc/cmdline"
-      check recover-menu-written-again wait_for 120 bash -c '! grep -q bombadil_smoke_bad /efi/grub/grub.cfg'
+      check recover-menu-written-again wait_for 600 bash -c '! grep -q bombadil_smoke_bad /efi/grub/grub.cfg && ! test -e /var/lib/bombadil/recovery/menu-due'
       check recover-note python3 -c 'import json; d=json.load(open("/var/lib/bombadil/recovery/note.json")); print(d); assert d["ok"] and d["auto"] and d["kind"] == "change" and d["label"] == "break the desktop", d'
       check recover-keeps-the-broken-root bash -c 'top=$(mktemp -d); mount -o subvolid=5 "$(findmnt -no SOURCE / | sed "s/\[.*//")" "$top" && ls -d "$top"/@.undone-* && test -e "$(ls -d "$top"/@.undone-* | tail -n 1)/etc/bombadil-smoke-broke"; r=$?; umount "$top"; exit $r'
       check recover-desktop-back wait_for 300 desktop_up

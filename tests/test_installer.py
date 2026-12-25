@@ -721,6 +721,30 @@ def test_a_plain_undo_marks_nothing(tmp_path):
     assert not (after / "@/var/lib/bombadil/recovery/untried").exists()
 
 
+def carries_a_way_back(root):
+    """The files a restore point, or a root kept aside, can bring with it from an earlier way back."""
+    there = root / "var/lib/bombadil/recovery"
+    there.mkdir(parents=True, exist_ok=True)
+    (there / "note.json").write_text('{"id": "an-older-boot"}')
+    (there / "untried").write_text("")
+
+
+@pytest.mark.parametrize("args", [("12",), ("--way-back", "12"), ("undone",), ("refresh",)])
+def test_each_root_put_in_writes_the_boot_menu_again_and_says_no_older_way_back(tmp_path, args):
+    top, shims = rollback_fixture(tmp_path)
+    if args == ("undone",):
+        carries_a_way_back(kept_root(top, "20261001-100000", "kept"))
+    elif args == ("refresh",):
+        carries_a_way_back(old_system(top, "20261001-100000", "old"))
+    else:
+        carries_a_way_back(top / "@snapshots/12/snapshot")
+    r, after = run_rollback(tmp_path, top, shims, *args)
+    assert r.returncode == 0, r.stderr
+    there = after / "@/var/lib/bombadil/recovery"
+    assert (there / "menu-due").is_file() and not (there / "note.json").read_text()
+    assert (there / "untried").exists() == (args[0] == "--way-back")
+
+
 def old_system(top, stamp, marker, *, complete=True, incomplete=False):
     """A system a refresh put aside."""
     d = top / f"@.before-refresh-{stamp}"

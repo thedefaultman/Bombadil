@@ -12,6 +12,9 @@
 #
 # --way-back is the early boot's (/usr/lib/initcpio/bombadil/recover): it marks the root it puts in as not yet
 # tried, and one that is put away still untried is kept as @.tried-<time>, which `undone` passes by.
+#
+# The boot menu lives outside every root, so each root put in here is marked to write it again at its first
+# start (bombadil-boot watch): its kernel line is the one that root's own config asks for.
 set -euo pipefail
 dev="" way_back=""
 while [[ "${1:-}" == --* ]]; do
@@ -32,6 +35,8 @@ trap 'umount "$top"; rmdir "$top"' EXIT
 stamp="$(export TZ=UTC0; printf '%(%Y%m%d-%H%M%S)T' -1)"
 INCOMPLETE=var/lib/bombadil/install-incomplete
 UNTRIED=var/lib/bombadil/recovery/untried
+NOTE=var/lib/bombadil/recovery/note.json
+MENU_DUE=var/lib/bombadil/recovery/menu-due
 
 # Put $top/NEW in as $top/NAME and keep what was there as $top/ASIDE. One exchange where the system has it,
 # so there is never a moment with no NAME; with two renames, a stop between them leaves NAME missing, and
@@ -45,6 +50,16 @@ swap_in() {  # swap_in NAME NEW ASIDE
   mv "$top/$new" "$top/$name"
 }
 
+# Before $top/ROOT is swapped in. The menu is for it to write; a note it carries is of an older way back, which
+# must not be said, or acted on, a second time. Nothing here can stop the swap.
+prepare_root() {  # prepare_root ROOT
+  local root="$top/$1"
+  [[ ! -e "$root/$NOTE" ]] || : >"$root/$NOTE" || echo "could not clear the note of an older way back" >&2
+  { mkdir -p "$root/${MENU_DUE%/*}" && : >"$root/$MENU_DUE"; } || echo "could not mark the boot menu to be written" >&2
+  # Put in by hand, it is not a root a way back is still trying.
+  [[ -n "$way_back" ]] || rm -f "$root/$UNTRIED" || true
+}
+
 if [[ "$n" == refresh ]]; then
   # The newest system a refresh put aside that is whole (a refresh that stopped part way leaves a half one).
   old=""
@@ -54,6 +69,7 @@ if [[ "$n" == refresh ]]; then
   [[ -n "$old" ]] || { echo "no system from before a refresh on $dev" >&2; exit 1; }
   name="${old##*/}"
   [[ -f "$old/boot/vmlinuz-linux" ]] || { echo "the system from before the refresh has no kernel to start" >&2; exit 1; }
+  prepare_root "$name"
   swap_in @ "$name" "@.after-refresh-$stamp"
   if [[ -d "$top/@snapshots.$name" ]]; then
     swap_in @snapshots "@snapshots.$name" "@snapshots.after-refresh-$stamp"
@@ -73,6 +89,7 @@ if [[ "$n" == undone ]]; then
   done
   [[ -n "$old" ]] || { echo "nothing was undone on $dev" >&2; exit 1; }
   [[ -f "$top/$old/boot/vmlinuz-linux" ]] || { echo "the root kept as $old has no kernel to start" >&2; exit 1; }
+  prepare_root "$old"
   swap_in @ "$old" "@.undone-$stamp"
   echo "the root from before the last undo starts next time; this one is kept as @.undone-$stamp"
   exit 0
@@ -94,5 +111,6 @@ if [[ -n "$way_back" ]]; then
   [[ ! -e "$top/@/$UNTRIED" ]] || aside="@.tried-$stamp"
   { mkdir -p "$top/$new/${UNTRIED%/*}" && : >"$top/$new/$UNTRIED"; } || echo "could not mark the root as not yet tried" >&2
 fi
+prepare_root "$new"
 swap_in @ "$new" "$aside"
 echo "root is snapshot $n from the next boot; the previous root is kept as $aside"

@@ -225,6 +225,7 @@ def test_the_line_comes_back_after_making_room_for_other_lines(tmp_path):
     agentd.notices.dismiss(others[-1])          # the person puts one of the others away
     [back] = [n for n in agentd.notices.live() if n["source"] == "recovery"]
     assert "went back to before" in back["line"] and len(agentd.told) == 1
+    assert back["at"] == r._at                  # not news: it keeps the time it came about
     assert not (tmp_path / "seen").exists()
     agentd.notices.dismiss(back["id"])
     assert (tmp_path / "seen").read_text() == "boot-7\n"

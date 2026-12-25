@@ -357,7 +357,7 @@ The checks of the last start are:
 - `recover-went-back` and `recover-greetd-back`: the marker file is gone and `greetd` is enabled again.
 - `recover-kernel-line`: the kernel command line names the restore point (`bombadil.rollback=<n>`) and `bombadil.auto=1`.
 - `recover-without-the-bad-argument`: the kernel line is the one that last reached the desktop, without `bombadil_smoke_bad` and each argument a word of its own.
-- `recover-menu-written-again`: `grub.cfg` no longer names the argument, because it was written again from the system that is back.
+- `recover-menu-written-again`: `grub.cfg` no longer names the argument, because `bombadil-boot watch` wrote it again from the system that is back, and the `menu-due` marker is gone (up to 600 s, since `grub-mkconfig` is slow without KVM).
 - `recover-note`: `/var/lib/bombadil/recovery/note.json` says that GRUB went back by itself, to before `break the desktop`.
 - `recover-keeps-the-broken-root`: the broken system is kept in a `@.undone-<time>` subvolume.
 - `recover-desktop-back` and `recover-marked-again`: the desktop comes up and the start is marked good.

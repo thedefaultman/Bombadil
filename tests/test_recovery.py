@@ -175,6 +175,8 @@ class Machine:
         self.seconds = 0.0
         self.said: list[str] = []
         self.grub_configs = 0
+        self.grub_config_fails = False
+        self.fsroot = "/@"
 
     def paths_of(self, number):
         return self.paths.snapshots / str(number) / "snapshot"
@@ -217,9 +219,11 @@ class Machine:
                 for name in cmd[3:]:
                     self.env.pop(name, None)
             return done()
-        if cmd == ["bombadil-grub-config", "--if-installed"]:
+        if cmd == ["bombadil-grub-config"]:
             self.grub_configs += 1
-            return done()
+            return done(1 if self.grub_config_fails else 0)
+        if cmd[0] == "findmnt":
+            return done(0, self.fsroot + "\n")
         if cmd[0] == "snapper":
             if "list" in cmd:
                 return done(0, json.dumps({"root": [{"number": 0, "description": "current"}, *self.points]}))
@@ -640,15 +644,34 @@ def test_a_start_with_safe_graphics_does_not_change_the_kept_kernel_line(machine
     assert r.watch() is False and machine.env["bombadil_args"] == "quiet"
 
 
-def test_after_a_way_back_the_menu_is_written_from_the_system_that_is_back(machine):
+def test_a_swapped_in_root_writes_the_boot_menu_once_the_start_has_gone_on(machine):
+    machine.hyprland()
     start(machine)
-    broke = machine.turn("add a kernel argument")
-    machine.paths.rolled_back.write_text(f"n={broke}\nauto=1\nok=1\n")
+    assert machine.grub_configs == 0
+    machine.paths.menu_due.write_text("")            # bombadil-rollback leaves it in the root it puts in
     machine.recovery().early()
-    assert machine.grub_configs == 1
-    machine.paths.rolled_back.write_text("n=99\nauto=1\nok=0\n")
-    machine.recovery().early()
-    assert machine.grub_configs == 1   # nothing moved, so what is there stands
+    assert machine.grub_configs == 0                 # the desktop waits for this one, which is stopped after 30 s
+    machine.fsroot = "/@.undone-20261224-180211"     # after an undo, / is the root that was put away
+    machine.recovery().watch()
+    assert machine.grub_configs == 0 and machine.paths.menu_due.is_file()
+    machine.fsroot, machine.grub_config_fails = "/@", True
+    machine.desktop = "no"
+    machine.recovery().watch()                       # whether or not the desktop comes up
+    assert machine.grub_configs == 1 and machine.paths.menu_due.is_file()
+    machine.grub_config_fails, machine.desktop = False, "up"
+    assert machine.recovery().watch() is True        # asked again until it has worked
+    assert machine.grub_configs == 2 and not machine.paths.menu_due.exists()
+    machine.recovery().watch()
+    assert machine.grub_configs == 2
+
+
+def test_the_menu_is_written_with_the_automatic_way_back_off(machine):
+    start(machine)
+    machine.paths.menu_due.write_text("")
+    machine.paths.switched_off.parent.mkdir(parents=True, exist_ok=True)
+    machine.paths.switched_off.write_text("off\n")
+    assert machine.recovery().watch() is False
+    assert machine.grub_configs == 1 and not machine.paths.menu_due.exists()
 
 
 def test_after_a_way_back_the_earlier_good_start_is_not_lost_to_what_was_taken_back(machine):
@@ -698,12 +721,15 @@ def test_the_note_names_the_turns_and_the_routines_that_were_taken_back(machine)
     machine.turn("tidy downloads", n=4, routine="routine-tidy", provider="claude", undo=False)
     machine.turn("look around", n=5, changed=False)
     machine.turn("back up", n=6, routine="routine-backup", provider="shell", changed=False)
+    machine.turn("clear the cache", n=7, routine="routine-cache", provider="claude", undo=False, irreversible=True)
     machine.paths.rolled_back.write_text(f"n={good}\nauto=1\nok=1\n")
     machine.recovery().early()
     note = json.loads(machine.paths.note.read_text())
-    assert note["routines"] == ["routine-backup", "routine-update"]
-    numbers = [turn for turn, _ in note["turns"]]
-    assert len(numbers) == 4 and all(isinstance(at, float) for _, at in note["turns"])
+    assert note["routines"] == ["routine-backup", "routine-cache", "routine-update"]
+    # Every turn since, also the one that changed nothing: what it set up may still redo a change.
+    assert [turn for turn, _ in note["turns"]] == [2, 3, 4, 5, 6, 7]
+    assert all(isinstance(at, float) for _, at in note["turns"])
+    assert "look around" not in note["undone"]
 
 
 def test_the_desktop_coming_up_says_the_root_a_way_back_put_in_has_been_tried(machine):

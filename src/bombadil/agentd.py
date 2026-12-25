@@ -3735,7 +3735,9 @@ class AgentD:
             result, stopped = {"text": routines.OVERRAN, "ok": False}, False
         extra = {"routine": routine.name,
                  "line": routines.closing(routine, result["text"]),
-                 "undo": snap is not None and bool(getattr(self.narrator, "system", False))} if routine else {}
+                 "undo": snap is not None and bool(getattr(self.narrator, "system", False)),
+                 # A step that cannot be undone is not counted as `system`; after a way back it must still count.
+                 "irreversible": bool(getattr(self.narrator, "irreversible", False))} if routine else {}
         self._log_line({"t": time.time(), "prompt": self._shown(self.current, prompt), "result": result["text"],
                         "ok": result["ok"], **extra,
                         "snapshot": snap.number if snap else None,

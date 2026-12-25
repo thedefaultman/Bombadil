@@ -919,23 +919,85 @@ async def test_after_a_way_back_what_could_redo_the_change_is_paused_once(tmp_pa
     update = kept.add_routine("Update the computer", NIGHTLY, run="sudo pacman -Syu --noconfirm", turn=1)
     other = kept.add_routine("Read the news", HOURLY, do="Read it.", turn=1)
     reminder = kept.add("promise", "Call home", "Call home.", at="17:00", turn=1).item
+    pings = kept.add("watch", "Keep the driver", "It is gone.", check="exit 1", run="sudo pacman -S x", turn=5).item
     d, _ = make(kept)
     note = tmp_path / "note.json"
     note.write_text(json.dumps({"id": "boot-7", "ok": True, "auto": True, "snapshot": 9, "kind": "change",
                                 "label": "set up the site watcher", "when": "", "undone": ["set up the site watcher"],
-                                "turns": [[4, NOON - 100]], "routines": [update.name, "routine-long-gone"]}))
+                                "turns": [[4, NOON - 100], [5, NOON - 50]],
+                                "routines": [update.name, "routine-long-gone"]}))
     d.recovered = recovery_card.Recovered(d, note, tmp_path / "seen")
     await d.recovered.hold_back()
-    assert kept.get(update.name).paused and kept.get(made.name).paused
-    assert not kept.get(other.name).paused and not kept.get(reminder.name).paused
+    assert kept.get(update.name).paused and kept.get(pings.name).paused
+    # A watcher that only tells and a reminder can redo nothing, and a routine whose runs were not taken back stays.
+    assert not any(kept.get(i.name).paused for i in (made, other, reminder))
     d.recovered.say()
     [line] = [n["line"] for n in d.notices.live() if n["source"] == "recovery"]
-    assert line.endswith(" Paused in Autopilot: Update the computer, The site.")
+    assert line.endswith(" Paused in Autopilot: Update the computer, Keep the driver.")
     assert "Resume one only when asked." in " ".join(d.notes)
-    # Once: what the person resumes stays resumed at the next start.
+    # Once: what the person resumes stays resumed at the next start, and is no longer said to be paused.
     kept.resume(update.name)
-    await recovery_card.Recovered(d, note, tmp_path / "seen").hold_back()
+    again = recovery_card.Recovered(d, note, tmp_path / "seen")
+    await again.hold_back()
     assert not kept.get(update.name).paused
+    d.notes.clear()
+    again.say()
+    assert d.notices.live()[-1]["line"].endswith(" Paused in Autopilot: Keep the driver.")
+    assert "Update the computer" not in " ".join(d.notes)
+
+
+@pytest.mark.asyncio
+async def test_a_routine_cut_off_in_a_taken_back_turn_is_paused(tmp_path, home):
+    kept = registry()
+    cut = kept.add_routine("Update the computer", NIGHTLY, run="sudo pacman -Syu", turn=1)
+    done = kept.add_routine("Read the news", HOURLY, do="Read it.", turn=1)
+    for name in (cut.name, done.name):
+        kept.mark_due(name)
+        assert kept.begin(name, away=True) is not None
+    kept.ended(done.name, True, "Read it.")          # the other never said how it went: the power went
+    d, _ = make(kept)
+    note = tmp_path / "note.json"
+    began = kept.get(cut.name).spoke
+    note.write_text(json.dumps({"id": "boot-7", "ok": True, "turns": [[8, began + 1]], "routines": []}))
+    await recovery_card.Recovered(d, note, tmp_path / "seen").hold_back()
+    assert kept.get(cut.name).paused and not kept.get(done.name).paused
+    # One cut off long before the turns that were taken back has nothing to do with them.
+    kept.resume(cut.name)
+    note.write_text(json.dumps({"id": "boot-9", "ok": True, "turns": [[8, began + 3600]], "routines": []}))
+    await recovery_card.Recovered(d, note, tmp_path / "seen").hold_back()
+    assert not kept.get(cut.name).paused
+
+
+@pytest.mark.asyncio
+async def test_what_could_not_be_paused_is_said_and_tried_again(tmp_path, home, monkeypatch):
+    kept = registry()
+    update = kept.add_routine("Update the computer every night after dinner", NIGHTLY, run="sudo pacman -Syu", turn=1)
+    tidy = kept.add_routine("Clear old installers out of Downloads", HOURLY, run="rm -f x", turn=1)
+    sync = kept.add_routine("Bring the mail over", HOURLY, run="true", turn=1)
+    d, _ = make(kept)
+    note = tmp_path / "note.json"
+    note.write_text(json.dumps({"id": "boot-7", "ok": True, "auto": True, "kind": "change",
+                                "label": "install the newest graphics driver", "routines": [update.name, tidy.name,
+                                                                                         sync.name]}))
+    pause = kept.pause
+
+    def stuck(name):
+        if name == update.name:
+            raise standing.StandingError("Could not pause it: systemd is busy.")
+        return pause(name)
+    monkeypatch.setattr(kept, "pause", stuck)
+    r = recovery_card.Recovered(d, note, tmp_path / "seen")
+    await r.hold_back()
+    assert not kept.get(update.name).paused and kept.get(tidy.name).paused and kept.get(sync.name).paused
+    r.say()
+    line = d.notices.live()[-1]["line"]
+    # What still runs comes first, and two long titles leave room for how many more there are.
+    assert " Could not pause: Update" in line and " Paused in Autopilot: " in line and not line.endswith("…")
+    assert "could not be paused and can still run: Update the computer every night after dinner." in " ".join(d.notes)
+    monkeypatch.setattr(kept, "pause", pause)
+    kept.resume(tidy.name)
+    await recovery_card.Recovered(d, note, tmp_path / "seen").hold_back()
+    assert kept.get(update.name).paused and not kept.get(tidy.name).paused
 
 
 @pytest.mark.asyncio
