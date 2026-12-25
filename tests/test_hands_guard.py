@@ -127,6 +127,16 @@ m.onkeydown = function (e) {
   if (e.key === 'ArrowDown') m.setAttribute('aria-activedescendant', 'i' + (at = Math.min(2, at + 1)));
   if ((e.key === 'Enter' || e.key === ' ') && at >= 0) document.title = 'DID ' + m.children[at].textContent;
 };</script>""",
+    "/away": f"""<title>Desk</title><select id=s aria-label=Priority><option>Normal<option>High</select>
+<input type=date id=d aria-label=Due> <input id=n aria-label="Room number"
+oninput="if (this.value.length > 2) i.focus()"><textarea id=i aria-label="Write to alex"
+onkeydown="if (event.key === 'Enter') {{ {SENT}; event.preventDefault(); }}"></textarea>""",
+    "/tick": f"""<title>Tick</title><form onsubmit="{SENT}; return false"><label><input type=checkbox id=k>
+Weekly</label> <input aria-label=Name><button>Send</button></form>""",
+    "/answer": f"""<title>Answer</title><select id=s aria-label="Will you come?" onchange="{SENT}">
+<option>Choose<option>Accept<option>Decline</select><label><input type=radio name=a id=r checked> Not yet</label>
+<label><input type=radio name=a onchange="{SENT}"> Accept</label>
+<select id=c aria-label=Country><option>France<option>Spain</select>""",
     "/palette": """<title>Palette</title><input id=q role=combobox aria-expanded=true aria-controls=l
 aria-label="Type a command"><div id=l role=listbox><div role=option id=o1>Send invite to everyone</div>
 <div role=option id=o2>Settings</div></div><script>
@@ -390,6 +400,38 @@ def test_a_key_that_erases_works_only_in_a_box(stage):
     assert stage.js("i.focus(); i.setSelectionRange(3, 3)") is None
     assert stage.hand("key", key="Backspace")["done"] is True
     assert stage.js("i.value") == "ab" and title(stage) == "Day"
+
+
+def test_enter_after_a_choice_goes_to_what_was_chosen_and_not_to_the_box_with_the_keyboard(stage):
+    stage.open("/away")
+    stage.hand("type", ref=stage.ref("Write to alex"), text="I am running late")
+    for name, value in (("Priority", "High"), ("Due", "2027-01-04")):
+        stage.js("i.focus()")
+        stage.hand("type", ref=stage.ref(f'"{name}"'), text=value, enter=True)
+        assert title(stage) == "Desk" and stage.js("document.activeElement.id") in ("s", "d")
+    # A box that hands the caret on when it is full: the words are in, and Enter is not pressed.
+    got = stage.refused("type", ref=stage.ref("Room number"), text="214", enter=True)
+    assert (got.code, str(got)) == ("page", hands.KEYS_MOVED) and got.went["kind"] == "type"
+    assert stage.js("n.value") == "214" and title(stage) == "Desk"
+
+
+def test_space_ticks_a_box_in_a_form_that_sends_and_enter_there_is_the_persons(stage):
+    stage.open("/tick")
+    stage.js("k.focus()")
+    assert stage.hand("key", key="Space")["done"] is True
+    assert stage.js("k.checked") is True and title(stage) == "Tick"
+    yours(stage, stage.hand("key", key="Enter"), "Send")
+
+
+def test_an_arrow_does_not_choose_in_a_list_or_among_radio_buttons(stage):
+    stage.open("/answer")
+    for where in ("s", "r", "c"):
+        stage.js(f"{where}.focus()")
+        for key in ("ArrowDown", "End"):
+            got = stage.refused("key", key=key)
+            assert (got.code, str(got)) == ("bad_request", hands.CHOOSES)
+    assert title(stage) == "Answer" and stage.state()["holder"] == "machine"
+    assert stage.hand("type", ref=stage.ref("Country"), text="Spain")["done"] is True
 
 
 def test_enter_and_space_on_a_menu_are_judged_by_the_line_they_would_choose(stage):

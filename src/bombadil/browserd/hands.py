@@ -99,6 +99,8 @@ KEYS = {"Enter": ("Enter", "Enter", 13, "\r", 0), "Tab": ("Tab", "Tab", 9, "", 0
         "PageDown": ("PageDown", "PageDown", 34, "", 0), "Home": ("Home", "Home", 36, "", 0),
         "End": ("End", "End", 35, "", 0), "Backspace": ("Backspace", "Backspace", 8, "", 0),
         "Delete": ("Delete", "Delete", 46, "", 0)}
+# in a list of choices and on a radio button each of these chooses another one at once
+CHOOSE = ("ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "PageUp", "PageDown", "Home", "End")
 PLACES = ("down", "up", "top", "bottom")
 WHYS = ("signin", "code", "puzzle", "pay", "asked")
 # the pointer waits on the button; any other stop hands the browser over
@@ -123,6 +125,7 @@ NOT_ANSWERING = "The page did not answer."
 UNREADABLE = "The page could not be read just now."
 NOT_OPENED = "That page did not open."
 NOT_ERASED = "That key works only in a box to write in. To remove something else, use the page's own button."
+CHOOSES = "That key chooses at once there. Click the choice you want, or type its words into the list."
 SPEAKS = "That page does not answer. It may be showing a message that waits for the user."
 MOVED_ON = "The page went on to something else while it was typed in. Look again."
 KEYS_MOVED = "The page went on to something else, so the key was not pressed. Look again."
@@ -1289,6 +1292,8 @@ class Hand:
             stopped = await self._dialog()
             if stopped is not None:
                 return stopped
+        if kind["kind"] in ("select", "set"):       # chosen without the keyboard, which is on something else still
+            handle, el = await self._keyboard_on(handle, el)
         return await self._enter_key(KEYS["Enter"], handle, el)
 
     async def _choosing(self, el: El, handle: str, name: str):
@@ -1436,12 +1441,20 @@ class Hand:
                 raise Refusal(BAD_REQUEST, NOT_ERASED)
             if key == "Enter" or (key == "Space" and not about.get("editable")):
                 return await self._enter_key(KEYS[key], handle, el)
+        elif key in CHOOSE:
+            about = await tab.about(handle, el.sid, el.frame)
+            if about.get("tag") == "select" or about.get("role") == "radio":    # (it would be nobody's to judge)
+                raise Refusal(BAD_REQUEST, CHOOSES)
         return await self._key(KEYS[key], handle, el, key)
+
+    async def _under_key(self, key: tuple, handle: str, el: El) -> dict:
+        """What the guard is told of the thing Enter or Space is pressed on. Space ticks a box and sends no form."""
+        about = await self.tab.about(handle, el.sid, el.frame)
+        return about if key[0] == "Enter" else {**about, "form_button": ""}
 
     async def _enter_key(self, key: tuple, handle: str, el: El) -> dict:
         """Enter, or Space on a button: the guard says whether it sends something."""
-        about = await self.tab.about(handle, el.sid, el.frame)
-        stop = self._judge("enter", about)
+        stop = self._judge("enter", await self._under_key(key, handle, el))
         if stop is not None:
             return await self._enter_stopped(stop, handle, el)
         return await self._key(key, handle, el, "Enter" if key[0] == "Enter" else "Space", judged=True)
@@ -1468,7 +1481,7 @@ class Hand:
         async def as_it_was() -> bool:
             """Does the key still go where it was judged for? A page may move the keyboard at any time, and a
             dialog that opens has it on its first button."""
-            if judged and self._judge("enter", await tab.about(handle, el.sid, el.frame)) is not None:
+            if judged and self._judge("enter", await self._under_key(key, handle, el)) is not None:
                 return False
             if key[0] not in ("Enter", " ", "Backspace", "Delete"):
                 return True
