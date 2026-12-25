@@ -350,7 +350,7 @@ def test_the_image_pacman_conf_gets_the_repository_above_core_and_the_source_fil
     section = lines.index("[bombadil]")
     assert section < lines.index("[core]") < lines.index("[extra]")
     block = lines[section:lines.index("[core]")]
-    assert block[:3] == ["[bombadil]", "SigLevel = Optional TrustAll", f"Server = file://{repo}"]
+    assert block[:3] == ["[bombadil]", "SigLevel = Never", f"Server = file://{repo}"]
     # Everything else is the source file, in order.
     assert [ln for ln in lines if ln not in block] == source.splitlines()
     # The same file again changes nothing about the source, and a file with no [core] is refused.

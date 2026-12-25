@@ -10,10 +10,14 @@ set -euo pipefail
 src="$1" dest="$2" repo="$3"
 repo="$(cd "$repo" && pwd)"
 
-# Optional TrustAll: the package is not signed yet, and it comes from a directory this same build just wrote.
+# SigLevel = Never, for this copy and this build only: the repository is the directory this same build just wrote and signed, and
+# scripts/build-package.sh has already checked every signature in it against the keyring it holds (scripts/release/verify-repo.sh).
+# The container this runs in has pacman's keyring for Arch's repositories and not the key of this build, a development key that
+# was made a minute ago for a build that is not a release, so pacman would stop at "key is unknown". The image's own
+# /etc/pacman.d/bombadil.conf is another file and requires the signature: scripts/build-iso.sh reads it back.
 awk -v repo="$repo" '
   !done && /^\[core\]/ {
-    print "[bombadil]"; print "SigLevel = Optional TrustAll"; print "Server = file://" repo; print ""; done = 1
+    print "[bombadil]"; print "SigLevel = Never"; print "Server = file://" repo; print ""; done = 1
   }
   { print }
 ' "$src" > "$dest"
