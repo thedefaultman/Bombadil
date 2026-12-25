@@ -192,6 +192,16 @@ def test_a_file_of_the_persons_own_is_left_alone_and_gets_the_facts_in_its_promp
     assert mem.prompt_note("claude").endswith("- Likes tea")
 
 
+def test_an_override_file_hides_codexs_own_so_the_facts_go_into_its_prompt(mem, home):
+    mem.link()
+    mem.add("Likes tea")
+    (home / ".codex/AGENTS.override.md").write_text("\n")          # an empty one hides nothing
+    assert mem.linked("codex")
+    (home / ".codex/AGENTS.override.md").write_text("Be brief.\n")
+    assert not mem.linked("codex") and mem.linked("claude")
+    assert mem.prompt_note("codex").endswith("- Likes tea")
+
+
 def test_a_copy_saved_over_the_link_becomes_the_file_again(mem, home):
     mem.link()
     claude = home / ".claude/CLAUDE.md"

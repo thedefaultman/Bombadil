@@ -4410,8 +4410,8 @@ class AgentD:
             return pending_session, reported_error
         if kind == "tool":
             self._note_tool(ev)
-        if kind == "file_change":   # Codex's edits
-            self._could_write = True
+        if kind == "file_change":   # Codex's edits: a step of the turn, counted like Claude Code's Edit
+            self._note_tool({"name": "Edit"})
         if kind == "signed_out":   # the CLI's own sign that the login is gone
             if not turn.prompt.startswith("!"):
                 self._signed_out = True
