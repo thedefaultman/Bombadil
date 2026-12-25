@@ -734,6 +734,11 @@ QtObject {
             if (ev.phase === "done" && ev.ok === true && ev.verb === "open" && !_keepsCard()
                     && (ev.action === "brain" || ev.action === "app" || ev.action === "panel"
                         || ev.action === "note")) card = null
+            // The recovery key was asked for by words: the card above the line steps aside, or on a short screen
+            // the key card would wait under it (CardRoom.qml) while the line says it is there. A box the person is in,
+            // or wrote in, stays.
+            if (ev.phase === "done" && ev.ok === true && (ev.action === "showkey" || ev.action === "newkey")
+                    && recoveryKey !== null && !writing) card = null
             if (mode === "working" && !optimistic) {
                 // "why" answered from the reason the agent gave: long enough to read it. A question the word ends in
                 // shows over the turn's line already (_notice), and these words do not take its place.

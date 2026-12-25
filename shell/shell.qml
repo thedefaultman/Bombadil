@@ -609,6 +609,16 @@ ShellRoot {
                 pillCentreY: column.y + pillBox.y + pillBox.height / 2
             }
 
+            // What the card above the line may take on this screen, and whether the key card has to make way.
+            CardRoom {
+                id: cardRoom
+                stack: column; picture: cardHost; aside: recoveryCard
+                screenHeight: modelData.height
+                shrinks: !(cardHost.item && cardHost.item.boxed)
+                // (while it fades out too: it is still drawn at its height, and the key card waits for it to be gone)
+                least: cardHost.item && (cardHost.item.shown || cardHost.item.opacity > 0) ? cardHost.item.least : 0
+            }
+
             ColumnLayout {
                 id: column
                 anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 12 }
@@ -629,8 +639,9 @@ ShellRoot {
                         return want > 0 ? Math.min(want, wide) : wide
                     }
                     Layout.alignment: Qt.AlignHCenter
-                    Component.onCompleted: setSource("CardHost.qml", {
-                        pill: pillState, maxHeight: Math.round(modelData.height * 0.6) })
+                    Component.onCompleted: setSource("CardHost.qml", { pill: pillState })
+                    // Six tenths of the screen, less on a short one with the recovery key card up (cardRoom).
+                    Binding { target: cardHost.item; property: "maxHeight"; value: cardRoom.most; when: cardHost.item !== null }
                     // A full-screen window on this screen, the Widgets card, or a Noticed card that was clicked up, puts the
                     // picture away (it is still there after): the picture may take 60% of the screen, and the two together
                     // would push the top off a small one. (Not a Noticed card that only peeks: the chip may sit on top of
@@ -650,6 +661,7 @@ ShellRoot {
                     pill: pillState
                     here: win.keyHere
                     suppressed: win.capsule || widgetsCard.shown || (noticedCard.shown && loopState.kept)
+                    crowded: cardRoom.crowded
                     Layout.fillWidth: true
                     Layout.maximumWidth: 560
                     Layout.alignment: Qt.AlignHCenter

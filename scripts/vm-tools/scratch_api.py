@@ -37,9 +37,9 @@ AppWindow {
 
     ListModel {
         id: logins
-        ListElement { site: "github.com"; user: "daniel" }
-        ListElement { site: "mail.proton.me"; user: "daniel" }
-        ListElement { site: "archlinux.org"; user: "dan" }
+        ListElement { site: "github.com"; user: "you" }
+        ListElement { site: "mail.proton.me"; user: "you" }
+        ListElement { site: "archlinux.org"; user: "you" }
     }
 
     ColumnLayout {

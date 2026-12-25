@@ -6,17 +6,21 @@ import Bombadil as Kit
 // camera, with "I saved it" (agentd then deletes the saved copy) and "Later". It takes no keyboard: the pill
 // keeps it, and typing words for the card would be a way to close it by accident. shell.qml shows it on one screen
 // and puts it away while a turn runs (the agent looks at the screen), a sign-in is under way, the browser is the
-// person's or waits for their press (the card would lie over that page), the name card is up or a window is full screen.
+// person's or waits for their press (the card would lie over that page), the name card is up or a window is full
+// screen, and on a screen too short for it and the card above the line (CardRoom.qml).
 Rectangle {
     id: card
     required property var pill       // a PillState
     property bool here: true
     property bool suppressed: false
+    property bool crowded: false     // no room for it beside the card above the line: it waits until that closes
 
     readonly property var key: pill.recoveryKey
-    readonly property bool shown: key !== null && key !== undefined && here && !suppressed
-                                  && !pill.busy && pill.personaAsk === null && pill.setupState !== "signing_in"
-                                  && !pill.wheel.on
+    readonly property bool wanted: key !== null && key !== undefined && here && !suppressed
+                                   && !pill.busy && pill.personaAsk === null && pill.setupState !== "signing_in"
+                                   && !pill.wheel.on
+    readonly property bool shown: wanted && !crowded
+    readonly property real fullHeight: content.implicitHeight + 28     // what it takes when it is up
     // The key as agentd sends it, "abcdefgh-ijklmnop-...": four lines of two groups read and copy best. Every
     // hyphen is drawn, with no spaces, so what is copied from the card is the key as the password prompt takes it.
     readonly property var groups: key ? key.key.split("-") : []
@@ -38,7 +42,7 @@ Rectangle {
         return out
     }
 
-    implicitHeight: shown ? content.implicitHeight + 28 : 0
+    implicitHeight: shown ? fullHeight : 0
     radius: Kit.Theme.radius
     color: Kit.Theme.glassCard
     border.width: 1
