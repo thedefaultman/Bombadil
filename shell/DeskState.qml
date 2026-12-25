@@ -699,7 +699,7 @@ QtObject {
                        kind: j.kind === "watch" || j.kind === "timer" ? j.kind : "job",
                        started: number(j.started), deadline: number(j.deadline), ended: number(j.ended),
                        pct: pct === null ? null : Math.max(0, Math.min(100, pct)),
-                       last: String(j.last || "") })
+                       last: String(j.last || ""), note: String(j.note || "") })
         }
         return out
     }
@@ -764,24 +764,24 @@ QtObject {
             row.tone = "sessions"
             row.sub = _left(j.deadline - t) + " left"
             row.pulse = true
-        } else if (j.pct !== null) {
+        } else if (j.pct !== null && j.note.length <= 15) {     // a longer note takes the line under the title
             row.kind = "meter"
             row.meter = j.pct / 100
-            row.meterText = _span(elapsed)
+            row.meterText = j.note || _span(elapsed)
         } else {
-            row.sub = _span(elapsed) + " so far"
+            row.sub = j.note || _span(elapsed) + " so far"
             row.pulse = true
         }
         return row
     }
 
     // Watching, from the table and the clock. A done row leaves doneStaysMs after it ended; a failed
-    // one stays until it is dismissed. The card says how many are counting; its strip is the first
-    // meter's first word and percent, or the count.
+    // one stays until it is dismissed. The card says how many are counting; its strip is the first meter's
+    // first word and percent (or what a print or a scan counts), else one's note, or the count.
     function _refreshWatch() {
         const t = now / 1000
         const rows = []
-        let counting = 0, failed = 0, meter = null
+        let counting = 0, failed = 0, meter = null, counted = "", noted = null
         for (const j of jobs) {
             if (_gone[j.id]) continue
             if (j.state === "done" && j.ended !== null && (t - j.ended) * 1000 >= doneStaysMs) continue
@@ -790,16 +790,19 @@ QtObject {
             if (j.state === "failed") failed++
             else if (j.state === "running") {
                 counting++
-                if (!meter && row.kind === "meter") meter = row
+                if (!meter && row.kind === "meter") {
+                    meter = row
+                    counted = j.note   // what a print or a scan counts, in place of the percent
+                } else if (!noted && j.note) noted = row     // "waiting: out of paper", under its title
             }
         }
         let next = { title: "Watching", why: "", rows: [] }
         if (rows.length > 0) {
-            const word = meter ? meter.title.trim().split(/\s+/)[0] : ""
+            const word = meter || noted ? (meter || noted).title.trim().split(/\s+/)[0] : ""
             // With nothing counting, what is left is what finished: the strip says so, in its colour.
             const strip = counting === 0
                 ? { text: "finished", dot: failed > 0 ? T.red : T.ok, ring: false }
-                : { text: meter ? word + " " + Math.round(meter.meter * 100) + "%" : counting + " counting",
+                : { text: meter ? word + " " + (counted || Math.round(meter.meter * 100) + "%") : noted ? word + " " + noted.sub : counting + " counting",
                     dot: T.machine, ring: true }
             const why = counting > 0 ? counting + " counting · each ends with one line in the pill"
                                      : "finished"

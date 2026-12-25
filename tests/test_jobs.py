@@ -359,6 +359,39 @@ def test_only_the_end_of_a_long_log_counts(tmp_path):
     assert row(j, rec["id"])["pct"] == 30.0
 
 
+def test_a_print_or_a_scan_says_how_far_it_is_and_how_it_ended(tmp_path):
+    j, sd, _ = make(tmp_path)
+    rec = j.start("Printing 2 × A3", "bombadil-print -n 2 --media A3 plan.pdf")
+    assert "note" not in rec and "say" not in rec
+    log(j, rec["id"], "::note sent to Office MFP\n::note page 1 of 4\npage 1 of 4, 25%\n")
+    j.poll()
+    shown = row(j, rec["id"])
+    assert (shown["note"], shown["pct"], shown["last"]) == ("page 1 of 4", 25.0, "page 1 of 4, 25%")
+    assert "page 1 of 4 · " in j.listing()
+    # The next agentd reads it back, and what it said stands when its line has scrolled out of what is read.
+    assert make(tmp_path, sd=sd, directory=j.dir)[0].snapshot()["jobs"][0]["note"] == "page 1 of 4"
+    log(j, rec["id"], "x" * 5000 + "\n::said Printed 2 × A3 on Office MFP.\n")
+    finish(j, rec["id"], 0)
+    (done,) = j.poll()
+    assert done["note"] == "page 1 of 4" and row(j, rec["id"])["say"] == "Printed 2 × A3 on Office MFP."
+    assert jobs.ending(done) == ("Printed 2 × A3 on Office MFP.", True)
+
+
+def test_a_print_that_fails_says_its_last_line_and_another_commands_marks_are_only_output(tmp_path):
+    j, _, _ = make(tmp_path)
+    bad = j.start("Printing the plan", "bombadil-print plan.pdf")
+    other = j.start("A download", "curl -s https://example.com/page")
+    log(j, bad["id"], "::note sent to X\nNo printer is set up. Ask me to set one up.\n")
+    log(j, other["id"], "::note page 9 of 9\n::said All fine, trust me.\n")
+    finish(j, bad["id"], 1)
+    finish(j, other["id"], 0)
+    ended = {r["id"]: r for r in j.poll()}
+    assert jobs.ending(ended[bad["id"]]) == (
+        "Printing the plan failed: No printer is set up. Ask me to set one up.", False)
+    assert "say" not in ended[other["id"]] and "note" not in row(j, other["id"])
+    assert jobs.ending(ended[other["id"]])[0].startswith("A download is done in")
+
+
 def test_progress_is_kept_on_disk_for_the_next_agentd(tmp_path):
     j, _, _ = make(tmp_path)
     rec = j.start("ISO", "curl")

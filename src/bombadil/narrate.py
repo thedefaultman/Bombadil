@@ -676,6 +676,22 @@ def _irreversible(prog: str, argv: list[str], segment: str, at: tuple[str | None
     return False
 
 
+_PRINTING = ("lp", "lpr", "bombadil-print")
+
+
+def _printer_step(argv: list[str]) -> Step | None:
+    """Adding or taking away a printer: a change to the system, named after the printer ("Setting up Office MFP")."""
+    for flag, doing, done in (("-x", "Removing the printer", "Removed the printer"), ("-p", "Setting up", "Set up")):
+        for i, word in enumerate(argv[1:], 1):
+            name = argv[i + 1] if word == flag and i + 1 < len(argv) else word[2:] if word.startswith(flag) else ""
+            if name:
+                name = name.replace("_", " ")
+                return Step(f"{doing} {name}", f"{done} {name}", SYSTEM)
+    if "-d" in argv:
+        return Step("Choosing the default printer", "Chose the default printer", SYSTEM)
+    return None
+
+
 def _command_step(argv: list[str], segment: str, description: str | None) -> Step | None:
     """The step for one simple command, or None when it is not one we have words for."""
     prog = PurePosixPath(argv[0]).name
@@ -688,6 +704,16 @@ def _command_step(argv: list[str], segment: str, description: str | None) -> Ste
         if a0 == "aur-build":
             return Step(f"Building {name} from the AUR", f"Built {name} from the AUR", SYSTEM)
         return Step("Updating the system", UPDATED_STEP, SYSTEM)
+    if prog == "lpadmin":
+        return _printer_step(argv)
+    if prog in _PRINTING:
+        files = [a for a in args if PurePosixPath(a).suffix]
+        return Step(f"Printing {_name(files[-1])}" if files else "Printing")
+    if prog in ("lpstat", "lpinfo", "ippfind"):
+        return Step("Looking at the printers")
+    if prog in ("bombadil-scan", "scanimage"):
+        listing = prog == "scanimage" and any(a in ("-L", "--list-devices", "-A", "--all-options", "-f") for a in argv[1:])
+        return Step("Looking for scanners" if listing else "Scanning")
     if prog == "fwupdmgr" and a0 in _FIRMWARE_WRITES:
         return Step("Updating the firmware", "Updated the firmware", IRREVERSIBLE)
     if prog in _PKG:
@@ -1219,6 +1245,8 @@ def _os_tool(tool: str, a: dict) -> Step | None:
         if op == "start":
             # Not a change to the system, so no closing sentence and no Undo: the desk counts it.
             title = _job_title(a.get("title")) or _timer_title(a.get("seconds"))
+            if title and jobs.helper(str(a.get("command") or "")):
+                return Step(title)    # "Printing 2 × A3" says it itself
             return Step(f"Watching {title}" if title else "Starting a background job")
         if op == "stop":
             return Step(f"Stopped {jobs.title_of(a.get('id')) or 'a background job'}")

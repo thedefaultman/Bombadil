@@ -93,7 +93,7 @@ A computer without a battery never goes to sleep by itself, and neither does the
 
 ### Bluetooth, power and printing
 
-These are services of other packages. Arch leaves them off, and Bombadil's package turns each on once (`enable.system`): `bluetooth.service`, `power-profiles-daemon.service`, and `cups.socket`, which starts CUPS only when something prints. The word `bluetooth` opens `bluetui` in the drawer, and `turn bluetooth on` runs `rfkill unblock bluetooth`. `power saver`, `balanced` and `full power` run `powerprofilesctl set`, and `battery` says which one is set ([the words](agentd.md#words-for-this-computer)). Printing has no word of its own: the agent adds a printer. None of this has met a real radio, battery or printer.
+These are services of other packages. Arch leaves them off, and Bombadil's package turns each on once (`enable.system`): `bluetooth.service`, `power-profiles-daemon.service`, and `cups.socket`, which starts CUPS only when something prints. The word `bluetooth` opens `bluetui` in the drawer, and `turn bluetooth on` runs `rfkill unblock bluetooth`. `power saver`, `balanced` and `full power` run `powerprofilesctl set`, and `battery` says which one is set ([the words](agentd.md#words-for-this-computer)). Printing has no word of its own: the agent adds a printer and prints with `bombadil-print` ([printing and scanning](printing.md)). None of this has met a real radio, battery or printer.
 
 ### The lock
 
