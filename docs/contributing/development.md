@@ -632,7 +632,12 @@ notices included, which the ISO smoke reads too) and `... dev chips` (where the 
 started with `BOMBADIL_BAR_INJECT=1`, which no session of the image sets; the other kinds go in as
 before.
 
-Not run on 2026-11-08, 2026-11-09 or 2026-11-12: the container has no Docker daemon. The scripts pass `bash -n`, the
+Run on 2026-12-25, with the loop in: 280 checks and the idle watch's 7 passed in about seven minutes. The container
+it ran in had Docker installed and no daemon running; as root, `dockerd &` was enough. Behind a proxy with a
+certificate of its own, build the image first from a copy of the Dockerfile that adds the certificate, under the
+name `run.sh` looks for (`bombadil-desktop-test:` and the first 12 digits of the Dockerfile's sha256).
+
+Not run on 2026-11-08, 2026-11-09 or 2026-11-12: no Docker daemon was running. The scripts pass `bash -n`, the
 Python files, `tests/desktop/idle.py` among them, parse, and `fake_api.py` was started on its own on 2026-11-09 and answered a streamed request
 for the prompt `ask me` with the `AskUserQuestion` call, `Migrated the local database.` after its result, and
 `OK.` for a longer prompt that only contains those words. It was started again on 2026-11-09 at `f0485c2` and logged `persona` true for a streamed request whose system prompt held "The user goes by" and false for one whose system prompt did not. It was started again on 2026-11-09 at `24c836c` and answered a
