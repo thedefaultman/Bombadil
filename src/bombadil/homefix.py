@@ -53,7 +53,7 @@ HYPR_LUA = ".config/hypr/hyprland.lua"
 BEFORE_SPLIT = "hyprland.lua.before-split"
 LOAD_LINE = 'pcall(require, "/usr/share/bombadil/share/hypr/bombadil")'
 LEFT_OVER = "-- lines I could not carry over; your old file is"
-SKILLS = ("bombadil-apps", "bombadil-connect", "bombadil-documents", "bombadil-mail")
+SKILLS = ("bombadil-apps", "bombadil-connect", "bombadil-documents", "bombadil-mail", "bombadil-printing")
 
 # What /etc/skel's file says. The package's own copy (read at run time) wins; this is for a system whose skel
 # lost it. tests/test_homefix.py keeps the two the same.

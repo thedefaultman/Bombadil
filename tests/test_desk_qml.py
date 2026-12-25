@@ -1437,6 +1437,20 @@ def test_the_watching_strip_is_the_first_meter_and_its_percent_else_the_count(de
     assert desk.watch["strip"] == {"text": "finished", "dot": THEME["good"], "ring": False}
 
 
+def test_a_print_or_a_scan_shows_what_it_counts(desk):
+    printing = job("9a", "Printing 2 × A3", pct=25.0, note="page 1 of 4")
+    desk.jobs(printing)
+    desk.clock(40)
+    (row,) = desk.watch["rows"]
+    assert row["kind"] == "meter" and row["meterText"] == "page 1 of 4" and row["meter"] == 0.25
+    assert desk.watch["strip"]["text"] == "Printing page 1 of 4"
+    desk.jobs(job("9b", "Scanning 3 pages", note="put page 2 on the glass: 12 s"))
+    desk.clock(5)
+    (row,) = desk.watch["rows"]
+    assert row["kind"] == "dot" and row["sub"] == "put page 2 on the glass: 12 s" and row["pulse"]
+    assert desk.watch["strip"]["text"] == "1 counting"
+
+
 def test_the_strip_beside_the_pill_reads_the_jobs_when_the_card_folds(desk):
     desk.jobs(ISO, BUILD)
     desk.clock(10)

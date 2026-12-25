@@ -260,6 +260,7 @@ check mail-skill-installed as_user test -f /home/user/.claude/skills/bombadil-ma
 check connect-skill-installed as_user test -f /home/user/.claude/skills/bombadil-connect/SKILL.md -a -f /home/user/.agents/skills/bombadil-connect/SKILL.md
 check documents-skill-installed as_user test -f /home/user/.claude/skills/bombadil-documents/SKILL.md -a -f /home/user/.agents/skills/bombadil-documents/SKILL.md
 check documents-libraries python3 -c 'import docx, openpyxl, pypdf'
+check printing-skill-installed as_user test -f /home/user/.claude/skills/bombadil-printing/SKILL.md -a -f /home/user/.agents/skills/bombadil-printing/SKILL.md
 shot app
 check create-second-app mcp_call create_app "{\"title\":\"Smoke Two\",\"qml\":\"$qml\"}"
 check second-app-window wait_for 60 has_client 'c["class"]=="bombadil-app-smoke-two" and c["floating"]'
