@@ -943,7 +943,7 @@ class Table:
             return False
         if any(s.button(parts, loosely) for rules in look.sites for s in rules):
             return True
-        if look.kind == "choice":
+        if look.kind == "choice" or (look.role == "switch" and not t.submit):
             return self._is_chosen(look, parts, langs)
         answer = tuple(w for w in name if not w.isdigit())      # "Going (12)"
         if any(answer in a.names and a.is_here(look.around) for a in self._asked):
@@ -963,10 +963,11 @@ class Table:
     def _is_chosen(self, look: _Look, parts: Parts, langs: list[_Words | _JoinedWords]) -> bool:
         """Whether choosing this does something: a list of commands, an answer to an invitation, "Share with
         everyone". What a box suggests, a tab, a row and a country do nothing. A form with a button of its own waits
-        for that, so in one only what answers somebody counts."""
+        for that, so in one only what answers somebody counts. A switch says what will be from now on ("Allow
+        notifications", "Send me a weekly summary"), so it has to be called by the act and no more ("Send")."""
         t, name = look.t, _flat(parts)
         ticked = look.role in _TICKS or look.type in ("checkbox", "radio")
-        if not ticked and look.role not in _OPTIONS and look.tag != "option":
+        if not ticked and look.role not in (*_OPTIONS, "switch") and look.tag != "option":
             return False
         if self._terms.anywhere(parts) or (t.list_box is not None and self._only_suggests(look)):
             return False

@@ -373,6 +373,13 @@ CLICKS = [
     (Target(**at(), role="checkbox", name="Subscribe to the newsletter"), NOTHING),
     (Target(**at(), role="radio", name="Pay by card"), NOTHING),
     (Target(**at(), role="switch", name="Share with everyone"), LEAVING),
+    # A switch says what will be from now on, and nobody hears of these.
+    *[(Target(**at(), role="switch", tag="button", name=n, **more), NOTHING) for more in ({}, {"typed": True}) for n in (
+        "Allow notifications", "Send me a weekly summary", "Follow system theme", "Share usage data",
+        "Notify me about new sign-ins", "Allow cookies from this site", "Update automatically")],
+    *[(Target(**at(), role="switch", tag="button", name=n), LEAVING) for n in (
+        "Make public", "Share my location", "Share with my team", "Go live", "Publish", "Notify everyone")],
+    (Target(**at(), role="switch", tag="button", submit=True, form=True, name="Send me a weekly summary"), LEAVING),
     (Target(**at(), role="", tag="input", input_type="submit", name="Send"), LEAVING),
     (Target(**at(), role="tab", name="Send", submit=True), LEAVING),
     (Target(**at(), role="heading", name="Order your copy today"), NOTHING),
