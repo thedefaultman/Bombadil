@@ -305,7 +305,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from . import (autopilot, browser, cards, config, dev, finder, homefix, hypr, launcher, narrate, notifications, outbox,
-               paths, procs, providers, rest, signin, snapshots, sysmap, version, voice, watch)
+               paths, procs, providers, recovery_card, rest, signin, snapshots, sysmap, version, voice, watch)
 from .autopilot import Autopilot
 from .awake import Awake, jobs_work, sessions_work
 from .away import Away
@@ -474,6 +474,9 @@ class AgentD:
         self._hold = 0                              # undo/restart/shutdown running: start no turn
         self._exclusive = asyncio.Lock()
         self.voice = voice.Voice(self)
+        # The disk's recovery key card, and the line after a start that went back (recovery_card.py).
+        self.keycard = recovery_card.KeyCard(self)
+        self.recovered = recovery_card.Recovered(self)
         self._tasks: set[asyncio.Task] = set()      # local actions and stops running beside the reader
         self._files: TurnFiles | None = None        # what the running turn wrote and read
         self._poking: asyncio.Task | None = None    # the last note to the brain, still going
@@ -660,6 +663,7 @@ class AgentD:
                   "processes stands between a shell and a press", file=sys.stderr, flush=True)
         self._loop = asyncio.get_running_loop()
         self._say_recovered()
+        self.recovered.say()   # a start that went back by itself says so, before anybody is here to hear it
         server = await asyncio.start_unix_server(self._client, path=str(self.socket_path), limit=LINE_LIMIT)
         tasks = [asyncio.create_task(t) for t in (self._worker(), self._watch_apps(), self._mail_watch.run(),
                                                   self._connect_watch.run(), self._dev_signals(), self._dev_watch(),
@@ -778,6 +782,13 @@ class AgentD:
                                           "text": "Connecting a service is yours to do. It cannot be done from an "
                                                   "agent's turn."})
                 return
+            if (action is not None and action.kind in ("newkey", "showkey")
+                    and (msg.get("asked_by") or not await self._persons(writer))):
+                # The key opens the disk: a turn does not get the card, or a new one, by asking.
+                await self._send(writer, {"type": "event", "kind": "error",
+                                          "text": "The recovery key is yours to see. It cannot be asked for from an "
+                                                  "agent's turn."})
+                return
             if action is not None and action.kind == "noticed" and not await self._persons(writer):
                 # Hiding what Bombadil noticed is the person's to say, as every press on the card is. A turn may
                 # open the window, as it may open any app; what the person hid stays hidden.
@@ -859,6 +870,8 @@ class AgentD:
             await self._card_message(msg, writer)
         elif isinstance(t, str) and t in voice.TYPES:
             await self.voice.handle(t, msg, writer)
+            if t == "bar":
+                await self.keycard.on_bar(writer)
         elif t == "desk":
             await self._desk_op(msg, writer)
         elif t == "desk-tool":
@@ -887,6 +900,8 @@ class AgentD:
             await self._proposal_op(msg, writer)
         elif t == "card_action":
             self._background(self._card_action(msg, writer))
+        elif t in ("recovery_saved", "recovery_later"):
+            self._background(self.keycard.handle(t, writer))
         elif t == "notification":
             await self._notification(msg, writer)
         elif t == "notice_action":
@@ -1694,6 +1709,7 @@ class AgentD:
         elif msg["type"] == "notice_end":
             self.notifier.notice_ended(msg["id"])
             self.autopilot.notice_ended(msg["id"], bool(msg.get("room")))
+            self.recovered.notice_ended(msg["id"], bool(msg.get("room")))
 
     def _notices_kick(self):
         if self.notices.next_expiry() is not None and (self._notices_task is None or self._notices_task.done()):
@@ -2025,6 +2041,14 @@ class AgentD:
             return
         if action.kind in ("autopilot", "kept"):
             await self._autopilot_word(action, typed)
+            return
+        if action.kind in ("newkey", "showkey"):
+            await self.event("local", turn=None, action=action.kind, phase="start", text=self.launcher.doing(action))
+            ok, text = await self.keycard.word(action.kind)
+            await self.event("local", turn=None, action=action.kind, phase="done", ok=ok, text=text)
+            self._log_line({"t": time.time(), "kind": "local", "prompt": typed, "action": action.kind,
+                            "target": action.target, "result": text, "ok": ok,
+                            **_local_keys(action, action.kind, via)})
             return
         if action.kind == "stop":
             of = self._turn_id()

@@ -1,0 +1,114 @@
+#!/bin/sh
+# A start that fails puts itself back (docs/architecture/recovery.md).
+#
+# This writes the part of grub.cfg that counts the starts and offers the way back. GRUB has no arithmetic,
+# so the count is a small state machine over `bombadil_try` in grubenv on the EFI partition, which no undo
+# changes. `bombadil-boot-ok.service` sets it back to 0 once the desktop is up (src/bombadil/recovery.py),
+# which also writes the restore points the entries name: the newest changes (bombadil_t1..t3 with labels
+# bombadil_l1..l3), the last start that worked (bombadil_good) and the one before it (bombadil_prev).
+#
+#   try ""/0  this start is counted 1; nothing shows
+#   try 1     the start before did not work: the menu shows for 10 seconds, the usual entry first
+#   try 2     it failed twice: GRUB takes back the newest change by itself, or goes to the last good start
+#   try 3     that did not start either: the last good start by itself
+#   try 4     nothing left to try by itself: the menu waits 30 seconds
+#
+# Each entry starts the restore point's own kernel and initramfs with bombadil.rollback=N; the initramfs
+# swaps @ for it before the system is mounted (/usr/lib/initcpio/bombadil). Nothing here may stop
+# grub-mkconfig: a menu without this still starts the computer.
+lib="${pkgdatadir:-/usr/share/grub}/grub-mkconfig_lib"
+[ -r "$lib" ] || exit 0
+# shellcheck source=/dev/null
+. "$lib"
+# Only an installed Bombadil: a btrfs root that is the @ subvolume.
+root_path=$(make_system_path_relative_to_its_root / 2>/dev/null) || exit 0
+[ "$root_path" = /@ ] || exit 0
+[ -n "${GRUB_DEVICE:-}" ] || exit 0
+access=$(prepare_grub_to_access_device "${GRUB_DEVICE}" 2>/dev/null) || exit 0
+[ -n "$access" ] || exit 0
+
+if [ -n "${GRUB_DEVICE_UUID:-}" ] && [ "${GRUB_DISABLE_LINUX_UUID:-}" != true ]; then
+  device="UUID=${GRUB_DEVICE_UUID}"
+else
+  device="${GRUB_DEVICE}"
+fi
+# The kernel arguments of 10_linux's entry. rootflags comes once, whether or not the main script put it in.
+args="root=${device} rw rootflags=subvol=@"
+# shellcheck disable=SC2086  # the defaults are a list of words
+for word in ${GRUB_CMDLINE_LINUX:-} ${GRUB_CMDLINE_LINUX_DEFAULT:-}; do
+  case "$word" in rootflags=*) ;; *) args="$args $word" ;; esac
+done
+
+cat <<EOF
+# A start that fails puts itself back (/etc/grub.d/12_bombadil_recovery, from the bombadil package).
+# Opening the disk comes before the count, so a password that was never typed is not a failed start.
+set bombadil_root="\$root"
+${access}
+set bombadil_auto=
+if [ -f /@/var/lib/bombadil/recovery/armed -a -s "\$prefix/grubenv" ]; then
+  if [ "\$bombadil_try" = "" -o "\$bombadil_try" = "0" ]; then
+    set bombadil_try=1
+  elif [ "\$bombadil_try" = "1" ]; then
+    set bombadil_try=2
+    set timeout_style=menu
+    set timeout=10
+  elif [ "\$bombadil_try" = "2" ]; then
+    set timeout_style=menu
+    set timeout=10
+    if [ -n "\$bombadil_t1" ]; then
+      set default=bombadil-step
+      set bombadil_auto=bombadil.auto=1
+      set bombadil_try=3
+    elif [ -n "\$bombadil_good" ]; then
+      set default=bombadil-good
+      set bombadil_auto=bombadil.auto=1
+      set bombadil_try=4
+    else
+      set bombadil_try=4
+    fi
+  elif [ "\$bombadil_try" = "3" ]; then
+    set timeout_style=menu
+    set timeout=10
+    if [ -n "\$bombadil_good" ]; then
+      set default=bombadil-good
+      set bombadil_auto=bombadil.auto=1
+    fi
+    set bombadil_try=4
+  else
+    set timeout_style=menu
+    set timeout=30
+  fi
+  save_env bombadil_try
+fi
+set root="\$bombadil_root"
+# A menu entry sees only what is exported.
+export bombadil_auto bombadil_t1 bombadil_t2 bombadil_t3 bombadil_good bombadil_prev
+EOF
+
+# entry VARIABLE ID TITLE [auto]: one way back, shown only when VARIABLE names a restore point. `auto`
+# marks the entries GRUB picks by itself, so the system can say the computer went back on its own.
+entry() {
+  auto=
+  [ -z "${4:-}" ] || auto=" \$bombadil_auto"
+  cat <<EOF
+if [ -n "\$$1" ]; then
+  menuentry "$3" --class bombadil --class gnu-linux --class os \$menuentry_id_option '$2' {
+$(printf '%s\n' "$access" | sed 's/^/    /')
+    linux /@snapshots/\$$1/snapshot/boot/vmlinuz-linux ${args} bombadil.rollback=\$$1${auto}
+    initrd /@snapshots/\$$1/snapshot/boot/initramfs-linux.img
+  }
+fi
+EOF
+}
+
+# The titles are GRUB's to fill in, so they are quoted here.
+# shellcheck disable=SC2016
+entry bombadil_t1 bombadil-step 'Go back to before: ${bombadil_l1}' auto
+# shellcheck disable=SC2016
+entry bombadil_t2 bombadil-step-2 'Go back to before: ${bombadil_l2}'
+# shellcheck disable=SC2016
+entry bombadil_t3 bombadil-step-3 'Go back to before: ${bombadil_l3}'
+# shellcheck disable=SC2016
+entry bombadil_good bombadil-good 'Go back to the last start that worked (${bombadil_good_at})' auto
+# shellcheck disable=SC2016
+entry bombadil_prev bombadil-prev 'Go back to an earlier start (${bombadil_prev_at})'

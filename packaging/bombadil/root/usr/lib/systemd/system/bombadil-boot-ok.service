@@ -1,0 +1,17 @@
+[Unit]
+Description=Bombadil: mark this start as one that worked, once the desktop is up
+Documentation=file:///usr/share/bombadil/src/bombadil/recovery.py
+ConditionPathExists=!/run/archiso
+ConditionPathIsMountPoint=/efi
+RequiresMountsFor=/efi /.snapshots
+After=bombadil-boot-snapshot.service greetd.service
+# The boot menu's list of restore points is kept current while this system marks its starts.
+Wants=bombadil-restore-points.path
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/bombadil-boot watch
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target

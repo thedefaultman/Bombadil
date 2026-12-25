@@ -16,6 +16,8 @@ dosfstools
 snapper
 grub
 efibootmgr
+# the recovery key card's QR code
+qrencode
 networkmanager
 sudo
 git

@@ -34,6 +34,7 @@ ShellRoot {
     // or was clicked. Super and a click on the pill clear it, so they always mean the pill.
     property bool cardKeys: false
     property string welcomeOn: ""
+    property string keyOn: ""      // the screen the recovery key card came up on
     // Reduced motion (BOMBADIL_REDUCE_MOTION=1): the stone pulses instead of rolling and knocking, and
     // everything else that moves goes instant. The kit's Theme holds the switch for every surface.
     readonly property bool reducedMotion: Quickshell.env("BOMBADIL_REDUCE_MOTION") === "1"
@@ -52,6 +53,8 @@ ShellRoot {
         onAiOpenChanged: if (aiOpen) { deskState.closeWidgets(); loopState.closeCard() }   // one card over the pill at a time
         onAsked: root.summonKeep()
         onWelcomeShown: root.welcomeOn = root.focusedScreen()
+        // The recovery key card comes up on the focused screen; it takes no keyboard.
+        onRecoveryKeyChanged: if (recoveryKey !== null) root.keyOn = root.focusedScreen()
         // A full-screen window in front: a greeting is dropped rather than drawn over it.
         fullscreen: !!(Hyprland.focusedMonitor && Hyprland.focusedMonitor.activeWorkspace && Hyprland.focusedMonitor.activeWorkspace.hasFullscreen)
     }
@@ -122,6 +125,7 @@ ShellRoot {
     DeskState {
         id: deskState
         pill: pillState
+        cardsUp: pillState.recoveryKey !== null && !pillState.busy   // the Tips card waits for the key card
         onOutgoing: msg => root.write(msg)
         onWindowOpened: pillState.windowOpened()
         // The words "widgets" put the card above the pill, and the pill takes the keyboard for it (every time:
@@ -404,6 +408,7 @@ ShellRoot {
             readonly property bool summoned: root.summonedOn !== "" && root.summonedOn === modelData.name
             readonly property bool cardHere: root.cardOn === "" || root.cardOn === modelData.name || !root.hasScreen(root.cardOn)
             readonly property bool welcomeHere: root.welcomeOn === "" || root.welcomeOn === modelData.name || !root.hasScreen(root.welcomeOn)
+            readonly property bool keyHere: root.keyOn === "" || root.keyOn === modelData.name || !root.hasScreen(root.keyOn)
             // The desk narrows the pill and turns it into a capsule under a full-screen window on the
             // screen it lives on; the pill on another screen is as it always was.
             readonly property bool onDesk: modelData.name === root.deskScreen
@@ -449,6 +454,7 @@ ShellRoot {
                 Region { item: statusLine }
                 // (a hidden item keeps its last place)
                 Region { item: personaCard.visible ? personaCard : null }
+                Region { item: recoveryCard.visible ? recoveryCard : null }
                 Region { item: foundChips.visible ? foundChips : null }
                 Region { item: noticedChip }
                 Region { item: noticedCard }
@@ -662,6 +668,17 @@ ShellRoot {
                         root.release()
                         input.forceActiveFocus()
                     }
+                }
+
+                // The disk's recovery key, once, after the first installed start (recovery_card.py in agentd).
+                RecoveryCard {
+                    id: recoveryCard
+                    pill: pillState
+                    here: win.keyHere
+                    suppressed: win.capsule || widgetsCard.shown || (noticedCard.shown && loopState.kept)
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: 560
+                    Layout.alignment: Qt.AlignHCenter
                 }
 
                 // While the AI rests: what the sentence you typed nearly names on this computer (an app, a

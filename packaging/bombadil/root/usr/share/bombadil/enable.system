@@ -8,3 +8,6 @@ bombadil-smoke.service
 bluetooth.service
 power-profiles-daemon.service
 cups.socket
+# The way back from a failed start (docs/architecture/recovery.md): each does nothing off an installed system.
+bombadil-boot-snapshot.service
+bombadil-boot-ok.service

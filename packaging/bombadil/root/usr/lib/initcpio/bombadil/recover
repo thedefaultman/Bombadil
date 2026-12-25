@@ -1,0 +1,34 @@
+#!/usr/bin/bash
+# In the initramfs, before the system is mounted: put back the restore point the boot menu's entry names with
+# bombadil.rollback=N (docs/architecture/recovery.md). The started system reads the file left in /run and says
+# what was undone. This never stops the start: a way back that fails starts the system as it was.
+PATH=/usr/lib/bombadil/bin:/usr/bin:/bin
+export TMPDIR=/run
+run=/run/bombadil-recovery
+mkdir -p "$run"
+# Tells the started system that this initramfs can do a way back, so it may offer and take them.
+: >"$run/initrd-ready"
+
+n="" auto="" root=""
+read -r -a words </proc/cmdline
+for word in "${words[@]}"; do
+  case $word in
+    bombadil.rollback=*) n=${word#*=} ;;
+    bombadil.auto=*) auto=${word#*=} ;;
+    root=*) root=${word#root=} ;;
+  esac
+done
+[[ "$n" =~ ^[0-9]+$ ]] || exit 0
+
+case $root in
+  UUID=*) device=/dev/disk/by-uuid/${root#UUID=} ;;
+  PARTUUID=*) device=/dev/disk/by-partuuid/${root#PARTUUID=} ;;
+  *) device=$root ;;
+esac
+# The unit runs after the root device is there; a slow udev is given a little longer.
+for _ in {1..300}; do [[ -e "$device" ]] && break; sleep 0.1; done
+
+ok=0
+if bash /usr/lib/bombadil/bombadil-rollback --device "$device" "$n"; then ok=1; fi
+printf 'n=%s\nauto=%s\nok=%s\n' "$n" "${auto:-0}" "$ok" >"$run/rolled-back"
+exit 0

@@ -567,7 +567,7 @@ def test_the_record_says_what_was_installed_where_the_zone_came_from_and_what_is
     assert rec["layout"] == 1 and rec["mode"] == "fresh" and rec["encrypted"] is False
     assert rec["timezone"] == "Europe/Lisbon" and rec["timezone_source"] == "detected"
     assert rec["target_kind"] == "usb" and rec["recovery_key_pending"] is False and rec["kept_aside"] == []
-    assert not (target / "var/lib/bombadil/recovery-key").exists()
+    assert not (target / "var/log/bombadil/recovery-key").exists()
     assert rec["drivers"] == []
 
 
@@ -619,11 +619,23 @@ def test_a_refresh_with_no_usable_old_record_starts_the_count_from_now(tmp_path,
 
 def test_a_recovery_key_waits_for_its_first_showing_and_only_the_owner_can_read_it(tmp_path):
     rec, target = record(tmp_path, recovery="abcdefgh-abcdefgh-abcdefgh-abcdefgh-abcdefgh-abcdefgh-abcdefgh-abcdefgh")
-    key = target / "var/lib/bombadil/recovery-key"
+    key = target / "var/log/bombadil/recovery-key"
     assert rec["recovery_key_pending"] is True and rec["encrypted"] is True
     assert stat.S_IMODE(key.stat().st_mode) == 0o600 and key.read_text().startswith("abcdefgh-")
+    assert stat.S_IMODE(key.parent.stat().st_mode) == 0o700
+    # /var/log is its own subvolume, so no restore point of the system keeps a copy.
+    assert not (target / "var/lib/bombadil/recovery-key").exists()
     # The record itself never holds the key.
     assert "abcdefgh" not in (target / "var/lib/bombadil/install.json").read_text()
+
+
+def test_a_key_that_was_not_shown_yet_moves_out_of_the_new_system_in_a_refresh(tmp_path):
+    early = tmp_path / "target/var/lib/bombadil/recovery-key"
+    early.parent.mkdir(parents=True)
+    early.write_text("abcdefgh-abcdefgh-abcdefgh-abcdefgh-abcdefgh-abcdefgh-abcdefgh-abcdefgh\n")
+    rec, target = record(tmp_path, mode="refresh")
+    assert rec["recovery_key_pending"] is True and not early.exists()
+    assert (target / "var/log/bombadil/recovery-key").read_text().startswith("abcdefgh-")
 
 
 def test_the_recovery_key_is_shown_on_the_screen_and_never_goes_through_the_log(tmp_path):
@@ -1871,3 +1883,34 @@ def test_with_the_disk_behind_intels_raid_mode_it_says_where_to_look(tmp_path):
     r = sh("guided", env={"BOMBADIL_SYS": str(s.root), "BOMBADIL_CMDLINE_FILE": "/dev/null"}, path_first=shims,
            input="", check=False)
     assert r.returncode != 0 and "no disk here" in r.stderr and "AHCI" in r.stderr
+
+
+def kept_root(top, stamp, marker, *, kernel=True):
+    """A root an undo or a way back kept aside."""
+    d = top / f"@.undone-{stamp}"
+    (d / "boot").mkdir(parents=True)
+    if kernel:
+        (d / "boot/vmlinuz-linux").write_text("kernel")
+    (d / "marker").write_text(marker)
+    return d
+
+
+def test_undone_puts_back_what_the_last_way_back_took_away(tmp_path):
+    top, shims = rollback_fixture(tmp_path)
+    kept_root(top, "20260930-100000", "an older one")
+    kept_root(top, "20261001-100000", "the one before the way back")
+    r, after = run_rollback(tmp_path, top, shims, "undone")
+    assert r.returncode == 0, r.stderr
+    assert (after / "@/marker").read_text() == "the one before the way back"
+    # Nothing is lost: the current root is kept in turn, and the older one stays where it was.
+    kept = sorted((p / "marker").read_text() for p in after.iterdir() if p.name.startswith("@.undone-"))
+    assert kept == ["an older one", "current"]
+
+
+def test_undone_is_refused_when_nothing_was_undone_or_the_kept_root_cannot_start(tmp_path):
+    top, shims = rollback_fixture(tmp_path)
+    r, _ = run_rollback(tmp_path, top, shims, "undone")
+    assert r.returncode == 1 and "nothing was undone" in r.stderr
+    kept_root(top, "20261001-100000", "no kernel", kernel=False)
+    r, after = run_rollback(tmp_path, top, shims, "undone")
+    assert r.returncode == 1 and "no kernel" in r.stderr and (after / "@/marker").read_text() == "current"

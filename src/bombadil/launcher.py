@@ -68,6 +68,9 @@ CORE_COMMANDS = {
     "sleep": ["sleep", "go to sleep", "suspend"],
     "restart": ["restart", "reboot", "restart the computer"],
     "shutdown": ["shut down", "shutdown", "power off", "poweroff"],
+    # The disk's recovery key (docs/architecture/recovery.md): the card on the desktop. agentd does these itself.
+    "newkey": ["new recovery key", "make a new recovery key"],
+    "showkey": ["recovery key", "show recovery key", "show my recovery key", "my recovery key"],
 }
 # Switch the session's model (agentd does it; it is a setting, not a turn). Checked with the core commands.
 MODEL_WORDS = {
@@ -777,6 +780,7 @@ class Launcher:
                 "mute": "Muting the sound", "unmute": "Unmuting the sound",
                 "brain": "Opening the Brain", "whyhere": "Looking it up", "version": "Looking it up",
                 "tips": "Opening Tips",
+                "newkey": "Making a new recovery key", "showkey": "Looking for your recovery key",
                 "desk": "Changing the desk", "widgets": "Opening the widgets",
                 "send": "Sending is yours"}.get(action.kind, "On it")
 
@@ -818,6 +822,7 @@ class Launcher:
                 "brain": "Could not open the Brain", "whyhere": "Could not look it up",
                 "version": "Could not look it up",
                 "tips": "Could not open Tips",
+                "newkey": "Could not make a new recovery key", "showkey": "Could not show your recovery key",
                 "desk": "Could not change the desk", "widgets": "Could not open the widgets"}.get(
                     action.kind, "That did not work")
 

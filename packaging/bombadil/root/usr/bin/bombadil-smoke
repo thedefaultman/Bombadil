@@ -789,6 +789,7 @@ repo_db_readable_by_everyone() {
 # The units the package turns on once (usr/share/bombadil/enable.system and enable.user), and the ledger that says it did.
 ledger=/var/lib/bombadil/enabled-units
 listed_units=("system bombadil-brain-watch.service" "system bombadil-connect.service" "system bombadil-smoke.service"
+              "system bombadil-boot-snapshot.service" "system bombadil-boot-ok.service"
               "system bluetooth.service" "system power-profiles-daemon.service" "system cups.socket"
               "user bombadil-brain.service" "user bombadil-browserd.service" "user bombadil-mail.service")
 ledger_has_the_listed() { local got want; got=$(sort "$ledger" 2>&1); want=$(printf '%s\n' "${listed_units[@]}" | sort); echo "$got"; [[ "$got" == "$want" ]]; }
@@ -798,7 +799,7 @@ ledger_has_the_listed() { local got want; got=$(sort "$ledger" 2>&1); want=$(pri
 unit_checks() {
   local p=$1 off=${2:-} u
   for u in bombadil-brain-watch.service bombadil-connect.service bombadil-smoke.service bluetooth.service \
-           power-profiles-daemon.service cups.socket; do
+           power-profiles-daemon.service cups.socket bombadil-boot-snapshot.service bombadil-boot-ok.service; do
     check "$p-system-unit-${u%.*}-enabled" prints enabled systemctl is-enabled "$u"
   done
   for u in bombadil-brain bombadil-browserd bombadil-mail; do
@@ -1045,6 +1046,12 @@ layout_checks() {
   # The boot menu Esc shows has the way out of a black screen, on this same system and disk.
   safe_graphics_entry() { sed -n "/^menuentry 'Bombadil (safe graphics)'/,/^}/p" /efi/grub/grub.cfg | tee /dev/stderr | grep -q 'subvol=@.* nomodeset'; }
   check layout-safe-graphics-entry safe_graphics_entry
+  # The way back from a failed start (docs/architecture/recovery.md): the swap is in the initramfs, the menu names
+  # the ways back, and this start, once the desktop is up, is marked as the last one that worked.
+  check layout-recovery-initramfs bash -c 'l=$(lsinitcpio /boot/initramfs-linux.img) && grep -q "usr/lib/bombadil/recover$" <<<"$l" && grep -q initrd.target.wants/bombadil-rollback.service <<<"$l" && grep -q "usr/lib/bombadil/bin/mv$" <<<"$l"'
+  check layout-recovery-menu bash -c 'grep -q "bombadil.rollback=" /efi/grub/grub.cfg && grep -q "bombadil-good" /efi/grub/grub.cfg && grub-editenv /efi/grub/grubenv list >/dev/null'
+  marked_good() { grub-editenv /efi/grub/grubenv list | tee /dev/stderr | grep -q '^bombadil_good=' && test -e /var/lib/bombadil/recovery/armed; }
+  check layout-recovery-marked wait_for 180 marked_good
   # The drivers the installer added are the ones it wrote down, each with its module for this kernel. Their files, and what
   # only the stick does with them, did not come along.
   drivers_recorded() { python3 -c 'import json; print(" ".join(json.load(open("/var/lib/bombadil/install.json"))["drivers"]))'; }
@@ -1063,7 +1070,7 @@ layout_checks() {
     check layout-encrypted bash -c 'cryptsetup status root | grep -q "type: *LUKS2"'
     check layout-three-ways-in bash -c 'dev=$(cryptsetup status root | awk "/device:/ {print \$2}"); [[ "$(cryptsetup luksDump "$dev" | grep -cE "^ +[0-9]+: luks2")" == 3 ]]'
     check layout-key-in-initramfs bash -c 'lsinitcpio /boot/initramfs-linux.img | grep -q etc/cryptsetup-keys.d/root.key'
-    check layout-recovery-key-waits bash -c 'test "$(stat -c %a /var/lib/bombadil/recovery-key)" = 600'
+    check layout-recovery-key-waits bash -c 'test "$(stat -c %a /var/log/bombadil/recovery-key)" = 600 && bombadil-recovery-key show | grep -q "\"qr\": \[\"1"'
     check layout-record-encrypted python3 -c 'import json; d=json.load(open("/var/lib/bombadil/install.json")); assert d["encrypted"] and d["recovery_key_pending"] and d["timezone_source"] == "detected" and d["timezone"] == "Europe/Lisbon", d'
     check layout-hostname bash -c '[[ "$(cat /etc/hostname)" == smoke-laptop ]]'
     check layout-carry-list bash -c 'test "$(cat /home/user/.claude/credentials.json)" = stick-login && test ! -e /home/user/Apps/demo && test ! -e /home/user/Notes'

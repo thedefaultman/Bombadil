@@ -319,7 +319,7 @@ def test_the_smokes_unit_lists_are_the_packages_own():
         [f"system {u}" for u in enable_list("enable.system")]
         + [f"user {u}" for u in enable_list("enable.user")]
     )
-    assert len(enable_list("enable.system")) + len(enable_list("enable.user")) == 9
+    assert len(enable_list("enable.system")) + len(enable_list("enable.user")) == 11
     loops = re.findall(r"for u in ([a-z. -]+); do", smoke_function("unit_checks").replace("\\\n", " "))
     system, user, static = (set(words.split()) for words in loops)
     assert system == set(enable_list("enable.system"))   # by their whole names: one of them is a socket
