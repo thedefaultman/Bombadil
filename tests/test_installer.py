@@ -1478,6 +1478,7 @@ def guided_session(tmp_path, answers, disks=DISKS, then=""):
     """Run guided() with `answers` typed, and print what it decided: the plan, and the password as read back."""
     shims = tmp_path / "shims"
     shim(shims, "lsblk", f"cat <<'EOF'\n{json.dumps(disks)}\nEOF")
+    shim(shims, "timedatectl", "echo UTC")   # the live system's zone, not that of the machine running the tests
     zones = tmp_path / "zoneinfo"
     for z in ("UTC", "Europe/Lisbon"):
         (zones / z).parent.mkdir(parents=True, exist_ok=True)
