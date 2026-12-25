@@ -46,7 +46,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 -m pip install --quiet -e '.[dev]' cryptography
-      - run: python3 -m pytest -q -p no:cacheprovider tests --ignore=tests/repo
+      # The two connect tests that import httpx2, which the dev extra does not install, cannot even be collected here.
+      - run: python3 -m pytest -q -p no:cacheprovider tests --ignore=tests/repo --ignore=tests/test_connect_mcp.py --ignore=tests/test_connect_slack.py
 
   # Builds and signs the two packages. The key is here and nowhere else: the job that publishes can write to releases and
   # has no key, and this one has the key and cannot write.

@@ -1,0 +1,65 @@
+# Moves a build from the testing channel to the stable channel. By the owner's rule (docs/architecture/releases.md) that is
+# the newest build that has been in testing three days with nothing reverted since; the check runs every day. The first
+# build in stable, and any build the rule would not pick, are the owner's call: run this by hand and name the build.
+name: Promote to stable
+
+on:
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+    inputs:
+      build:
+        description: 'A build of the testing channel to promote now (for example 2026.12.25-131), or newest for testing''s newest. Leave empty for the three-day rule.'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+# The same queue as the publish of a build: only one thing changes a channel at a time.
+concurrency:
+  group: publish-packages
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BUILD: ${{ inputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Choose the build
+        id: choose
+        run: |
+          mkdir -p "$RUNNER_TEMP/channels"
+          for tag in testing stable; do
+            gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern builds.json --dir "$RUNNER_TEMP/channels/$tag" 2>/dev/null || true
+            [[ -f "$RUNNER_TEMP/channels/$tag/builds.json" ]] || echo '{"builds": []}' > "$RUNNER_TEMP/channels/$tag/builds.json"
+          done
+          args=()
+          case "$BUILD" in
+            '') ;;
+            newest) args=(--newest) ;;
+            *) args=(--id "$BUILD") ;;
+          esac
+          id="$(python3 scripts/release/channels.py choose --testing "$RUNNER_TEMP/channels/testing/builds.json" \
+                  --stable "$RUNNER_TEMP/channels/stable/builds.json" --git-dir . --branch HEAD \
+                  --now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${args[@]}" 2> "$RUNNER_TEMP/why")" || { cat "$RUNNER_TEMP/why"; exit 1; }
+          cat "$RUNNER_TEMP/why"
+          { echo "### Promote to stable"; echo; sed 's/^/- /' "$RUNNER_TEMP/why"; } >> "$GITHUB_STEP_SUMMARY"
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+      - name: Put it in the stable channel
+        if: steps.choose.outputs.id != ''
+        env:
+          ID: ${{ steps.choose.outputs.id }}
+        run: scripts/release/publish.sh promote "$ID"
