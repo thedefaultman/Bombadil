@@ -33,7 +33,12 @@ flowchart LR
   with the command under it, and the turn's restore point takes it back. Nothing is installed in the background. On the
   live stick there is no room for LibreOffice and the skill says so.
 - **Changing a file** goes through LibreOffice without a window (`scripts/office.py`), which keeps what `openpyxl` and
-  `python-docx` would drop: charts, pivot tables, tracked changes, macros.
+  `python-docx` would drop: charts, pivot tables, tracked changes. The one exception is a workbook with macros:
+  LibreOffice writes an `.xlsm`'s macros afresh and loses forms, references and what ties code to a sheet, so the helper
+  refuses to save one and the skill changes its cells with `openpyxl` (`keep_vba=True`), which carries the macros over
+  byte for byte but can lose pictures and charts. `.docm` and `.pptm` keep their macros through LibreOffice.
+- **LibreOffice leaves with its helper.** It runs in the caller's process group, so whatever stops the caller stops it,
+  and any of its processes still there after it was asked to quit is killed by the profile it was started with.
 
 ### The rule the helper keeps
 

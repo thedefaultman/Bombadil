@@ -29,9 +29,11 @@ FILTERS = {
     ".docx": "MS Word 2007 XML", ".doc": "MS Word 97", ".odt": "writer8", ".rtf": "Rich Text Format",
     ".pptx": "Impress MS PowerPoint 2007 XML", ".ppt": "MS PowerPoint 97", ".odp": "impress8",
     # With their macros, which the endings above would drop.
-    ".xlsm": "Calc MS Excel 2007 VBA XML", ".docm": "MS Word 2007 XML VBA",
-    ".pptm": "Impress MS PowerPoint 2007 XML VBA",
+    ".docm": "MS Word 2007 XML VBA", ".pptm": "Impress MS PowerPoint 2007 XML VBA",
 }
+# LibreOffice writes a workbook's macros afresh, and forms, references and what ties code to a sheet are lost.
+NOT_WRITTEN = {".xlsm": "LibreOffice would break this workbook's macros: change its cells with openpyxl, "
+                        "keep_vba=True, and save it beside (see the skill)"}
 PDF = {"Calc": "calc_pdf_Export", "Text": "writer_pdf_Export", "Presentation": "impress_pdf_Export"}
 
 
@@ -57,6 +59,24 @@ def _prop(name, value):
     return p
 
 
+def _given(path) -> Path:
+    """The name LibreOffice is handed: the folder followed to where it is, the file under the name it was asked by
+    (LibreOffice tells what a file is from its ending, which a link's target may not have)."""
+    path = Path(path)
+    return path.parent.resolve() / path.name
+
+
+def _left(mark: str):
+    """The processes still running that were started with `mark`: `soffice` is a launcher, and the program itself
+    is its child, which outlives it when it is killed."""
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        with contextlib.suppress(OSError):
+            if mark.encode() in (entry / "cmdline").read_bytes():
+                yield int(entry.name)
+
+
 def _url(path) -> str:
     import uno
 
@@ -74,10 +94,11 @@ def opened(path, *, read_only: bool = False):
 
     with tempfile.TemporaryDirectory(prefix="bombadil-office-", ignore_cleanup_errors=True) as profile:
         pipe = f"bombadil-office-{os.getpid()}-{time.monotonic_ns()}"
+        mine = f"-env:UserInstallation={Path(profile).as_uri()}"
+        # In the caller's process group, so that whatever stops the caller's whole group stops LibreOffice too.
         office = subprocess.Popen(
-            ["soffice", "--headless", "--norestore", "--nologo", f"--accept=pipe,name={pipe};urp;",
-             f"-env:UserInstallation={Path(profile).as_uri()}"],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            ["soffice", "--headless", "--norestore", "--nologo", f"--accept=pipe,name={pipe};urp;", mine],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         desktop = None
         try:
             local = uno.getComponentContext()
@@ -94,7 +115,7 @@ def opened(path, *, read_only: bool = False):
                 raise RuntimeError("LibreOffice did not start in 30 seconds")
             desktop = ctx.ServiceManager.createInstanceWithContext("com.sun.star.frame.Desktop", ctx)
             flags = [_prop("Hidden", True)] + ([_prop("ReadOnly", True)] if read_only else [])
-            doc = desktop.loadComponentFromURL(_url(Path(path).resolve()), "_blank", 0, tuple(flags))
+            doc = desktop.loadComponentFromURL(_url(_given(path)), "_blank", 0, tuple(flags))
             if doc is None:
                 raise RuntimeError(f"LibreOffice could not open {Path(path).name}")
             try:
@@ -107,9 +128,9 @@ def opened(path, *, read_only: bool = False):
                     desktop.terminate()
             with contextlib.suppress(subprocess.TimeoutExpired):
                 office.wait(timeout=20)
-            # `soffice` is a launcher: the program itself is its child, and would outlive it. Its whole group goes.
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(office.pid, signal.SIGKILL)
+            for pid in _left(mine):
+                with contextlib.suppress(ProcessLookupError):
+                    os.kill(pid, signal.SIGKILL)
             office.wait()
 
 
@@ -122,6 +143,8 @@ def _filter(doc, out: Path) -> str:
                                     "Presentation": "com.sun.star.presentation.PresentationDocument"}[kind]):
                 return name
         raise ValueError("this kind of document cannot be saved as PDF")
+    if suffix in NOT_WRITTEN:
+        raise ValueError(NOT_WRITTEN[suffix])
     if suffix not in FILTERS:
         raise ValueError(f"cannot save as {suffix or 'a file with no ending'}")
     return FILTERS[suffix]

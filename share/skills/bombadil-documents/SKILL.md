@@ -21,7 +21,8 @@ pick a name that is taken.
 |---|---|
 | A new Word document | `python-docx`. Set the font to **Calibri** (body) or **Cambria** (headings). Carlito and Caladea stand in for them here, with the same widths, so it looks the same on a colleague's computer. |
 | A new spreadsheet | `openpyxl`. Put formulas in the cells (`=SUM(B2:B4)`), not numbers you worked out yourself. |
-| Change a spreadsheet, document or slides that exist | LibreOffice (below). `openpyxl` and `python-docx` can lose what they do not understand (charts, pivot tables, tracked changes, macros), and LibreOffice keeps it. A file with macros keeps its ending (`.xlsm`, `.docm`, `.pptm`): saved as `.xlsx` or `.docx` they are gone. |
+| Change a spreadsheet, document or slides that exist | LibreOffice (below). `openpyxl` and `python-docx` can lose what they do not understand (charts, pivot tables, tracked changes, macros), and LibreOffice keeps it. A file with macros keeps its ending: saved as `.xlsx` or `.docx` they are gone. |
+| Change a workbook with macros (`.xlsm`) | `openpyxl.load_workbook(src, keep_vba=True)`, saved to `office.beside(src)`: the macros stay as they are. Not LibreOffice, which writes them afresh and breaks them. openpyxl can lose pictures and charts, so say so if the file has them. `.docm` and `.pptm` go through LibreOffice. |
 | Read a PDF | `pdftotext -layout file.pdf -`. To look at a page: `pdftoppm -r 80 -png -f 2 -l 2 file.pdf /tmp/page`. |
 | Combine, split, rotate, fill a form in a PDF | `pypdf`. |
 | `.docx`, `.xlsx`, `.pptx` to PDF | LibreOffice (below), saving with a `.pdf` name. |

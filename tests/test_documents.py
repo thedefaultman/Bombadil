@@ -4,6 +4,8 @@
 import datetime
 import importlib.util
 import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -124,12 +126,36 @@ def test_the_name_says_which_format_is_written():
     helper = office()
     assert helper._filter(Document(), Path("a.XLSX")) == "Calc MS Excel 2007 XML"
     assert helper._filter(Document(), Path("a.docx")) == "MS Word 2007 XML"
-    for ending in (".xlsm", ".docm", ".pptm"):      # a file with macros is saved with them
+    for ending in (".docm", ".pptm"):      # a file with macros is saved with them
         assert "VBA" in helper._filter(Document(), Path("a" + ending))
+    with pytest.raises(ValueError, match="openpyxl, keep_vba=True"):      # LibreOffice would break a workbook's
+        helper._filter(Document(), Path("a.xlsm"))
     assert helper._filter(Document("com.sun.star.sheet.SpreadsheetDocument"), Path("a.pdf")) == "calc_pdf_Export"
     assert helper._filter(Document("com.sun.star.text.TextDocument"), Path("a.pdf")) == "writer_pdf_Export"
     with pytest.raises(ValueError, match="cannot save as .zip"):
         helper._filter(Document(), Path("a.zip"))
+
+
+def test_libreoffice_is_handed_the_name_that_was_asked_for_in_the_folder_it_leads_to(tmp_path):
+    (tmp_path / "store").mkdir()
+    (tmp_path / "store" / "blob1").write_bytes(b"a,b")
+    (tmp_path / "data.csv").symlink_to(tmp_path / "store" / "blob1")
+    (tmp_path / "deep" / "er").mkdir(parents=True)
+    (tmp_path / "shortcut").symlink_to(tmp_path / "deep" / "er")
+    helper = office()
+    assert helper._given(tmp_path / "data.csv").name == "data.csv"          # its ending says what it is
+    assert helper._given(tmp_path / "shortcut" / ".." / "x.csv") == tmp_path / "deep" / "x.csv"
+
+
+def test_what_libreoffice_left_running_is_found_by_its_profile(tmp_path):
+    mark, theirs = (f"-env:UserInstallation={(tmp_path / name).as_uri()}" for name in ("mine", "another"))
+    left, other = (subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", m]) for m in (mark, theirs))
+    try:
+        assert list(office()._left(mark)) == [left.pid]
+    finally:
+        for process in (left, other):
+            process.kill()
+            process.wait()
 
 
 def test_opening_without_libreoffice_says_to_install_it(tmp_path, monkeypatch):
