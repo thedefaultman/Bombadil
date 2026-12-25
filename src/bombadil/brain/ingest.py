@@ -25,6 +25,7 @@ import time
 from dataclasses import dataclass
 from urllib.parse import urlsplit, urlunsplit
 
+from .. import procs
 from . import actors, rules
 from .store import Store
 
@@ -154,8 +155,9 @@ class Ingest:
             self.saw(path, op, t, who, bool(ev.get("dir")), size=ev.get("size"), ino=ev.get("ino"))
 
     def written(self, events: list[dict]) -> list[tuple]:
-        """(t, path, old path, all of a folder) for each save, create, move and removal by you, a coding session or
-        an app, a thing or not: "undo" leaves these as they are (service.py, "written")."""
+        """(t, path, old path, all of a folder) for each save, create, move and removal that is not a turn's own
+        work (yours, a coding session's, an app's), a thing or not: "undo" leaves these as they are (service.py,
+        "written")."""
         rows = []
         for ev in events:
             op, path = ev.get("op"), ev.get("path")
@@ -165,7 +167,9 @@ class Ingest:
                 t = float(ev.get("t") or 0)
                 if not math.isfinite(t) or t <= 0:
                     t = time.time()
-                if self.actor_of(ev, t).kind not in ("you", "session", "app"):
+                actor = self.actor_of(ev, t)
+                if actor.kind not in ("you", "session", "app") and not (
+                        actor.kind == "turn" and self._by_hand(ev, actor, t)):
                     continue
                 old = ev.get("old") if op == "rename" else None
                 rows.append((t, os.fsencode(path), os.fsencode(old) if isinstance(old, str) else None,
@@ -173,6 +177,15 @@ class Ingest:
             except (KeyError, IndexError, TypeError, ValueError, AttributeError):
                 continue   # one malformed line never costs the batch
         return rows
+
+    def _by_hand(self, ev: dict, actor: actors.Actor, t: float) -> bool:
+        """A save from inside a turn's scope that is not that turn's own work. A window or an app that a turn opened
+        stays in that turn's scope, and what you save in it is yours; so is what something an earlier turn left
+        running writes while another turn runs."""
+        if any(procs._is_window("\0".join(actors._argv(entry))) for entry in ev.get("chain") or []):
+            return True
+        run = self.running
+        return run is not None and t >= run["start"] and actor.key != f"unit:{run['unit']}"
 
     # -- who --
 

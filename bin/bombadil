@@ -75,6 +75,15 @@ def resting(line: str | None) -> int:
     return EX_TEMPFAIL
 
 
+def agentd_listens() -> bool:
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+        try:
+            s.connect(str(paths.socket_path()))
+        except OSError:
+            return False
+    return True
+
+
 def talk(msg: dict, until: str | None = "turn_end"):
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
         try:
@@ -84,6 +93,7 @@ def talk(msg: dict, until: str | None = "turn_end"):
             return 1
         s.sendall((json.dumps(msg) + "\n").encode())
         mine = None  # the turn id agentd gave this prompt; other clients' turns are skipped
+        word = None  # the launcher word agentd took it for, if it did
         line_now = ""  # agentd's line while the AI rests: an ask made then waits for the reset
         for line in s.makefile("r"):
             ev = json.loads(line)
@@ -101,10 +111,10 @@ def talk(msg: dict, until: str | None = "turn_end"):
                 mine = ev["turn"]
                 continue
             if ev.get("type") == "local":
-                mine = "local"  # a launcher word: answered at once, no turn follows
+                mine, word = "local", ev.get("action")  # a launcher word: answered at once, no turn follows
                 continue
             if mine == "local":
-                if ev.get("kind") == "local" and ev.get("phase") == "done":
+                if ev.get("kind") == "local" and ev.get("phase") == "done" and ev.get("action", word) == word:
                     print(ev.get("text", ""), file=sys.stdout if ev.get("ok") else sys.stderr)
                     return 0 if ev.get("ok") else 1
                 continue
@@ -924,6 +934,10 @@ def main() -> int:
     elif cmd == "view":
         return pager.view(args)
     elif cmd in ("undo", "redo"):
+        # Through agentd when it listens: it ends a running turn before it undoes (a redo waits for it), and keeps
+        # Autopilot in step. A turn that asks for it itself does it here: agentd would stop that very turn.
+        if not os.environ.get("BOMBADIL_TURN_SNAPSHOT") and agentd_listens():
+            return talk({"type": "prompt", "text": cmd, "origin": "cli"})
         from bombadil import homeundo, launcher
         ok, text = launcher.Launcher(files=homeundo.HomeUndo()).run(launcher.Action(cmd))
         print(text)

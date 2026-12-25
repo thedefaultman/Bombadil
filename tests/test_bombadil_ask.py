@@ -232,3 +232,37 @@ async def test_an_ask_the_limit_stops_returns_75_with_the_resting_line(home):
     assert code == 75 and out == "" and err.startswith("Claude is at its limit until ")
     w.close()
     server.cancel()
+
+
+@pytest.mark.parametrize("word", ["undo", "redo"])
+def test_undo_in_a_terminal_goes_through_agentd_when_it_is_there(home, word, monkeypatch):
+    """agentd ends a running turn first (or has redo wait) and keeps Autopilot in step."""
+    monkeypatch.delenv("BOMBADIL_TURN_SNAPSHOT", raising=False)
+    path = paths.socket_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    srv = socket.socket(socket.AF_UNIX)
+    srv.bind(str(path))
+    srv.listen(2)
+    heard = []
+
+    def serve():
+        for _ in range(2):          # the CLI knocks, then asks
+            conn, _ = srv.accept()
+            with conn:
+                line = conn.makefile("r").readline()
+                if not line:
+                    continue
+                heard.append(json.loads(line))
+                for msg in [*READY, {"type": "local", "action": word},
+                            event("local", None, action="job", phase="done", ok=True, text="a job ended"),
+                            event("local", None, action=word, phase="done", ok=True, text=f"Did the {word}.")]:
+                    conn.sendall((json.dumps(msg) + "\n").encode())
+
+    threading.Thread(target=serve, daemon=True).start()
+    try:
+        done = subprocess.run([sys.executable, str(BOMBADIL), word], capture_output=True, text=True, timeout=10)
+    finally:
+        srv.close()
+        path.unlink(missing_ok=True)
+    assert done.returncode == 0 and done.stdout == f"Did the {word}.\n"
+    assert heard == [{"type": "prompt", "text": word, "origin": "cli"}]

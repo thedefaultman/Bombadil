@@ -362,6 +362,105 @@ def test_a_turn_that_changed_only_files_is_not_skipped_as_empty(home):
     assert lx.undo_marker()["snapshot"] == 1
 
 
+def test_redo_after_the_restart_then_undo_takes_back_the_same_turns_files_again(home, monkeypatch):
+    s, f = Root(2), Files({1: ["one.txt"], 2: ["two.txt"]})
+    lx = launcher.Launcher(snaps=s, files=f)
+    undo(lx)
+    monkeypatch.setattr(launcher, "_boot_id", lambda: "boot-2")
+    redo(lx)
+    ok, text = undo(lx)
+    assert ok and text == "two.txt is as it was before “prompt 2”."
+    assert s.rolled == [2] and f.asked == [2, 2]        # not turn 1, and the system stays as it is
+    ok, text = redo(lx)
+    assert ok and f.redone[-1][0]["paths"] == ["u/two.txt"] and s.cancelled == 0
+    undo(lx)
+    assert f.asked == [2, 2, 2]
+    undo(lx)                                            # and only then one turn further back
+    assert s.rolled == [2, 1]
+
+
+def test_a_turn_whose_files_failed_on_its_undo_is_tried_again_and_redo_still_takes_back_all(home):
+    s, f = Root(2), Broken({1: ["one.txt"], 2: ["two.txt"]})
+    lx = launcher.Launcher(snaps=s, files=f)
+    ok, text = undo(lx)
+    assert ok and text.endswith("Your files were not put back: it took too long. Say undo to try again.")
+    assert lx.undoes() is None
+    f.broken = False
+    ok, text = undo(lx)
+    assert text.startswith("two.txt is as it was before “prompt 2”.") and s.rolled == [2]
+    ok, text = redo(lx)                                 # the whole of it: the system too
+    assert ok and s.cancelled == 1 and lx.undo_marker() is None
+    assert f.redone == [[{"want": 21, "expect": 20, "paths": ["u/two.txt"]}]]
+
+
+class Held(Files):
+    """A program has books.db open until it lets go."""
+
+    held = True
+
+    def put_back(self, snap):
+        out = super().put_back(snap)
+        if self.held and snap.number == 2:
+            out.left["u/books.db"] = "a program has it open"
+        return out
+
+
+def test_a_file_a_program_held_is_put_back_by_the_next_undo_once_it_lets_go(home):
+    s, f = Root(2), Held({1: ["one.txt"], 2: ["two.txt"]})
+    lx = launcher.Launcher(snaps=s, files=f)
+    ok, text = undo(lx)
+    assert ok and text.endswith("Close the program and say undo again for the rest.")
+    f.held = False
+    ok, text = undo(lx)
+    assert text.startswith("two.txt is as it was before “prompt 2”. Its system changes go when you restart")
+    assert s.rolled == [2]
+    undo(lx)
+    assert s.rolled == [2, 1]
+
+
+def test_a_file_held_all_along_does_not_stop_undo_going_further_back(home):
+    s, f = Root(2), Held({1: ["one.txt"], 2: []})
+    lx = launcher.Launcher(snaps=s, files=f)
+    undo(lx)
+    ok, text = undo(lx)
+    assert ok and text == ("Nothing of “prompt 2” was put back; say undo again to go further back. "
+                           "Left books.db alone: a program has it open.")
+    assert s.rolled == [2]
+    undo(lx)
+    assert s.rolled == [2, 1]
+
+
+def test_after_going_back_to_a_number_undo_still_reaches_that_turns_files(home, monkeypatch):
+    s, f = Root(3), Files({1: ["one.txt"], 2: ["two.txt"], 3: ["three.txt"]})
+    lx = launcher.Launcher(snaps=s, files=f)
+    lx.go_back(2)
+    assert lx.undoes() is None
+    monkeypatch.setattr(launcher, "_boot_id", lambda: "boot-2")
+    said = [undo(lx)[1] for _ in range(3)]
+    assert [t.split(" is ")[0] for t in said[:2]] == ["three.txt", "two.txt"]
+    assert f.asked == [3, 2, 1] and s.rolled == [2, 1]
+
+
+def test_the_away_card_offers_no_undo_while_a_turn_since_the_last_one_comes_first(home):
+    s, f = Root(2), Files({2: ["two.txt"], 3: ["three.txt"]})
+    lx = launcher.Launcher(snaps=s, files=f)
+    assert lx.undoes() == 2
+    undo(lx)
+    lx.clear_undo()
+    s.n = 3
+    lx._write_marker({**lx.undo_marker(), "boot": "an earlier one"})
+    assert lx.undoes() is None
+
+
+def test_an_undone_update_is_named_plainly(home):
+    class Updated(Root):
+        def list(self, limit=20):
+            return [snapshots.Snapshot(1, "turn:1: Update", at=1000.0)]
+
+    _, text = undo(launcher.Launcher(snaps=Updated(1), files=Files({1: ["a.txt"]})))
+    assert text == "The update is undone when you restart, programs included. a.txt is as it was before the update."
+
+
 # -- the restore points of /home, and the helper --------------------------------------------------------------
 
 class Home(snapshots.Snapshots):

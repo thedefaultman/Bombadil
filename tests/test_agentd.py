@@ -2,6 +2,7 @@ import asyncio
 import json
 import re
 import socket
+import subprocess
 import time
 
 import pytest
@@ -732,6 +733,24 @@ async def test_every_turn_gets_a_restore_point_of_home_before_and_after_and_undo
     msgs = await _events_until(r, lambda m: m.get("kind") == "local" and m.get("phase") == "done")
     assert msgs[-1]["ok"] is True and msgs[-1]["action"] == "redo" and "redo" not in msgs[-1]
     assert snaps.log[3:] == [("rollback", 1), ("put_back", 1), ("cancel",), ("redo", 102, 101)]
+    w.close()
+    server.cancel()
+
+
+@pytest.mark.asyncio
+async def test_a_second_restore_point_of_home_that_fails_is_said_on_the_line(home):
+    class NoSecond(RecordingFiles):
+        def after(self, pre, description):
+            raise subprocess.CalledProcessError(1, "snapper", stderr="no space left\n")
+
+    snaps = RecordingSnaps()
+    d = agentd.AgentD(providers.Fake("x"), snaps, files=NoSecond(snaps.log))
+    server, r, w = await _start(d)
+    await _ask(w, "!echo one")
+    msgs = await _events_until(r, lambda m: m.get("kind") == "turn_end")
+    said = [m["text"] for m in msgs if m.get("kind") == "error"]
+    assert said == ["your files cannot be put back after this turn: snapper failed (no space left). Restore point "
+                    "101 of your home folder still has them as they were before it."]
     w.close()
     server.cancel()
 

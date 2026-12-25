@@ -3993,7 +3993,10 @@ class AgentD:
         try:
             await asyncio.to_thread(self.files.after, pre.number, pre.description)
         except (OSError, ValueError, subprocess.CalledProcessError) as e:
-            print(f"agentd: /home after turn: {type(e).__name__}: {e}", file=sys.stderr)
+            said = (getattr(e, "stderr", "") or str(e)).strip()[-200:]
+            await self.event("error", text="your files cannot be put back after this turn: snapper failed "
+                                           f"({said}). Restore point {pre.number} of your home folder still has "
+                                           "them as they were before it.")
 
     async def _on_event(self, ev, turn, result, pending_session, reported_error):
         kind = ev["kind"]

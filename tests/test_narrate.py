@@ -1237,6 +1237,31 @@ def test_another_volume_inside_home_is_not_brought_back(house, monkeypatch):
     assert not _for_good("rm -rf ~/Downloads/a")
 
 
+def test_a_folder_with_a_mount_or_a_volume_in_it_is_not_brought_back(house, tmp_path, monkeypatch):
+    (house / "Documents" / "nas").mkdir(parents=True, exist_ok=True)
+    (house / "Documents" / "plain").mkdir(exist_ok=True)
+    table = tmp_path / "mountinfo"
+    point = str(house / "Documents" / "nas").replace(" ", "\\040")
+    table.write_text(f"40 28 0:35 / {point} rw,relatime - nfs4 server:/export rw\n")
+    monkeypatch.setattr(narrate, "MOUNTINFO", str(table))
+    for command in ("rm -rf ~/Documents", "rm -rf ~/Documents/*", "find ~/Documents -delete"):
+        assert _for_good(command), command
+    assert not _for_good("rm -rf ~/Documents/plain")
+    table.write_text("")
+    real = narrate.os.lstat
+
+    def lstat(path, *args, **kwargs):
+        st = real(path, *args, **kwargs)
+        if str(path) == str(house / "Documents" / "nas"):
+            values = list(st)
+            values[2] += 1      # st_dev: a subvolume one step down
+            return narrate.os.stat_result(values)
+        return st
+
+    monkeypatch.setattr(narrate.os, "lstat", lstat)
+    assert _for_good("rm -rf ~/Documents") and not _for_good("rm -rf ~/Documents/plain")
+
+
 def _risk_of_the_last(*commands, **event):
     n = narrate.Narrator()
     n.files_undone = True

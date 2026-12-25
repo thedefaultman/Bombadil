@@ -562,6 +562,24 @@ def _on_volume_of(path: str, home: str) -> bool:
     return True
 
 
+MOUNTINFO = "/proc/self/mountinfo"
+
+
+def _holds_a_volume(folder: str) -> bool:
+    """Is something mounted inside `folder`, or a subvolume one step down? No restore point of /home holds what is
+    there. One further down is missed."""
+    try:
+        with open(MOUNTINFO) as f:
+            points = [re.sub(r"\\(\d{3})", lambda m: chr(int(m[1], 8)), line.split()[4]) for line in f]
+        if any(point.startswith(folder.rstrip("/") + "/") for point in points):
+            return True
+        volume = os.stat(folder).st_dev
+        with os.scandir(folder) as entries:
+            return any(e.is_dir(follow_symlinks=False) and os.lstat(e.path).st_dev != volume for e in entries)
+    except (OSError, IndexError, ValueError):
+        return False
+
+
 def _undo_brings_back(real: str, pattern: list[str], recursive: bool) -> bool:
     """Can "undo" bring back what deleting there takes (`real` and `pattern` as _lands gives them)? Only what
     the restore points of /home hold and put back (homefiles.py): a file or folder of your own, not caches,
@@ -579,6 +597,8 @@ def _undo_brings_back(real: str, pattern: list[str], recursive: bool) -> bool:
             return False    # a hidden folder holds caches and databases, which are not put back
     elif recursive and parts[0] == "Apps" and len(parts) <= 2:
         return False    # an app's data is in it
+    if recursive and _holds_a_volume(real):
+        return False    # another disk or a subvolume inside it
     return not homefiles.skipped("u/" + "/".join(parts), recursive)
 
 

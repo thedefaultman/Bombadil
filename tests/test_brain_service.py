@@ -361,6 +361,30 @@ def test_written_reports_saves_the_brain_keeps_no_thing_for(home, h):
         assert written(since - 100, since - 50)["paths"] == []
 
 
+def test_written_names_what_you_save_in_a_window_or_app_a_turn_opened(home, h):
+    """A window a turn opened stays in that turn's scope; what you type into it is not that turn's work."""
+    earlier = TURN_CG.replace(TURN_UNIT, "bombadil-turn-99-2-1727420000")
+    window = [[21, "nvim", "nvim notes.md"], [20, "bash", "bash"],
+              [19, "foot", "foot --app-id=bombadil-terminal"], [8, "agentd", "agentd"]]
+    app = [[31, "python3", "python3 /usr/bin/bombadil-app run todo"], [8, "agentd", "agentd"]]
+    names = ("typed", "added", "left_running", "work")
+    typed, added, left_running, work = (h / "Documents" / f"{n}.txt" for n in names)
+    for f in (typed, added, left_running, work):
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text("x")
+    with watched_brain(home) as (_, watcher):
+        since = time.time()
+        ask("note", kind="turn_start", n=7, unit=TURN_UNIT, prompt="tidy up", t=since)
+        watcher.send(
+            ev("write", typed, TURN_CG, window),            # this turn's own window
+            ev("write", added, earlier, app),               # an app an earlier turn opened
+            ev("write", left_running, earlier, SH),         # something an earlier turn left running
+            ev("write", work, TURN_CG, SH),                 # the turn's own work
+            ev("write", h / "Documents" / "last.txt"))
+        answer = named(h / "Documents" / "last.txt", since)
+        assert set(answer["paths"]) == {str(f) for f in (typed, added, left_running, h / "Documents" / "last.txt")}
+
+
 def test_written_marks_moved_and_removed_folders_and_names_a_database_with_its_sidecars(home, h):
     d = h / "Documents"
     with watched_brain(home) as (_, watcher):
