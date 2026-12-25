@@ -409,7 +409,7 @@ async def test_list_is_answered_on_that_connection_and_holds_what_this_machine_b
     # connected it offers to connect one.
     assert ids == ["make-an-app", "picture", "esc", "timer", "machine", "bang",
                    "passwords",
-                   "whyhere", "draw", "tell-me-when", "today", "toolchain", "disk", "pause", "keep", "why", "computer"]
+                   "whyhere", "draw", "tell-me-when", "today", "note", "toolchain", "disk", "pause", "keep", "why", "computer"]
     assert [t["tried"] for t in answer["list"]][:3] == [False, True, False]
     assert not any(t["new"] for t in answer["list"])
     pause = next(t for t in answer["list"] if t["id"] == "pause")
