@@ -760,6 +760,50 @@ async def test_the_boot_line_carries_the_updates_once(clock, home):
 
 
 @pytest.mark.asyncio
+async def test_the_boot_line_says_the_days_first_meeting(clock):
+    known("Alex")
+    d = make(clock)
+
+    async def facts(hours):
+        return [greet.Fact("meeting:1", "meeting", "Design review at 10:00", "1")]
+    d.agenda.facts = facts
+    async with running(d) as connect:
+        bar = await hello(connect)
+        assert (await bar.get("welcome"))["text"] == "Good morning, Alex. Design review at 10:00."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("zone", [True, False])
+async def test_a_machine_that_was_never_told_its_zone_asks_the_day_for_no_hour(clock, monkeypatch, zone):
+    known("Alex")
+    monkeypatch.setattr(greet, "tz_set", lambda: zone)
+    d, asked = make(clock), []
+
+    async def facts(hours):
+        asked.append(hours)
+        return []
+    d.agenda.facts = facts
+    async with running(d) as connect:
+        await (await hello(connect)).get("welcome")
+    assert asked == [zone]
+
+
+@pytest.mark.asyncio
+async def test_a_calendar_that_breaks_is_no_reason_for_silence(clock, capsys):
+    known("Alex")
+    d = make(clock)
+
+    async def facts(hours):
+        raise RuntimeError("Design review")
+    d.agenda.facts = facts
+    async with running(d) as connect:
+        bar = await hello(connect)
+        assert (await bar.get("welcome"))["text"].startswith("Good morning, Alex.")
+    err = capsys.readouterr().err
+    assert "calendar" in err and "Design review" not in err
+
+
+@pytest.mark.asyncio
 async def test_a_restart_that_cut_a_session_off_is_said_at_boot(clock):
     known()
     greet.save_ledger(greet.Ledger(setup_day="2026-09-29", last_boot_day="2026-09-30"))

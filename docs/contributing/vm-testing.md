@@ -58,7 +58,7 @@ have them. The unit runs only when the kernel command line has
 `bombadil.smoke` (`ConditionKernelCommandLine`, after `greetd.service`; systemd matches the bare word as the
 left side of `bombadil.smoke=<mode>` too, which is its behaviour and not shown by a file here). The argument
 and its value pick the mode. A plain build has two boot entries, `01` and `10` (safe graphics): `scripts/build-iso.sh` deletes
-`entries/0[2-9]-*.conf` unless `BOMBADIL_TEST_ENTRIES` is set (`build-iso.sh:18-32`), and its comment says the
+`entries/0[2-9]-*.conf` unless `BOMBADIL_TEST_ENTRIES` is set (`build-iso.sh:18-33`), and its comment says the
 test entries (a serial console with the smoke test, and ones that install to `/dev/vda` without asking) are only in
 builds made for the VM tests and never in a release. A build made with
 `BOMBADIL_TEST_ENTRIES=1` has `02` to `07` between the two, and it builds the image's package with `BOMBADIL_DEV_SERVER=1`, so the

@@ -220,6 +220,25 @@ def test_what_undo_never_touches(h):
     assert not any(h.has(p) for p in kept)
 
 
+@pytest.mark.parametrize("first", ["", ".config"])
+def test_a_folder_bombadil_puts_things_in_stays_when_the_turn_made_it(h, first):
+    # The first promise or watcher makes ~/.config/systemd/user and the first thing learned ~/.bombadil. What
+    # agentd put there while the turn ran is not the turn's, and a folder taken whole would take it along.
+    if first:
+        h.write(f"{first}/other.conf", "here before")
+    units = [".config/systemd/user/bombadil-watch-meetings.timer",
+             ".config/systemd/user/timers.target.wants/bombadil-watch-meetings.timer"]
+    mine = [".config/systemd/user/mine.timer", ".config/new-tool/settings.ini", ".bombadil/routines.md"]
+    pre, post = h.turn(lambda: [h.write(p, "made") for p in units + mine + [".bombadil/memory.md"]])
+    report = h.put(pre, post)
+    assert all(h.has(p) for p in units + [".bombadil/memory.md"])
+    assert not any(h.has(p) for p in mine) and not h.has(".config/new-tool")
+    assert report["left"] == {} and report["failed"] == {}
+    redone = h.redo(report, pre, post)
+    assert all(h.has(p) for p in units + mine + [".bombadil/memory.md"])
+    assert redone["left"] == {} and redone["failed"] == {}
+
+
 def test_paths_that_leave_the_home_are_refused(h, tmp_path):
     outside = tmp_path / "outside"
     outside.write_text("untouched")

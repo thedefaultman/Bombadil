@@ -6,7 +6,7 @@ import pytest
 
 from bombadil import greet_sources as src
 from bombadil import paths
-from bombadil.greet import Fact, Ledger, build, commit
+from bombadil.greet import Fact, Ledger, build, commit, phrase
 from bombadil.persona import Persona
 
 NOW = 1_759_300_000.0   # the clock the readers are given; nothing here reads a real one
@@ -544,3 +544,13 @@ def test_the_turn_reader_end_to_end(home):
     g = build("return", Persona("Daniel", "merry"), now, facts=facts, away=3600,
               ledger=Ledger(last_boot_day="2026-09-30"))
     assert g.text == "While you were away: installed ffmpeg."
+
+
+def test_the_agents_drafts_that_wait_for_a_press_are_one_count():
+    waiting = {"id": "p1", "state": "open", "created_by": "agent"}
+    rows = [waiting, {**waiting, "id": "p2"}, {**waiting, "id": "p3", "state": "sent"},
+            {**waiting, "id": "p4", "created_by": "person"}, "junk", None]
+    [fact] = src.drafts(rows)
+    assert (fact.kind, fact.value) == ("waiting", "p1|p2") and fact.text == phrase("drafts", n=2)
+    assert "2" in fact.text
+    assert src.drafts([]) == src.drafts(None) == src.drafts(rows[2:]) == []

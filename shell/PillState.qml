@@ -16,7 +16,8 @@ QtObject {
     // A card with a box wants the keyboard: the person pressed Reply and this is the card that came of it, or
     // clicked in a box. The bar takes the keyboard on the screen they are on and gives it to the box.
     signal cardKeys()
-    // The person typed in a card's box: whoever holds the keyboard for it (the bar's idle timer) starts waiting again.
+    // The person typed in a card's box, or moved in a list or over a notice's chips with the keyboard: whoever holds
+    // the keyboard for it (the bar's idle timer) starts waiting again.
     signal typing()
     // agentd asked what to call the user: the card is up and wants the keyboard.
     signal asked()
@@ -62,13 +63,28 @@ QtObject {
     // What the person asked to be told (`keep`: a promise's line) cannot wait for what may last for good either: it
     // takes the line from the setup line, and from a line that stays only for its picture once that line has had its
     // time. While a turn runs it shows for a moment over the turn's line, and is there when the turn ends.
-    property var notices: []         // [{id, source, line, tone, actions: [{id, label, style, notice}], ttl, at, keep, ended}]
+    // One that has something to press now (`keep` with the tone "ask": a meeting's Join) does not wait for a warning
+    // that stands all day either: a warning that has had its reading time (`read`) is behind it until it goes.
+    // [{id, source, line, tone, actions: [{id, label, style, notice}], ttl, at, keep, ended, read}]
+    property var notices: []
     readonly property var notice: notices.length > 0 ? notices[0] : null
     readonly property bool noticeShown: notice !== null && flash === ""
                                         && (mode === "idle" || (notice.tone === "error" && mode !== "working")
                                             || (notice.keep && (mode === "setup"
                                                 || (mode !== "working" && pictureStays && lineRead))))
     readonly property int maxNotices: 8   // agentd keeps four; a number here only guards against a runaway
+    readonly property int noticeOnLine: noticeShown ? notice.id : -1
+    onNoticeOnLineChanged: noticeAt = _now()
+    property double noticeAt: 0      // when the notice on the line took it, or last had something new to say
+    property int readFor: 12000      // how long a warning is on the line before it counts as read (ms)
+    property bool noticeKeys: false  // the keyboard is on a chip of the line, on any screen
+    // A line with something to press now waits or is read. The line that says the AI rests does not take its place: it
+    // is owed until that one has gone. Gone by a press on it, what the press brings has the line first, and what is
+    // owed waits until the pill is asked for or another line has gone.
+    readonly property bool toPress: notices.some(n => n.keep && n.tone === "ask")
+    onToPressChanged: if ((mode === "idle" || (lineRead && pictureStays && (mode === "local" || mode === "closing")
+                                                && !_lineHeld())) && connected && !_answered) _sayOwed()
+    property bool _answered: false   // the notice that ends just now was pressed
 
     // The line: "working" while a turn runs, "closing" for how it ended, "local" for an
     // open/undo/stop answered without the model, "welcome" for agentd's greeting, "setup" for choosing
@@ -138,6 +154,19 @@ QtObject {
     property bool composeFocus: false
     property bool composeText: false
     readonly property bool composing: !!card && composeId !== "" && card.id === composeId && (composeFocus || composeText)
+    // Somebody is writing in it: the keyboard is in the box, or words the person typed stand there and have not gone.
+    // What was sent or copied, and a draft only the agent wrote, keep nothing else from the screen.
+    property bool composeOwn: false
+    readonly property bool writing: composing && (composeFocus || composeOwn)
+    // The newest picture (or list, see _takeCard) that came meanwhile. It is shown when the card has gone, or nobody
+    // writes in it any more and the keyboard leaves it, so never as Send is pressed: the card says then what came of
+    // it. Not once it is old news, as one on the screen would go.
+    property var _waiting: null
+    property bool _drawing: false       // a word asked for a picture ("how am i connected"), and it is on its way
+    property bool cardHasKeys: false    // the keyboard is on the card, on any screen
+    readonly property bool _cardFree: !card || !(writing || cardHasKeys)
+    onCardHasKeysChanged: Qt.callLater(_showWaiting)     // (it goes from box to box in a task)
+    onCardIdChanged: Qt.callLater(_showWaiting)
     // The proposal whose press is out: the Send button is dimmed from the press until agentd answers, so a second
     // click on it sends nothing, and the line agentd said of a press it refused (shown under the button).
     property string pressOut: ""
@@ -147,6 +176,9 @@ QtObject {
     // card with a box that comes of it, in the seconds after, takes the keyboard. One the agent opened takes nothing.
     property double _askedAt: 0
     readonly property int askGrace: 8000
+    property string _askedCard: ""      // the card that press opens, whoever wrote the draft in it ("" = it names none)
+    property int _askedNotice: -1       // the notice it was on: agentd ends that one right after the card it brings
+    property string _heard: ""          // the kind of agentd's last message
     // The AI card, which a click on the stone opens when no turn runs: one row per AI with its
     // switch. aiRows is agentd's "ai" message: [{name, title, state, text, on, enabled, current}].
     property var aiRows: []
@@ -238,7 +270,7 @@ QtObject {
         if (mode === "closing" && sticky && held.length > 0 && held.every(f => f.done) && !(changed && !stopped)
                 && offers.length === 0) {
             sticky = false
-            lineAt = _now()
+            if (!lineRead) lineAt = _now()   // (a line that had its time does not come back over a meeting's Join)
         }
     }
 
@@ -251,17 +283,22 @@ QtObject {
     // See on a chip of several: the card with everything remembered and what waits.
     function seeMemory() {
         if (_offline()) return
-        _askedAt = _now()
+        _noteAsk("memory", -1)
         _dropHoldingUntil = 0
         outgoing({ type: "holding", card: "memory" })
     }
 
     // A picture from agentd: a whole card, a half-drawn one ("partial") or {id, gone} taking one back.
     // `refresh`: agentd drew the open card's rows again, for whoever still has it. One put away stays away.
-    function _takeCard(c, refresh) {
+    // `worded`: it answers a word ("how am i connected"), so the person wants it now.
+    function _takeCard(c, refresh, worded) {
         if (!c || typeof c !== "object") return
-        if (refresh === true && (!card || card.id !== c.id)) return
+        if (refresh === true && (!card || card.id !== c.id)) {
+            if (_waiting && _waiting.id === c.id) _waiting = c
+            return
+        }
         if (c.gone) {
+            if (_waiting && _waiting.id === c.id) _waiting = null
             if (card && card.id === c.id) card = null
             return
         }
@@ -275,24 +312,62 @@ QtObject {
                 return
             }
         }
+        // A list that a turn reads out waits too when it comes into the middle of a sentence: the rest of it, and its
+        // Enter, would go to the window behind. One the person asked for finds the keyboard elsewhere, or is the one
+        // behind the clock, which a click opens from the middle of a sentence too. A picture that was asked for by a
+        // word finds it elsewhere as well: the line says that it is showing, and it takes the place where agentd keeps
+        // what was written.
+        const waits = c.type === "diagram" ? (writing || (_waiting !== null && !_cardFree))
+                                             && !(worded === true && !cardHasKeys && _isKept())
+                    : c.type === "list" && writing && composeText && cardHasKeys && !_asked(c.id)
+        if (waits) { _waiting = c; return }
         // Another card: what the last press said, and a press still out, were about that one.
-        if (!card || card.id !== c.id) { pressLine = ""; pressLineFor = "" }
+        if (!card || card.id !== c.id) { pressLine = ""; pressLineFor = ""; _waiting = null }
         card = c
         if (refresh !== true) cardAt = _now()
         cardEpoch += 1
         // A receipt comes just after the closing line: read the two together, so both start their time now.
         if (c.receipt && mode === "closing") { lineAt = cardAt; fadeAfter = Math.max(fadeAfter, 15000) }
         // The card that comes of the person's Reply takes the keyboard; one that arrives on its own waits for a click.
-        if (_replyOf(c) !== null && _askedAt !== 0 && cardAt - _askedAt <= askGrace && _replyOf(c).by !== "agent") {
-            _askedAt = 0
-            cardKeys()
-        }
+        // The card of a row may be of a later message: a long thread is read from its end. It is known by the place
+        // then, the id up to its last "/".
+        const r = _replyOf(c)
+        if (r !== null && (c.id === _askedCard
+                           || (r.by !== "agent" && c.id.startsWith(_askedCard.replace(/\/[^/]*$/, "/"))))) _giveKeys()
+    }
+
+    // A Reply, or a row, was pressed. `cardId` is the card it opens, when that is known.
+    function _noteAsk(cardId, notice) { _askedAt = _now(); _askedCard = cardId; _askedNotice = notice }
+
+    // Is this the card a press named, just now?
+    function _asked(id) { return _askedAt !== 0 && _askedCard === id && _now() - _askedAt <= askGrace }
+
+    // The card on screen is the one that was asked for: its box takes the keyboard, once.
+    function _giveKeys() {
+        if (_askedAt === 0 || _now() - _askedAt > askGrace) return
+        _askedAt = 0
+        cardKeys()
+    }
+
+    function _showWaiting() {
+        const c = _waiting
+        if (c === null || !_cardFree) return
+        _waiting = null
+        if (!c.receipt || mode === "closing") _takeCard(c)     // (a receipt belongs to a closing line)
     }
 
     // Where a card's draft stands: a message card's `reply`, a task card's `proposal`; null for any other card.
     function _replyOf(c) {
         const r = c && c.type === "message" ? c.reply : c && c.type === "task" ? c.proposal : null
         return r && typeof r === "object" ? r : null
+    }
+
+    // Nothing is lost when the open card makes room: agentd has its words as a draft (it never hears those for a
+    // notification's page, nor the first ones of a draft that is still to come), and no press on it is out, whose
+    // answer only this card says.
+    function _isKept() {
+        const r = _replyOf(card)
+        return r !== null && r.kind !== "copy" && !!r.proposal && r.state !== "sending" && pressOut !== r.proposal
     }
 
     // A card with a box that the person is in is kept through what would put a picture away.
@@ -304,23 +379,21 @@ QtObject {
         const c = card
         if (c && (c.type === "message" || c.type === "task" || c.type === "list")) {
             const r = _replyOf(c)
-            const kept = composing
             if (connected) {
                 outgoing({ type: "card_action", card: c.id, action: "dismiss" })
                 if (r && r.proposal && r.kind !== "copy" && r.state === "open" && !(composeId === c.id && composeText))
                     outgoing({ type: "proposal", op: "discard", id: r.proposal })
             }
-            // The box held the keyboard: it goes back to the windows.
-            if (kept && composeFocus) handOff()
         }
         card = null
     }
 
     // -- the draft in a card's box --
 
-    // A face tells the pill whether the person is in its box (has the keyboard, or has words in it).
-    function compose(id, focused, hasText) {
-        composeId = id; composeFocus = focused; composeText = hasText
+    // A face tells the pill whether the person is in its box (has the keyboard, or has words in it), and whether those
+    // words are the person's (`own`).
+    function compose(id, focused, hasText, own) {
+        composeId = id; composeFocus = focused; composeText = hasText; composeOwn = own
     }
 
     // A word typed in a box: the bar's idle wait starts again, and what the last press said is old news.
@@ -335,7 +408,7 @@ QtObject {
     // Reply on a card that has no draft yet: agentd opens one and sends the card again with its box.
     function openReply(kind, target) {
         if (_offline()) return
-        _askedAt = _now()
+        _noteAsk(cardId, -1)
         outgoing({ type: "proposal", op: "open", kind: kind, target: target })
     }
 
@@ -363,22 +436,24 @@ QtObject {
     }
 
     // A button on a card or one of its rows: agentd does it (open, connect, disconnect). Opening a card from a row
-    // may be a Reply, so it counts as one.
+    // may be a Reply, so it counts as one. False when agentd is not there to hear it.
     function cardAction(cardId, action, row, text) {
-        if (_offline()) return
+        if (_offline()) return false
         // (a card's own "Open in Slack" leaves for another window, and a card that comes after it was not asked for)
         if (action === "open" && row !== undefined && row !== null && row !== "") {
-            _askedAt = _now()
+            const r = Array.from((card && card.rows) || []).find(r => r.id === row)
+            _noteAsk(String(r && r.opens ? r.opens.value : row), -1)
             clickedAt = _askedAt      // the window that opens is what the click asked for: the card stays beside it
         }
         const m = { type: "card_action", card: cardId, action: action }
         if (row !== undefined && row !== null && row !== "") m.row = row
         if (typeof text === "string") m.text = text
         outgoing(m)
+        return true
     }
 
     // "Copy and open": agentd puts the words on the clipboard (wl-copy) and brings forward the page they are for.
-    function copyOpen(cardId, text) { cardAction(cardId, "copy_open", "", String(text)) }
+    function copyOpen(cardId, text) { return cardAction(cardId, "copy_open", "", String(text)) }
 
     // agentd's word on a proposal: the open card takes its state, whether it is lit, its fingerprint, receipt, warnings
     // and note, and its content (the face decides whether that goes in the box: never over what is being typed).
@@ -444,6 +519,7 @@ QtObject {
         if (!card || card.partial || _keepsCard()) return
         const t = _now()
         if (t - cardAt < windowGrace || t - clickedAt < clickGrace) return
+        _waiting = null
         dismissCard()
     }
 
@@ -467,12 +543,15 @@ QtObject {
         // The pill comes up: say why the AI does not answer, unless a line is being read.
         if (resting && setupLine) {
             if (foundShown) return   // the line of what was found is being read: it stays
-            if (mode === "idle" || mode === "resting") _showRest(); else _restOwed = true
+            if (!toPress && (mode === "idle" || mode === "resting")) _showRest()
+            else if (mode !== "resting") _restOwed = true
         }
     }
 
     function handle(ev) {
         if (!ev || typeof ev !== "object") return
+        const before = _heard
+        _heard = String(ev.type)
         if (ev.type === "status") {
             connected = true
             busy = !!ev.busy
@@ -491,7 +570,13 @@ QtObject {
         if (ev.type === "entries") { entries = ev.entries || []; return }
         if (ev.type === "setup") { _setup(ev); return }
         if (ev.type === "notice") { _notice(ev); return }
-        if (ev.type === "notice_end") { _noticeEnd(ev.id); return }
+        if (ev.type === "notice_end") {
+            // Reply on a notice may go back to a draft the agent wrote. Nothing comes between the card of a Reply and
+            // the end of its notice, so that card is told from one that arrived on its own.
+            if (before === "card" && Number(ev.id) === _askedNotice && _replyOf(card) !== null) _giveKeys()
+            _noticeEnd(ev.id)
+            return
+        }
         if (ev.type === "ai") { aiRows = ev.rows && typeof ev.rows === "object" ? Array.from(ev.rows) : []; return }
         if (ev.type === "memory") { _memoryAnswer(ev); return }
         if (ev.type === "found") { _takeFound(ev); return }
@@ -527,9 +612,10 @@ QtObject {
             _dropFound(ev.turn)
             break
         case "card":
-            _takeCard(ev.card)
+            _takeCard(ev.card, false, _drawing && ev.turn === null)
             break
         case "turn_start":
+            _waiting = null
             if (!_keepsCard()) card = null   // (a box the person is writing in stays: they are in the middle of it)
             // "Claude is back. Running your 3 waiting asks." goes on being said over the turn it starts.
             if (_backLine !== "" && mode === "local" && line === _backLine) { flash = line; flashAt = lineAt; flashFor = fadeAfter }
@@ -603,15 +689,21 @@ QtObject {
             break
         case "local":
             // A picture that could not be drawn puts the last one away: the error under a picture of
-            // something else reads as if it were about that picture.
-            if (ev.action === "picture" && ev.phase === "done" && ev.ok === false && !_keepsCard()) card = null
+            // something else reads as if it were about that picture. So does the question a word ends in.
+            const asks = ev.phase === "done" && notices.some(n => n.id === ev.asks)
+            if (ev.action === "picture") _drawing = ev.phase === "start"
+            if ((ev.action === "picture" || asks) && ev.phase === "done" && ev.ok === false) {
+                _waiting = null
+                if (!_keepsCard()) card = null
+            }
             // A window the launcher just opened (the Brain, an app, a panel) takes the stage: a picture
             // left over the middle of the screen would sit on top of it.
             if (ev.phase === "done" && ev.ok === true && ev.verb === "open" && !_keepsCard()
                     && (ev.action === "brain" || ev.action === "app" || ev.action === "panel")) card = null
             if (mode === "working" && !optimistic) {
-                // "why" answered from the reason the agent gave: long enough to read it.
-                flash = ev.text || ""; flashAt = _now(); flashFor = ev.action === "why" ? 8000 : 3500
+                // "why" answered from the reason the agent gave: long enough to read it. A question the word ends in
+                // shows over the turn's line already (_notice), and these words do not take its place.
+                if (!asks) { flash = ev.text || ""; flashAt = _now(); flashFor = ev.action === "why" ? 8000 : 3500 }
             } else {
                 optimistic = false
                 mode = "local"; line = ev.text || ""; source = ev.ok === false ? "error" : "step"
@@ -634,6 +726,9 @@ QtObject {
                 if (resting && ev.phase === "done" && setupLine !== "" && line === setupLine) {
                     mode = "resting"; fadeAfter = 12000
                 }
+                // The answer is a question with something to press ("Which calendar shall I connect?"), which waits in
+                // a notice: it has the line now, and not once these words had their time.
+                if (asks) _putLineAway()
             }
             break
         }
@@ -736,6 +831,13 @@ QtObject {
         _restOwed = false
     }
 
+    // What is on the line is not wiped by those two: a line with Undo, or one with something to press, which can have
+    // it from a line that stays for its picture.
+    function _lineHeld() {
+        return (mode === "closing" && (_cutOff || sticky))
+            || (toPress && (mode === "idle" || (noticeShown && mode !== "setup")))
+    }
+
     // The line of what was found, for 12 s, with its chips under it.
     function _showFound() {
         mode = "resting"; line = found.line; source = "step"
@@ -779,7 +881,7 @@ QtObject {
         }
         found = { turn: ev.turn, line: ev.line, matches: matches }   // replaces any older one
         // A turn has the line, and a line with Undo is not wiped (as for the resting line): it waits for the line to go.
-        _foundOwed = mode === "working" || (mode === "closing" && (_cutOff || sticky))
+        _foundOwed = mode === "working" || _lineHeld()
         if (!_foundOwed) _showFound()
     }
 
@@ -801,7 +903,7 @@ QtObject {
             if (!setupLine) return
             if (!flipped && foundShown) return   // the same words again (not news): the found line stays
             // A turn the limit stopped keeps its closing line (with Undo); so does one that changed something.
-            if (mode === "working" || mode === "resting" || (flipped && !(mode === "closing" && (_cutOff || sticky)))) _showRest()
+            if (mode === "working" || mode === "resting" || (flipped && !_lineHeld())) _showRest()
             return
         }
         _restOwed = false
@@ -843,11 +945,22 @@ QtObject {
     property int _seq: 0
     property var _acted: ({})        // ids the person pressed a chip of: agentd's end of them is not to be read
 
-    // Errors first, then what the person asked to be told, then the newest. (`at` is agentd's clock, and a replaced notice carries a new one;
-    // `seq` settles a tie by arrival.)
-    function _newer(a, b) {
-        const rank = n => n.tone === "error" ? 2 : n.keep ? 1 : 0
-        return (rank(b) - rank(a)) || (b.at - a.at) || (b.seq - a.seq)
+    // Errors first, then what the person asked to be told, then the newest; and once the newest error was read, a line
+    // with something to press now (a meeting's) before them all. (`at` is agentd's clock, and a replaced notice carries
+    // a new one; `seq` settles a tie by arrival.)
+    function _ordered(list) {
+        const newer = (a, b) => (b.at - a.at) || (b.seq - a.seq)
+        const error = list.filter(n => n.tone === "error").sort(newer)[0]
+        const rank = n => n.tone === "error" ? 2 : !n.keep ? 0 : n.tone === "ask" && error && error.read ? 3 : 1
+        return list.slice().sort((a, b) => (rank(b) - rank(a)) || newer(a, b))
+    }
+
+    // StatusLine's tick, while a warning that has not been read has the line. The pointer or the keyboard on it gives
+    // it more time, not for good: a pointer may only have been left there.
+    function readNotice(now) {
+        const id = noticeOnLine
+        if (now - noticeAt > readFor * (hovers > 0 || noticeKeys ? 5 : 1))
+            notices = _ordered(notices.map(n => n.id === id ? Object.assign({}, n, { read: true }) : n))
     }
 
     // An ended notice goes at once, unless it is the line being read.
@@ -869,10 +982,16 @@ QtObject {
         const n = { id: id, source: _plain(ev.source, 40), line: words,
                     tone: ["step", "ask", "done", "error"].indexOf(ev.tone) >= 0 ? ev.tone : "step",
                     actions: actions, ttl: Number(ev.ttl) || 0, at: Number(ev.at) || _now() / 1000,
-                    keep: ev.keep === true, seq: ++_seq, ended: false }
-        // (Only one that has just come true: a bar that connects during a turn is sent the old ones too.)
-        if (n.keep && mode === "working" && _now() / 1000 - n.at < 60) { flash = words; flashAt = _now(); flashFor = 8000 }
-        notices = _settled(notices.filter(x => x.id !== id).concat([n]).sort(_newer)).slice(0, maxNotices)
+                    keep: ev.keep === true, seq: ++_seq, ended: false, read: false }
+        // (Only one that has just come true: a bar that connects during a turn is sent the old ones too, and a line
+        // that counts the minutes down is the same news each time.)
+        const was = notices.find(x => x.id === id), news = !was || was.at !== n.at
+        if (n.keep && mode === "working" && _now() / 1000 - n.at < 60 && news) {
+            flash = words; flashAt = _now(); flashFor = 8000
+        }
+        if (!news) n.read = was.read
+        else if (noticeOnLine === id) noticeAt = _now()
+        notices = _settled(_ordered(notices.filter(x => x.id !== id).concat([n]))).slice(0, maxNotices)
     }
 
     function _noticeEnd(id) {
@@ -889,11 +1008,13 @@ QtObject {
             kept[0] = Object.assign({}, kept[0], { actions: [], ended: true })
             notices = kept
         } else {
-            notices = notices.filter(n => n.id !== id)
+            _answered = acted
+            notices = _ordered(notices.filter(n => n.id !== id))
+            _answered = false
         }
     }
 
-    onHoversChanged: if (hovers === 0 && notices.some(n => n.ended)) notices = notices.filter(n => !n.ended)
+    onHoversChanged: if (hovers === 0 && notices.some(n => n.ended)) notices = _ordered(notices.filter(n => !n.ended))
 
     // A chip of a notice. The chip brings its notice's id: one that took the line a moment ago must
     // never be handed a chip that was drawn for the one before.
@@ -902,7 +1023,7 @@ QtObject {
         // A window slides in (Reply and Open for mail), and it must be able to take the keyboard. A Reply on a
         // message or a notification opens a card in the bar instead: the card that comes takes it back.
         const shown = notices.find(x => x.id === id)
-        if (action === "reply" && shown && (shown.source === "connect" || shown.source === "notify")) _askedAt = _now()
+        if (action === "reply" && shown && (shown.source === "connect" || shown.source === "notify")) _noteAsk("", id)
         handOff()
         // agentd ends the notice as it answers: a notice the pointer is still on goes then, not when it leaves.
         const acted = {}
@@ -914,7 +1035,7 @@ QtObject {
     function dismissNotice(id) {
         if (_offline()) return
         outgoing({ type: "notice_dismiss", id: id })
-        notices = notices.filter(n => n.id !== id)
+        notices = _ordered(notices.filter(n => n.id !== id))
     }
 
     // What the line is saying, for `quickshell ipc call line state` (the VM smoke test and the desktop test).
@@ -968,9 +1089,9 @@ QtObject {
 
     // The socket dropped: agentd restarted or died. Its status says what runs when it is back.
     function lost() {
+        connected = false
         notices = []   // agentd's own stack died with it; the new one sends what is live
         _acted = ({})
-        connected = false
         busy = false
         optimistic = false
         _helloSent = false
@@ -982,6 +1103,8 @@ QtObject {
         aiOpen = false   // its switches reach nobody now
         found = null; _foundOwed = false; _gone = []   // its chips reach nobody; its turn numbers may start over
         if (card && card.partial) card = null   // a half-drawn picture will not be finished
+        if (_waiting && _waiting.partial) _waiting = null
+        _drawing = false
         // A press that was out may have gone: the button stays dim until agentd says what became of it, and says so.
         if (pressOut !== "") { pressLine = "I lost touch with the agent while that went, so I can't tell whether it did."; pressLineFor = pressOut }
         if (mode === "working") {
@@ -1093,7 +1216,7 @@ QtObject {
     function toggleUpdates() {
         if (card && card.type === "list" && card.id === "updates") { dismissCard(); return }
         if (_offline()) return
-        _askedAt = _now()
+        _noteAsk("updates", -1)
         outgoing({ type: "updates" })
     }
 
@@ -1128,20 +1251,27 @@ QtObject {
         if (mode === "closing" || mode === "local" || mode === "resting") {
             sticky = false
             undoMsg = null
-            const foundDue = _foundOwed && found !== null && resting
-            const owed = _restOwed && resting && setupLine !== "" && line !== setupLine
-            _restOwed = false; _foundOwed = false
+            if (line === setupLine) _restOwed = false     // it has just been said
             if (!ready && !resting && setupLine) _showSetup()
-            else if (foundDue) _showFound()
-            else if (owed) _showRest()
-            else { mode = "idle"; line = "" }
+            else if (!_sayOwed()) { mode = "idle"; line = "" }
         }
         flash = ""
+    }
+
+    // The line is free: what is owed to it comes, unless there is something to press now, which goes first. False when
+    // nothing came.
+    function _sayOwed() {
+        if (!resting || toPress) return false
+        if (_foundOwed && found !== null) _showFound()
+        else if (_restOwed && setupLine !== "") _showRest()
+        else return false
+        return true
     }
 
     // Esc: put the line and the picture away.
     function dismiss() {
         _putLineAway()
+        _waiting = null
         dismissCard()
     }
 

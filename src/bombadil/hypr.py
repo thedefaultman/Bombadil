@@ -124,6 +124,12 @@ def _launching(cmd: list[str]) -> bool:
     return subprocess.run(["pgrep", "-f", "--", marker], capture_output=True, check=False).returncode == 0
 
 
+# The title of a window of the browser panel ends in Chromium's own name in every language (one puts a closing quotation
+# mark behind it), and has done from before the window opens. A small window that a page opens, a call's
+# picture-in-picture, has the page's title alone. bombadil.lua's rules for the class go by the same pattern.
+BROWSER_TITLE = re.compile(r".*Chromium.?")
+
+
 class Hyprland:
     @property
     def available(self) -> bool:
@@ -195,22 +201,41 @@ class Hyprland:
         return f"{name} opens at {x},{y}" if reply == "ok" else f"no spot picked for {name}: {reply}"
 
     def _panel_has_window(self, name: str) -> bool:
-        return any(c.get("workspace", {}).get("name") == f"special:{name}" for c in self.clients())
+        """Is there a window in this panel? A page's own small window is not the browser's: one that opens while the
+        panel is up opens in it, and can be left there alone."""
+        from . import browser
 
-    def panel(self, name: str, show: bool = True, wait: float = 20.0) -> str:
+        def small(c: dict) -> bool:
+            title = str(c.get("title") or "")
+            return c.get("class") == browser.CLASS and title != "" and not BROWSER_TITLE.fullmatch(title)
+        return any(c.get("workspace", {}).get("name") == f"special:{name}" and not small(c) for c in self.clients())
+
+    def _only_calls(self) -> bool:
+        """Is Chromium up with nothing but a call in a window of its own (calls.open_call)? It then runs under the
+        panel's own command line and will not open the panel's window by itself: starting that command again does."""
+        return any(str(c.get("class", "")).startswith("chrome-") for c in self.clients())
+
+    def _launch(self, name: str) -> None:
+        """Start a panel's app, unless it is starting already."""
+        cmd = panel_command(name)
+        if shutil.which(cmd[0]) is None:
+            raise RuntimeError(f"{cmd[0]} is not installed")
+        if not _launching(cmd) or (name == "browser" and self._only_calls()):
+            # hyprland.lua has a window rule per panel class that puts the window in its panel.
+            subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, start_new_session=True)
+
+    def panel(self, name: str, show: bool = True, wait: float = 20.0, launch: bool = True) -> str:
         """Slide a panel in (or out). Launches its app on first use and waits for its window,
-        so a second call while the app is still starting does not launch it twice."""
+        so a second call while the app is still starting does not launch it twice. `launch=False` starts
+        nothing and only waits: the caller opened a page in the browser itself (browser.open_url), and
+        with a call up nothing here could tell that the window for it is on its way."""
         if name not in PANELS:
             raise ValueError(f"unknown panel {name!r}, known: {sorted(PANELS)}")
         note = ""
         if show and not self._panel_has_window(name):
-            cmd = panel_command(name)
-            if shutil.which(cmd[0]) is None:
-                raise RuntimeError(f"{cmd[0]} is not installed")
-            if not _launching(cmd):
-                # hyprland.lua has a window rule per panel class that puts the window in its panel.
-                subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                 stderr=subprocess.DEVNULL, start_new_session=True)
+            if launch:
+                self._launch(name)
             deadline = time.monotonic() + wait
             while not self._panel_has_window(name):
                 if time.monotonic() > deadline:

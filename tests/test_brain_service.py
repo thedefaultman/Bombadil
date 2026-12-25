@@ -288,7 +288,7 @@ def test_written_says_what_you_and_apps_wrote_in_a_while(home, h):
 # -- what was saved beside a turn, for undo --
 
 DEV_CG = ("/user.slice/user-1000.slice/user@1000.service/bombadil.slice/bombadil-dev.slice/"
-          "bombadil-dev-latchkey.slice/builder.scope")
+          "bombadil-dev-shop.slice/builder.scope")
 APP_CHAIN = [[12, "python3", "python3 /usr/bin/bombadil-app run passwords"], [2, "Hyprland", "Hyprland"]]
 
 

@@ -2,7 +2,8 @@
 
 Before every agent turn that may touch the system we take a btrfs snapshot through
 snapper; "undo that" rolls the root subvolume back to the snapshot taken before the
-turn. When snapper is not installed (dev machines, tests) everything degrades to
+turn, and homeundo.py puts back the files of /home that the turn changed, from a pair of
+restore points of its own. When snapper is not installed (dev machines, tests) everything degrades to
 no-ops that report `available = False`.
 """
 

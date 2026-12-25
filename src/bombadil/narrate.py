@@ -4,8 +4,8 @@ agentd feeds every provider event of a turn to a `Narrator`, which answers with 
 to show ("Installing ffmpeg", "Building Passwords, 84 lines") and, when the turn ends, one
 sentence for what it changed ("Installed ffmpeg and made Passwords."). A step that touches
 the system (sudo, pacman, /etc, a service) is marked "system" and carries the exact
-command; a step no restore point can undo (formatting a disk, deleting files in your home
-folder) is marked "irreversible". Nothing here pauses or asks: the marks are only shown.
+command; a step no restore point can undo (formatting a disk, deleting what "undo" cannot put
+back, such as ~/Projects) is marked "irreversible". Nothing here pauses or asks: the marks are only shown.
 
 The narrator also keeps the plan the agent writes for itself (Claude's task list, Codex's plan)
 as one table for the desk, and counts what the turn has changed so far.
@@ -1262,6 +1262,8 @@ def _os_tool(tool: str, a: dict) -> Step | None:
         return Step("Looking at what waits on you")
     if tool == "connections":
         return Step("Checking what is connected")
+    if tool == "calendar":
+        return Step("Looking at your calendar")
     if tool == "propose":
         return Step(_PROPOSE_WORDS.get(str(a.get("kind") or ""), "Drafting a reply"))
     return None
@@ -1729,7 +1731,8 @@ MAX_READS = 50
 # What the tools that read other people's messages and tasks say they read: (label, kind, outside).
 CONNECT_READS = {"mcp__bombadil-os__messages_unread": ("your messages", "messages", True),
                  "mcp__bombadil-os__message_thread": ("a conversation", "messages", True),
-                 "mcp__bombadil-os__tasks_waiting": ("what waits on you", "tasks", True)}
+                 "mcp__bombadil-os__tasks_waiting": ("what waits on you", "tasks", True),
+                 "mcp__bombadil-os__calendar": ("your calendar", "calendar", True)}
 _LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "[::1]", "0.0.0.0"}
 _READ_PROGS = {"cat", "less", "more", "head", "tail", "bat", "batcat", "zcat", "xxd", "hexdump"}
 

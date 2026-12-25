@@ -28,9 +28,9 @@ NIGHT_AWAY = 2 * 3600       # a break that crosses midnight is "overnight" from 
 WEEK_AWAY = 3 * 86400
 STANDING_DAYS = 7
 KEEP_DAYS = 120
-# Ranking order: what failed or was put back, what waits on you, what finished, what was stopped,
-# what you made, updates, a promise that came true.
-KINDS = ("putback", "failed", "waiting", "finished", "stopped", "made", "updates", "promise")
+# Ranking order: what failed or was put back, the day's first meeting, what is due soon, what waits on you, what
+# finished, what was stopped, what you made, updates, a promise that came true.
+KINDS = ("putback", "failed", "meeting", "due", "waiting", "finished", "stopped", "made", "updates", "promise")
 ALONE = ("putback", "failed")            # these lead the line with no hello and no name
 AWAY = ("waiting", "finished", "stopped")  # these read as "While you were away: ..."
 NIGHT_END = 5                            # 00:00 to 04:59 is night
@@ -196,14 +196,20 @@ def days_since(ledger: Ledger, now) -> int:
         return 0
 
 
+def read_zone() -> None:
+    """Have the C library read /etc/localtime again. A process goes on with the zone it started with, so without this
+    one that was set since (the first evening on a new machine, a trip) counts only after a restart."""
+    if hasattr(time, "tzset"):
+        time.tzset()
+
+
 def tz_set() -> bool:
     """Whether a time zone was chosen: /etc/localtime names a zone that is not UTC or GMT and opens, and
     the environment has no TZ of its own. Until then no line says "morning" or "night", because a wrong
     hour is worse than none: the C library runs on UTC when it cannot open the zone, and follows TZ and
-    not /etc/localtime when there is one. Reading the zone again with tzset means the clock that is read
-    next follows a zone set while agentd was running."""
-    if hasattr(time, "tzset"):
-        time.tzset()
+    not /etc/localtime when there is one. The zone is read again first, so the clock that is read next
+    follows a zone set while agentd was running."""
+    read_zone()
     if "TZ" in os.environ:
         return False
     link = paths.localtime_link()

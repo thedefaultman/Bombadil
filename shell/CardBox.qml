@@ -7,6 +7,7 @@ import Bombadil as Kit
 // Enter puts a new line in a box of several lines and does nothing in a box of one: nothing here sends, only the
 // card's button does. Tab goes on to the next thing on the card (it is not a character of a message). Esc closes
 // the card (`escaped`). A click asks for the keyboard (`taken`): the bar does not hold it for a card until asked.
+// It comes to this box, and to the place that was clicked (`pointed`).
 //
 // `setText` puts words in from outside and is not an edit. `edited` is the person typing, pasting or deleting.
 // A box that cannot take an edit (the draft is being sent, or was) is read-only, and shows what is there.
@@ -34,10 +35,16 @@ FocusScope {
         area.text = value
         loading = false
     }
-    // A reply starts where the words end, not above them.
+    // The keyboard is here. A reply starts where the words end, not above them, unless a click said where.
+    property bool pointed: false
     function focusEnd() {
         area.forceActiveFocus()
-        area.cursorPosition = area.length
+        if (!pointed) area.cursorPosition = area.length
+        pointed = false
+    }
+    function _clicked() {
+        pointed = true
+        taken()
     }
 
     implicitWidth: 220
@@ -53,7 +60,6 @@ FocusScope {
         font.pixelSize: Kit.Theme.textSize
     }
     HoverHandler { id: hover }
-    TapHandler { onTapped: box.taken() }
 
     Rectangle {
         anchors.fill: parent
@@ -79,6 +85,14 @@ FocusScope {
                 contentY = r.y + r.height - height + Kit.Theme.gapSmall
         }
 
+        // Around the words. The box itself never hears of a press: what lies on it (the words, the flick) takes it.
+        TapHandler {
+            id: around
+            onTapped: {
+                area.cursorPosition = area.positionAt(around.point.position.x - area.x, around.point.position.y - area.y)
+                box._clicked()
+            }
+        }
         TextEdit {
             id: area
             x: Kit.Theme.gap - 1
@@ -96,6 +110,7 @@ FocusScope {
             font.pixelSize: Kit.Theme.textSize
             focus: true
             Accessible.name: box.label || box.placeholder
+            TapHandler { onTapped: box._clicked() }
 
             onCursorRectangleChanged: flick.follow(cursorRectangle)
             onTextChanged: {

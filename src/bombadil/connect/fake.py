@@ -1,5 +1,5 @@
 """A connection driver that is not Slack or an MCP service: a sample workspace and task list in memory, for tests and
-for anyone without an account.
+for anyone without an account. Beside it is a calendar with a sample day.
 
 `FakeDriver` has the whole surface of `driver.Driver` and answers every one of its calls the way the contract
 says, so the service cannot tell which kind it has. `BOMBADIL_CONNECT_ENGINE=fake` runs the service with one for
@@ -11,21 +11,31 @@ Linear-like list. A connection added to the fake behaves like a real one that ha
 in `setup` for the two tokens (`store_secret`, with Slack's prefixes) and a tool goes through `signin` and is
 allowed a moment later (BOMBADIL_CONNECT_FAKE_SIGNIN_S, 2 s by default).
 
+`FakeCalendar` is the calendar's own driver (caldriver.py) with nothing fetched and nothing parsed: its states, its
+looks and what it does with a link or a page are the real ones, and every look finds the same day, made up around the
+moment it was first asked: a meeting on now, one with a call in five minutes, a clash, something due tonight. One
+named "Work" is there from the start only with BOMBADIL_CONNECT_FAKE_CALENDAR=1; one that is added waits for a link.
+
 Tests steer it: `inject` delivers a message or a task as if the service had sent it (the service's `fake_inject`
 op is that), `perform` fails when the content holds "[refuse]" (nothing went) or "[unknown]" (it may have), and
 `performed` records everything that was done, so a test asserts exactly what left.
 """
 
 import asyncio
+import hashlib
 import json
 import os
 import time
+from datetime import date, datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from . import protocol
+from .caldriver import CalendarDriver, window, zone_name
 from .driver import Driver, DriverError, UnknownOutcome
 
 WORKSPACE = "Acme"
+CALENDAR_NAME = "Work"
 SLACK_RULES = {"app_token": "xapp-", "user_token": "xoxp-"}
 SIGNIN_SECONDS = 2.0
 REFUSE, UNKNOWN = "[refuse]", "[unknown]"
@@ -255,4 +265,60 @@ class FakeDriver(Driver):
             {"ref": f"{self.service}:{prefix}-40", "service": self.service, "title": "Approve the pricing page copy",
              "why": "mentioned you", "status": "Todo", "due": None, "url": f"{base}/{prefix}-40",
              "fields": [{"key": "team", "label": "Team", "value": "Growth"}]},
+        ]
+
+
+class FakeCalendar(CalendarDriver):
+    """A calendar whose every look finds the made-up day of `_day`. A record that is `ok` needs no link."""
+
+    def __init__(self, conn, secrets, emit, clock):
+        super().__init__(conn, secrets, emit, clock)
+        self._began: float | None = None      # the moment the day is made up around
+
+    def _secret(self, name: str) -> str:
+        value = super()._secret(name)
+        return value or ("https://calendar.example.com/work.ics" if name == "link" and self.state == "ok" else "")
+
+    async def _renew(self, link: str) -> None:
+        now, zone = self.clock(), ZoneInfo(zone_name())
+        began = self._began
+        if began is None or datetime.fromtimestamp(began, zone).date() != datetime.fromtimestamp(now, zone).date():
+            self._began = now - now % 60
+        span = window(now, zone)
+        await self._took({"name": CALENDAR_NAME, "events": self._day(self._began, zone), "busy_only": False,
+                          "dropped": 0, "until": span[1]}, "google", now, span)
+
+    def _day(self, now: float, zone: ZoneInfo) -> list[dict]:
+        today = datetime.fromtimestamp(now, zone).date()
+        tomorrow = today + timedelta(days=1)
+
+        def at(day: date, hour: int, minute: int = 0) -> float:
+            return datetime(day.year, day.month, day.day, hour, minute, tzinfo=zone).timestamp()
+
+        def event(key: str, title: str, start: float, end: float, **more) -> dict:
+            mark = hashlib.sha256(f"{key} {today}".encode()).hexdigest()[:16]
+            return {"ref": f"{self.conn.get('id')}/{mark}", "title": title, "start": start, "end": end,
+                    "all_day": False, "first_day": None, "last_day": None, "due": False, "place": "", "people": [],
+                    "guests": 0, "answer": "", "free": False, "call": None, "alarm": None, "notes": "",
+                    "url": f"https://calendar.acme.test/event/{key}", **more}
+
+        later = now + 2 * 3600
+        return [
+            event("offsite", "Team offsite in Lisbon", at(today, 0), at(tomorrow, 0), all_day=True, free=True,
+                  first_day=today.isoformat(), last_day=today.isoformat()),
+            event("standup", "Launch standup", now - 1200, now + 300, place="Room 2", answer="yes",
+                  people=["Marcus Webb", "Priya Shah"], guests=2),
+            event("review", "Design review", now + 300, now + 3300, answer="yes",
+                  people=["Priya Shah", "Marcus Webb"], guests=6,
+                  call={"service": "meet", "url": "https://meet.google.com/abc-defg-hij"}),
+            event("pricing", "Pricing call", later, later + 3600, answer="maybe", people=["Leo Costa"], guests=1,
+                  call={"service": "zoom", "url": "https://acme.zoom.us/j/5550001234"}),
+            event("focus", "Write the launch post", later + 1800, later + 5400),
+            event("retro", "Release retro", later + 7200, later + 9000, place="Room 5", people=["Priya Shah"], guests=4, alarm=10,
+                  notes="Bring one thing that went well and one that did not.\n\n"
+                        "Last time: the changelog was late. Who writes it now?"),
+            event("invoice", "Send the March invoice", at(today, 23, 59), at(today, 23, 59), due=True),
+            event("roadmap", "Roadmap review", at(tomorrow, 9, 30), at(tomorrow, 10, 30), answer="waiting",
+                  people=["Priya Shah"], guests=3,
+                  call={"service": "teams", "url": "https://teams.microsoft.com/l/meetup-join/19%3aexample"}),
         ]

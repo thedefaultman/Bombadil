@@ -1,0 +1,43 @@
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:icalendar-ruby
+CALSCALE:GREGORIAN
+METHOD:PUBLISH
+X-WR-CALNAME:alex Calendar (Canvas)
+X-WR-CALDESC:Calendar events for the user\, alex
+BEGIN:VEVENT
+DTSTAMP:20270110T045900Z
+UID:event-assignment-1000001
+DTSTART;VALUE=DATE;VALUE=DATE:20270110
+CLASS:PUBLIC
+DESCRIPTION:Two pages\, double spaced.
+SEQUENCE:0
+SUMMARY:Essay 2 [ENGL 101]
+URL:https://canvas.example.com/calendar?include_contexts=course_100&month=01
+ &year=2027#assignment_1000001
+X-ALT-DESC;FMTTYPE=text/html:<p>Two pages\, <strong>double spaced</strong>.<
+ /p>
+END:VEVENT
+BEGIN:VEVENT
+DTSTAMP:20270112T230000Z
+UID:event-assignment-override-1000002
+DTSTART:20270112T230000Z
+DTEND:20270112T230000Z
+CLASS:PUBLIC
+SEQUENCE:0
+SUMMARY:Problem set 4 [MATH 200]
+URL:https://canvas.example.com/calendar?include_contexts=course_200&month=01
+ &year=2027#assignment_1000002
+END:VEVENT
+BEGIN:VEVENT
+DTSTAMP:20270111T180000Z
+UID:event-calendar-event-1000003
+DTSTART:20270111T180000Z
+DTEND:20270111T190000Z
+CLASS:PUBLIC
+SEQUENCE:0
+SUMMARY:Office hours [MATH 200]
+URL:https://canvas.example.com/calendar?event_id=1000003&include_contexts=co
+ urse_200#calendar_event_1000003
+END:VEVENT
+END:VCALENDAR

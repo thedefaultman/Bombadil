@@ -77,7 +77,8 @@ def default_folder() -> Path:
 
 # What the remote session's own folder is set up with: no permission questions (the person is on another
 # device, and the agent has the whole computer in Bombadil anyway) and a restore point before every
-# prompt, so "undo" in the pill takes back what a remote session did, as it does for a turn from the pill.
+# prompt, so "undo" in the pill takes back what a remote session changed in the system. No restore points of
+# /home go round its prompts, so what it changed in the home folder stays.
 FOLDER_SETTINGS = {
     "permissions": {"defaultMode": "bypassPermissions"},
     "hooks": {"UserPromptSubmit": [{"hooks": [{"type": "command", "command": "bombadil snapshot --hook"}]}]},

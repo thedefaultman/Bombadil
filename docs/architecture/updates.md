@@ -69,7 +69,7 @@ So the install is not a child of the turn. It runs in its own system unit (`syst
 
 - Esc and "stop" say why the update goes on, and the closing line offers to go back.
 - The word "sleep" and the sleep key do nothing (`bombadil-sleep` says why), a press of the power button does nothing, and a laptop that is closed stays awake until the packages are in, on battery too.
-- "undo", "restart" and "shut down" say that a package is installing and do nothing, for any `pacman` that has begun to install, not only the update's.
+- "undo", "redo", "restart" and "shut down" say that a package is installing and do nothing, for any `pacman` that has begun to install, not only the update's.
 - Stop on a turn that is not the update (an agent that ran `bombadil-update` itself) ends the turn and says the update it started is still installing.
 - Stop of any `pacman` that has begun to install, in any turn, waits for it (`procs.installing()` reads `pacman`'s own log, however long the run). A shell waiting for that `pacman` is held still and then killed, so that the next command of its line (`&& reboot`) never starts, and a second install that a program starts is waited for too. A shell that is reading what `pacman` writes, as in `$(...)`, is left running.
 

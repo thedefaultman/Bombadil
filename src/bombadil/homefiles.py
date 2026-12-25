@@ -102,6 +102,16 @@ def skipped(rel: str, is_dir: bool = False) -> bool:
     return not is_dir and any(fnmatch.fnmatchcase(name, pattern) for pattern in HIDDEN_FILES)
 
 
+def _shared_folder(rel: str) -> bool:
+    """Is `rel` a folder that Bombadil itself puts things in, which undo never takes back: the units of promises and
+    watchers, and what it has learned? One the turn made stays. What agentd put there while the turn ran is not the
+    turn's, and a folder taken whole would take it along. The turn's own files in it still go."""
+    parts = rel.split("/")[1:]
+    if parts in ([".config"], [".bombadil"]):
+        return True
+    return parts[:2] == [".config", "systemd"] and (len(parts) <= 3 or parts[-1].endswith((".wants", ".requires")))
+
+
 def _data(rel: str) -> bool:
     """A file that holds something of the user's own that undo does not compare: an app's data, or a database kept
     in a hidden folder. A cache's are not counted."""
@@ -1030,6 +1040,7 @@ def put(want: int, expect: int, paths: list[str] | None = None, leave=(), home: 
             was, after, now = run.want.entry(rel), run.after(rel), run.live.entry(rel)
             folder = _is_dir(was) or _is_dir(after) or _is_dir(now)
             never = rel.endswith("-shm") if redo else skipped(rel, folder)
+            never = never or (not redo and was is None and _is_dir(after) and _shared_folder(rel))
             if never or not (_plain(was) and _plain(after)) or _same(now, was):
                 pass
             elif rel in leave or (rel + "/").startswith(trees_left):

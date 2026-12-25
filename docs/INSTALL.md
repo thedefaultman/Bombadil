@@ -207,7 +207,7 @@ If the boot order is not set, open the **one-time boot menu** while the computer
 2. `Copying rootfs image to RAM...` on a dark screen: the computer copies the system into its memory first. With a slow stick this takes **up to three minutes**, so do not switch it off. Then the screen is quiet, in a dark ground colour.
 3. The desk: a wallpaper and a **pill** (a single input line) at the bottom. There is no login screen and no password on the stick; it signs `user` in by itself.
 
-**If the screen stays black** for longer than that, hold the power button until the computer is off, start it again, and in the menu take the second line, `Bombadil (safe graphics)`, with the arrow keys and Enter. It uses no graphics driver, so it is slower and has one resolution, and everything else is the same ([the whole way](ux/flows.md#31-a-black-screen-and-safe-graphics)).
+**If the screen stays black** for longer than that, hold the power button until the computer is off, start it again, and in the menu take the second line, `Bombadil (safe graphics)`, with the arrow keys and Enter. It uses no graphics driver, so it is slower and has one resolution, and everything else is the same ([the whole way](ux/flows.md#33-a-black-screen-and-safe-graphics)).
 
 This is the live system: it starts from the stick, what you change while it runs is held in memory, and the computer's disk is not touched. Nothing you do here survives power-off, except what the installer carries to the installed system (step 8).
 
@@ -323,7 +323,7 @@ The screen locks with **Super+L**, with the word `lock`, when you close the lid,
 
 The computer sleeps when you close the lid, with a short press of the power button, and on battery after 20 minutes with nobody there. Plugged in, it stays awake with the lid closed as long as the AI works, and with another screen connected it stays awake too. Hold the power button for five seconds to power it off. [Hardware](architecture/hardware.md#the-keys-the-lid-and-the-power-button) has the whole table. None of it has met a real lid or battery.
 
-**Undo.** From now on every turn of the AI starts with a restore point of the whole system, kernel included. Say `undo` in the pill and the last change is taken back when you restart the computer: the pill says so ("Undone. System files go back to before ... when you restart."). The newest 30 are kept.
+**Undo.** From now on every turn of the AI starts with a restore point of the whole system, kernel included. Say `undo` in the pill: the files the turn changed in your home folder go back at once, and the system is taken back when you restart the computer. Say `redo` to take the undo back. The newest 30 restore points of the system and 60 of the home folder are kept ([Undo for your own files](architecture/home-undo.md)).
 
 ### 10. Optional: control it from another device
 
@@ -339,7 +339,7 @@ bombadil remote stop
 
 If `bombadil remote` only says it is starting, run `bombadil remote url` a little later. In claude.ai/code or the Claude app, pick the session named "Bombadil on" and the computer's name.
 
-The session works in `~/Projects/remote`, asks no permission questions, and takes a restore point before every prompt, so `undo` in the pill takes back what a remote session did. It does not start by itself at boot: say `remote` again after a restart.
+The session works in `~/Projects/remote`, asks no permission questions, and takes a restore point before every prompt, so `undo` in the pill takes back, at the next restart, what a remote session changed in the system; what it changed in your home folder stays. It does not start by itself at boot: say `remote` again after a restart.
 
 ## Path B: update an installed computer
 

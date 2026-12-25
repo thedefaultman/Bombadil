@@ -734,6 +734,126 @@ def test_the_card_that_comes_of_the_persons_reply_takes_the_keyboard_and_an_agen
     assert bar.win.property("keys") == 2
 
 
+def spot(it, x, y):
+    """A place of the item, as the window counts."""
+    return it.mapToScene(QtCore.QPointF(x, y)).toPoint()
+
+
+def words_of(box):
+    """The text inside a CardBox, with its cursor."""
+    todo = [box]
+    while todo:
+        it = todo.pop()
+        if it.property("cursorPosition") is not None:
+            return it
+        todo.extend(it.childItems())
+    raise AssertionError("no text in the box")
+
+
+def click_at(bar, at, twice=False):
+    click = QtTest.QTest.mouseDClick if twice else QtTest.QTest.mouseClick
+    click(bar.win, QtCore.Qt.LeftButton, QtCore.Qt.NoModifier, at)
+    bar.pump(0.05)
+
+
+def keys_come(bar):
+    """The bar gives the card the keyboard, as shell.qml does when `cardKeys` asks for it."""
+    QtCore.QMetaObject.invokeMethod(bar.host, "focusBox", QtCore.Qt.DirectConnection)
+    bar.pump()
+
+
+@pytest.mark.parametrize("where", ["on the words", "beside them", "under them"])
+def test_a_click_in_the_box_of_a_card_asks_for_the_keyboard_and_the_cursor_is_where_it_was_made(bar, where):
+    """An agent's card takes no keyboard by itself, so without this what is typed goes to the window behind."""
+    bar.card(message_card(reply=reply_block(by="agent", content="Yes, the 14th works.")))
+    box = bar.wait(lambda: reply_box(bar))
+    area = words_of(box)
+    assert bar.win.property("keys") == 0
+    line = area.property("cursorRectangle")
+    second = QtCore.QMetaObject.invokeMethod(area, "positionToRectangle", QtCore.Q_RETURN_ARG("QRectF"),
+                                             QtCore.Q_ARG("int", 5))
+    at = {"on the words": spot(area, second.x() + 1, line.height() / 2),
+          "beside them": spot(box, 4, area.y() + line.height() / 2),
+          "under them": spot(box, 40, box.height() - 3)}[where]
+    click_at(bar, at)
+    assert bar.win.property("keys") == 1
+    keys_come(bar)
+    assert owner(bar) == "replyBox"
+    here = {"on the words": 5, "beside them": 0, "under them": 20}[where]
+    assert area.property("cursorPosition") == here
+    bar.type("!")
+    assert box.property("text").index("!") == here
+    keys_come(bar)                                                     # Reply, later: it starts where the words end
+    assert area.property("cursorPosition") == len(box.property("text")) and bar.warnings == []
+
+
+def test_a_click_in_one_box_of_a_task_is_not_answered_with_another(bar):
+    fields = [{"key": "title", "label": "Title", "value": "", "edit": "line"},
+              {"key": "description", "label": "Description", "value": "", "edit": "text"},
+              {"key": "due", "label": "Due", "value": "", "edit": "date"}]
+    bar.card(task_card(fields=fields, proposal=reply_block(
+        proposal="p4", kind="task_create", target="linear", where="Linear", content={"title": "The launch checklist"})))
+    boxes = bar.wait(lambda: {b.property("label"): b for b in bar.items("fieldBox")})
+    for asks, label in enumerate(("Description", "Due", "Title"), 1):
+        click_at(bar, spot(boxes[label], 20, boxes[label].height() / 2))
+        keys_come(bar)
+        assert bar.win.property("keys") == asks
+        assert [b for b in boxes if words_of(boxes[b]).property("activeFocus")] == [label]
+    assert 0 < words_of(boxes["Title"]).property("cursorPosition") < 5
+    keys_come(bar)                                                     # with no click it is the first, where its words end
+    assert words_of(boxes["Title"]).property("cursorPosition") == len("The launch checklist") and bar.warnings == []
+
+
+def test_a_double_click_in_a_box_leaves_the_word_it_took(bar):
+    bar.card(message_card(reply=reply_block(by="agent", content="Yes, the 14th works.")))
+    area = words_of(bar.wait(lambda: reply_box(bar)))
+    click_at(bar, spot(area, 4, 8), twice=True)
+    keys_come(bar)
+    assert area.property("selectedText") == "Yes"
+    bar.type("No")
+    assert reply_box(bar).property("text") == "No, the 14th works." and bar.warnings == []
+
+
+@pytest.mark.parametrize("by", ["person", "agent"])
+@pytest.mark.parametrize("way", ["a click", "Enter"])
+def test_the_message_of_a_row_takes_the_keyboard_whoever_wrote_the_draft_and_no_other_card_does(bar, way, by):
+    def open_row():
+        bar.card(list_card())
+        row = min(bar.wait(lambda: bar.items("listRow")), key=lambda it: bar.where(it)[1])
+        if way == "a click":
+            bar.click(row)
+        else:
+            row.forceActiveFocus()
+            bar.key(QtCore.Qt.Key_Return)
+        assert bar.sent[-1] == {"type": "card_action", "card": "list:unread", "action": "open", "row": f"msg:{REF}"}
+    mine = message_card(reply=reply_block(by=by, content="Yes, the 14th works."))
+    open_row()
+    # What a turn puts up by itself meanwhile was not asked for: a draft of its own, a thread it reads out.
+    bar.card(message_card(id="msg:other", reply=reply_block(by="agent", content="Sure.")))
+    bar.card(message_card(id="msg:thread", reply=reply_block(proposal=None)))
+    assert bar.win.property("keys") == 0
+    bar.card(mine)
+    assert bar.win.property("keys") == 1
+    bar.card(mine)                                                     # the press is spent
+    assert bar.win.property("keys") == 1
+    open_row()
+    bar.pill.setProperty("_askedAt", bar.pill.property("_askedAt") - 9000)
+    bar.card(mine)                                                     # and it holds for 8 s
+    assert bar.win.property("keys") == 1 and bar.warnings == []
+
+
+def test_the_card_of_a_row_in_a_long_thread_is_of_a_later_message_and_takes_the_keyboard(bar):
+    """agentd draws a thread from its end, and a card is named after a message it has."""
+    later, elsewhere = "slack:w1/C1/1700000900.000700", "slack:w1/C2/1700000900.000800"
+    bar.card(list_card())
+    bar.click(min(bar.wait(lambda: bar.items("listRow")), key=lambda it: bar.where(it)[1]))
+    bar.card(message_card(id=f"msg:{elsewhere}", reply=reply_block(proposal=None, target=elsewhere)))
+    bar.card(message_card(id="msg:slack:w1/C1/1700000900.000600", reply=reply_block(by="agent", content="Sure.")))
+    assert bar.win.property("keys") == 0                               # another place, and a draft of the agent's
+    bar.card(message_card(id=f"msg:{later}", reply=reply_block(proposal=None, target=later)))
+    assert bar.win.property("keys") == 1 and bar.warnings == []
+
+
 # -- a notification's card --
 
 def notification_card(**over):
@@ -746,6 +866,21 @@ def notification_card(**over):
     out, errors = cards.accept(card, now=NOW)
     assert out is not None, errors
     return out
+
+
+def test_words_that_could_not_be_copied_are_still_the_persons(bar, leave):
+    """agentd is not there: nothing was copied, and no picture takes the place of what they wrote."""
+    bar.card(notification_card())
+    focus(bar)
+    bar.type("Looks good to me.")
+    bar.pill.setProperty("connected", False)
+    bar.click(bar.item("sendButton"))
+    assert bar.sent == [] and bar.pill.property("composeOwn") is True
+    bar.pill.setProperty("connected", True)
+    bar.pump(1.6)
+    bar.click(bar.item("sendButton"))
+    assert bar.sent_of("card_action", action="copy_open") and bar.pill.property("composeOwn") is False
+    assert bar.warnings == []
 
 
 def test_a_notifications_card_copies_and_opens_and_is_no_send(bar):
@@ -822,6 +957,29 @@ def test_esc_in_the_box_closes_the_card_and_an_empty_draft_goes_with_it(bar):
     assert bar.win.property("handOffs") == 1          # the box held the keyboard: it goes back to the windows
 
 
+def test_the_keyboard_in_a_card_that_goes_or_gives_way_to_another_kind_goes_back_to_the_windows(bar):
+    """It was left on the cross of a card that is gone, or on nothing: what was typed next was lost, and Esc did nothing."""
+    for n, card in enumerate((list_card(), message_card(), task_card()), 1):
+        bar.card(card)
+        bar.item("cardClose").forceActiveFocus()
+        bar.key(QtCore.Qt.Key_Return)
+        assert bar.pill.property("card") is None and bar.win.property("handOffs") == n
+        bar.win.activeFocusItem().setFocus(False)                     # (as when the bar lets go of the keyboard)
+    bar.card(message_card())
+    focus(bar)
+    bar.card(list_card())                                             # a list in the place of the box
+    assert bar.win.property("handOffs") == 4
+    bar.item("cardClose").forceActiveFocus()
+    bar.card({"id": list_card()["id"], "type": "list", "gone": True})
+    assert bar.pill.property("card") is None and bar.win.property("handOffs") == 5     # agentd took it back
+    # A card that comes, changes or goes while the keyboard is elsewhere moves nothing.
+    bar.win.activeFocusItem().setFocus(False)
+    bar.card(list_card())
+    bar.card(message_card())
+    bar.call("dismissCard")
+    assert bar.pill.property("card") is None and bar.win.property("handOffs") == 5 and bar.warnings == []
+
+
 def test_a_draft_with_words_in_it_is_not_discarded_by_closing_the_card(bar):
     bar.card(message_card())
     bar.wait(lambda: bar.sent_of("proposal"))
@@ -864,10 +1022,286 @@ def test_a_person_writing_a_reply_is_not_idle_and_their_card_stays(bar):
     assert bar.item("replyBox").property("text") == "Yes"
     # The same events do take away a card nobody is writing in.
     bar.card(list_card())
+    assert bar.card_now()["id"] == f"msg:{REF}"                                             # (it waits for the writing)
+    bar.key(QtCore.Qt.Key_Escape)
+    bar.wait(lambda: bar.shown("listFace"))
     bar.pill.setProperty("cardAt", 0.0)
     bar.pill.setProperty("clickedAt", 0.0)
     QtCore.QMetaObject.invokeMethod(bar.pill, "windowOpened", QtCore.Qt.DirectConnection)
     assert bar.pill.property("card") is None
+
+
+def picture(id="card-1", title="How the network hangs together", **over):
+    return {"type": "diagram", "id": id, "shape": "chain", "title": title, "nodes": [{"id": "n1", "label": "router"}],
+            "links": [], "highlight": [], **over}
+
+
+def writing(bar, words="Yes, let us "):
+    """The person is in the box of a reply, and a turn that draws runs meanwhile."""
+    bar.card(message_card())
+    bar.wait(lambda: bar.sent_of("proposal"))
+    focus(bar)
+    bar.type(words)
+    bar.send(kind="turn_start", turn=4, prompt="draw how the network hangs together")
+
+
+def card_id(bar):
+    card = bar.card_now()
+    return card and card["id"]
+
+
+@pytest.fixture
+def leave(bar):
+    """The keyboard goes to another window, as when the bar gives it back."""
+    other = QtGui.QWindow()
+
+    def go():
+        other.show()
+        other.requestActivate()
+        bar.wait(lambda: bar.win.activeFocusItem() is None)
+    yield go
+    other.close()
+
+
+def test_a_picture_waits_while_a_reply_is_written_and_comes_when_the_card_goes(bar, leave):
+    writing(bar)
+    bar.feed(type="event", kind="card", turn=4, card=picture(partial=True))
+    bar.type("lock ")
+    bar.feed(type="event", kind="card", turn=4, card=picture())
+    bar.type("it.")
+    bar.key(QtCore.Qt.Key_Return)
+    bar.type("Thanks")
+    bar.feed(type="event", kind="card", turn=4, card=picture("card-2", "The network, with the printer"))
+    assert card_id(bar) == f"msg:{REF}" and owner(bar) == "replyBox" and bar.win.property("handOffs") == 0
+    assert reply_box(bar).property("text") == "Yes, let us lock it.\nThanks"
+    # Not while the words wait in the box either, with the keyboard somewhere else.
+    leave()
+    bar.pump(0.4)
+    assert card_id(bar) == f"msg:{REF}"
+    bar.win.requestActivate()
+    focus(bar)
+    bar.forget()
+    bar.key(QtCore.Qt.Key_Escape)
+    bar.wait(lambda: bar.shown("cardDiagram"))
+    assert bar.text("cardTitle") == "The network, with the printer"    # the newest one
+    assert bar.sent == [{"type": "card_action", "card": f"msg:{REF}", "action": "dismiss"}]
+    bar.click(bar.item("cardClose"))
+    bar.pump(0.3)
+    assert card_id(bar) is None and bar.warnings == []                 # and it does not come back
+
+
+@pytest.mark.parametrize("keyboard", ["in the pill", "in the box"])
+def test_a_picture_a_word_asked_for_comes_past_a_half_written_reply(bar, leave, keyboard):
+    """The line says that it is showing. One nobody asked for just now (a program with no turn) waits like a turn's."""
+    writing(bar)
+    if keyboard == "in the pill":
+        leave()
+    bar.feed(type="event", kind="card", turn=None, card=picture("card-1"))
+    assert card_id(bar) == f"msg:{REF}"
+    word = dict(type="event", kind="local", turn=None, action="picture", target="network")
+    bar.feed(**word, phase="start", text="Drawing how you're connected.")
+    bar.feed(type="event", kind="card", turn=None, card=picture("card-2"))
+    bar.feed(**word, phase="done", ok=True, text="Showing how you're connected.")
+    assert card_id(bar) == ("card-2" if keyboard == "in the pill" else f"msg:{REF}")
+    assert bar.sent_of("proposal", op="edit")[-1]["content"] == "Yes, let us "       # agentd has what was written
+    assert bar.warnings == []
+
+
+@pytest.mark.parametrize("card", ["a notification's", "one with no draft yet", "one whose press is out",
+                                  "one that is being sent"])
+def test_a_picture_a_word_asked_for_waits_where_the_card_holds_what_agentd_does_not(bar, leave, card):
+    """The words stand nowhere else, or only this card would say that nothing was sent."""
+    if card == "a notification's":
+        bar.card(notification_card())
+    elif card == "one with no draft yet":
+        bar.card(message_card(reply=reply_block(proposal=None)))
+    else:
+        agentd = open_message(bar)
+    focus(bar)
+    bar.type("Yes, let us ")
+    held = card_id(bar)
+    if "press" in card or "sent" in card:
+        agentd.settle()
+        bar.wait(lambda: lit(bar))
+        bar.click(bar.item("sendButton"))
+        if "sent" in card:
+            agentd.draft["state"] = "sending"
+            agentd.tell()
+            assert bar.pill.property("pressOut") == ""
+    leave()
+    word = dict(type="event", kind="local", turn=None, action="picture", target="network")
+    bar.feed(**word, phase="start", text="Drawing how you're connected.")
+    bar.feed(type="event", kind="card", turn=None, card=picture("card-2"))
+    bar.feed(**word, phase="done", ok=True, text="Showing how you're connected.")
+    assert card_id(bar) == held and reply_box(bar).property("text") == "Yes, let us "
+    if "press" in card or "sent" in card:
+        agentd.draft["state"] = "open"
+        agentd.tell()
+        bar.feed(type="press_result", kind="slack_reply", id="p3", ok=False, code="", line="Slack did not take it.")
+        assert card_id(bar) == held and bar.pill.property("pressLine") == "Slack did not take it."
+    assert bar.warnings == []
+
+
+def test_a_picture_that_waited_comes_when_an_empty_box_is_left_and_not_from_under_the_keyboard(bar, leave):
+    writing(bar, words="")
+    bar.feed(type="event", kind="card", turn=4, card=picture())
+    assert card_id(bar) == f"msg:{REF}"
+    bar.key(QtCore.Qt.Key_Tab)                                         # on to a button of the card, to press it
+    assert owner(bar) == "openButton"
+    bar.feed(type="event", kind="card", turn=4, card=picture("card-2"))
+    bar.pump(0.3)
+    assert card_id(bar) == f"msg:{REF}" and bar.win.property("handOffs") == 0
+    bar.key(QtCore.Qt.Key_Backtab)
+    leave()
+    bar.wait(lambda: card_id(bar) == "card-2")
+    assert bar.win.property("handOffs") == 0 and bar.warnings == []
+
+
+@pytest.mark.parametrize("words", ["sent", "copied", "the agent's", "the agent's, after a sent one",
+                                   "the agent's, and the person's"])
+def test_a_picture_waits_only_for_words_that_are_the_persons_and_have_not_gone(bar, leave, words):
+    if words == "copied":
+        bar.card(notification_card())
+        focus(bar)
+        bar.type("Looks good.")
+        bar.click(bar.item("sendButton"))
+        assert bar.sent_of("card_action", action="copy_open")
+    elif "sent" in words:
+        agentd = open_message(bar)
+        focus(bar)
+        bar.type("Yes.")
+        agentd.settle()
+        bar.wait(lambda: lit(bar))
+        bar.click(bar.item("sendButton"))
+        agentd.settle()
+        assert bar.wait(lambda: bar.text("receiptLine"))
+        if words != "sent":                                            # the same card, with the next draft on it
+            bar.card(message_card(reply=reply_block(proposal="p5", by="agent", content="And the 15th works too.")))
+            bar.wait(lambda: reply_box(bar).property("text") == "And the 15th works too.")
+    else:
+        bar.card(message_card(reply=reply_block(by="agent", content="Yes, the 14th works.")))
+        bar.wait(lambda: reply_box(bar).property("text"))
+        if words.endswith("person's"):
+            focus(bar)
+            bar.type(" Thanks")
+    leave()                                                            # (Super, and the ask is typed in the pill)
+    there = card_id(bar)
+    bar.send(kind="turn_start", turn=4, prompt="draw how the network hangs together")
+    bar.feed(type="event", kind="card", turn=4, card=picture())
+    assert card_id(bar) == (there if words.endswith("person's") else "card-1") and bar.warnings == []
+
+
+@pytest.mark.parametrize("keyboard", [True, False])
+def test_a_picture_that_waited_comes_after_the_receipt_and_not_as_send_is_pressed(bar, leave, keyboard):
+    agentd = open_message(bar)
+    focus(bar)
+    bar.type("Yes.")
+    bar.feed(type="event", kind="card", turn=4, card=picture())
+    agentd.settle()
+    bar.wait(lambda: lit(bar))
+    if keyboard:
+        bar.key(QtCore.Qt.Key_Tab)
+        assert owner(bar) == "sendButton"
+        bar.key(QtCore.Qt.Key_Return)
+    else:
+        leave()
+        bar.click(bar.item("sendButton"))                              # with the mouse, from another window
+    agentd.settle()
+    bar.pump(0.3)
+    assert card_id(bar) == f"msg:{REF}" and bar.text("receiptLine") == "Posted in #launch · 11:04"
+    if keyboard:
+        leave()
+    else:
+        bar.click(bar.item("cardClose"))
+    bar.wait(lambda: card_id(bar) == "card-1")
+    assert bar.warnings == []
+
+
+def test_a_list_that_a_turn_reads_out_waits_for_the_sentence_it_comes_into(bar, leave):
+    """Else the rest of the sentence, with its Enter, goes to the window behind."""
+    writing(bar)
+    bar.card(list_card())
+    bar.type("lock it.")
+    bar.key(QtCore.Qt.Key_Return)
+    assert card_id(bar) == f"msg:{REF}" and bar.win.property("handOffs") == 0
+    assert reply_box(bar).property("text") == "Yes, let us lock it.\n"
+    bar.card(list_card(title="Unread messages, again"), refresh=True)  # agentd takes it for open, and draws it again
+    bar.key(QtCore.Qt.Key_Escape)
+    bar.wait(lambda: bar.shown("listFace"))
+    assert bar.text("cardTitle") == "Unread messages, again"
+    # One the person asks for, with the keyboard in the pill, is there at once.
+    writing(bar)
+    leave()
+    bar.card(list_card())
+    assert card_id(bar) == "list:unread" and bar.warnings == []
+
+
+def test_the_list_behind_the_clock_comes_into_the_middle_of_a_sentence_when_it_is_pressed(bar):
+    """The clock takes no keyboard, so the box still has it. Only the list that was asked for comes, and only then."""
+    updates = list_card(id="updates", source="updates", title="Updates")
+    writing(bar)
+    bar.card(updates)
+    assert card_id(bar) == f"msg:{REF}"                                # nobody pressed anything
+    bar.call("toggleUpdates")
+    bar.card(list_card())                                              # what a turn reads out, at that moment
+    assert card_id(bar) == f"msg:{REF}"
+    bar.card(updates)
+    assert card_id(bar) == "updates" and bar.shown("listFace")
+    assert any(m.get("op") == "edit" and m.get("content") == "Yes, let us " for m in bar.sent)    # the words are kept
+    writing(bar)
+    bar.call("toggleUpdates")
+    bar.pill.setProperty("_askedAt", bar.pill.property("_askedAt") - 9000)
+    bar.card(updates)                                                  # so late that it is no answer any more
+    assert card_id(bar) == f"msg:{REF}" and bar.warnings == []
+
+
+def test_a_receipt_that_waited_comes_with_the_closing_line_it_belongs_to_and_not_with_another(bar):
+    receipt = picture(title="The firewall, before and after", receipt=True)
+    for typed in (False, True):
+        writing(bar)
+        bar.send(kind="turn_end", turn=4, seconds=3, changed=True, summary="Opened port 22.")
+        bar.pill.setProperty("lineAt", bar.pill.property("lineAt") - 20000)
+        bar.feed(type="event", kind="card", turn=4, card=receipt)
+        if typed:                                                      # "volume 30", meanwhile
+            bar.send(kind="local", action="volume", phase="done", ok=True, text="The volume is 30.")
+        bar.pump(0.6)
+        assert card_id(bar) == f"msg:{REF}"
+        focus(bar)
+        bar.key(QtCore.Qt.Key_Escape)
+        bar.pump(0.6)
+        assert card_id(bar) == (None if typed else "card-1")
+        bar.call("dismiss")
+    assert bar.warnings == []
+
+
+@pytest.mark.parametrize("later", ["a new ask", "a picture that failed", "Esc in the pill", "agentd took it back",
+                                   "agentd went, and it was half drawn", "another card"])
+def test_a_picture_that_waited_does_not_come_once_it_is_stale(bar, later):
+    writing(bar)
+    bar.feed(type="event", kind="card", turn=4, card=picture(partial=later.startswith("agentd went")))
+    if later == "a new ask":
+        bar.send(kind="turn_end", turn=4, seconds=3, changed=False, summary="Drew it.")
+        bar.send(kind="turn_start", turn=5, prompt="what is on my screen")
+    elif later == "a picture that failed":
+        bar.send(kind="local", action="picture", phase="done", ok=False, text="I could not look at the network.")
+    elif later == "Esc in the pill":
+        bar.call("dismiss")
+    elif later == "agentd took it back":
+        bar.feed(type="event", kind="card", turn=4, card={"id": "card-1", "gone": True})
+    elif later == "another card":
+        bar.card(message_card(id="msg:other"))
+    else:
+        bar.call("lost")
+    if later == "another card":
+        assert card_id(bar) == "msg:other"
+    elif later != "Esc in the pill":
+        assert card_id(bar) == f"msg:{REF}" and reply_box(bar).property("text") == "Yes, let us "
+        focus(bar)
+        bar.key(QtCore.Qt.Key_Escape)
+    if later != "another card":
+        bar.pump(0.3)
+        assert card_id(bar) is None
+    assert bar.warnings == []
 
 
 def test_a_card_nobody_has_typed_in_is_put_away_by_the_next_turn_as_a_picture_is(bar):
@@ -987,6 +1421,95 @@ def test_only_the_screen_that_draws_the_box_says_whether_the_person_is_in_it(bar
     assert bar.pill.property("composeText") is False and bar.pill.property("composeFocus") is True
     bar.key(QtCore.Qt.Key_Escape)
     assert bar.pill.property("card") is None and bar.win.property("handOffs") == 1
+    assert bar.warnings == []
+
+
+def other_screen(bar, there=True):
+    """The person goes on on the other screen (theirs was unplugged): the card is drawn there."""
+    bar.host.setProperty("onThisScreen", not there)
+    bar.win.findChild(QtCore.QObject, "cardHostElsewhere").setProperty("onThisScreen", there)
+
+
+@pytest.mark.parametrize("then", ["written", "written and emptied"])
+def test_a_reply_goes_on_on_another_screen_with_all_that_was_written(bar, then):
+    agentd = open_message(bar)
+    focus(bar)
+    for words in ("Yes, ", "the 14th works ", "for all of us."):
+        bar.type(words)
+        agentd.settle()
+    if then == "written and emptied":
+        for _ in range(len(reply_box(bar).property("text"))):
+            bar.key(QtCore.Qt.Key_Backspace)
+        agentd.settle()
+    held = agentd.draft["content"]
+    assert held == ("" if "emptied" in then else "Yes, the 14th works for all of us.")
+    other_screen(bar)
+    bar.wait(lambda: len(bar.items("replyBox")) == 1)
+    bar.pump(0.4)
+    assert reply_box(bar).property("text") == held
+    agentd.settle()
+    assert agentd.draft["content"] == held                             # and nothing older was said to agentd
+    if held:
+        bar.wait(lambda: lit(bar))
+    assert bar.warnings == []
+
+
+def put_away_and_open(bar, agentd, there):
+    """Esc, and the same message opened on the other screen (or on the first one again): agentd kept the draft."""
+    bar.key(QtCore.Qt.Key_Escape)
+    assert card_id(bar) is None
+    bar.pump(0.4)
+    other_screen(bar, there)
+    bar.card(message_card(reply=reply_block(**{k: v for k, v in agentd.wire().items() if k in (
+        "state", "ready", "fingerprint", "content")}, proposal=agentd.draft["id"], by=agentd.draft.get("by", "person"))))
+    bar.wait(lambda: len(bar.items("replyBox")) == 1)
+    agentd.settle()
+
+
+def test_a_reply_goes_on_from_screen_to_screen_and_back(bar):
+    agentd = open_message(bar)
+    focus(bar)
+    bar.type("Yes, ")
+    agentd.settle()
+    for there, words, held in ((True, "the 14th works ", "Yes, the 14th works "),
+                               (False, "for all of us.", "Yes, the 14th works for all of us.")):
+        put_away_and_open(bar, agentd, there)
+        host = bar.win.findChild(QtCore.QObject, "cardHostElsewhere") if there else bar.host
+        QtCore.QMetaObject.invokeMethod(host, "focusBox", QtCore.Qt.DirectConnection)
+        bar.type(words)
+        agentd.settle()
+        assert reply_box(bar).property("text") == held == agentd.draft["content"]
+    bar.wait(lambda: lit(bar))
+    assert bar.warnings == []
+
+
+def test_what_was_typed_on_one_screen_is_not_said_over_a_later_draft_that_opens_on_another(bar):
+    agentd = open_message(bar)
+    focus(bar)
+    bar.type("Yes, ")
+    agentd.settle()
+    agentd.draft.update(id="p4", content="Done, shipped.", shown="", by="agent")
+    bar.forget()
+    agentd.seen = 0
+    put_away_and_open(bar, agentd, True)
+    assert reply_box(bar).property("text") == "Done, shipped." == agentd.draft["content"]
+    assert bar.sent_of("proposal", op="edit") == []
+    bar.wait(lambda: lit(bar))
+    assert bar.warnings == []
+
+
+@pytest.mark.parametrize("goes", ["there", "back"])
+def test_a_card_that_fades_on_the_screen_they_left_does_not_say_whether_they_are_in_its_box(bar, goes):
+    agentd = open_message(bar)
+    other_screen(bar, goes == "back")
+    bar.pump(0.4)
+    other_screen(bar, goes == "there")
+    bar.wait(lambda: len(bar.items("replyBox")) == 2)                  # one comes as the other goes
+    comes = bar.win.findChild(QtCore.QObject, "cardHostElsewhere") if goes == "there" else bar.host
+    QtCore.QMetaObject.invokeMethod(comes, "focusBox", QtCore.Qt.DirectConnection)
+    assert bar.pill.property("composeFocus") is True
+    agentd.tell()                                                      # agentd's echo is heard by both
+    assert len(bar.items("replyBox")) == 2 and bar.pill.property("composeFocus") is True
     assert bar.warnings == []
 
 
@@ -1523,7 +2046,9 @@ def test_the_shell_draws_a_card_with_a_box_on_one_screen_and_not_while_typing_id
     shell = shell_text()
     assert 'property: "onThisScreen"' in shell and "root.cardScreen === win.modelData.name" in shell
     assert "wait: pillState.composing ? 120000" in shell
-    assert re.search(r"function onTyping\(\) \{ if \(win.summoned\) idle.restart\(\) \}", shell)
+    # A key starts the pause anew and never starts it: it does not run while the Widgets card or the persona card is up.
+    assert re.search(r"function onTyping\(\) \{ if \(idle.running\) idle.restart\(\) \}", shell)
+    assert re.search(r"running: win.summoned && !widgetsCard.shown && !personaCard.shown\s", shell)
     assert "cardHost.item.preferredWidth" in shell
 
 

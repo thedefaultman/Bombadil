@@ -33,15 +33,18 @@ from bombadil.tips import (
 TABLE = paths.tips_table()
 ROWS, PROBLEMS = load_rows(TABLE.read_text(encoding="utf-8"))
 BY_ID = {r.id: r for r in ROWS}
-# The brief's seed (docs/design/tips-and-desk-defaults-brief.md, "The seed"), in its order, and after it what came
-# with the machine's own words. The rows that wait for their pieces (a coding session by name, mail, noticed) are
-# not here: they ship with those PRs.
-SEED = ["make-an-app", "picture", "esc", "timer", "machine", "bang",
-        "change-app", "open-app",
-        "passwords",
-        "whyhere", "draw", "tell-me-when",
-        "toolchain", "tests", "code-picture",
-        "disk", "pause", "desk", "keep", "why", "undo", "computer", "lock", "bluetooth"]
+# The table by section, in its order: the brief's seed (docs/design/tips-and-desk-defaults-brief.md, "The seed") and
+# the tips that came after it, each with the piece that made it true (`today` with the calendar, the last three with the
+# machine's own words). The rows that wait for their pieces (a coding session by name, mail, noticed) are not here:
+# they ship with those PRs.
+SECTION = {"start": ["make-an-app", "picture", "esc", "timer", "machine", "bang"],
+           # (each on its line: a scanner for secrets takes a word that comes right after "passwords" for one)
+           "work": ["change-app", "open-app",
+                    "passwords",
+                    "whyhere", "draw", "tell-me-when", "today"],
+           "code": ["toolchain", "tests", "code-picture"],
+           "machine": ["disk", "pause", "desk", "keep", "why", "undo", "computer", "lock", "bluetooth"]}
+SEED = [i for ids in SECTION.values() for i in ids]
 APP_ONLY = {"draw", "tell-me-when", "tests", "code-picture"}
 MARKED = {"esc": ["Esc"], "whyhere": ["where did this come from?"], "why": ["why"], "undo": ["undo"]}
 KEYS = {"Esc", "Tab", "Enter", "Super"}
@@ -59,9 +62,8 @@ THEIRS = SimpleNamespace(name="customer-dashboard", title="Customer Dashboard")
 def test_the_table_loads_clean_and_holds_the_seed():
     assert PROBLEMS == []
     assert [r.id for r in tips.ordered(ROWS)] == SEED
-    assert {r.id: r.section for r in ROWS} == {
-        **dict.fromkeys(SEED[:6], "start"), **dict.fromkeys(SEED[6:12], "work"),
-        **dict.fromkeys(SEED[12:15], "code"), **dict.fromkeys(SEED[15:], "machine")}
+    assert {r.id: r.section for r in ROWS} == {i: name for name, ids in SECTION.items() for i in ids}
+    assert list(SECTION) == list(tips.SECTIONS)
 
 
 def test_ids_are_unique_kebab_case_and_orders_are_unique_in_a_section():
@@ -397,8 +399,8 @@ def test_three_stage_frames_of_each_start_here_tip_show_the_ask_the_work_and_the
 
 
 def test_the_contact_sheets_of_the_posters_and_the_stage_payoffs_are_saved(drawn, tmp_path):
-    """One picture of all the posters and one of all the stage payoffs is made on every run, to look at: an
-    empty poster, an overflowing one or a stray colour is seen at once. BOMBADIL_SCREENS=<dir> keeps them there."""
+    """One picture of every poster and one of every stage payoff is made on every run, to look at: an empty poster,
+    an overflowing one or a stray colour is seen at once. BOMBADIL_SCREENS=<dir> keeps them there."""
     q = drawn.qt
     out = Path(SHEET) if SHEET else tmp_path
     out.mkdir(parents=True, exist_ok=True)
@@ -525,11 +527,13 @@ def test_the_esc_tip_is_counted_by_a_turn_that_is_stopped():
 
 def test_every_local_evidence_names_an_action_the_launcher_has():
     kinds = {k for table in (launcher.CORE_COMMANDS, launcher.BRAIN_COMMANDS, launcher.UTILITY_COMMANDS) for k in table}
-    kinds |= {"picture", "widget", "app", "panel", "mail", "rest", "provider", "signin", "model", "why"}
+    kinds |= {"picture", "widget", "app", "panel", "mail", "rest", "provider", "signin", "model", "why", "messages"}
     for row in ROWS:
         for e in row.tried_when:
             if e.startswith("local:"):
                 assert e.split(":")[1] in kinds, f"{row.id}: {e}"
+            if e.startswith("local:messages"):          # which of the cards it is: the kind alone is Slack's too
+                assert e.split(":")[2] in launcher.CONNECT_VIEWS, f"{row.id}: {e}"
     assert tips.JOB_KINDS == jobs.KINDS
 
 
@@ -606,7 +610,7 @@ def _ids(facts):
 
 
 def test_a_machine_with_nothing_backs_only_the_tips_that_need_nothing():
-    assert _ids(Facts()) == ["picture", "machine", "bang", "whyhere", "disk", "computer"]
+    assert _ids(Facts()) == ["picture", "machine", "bang", "whyhere", "today", "disk", "computer"]
 
 
 def test_each_gate_brings_its_tips_and_only_those():
@@ -896,10 +900,10 @@ def test_the_arrows_turn_through_start_here_and_wrap(tmp_path):
     t = machine(tmp_path)
     t.ready()
     ids = []
-    for _ in range(7):
+    for _ in range(len(SECTION["start"]) + 1):
         ids.append(t.message()["card"]["id"])
         assert t.turn(1) is True
-    assert ids == SEED[:6] + ["make-an-app"]
+    assert ids == SECTION["start"] + ["make-an-app"]
     assert t.message()["card"]["id"] == "picture"
     assert t.turn(-1) is True and t.turn(-1) is True and t.message()["card"]["id"] == "bang"
     assert t.message()["card"]["why"] == "Start here · 6 of 6"
@@ -924,7 +928,7 @@ def test_the_card_goes_when_the_six_are_tried_or_the_week_is_over_or_it_is_put_a
     t = machine(tmp_path)
     t.ready()
     assert t.message()["card"]["id"] == "make-an-app"
-    t.tried(SEED[:5])
+    t.tried(SECTION["start"][:-1])
     assert t.message()["present"] is True and t.message()["card"]["id"] == "make-an-app"   # it stays where it is
     assert t.advance() and t.message()["card"]["id"] == "bang"
     t.tried(["bang"])
@@ -978,9 +982,10 @@ def test_kept_is_the_hook_for_a_card_that_stays_and_turns_through_every_tip_that
         seen[card["id"]] = card["why"]
         t.turn(1)
     # Start here, then the sections in order; only a tip whose button fits the card, and only one this machine backs.
-    assert list(seen) == [i for i in SEED if i not in APP_ONLY and i != "keep"]
-    assert seen["change-app"] == "Work · 1 of 4" and seen["whyhere"] == "Work · 4 of 4"
-    assert seen["disk"] == "This machine · 1 of 8" and seen["bluetooth"] == "This machine · 8 of 8"
+    fits = {name: [i for i in ids if i not in APP_ONLY and i != "keep"] for name, ids in SECTION.items()}
+    assert seen == {i: f"{tips.SECTIONS[name]} · {n} of {len(ids)}" for name, ids in fits.items()
+                    for n, i in enumerate(ids, 1)}
+    assert list(seen) == [i for i in SEED if i in seen]
 
 
 # -- what counts a tip as tried --
@@ -1087,12 +1092,12 @@ def test_the_list_holds_only_what_the_machine_can_back_with_what_the_app_draws_f
     t.ready()
     t.tried(["picture"])
     rows = t.listing()
-    assert [r["id"] for r in rows] == ["picture", "machine", "bang", "whyhere", "disk", "computer"]
+    assert [r["id"] for r in rows] == ["picture", "machine", "bang", "whyhere", "today", "disk", "computer"]
     assert rows[0] == {"id": "picture", "section": "start", "order": 2, "line": "Ask for a picture, not a paragraph.",
                        "words": "How am I connected?", "marks": [], "card": True, "tried": True, "new": False,
                        "captions": ["You ask", "It works", "You have it"],
                        "beats": [dict(b) for b in BY_ID["picture"].beats]}
-    assert [r["tried"] for r in rows] == [True, *[False] * 5]
+    assert [r["id"] for r in rows if r["tried"]] == ["picture"]
     t.facts = Facts(ai="Claude", app="Tickets", project="myapp", installed=True, desk_seen=True, bluetooth=True)
     full = t.listing()
     assert [r["id"] for r in full] == [i for i in SEED if i != "keep"]
