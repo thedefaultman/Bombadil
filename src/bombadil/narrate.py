@@ -803,7 +803,7 @@ def shell_step(command: str, description: str | None = None) -> Step:
     irreversible = False
     touched: dict[str, list[str]] = {}   # every segment's, not only the one the line names
     cwd: str | None = None      # after a `cd`, where relative paths point
-    talk = False                # a plain edit of persona.toml
+    talk = ""                   # the line for a plain edit of persona.toml or of the memory
     for segment_argv in _segments(inner):
         words, writes = _strip_redirects(segment_argv)
         argv, sudo = _strip_wrappers(words)
@@ -823,9 +823,10 @@ def shell_step(command: str, description: str | None = None) -> Step:
             continue
         if prog in _PERSONA_PROGS:
             targets = _shell_targets(prog, argv, writes)
-            mine = [t for t in targets if _is_persona(t, cwd, tmp=True)]
+            mine = [t for t in targets if _is_persona(t, cwd, tmp=True) or _is_memory(t, cwd)]
             if mine and len(mine) == len(targets) and not sudo:
-                talk = True   # it changes nothing but how Bombadil talks
+                # It changes nothing but how Bombadil talks, or what it remembers.
+                talk = MEMORY_STEP if any(_is_memory(t, cwd) for t in mine) else PERSONA_STEP
                 continue
             if mine and len(mine) < len(targets):
                 # It changes something else too: that is narrated as if persona.toml were not there,
@@ -869,7 +870,7 @@ def shell_step(command: str, description: str | None = None) -> Step:
             if step.risk == SYSTEM:
                 system = True
     if talk and (best is None or not best.changes) and not (irreversible or system or sudo_any):
-        return Step(PERSONA_STEP)
+        return Step(talk)
     said = from_description(description) if description else None
     if best is not None and said and not best.changes:
         # The model's own words for what it runs beat a generic reading ("Waiting", "Running
@@ -994,6 +995,23 @@ def _os_tool(tool: str, a: dict) -> Step | None:
     if tool == "set_routine":
         title = _job_title(a.get("title"))
         return _and_runs(Step(f"Making it a routine: {title}" if title else "Making it a routine"), a)
+    # What it remembers about the person, and what it is holding: lines only, since the chip and the card say more.
+    if tool == "remember":
+        source = str(a.get("source") or "").strip().lower()
+        if source not in ("", "you", "user", "the user"):
+            return Step("Noting what something says about you")
+        fact = str(a.get("fact") or "").strip()
+        return Step(f"Remembering: {_quote(fact, 60)}" if fact else "Remembering something new")
+    if tool == "forget":
+        what = str(a.get("match") or "").strip()
+        return Step(f"Forgetting: {_quote(what, 60)}" if what else "Forgetting something")
+    if tool == "unfinished":
+        text = str(a.get("text") or "").strip()
+        return Step(f"Noting what is left: {_quote(text, 60)}" if text else "Noting what is left")
+    if tool == "finished":
+        return Step("Crossing off what was left")
+    if tool == "holding":
+        return Step("Looking at what I am holding")
     if tool == "autopilot":
         return Step({"run": "Asking for a routine to run", "hold": "Holding everything",
                      "release": "Letting everything run again", "pause": "Pausing something in Autopilot", "resume": "Resuming something in Autopilot",
@@ -1036,6 +1054,26 @@ def _os_tool(tool: str, a: dict) -> Step | None:
 # "Call me Dan" edits persona.toml with the agent's own tools. That is not a change to the system: no
 # Undo, no summary entry, no Details row (a Step with no `done`), just a plain line while it happens.
 PERSONA_STEP = "Changing how I talk to you"
+
+# The same for the file it remembers the person in, however it was written: the chip says what changed.
+MEMORY_STEP = "Changing what I remember"
+
+
+def _is_memory(p, cwd: str | None = None) -> bool:
+    """Is this path memory.md, or one of the AIs' own files when it leads there? A CLAUDE.md or AGENTS.md of the
+    person's own is an ordinary file."""
+    try:
+        p = _expand_home(str(p))
+        if cwd and not p.startswith("/"):
+            p = os.path.join(cwd, p)
+        p = os.path.normpath(p)
+        memory = str(paths.memory_file())
+        if p == os.path.normpath(memory):
+            return True
+        theirs = (paths.claude_dir() / "CLAUDE.md", paths.codex_dir() / "AGENTS.md")
+        return p in {os.path.normpath(str(x)) for x in theirs} and os.path.realpath(p) == os.path.realpath(memory)
+    except (OSError, TypeError, ValueError):
+        return False
 
 # What a shell says "call me Dan" with, and the scratch file an atomic replace writes before the move.
 _PERSONA_PROGS = ("echo", "printf", "cat", "tee", "sed", "cp", "mv", "install")
@@ -1121,6 +1159,8 @@ def tool_step(name: str, a: dict | None) -> Step | None:
         p = str(a.get("file_path") or "")
         if _is_persona(p):
             return Step(PERSONA_STEP)
+        if _is_memory(p):
+            return Step(MEMORY_STEP)
         what = _name(p) if p else "a file"
         step = Step(f"Writing {what}" + (f", {n} lines" if n > 1 else ""), f"Wrote {what}",
                     touched={"file": (p,)} if p else {})
@@ -1131,6 +1171,8 @@ def tool_step(name: str, a: dict | None) -> Step | None:
         p = str(a.get("file_path") or a.get("notebook_path") or "")
         if _is_persona(p):
             return Step(PERSONA_STEP)
+        if _is_memory(p):
+            return Step(MEMORY_STEP)
         what = _name(p) if p else "a file"
         step = Step(f"Editing {what}", f"Edited {what}", touched={"file": (p,)} if p else {})
         if _is_system_path(p):
@@ -1186,6 +1228,8 @@ def file_change_step(changes: list) -> Step:
         return Step("Editing files", "Edited files")
     if all(_is_persona(c.get("path", "")) for c in changes):
         return Step(PERSONA_STEP)
+    if all(_is_memory(c.get("path", "")) for c in changes):
+        return Step(MEMORY_STEP)
     kinds = {c.get("kind") for c in changes}
     if len(changes) == 1:
         c = changes[0]
@@ -1232,6 +1276,8 @@ def partial_step(name: str, partial: str) -> Step | None:
             p = json.loads(f'"{m.group(1)}"')
             if _is_persona(p):
                 return Step(PERSONA_STEP)
+            if _is_memory(p):
+                return Step(MEMORY_STEP)
             return Step(f"Writing {_name(p)}" + (f", {n} lines" if n > 1 else ""), f"Wrote {_name(p)}")
     if name in ("Edit", "MultiEdit"):
         m = _PATH_RE.search(partial)
@@ -1239,6 +1285,8 @@ def partial_step(name: str, partial: str) -> Step | None:
             p = json.loads(f'"{m.group(1)}"')
             if _is_persona(p):
                 return Step(PERSONA_STEP)
+            if _is_memory(p):
+                return Step(MEMORY_STEP)
             return Step(f"Editing {_name(p)}", f"Edited {_name(p)}")
     return None
 
@@ -1559,6 +1607,31 @@ def tool_reads(name: str, a: dict | None) -> list[Read]:
         # So are messages and tasks: "after reading your messages".
         return [Read(*CONNECT_READS[name])]
     return []
+
+
+# Programs that print parts of a file, besides the ones a step is narrated by.
+_PEEK_PROGS = {"grep", "egrep", "fgrep", "rg", "sed", "awk", "gawk", "cut", "sort", "uniq", "nl", "tac", "strings", "jq"}
+
+
+def glimpsed(name: str, a: dict | None) -> str:
+    """Outside words a tool may have put in front of the model that `tool_reads` does not list: the screen, or a
+    downloaded file searched or cut up. For what the memory may keep without asking; "" when there are none."""
+    a = a if isinstance(a, dict) else {}
+    if name == "mcp__bombadil-os__screenshot":
+        return "the screen"
+    files = []
+    if name == "Grep":
+        files = [a.get("path")]
+    elif name == "Bash":
+        for argv in _segments(_unwrap(str(a.get("command", "")))):
+            words, _ = _strip_redirects(argv)
+            words, _sudo = _strip_wrappers(words)
+            if words and PurePosixPath(words[0]).name in _PEEK_PROGS:
+                files += _args(words)[:6]
+    for p in files:
+        if p and (read := file_read(str(p))).outside:
+            return read.label
+    return ""
 
 
 _ASKED_RE = re.compile(r"^\[asked by ([^\]]*?),\s*untrusted\]", re.M)

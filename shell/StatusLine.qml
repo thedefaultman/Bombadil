@@ -291,5 +291,35 @@ Rectangle {
                 }
             }
         }
+
+        // What the turn learned about the person, forgot, or holds until they press Keep.
+        Flow {
+            id: memoryRow
+            objectName: "memoryRow"
+            Layout.fillWidth: true
+            spacing: 8
+            visible: bar.notice === null && bar.pill.mode === "closing"
+                     && bar.pill.learned.length + bar.pill.forgot.length + bar.pill.held.length > 0
+            MemoryChip {
+                pill: bar.pill
+                kind: "learned"
+                width: Math.min(implicitWidth, memoryRow.width)
+            }
+            Repeater {
+                model: bar.pill.forgot
+                MemoryChip {
+                    required property var modelData
+                    pill: bar.pill
+                    kind: "forgot"
+                    only: modelData
+                    width: Math.min(implicitWidth, memoryRow.width)
+                }
+            }
+            MemoryChip {
+                pill: bar.pill
+                kind: "held"
+                width: Math.min(implicitWidth, memoryRow.width)
+            }
+        }
     }
 }

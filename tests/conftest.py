@@ -44,4 +44,7 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setenv("BOMBADIL_APPS", str(tmp_path / "Apps"))
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "share"))
     monkeypatch.delenv("HYPRLAND_INSTANCE_SIGNATURE", raising=False)
+    # Where each AI keeps its own files: under the temp HOME, as a fresh machine would.
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    monkeypatch.delenv("CODEX_HOME", raising=False)
     return tmp_path

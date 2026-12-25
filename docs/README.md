@@ -36,6 +36,7 @@ Everything about how Bombadil is designed, how it is built and how to build on i
 | A name, three voices, and the lines said when the person arrives or leaves | Partly shipped | [voice](architecture/voice.md) |
 | What a person can ask, one tip at a time, from a table the machine checks: the card on the desk, and the Tips app that plays each tip on a small copy of the screen | Shipped | [tips](architecture/tips.md), contracts [TIPS.md](TIPS.md) and [TIP-SCENES.md](TIP-SCENES.md) |
 | "Tell me when it's done", "tell me whenever", "every night, do this", and the one list of what runs on its own | Shipped | [autopilot](architecture/autopilot.md) |
+| What it knows about you (see it, keep it, forget it) and what it is holding | Shipped | [memory](architecture/memory.md) |
 | Noticing repeated asks, and checking itself: the "noticed" chip, the words and apps made from a repeat, the probes and the report the person sends | Partly shipped | [loop](architecture/loop.md), contract [LOOP.md](LOOP.md) |
 | Mail in its own window, with Thunderbird as the unseen engine | Partly shipped | [mail](architecture/mail.md), contract [MAIL.md](MAIL.md) |
 | Slack and the work tools (Notion, Linear, Jira, Todoist, ClickUp) as one line and one card, a reply or a ticket that leaves only on the person's press, and a service of its own that keeps the keys | Shipped | [connect](architecture/connect.md), contract [CONNECT.md](CONNECT.md) |

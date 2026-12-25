@@ -72,6 +72,13 @@ Client -> daemon:  {"type": "prompt", "text": "..."}   a turn, or a launcher wor
                                                         answered with standing-result
                    {"type": "standing-fire"}            a promise or a watcher came true (`bombadil autopilot
                                                         fire`, from its systemd unit); agentd reads which
+                   {"type": "memory-tool", "id": s, "turn": n, "op": "holding"|"remember"|"forget"|
+                    "unfinished"|"finished", ...}       the os-mcp memory tools; answered with memory-result
+                   {"type": "memory", "op": "keep"|"forget"|"put_back", "id": "f-..."}
+                                                        the person's press on a chip or a card; answered to
+                                                        everyone with {"type": "memory", ..., "ok": bool}
+                   {"type": "holding", "card"?: "memory"}  a click on the dot at rest, or See on a chip: the
+                                                        holding card, or the card of what is known
                    {"type": "mail-tool", "id": s, "turn": n, "op": "search"|"read"|"draft"|"mark"|"show",
                     ...}                                the os-mcp mail tools; answered with mail-result
                    {"type": "press", "kind": "mail", "id": draft, "fingerprint": fp, "again"?: true}
@@ -305,11 +312,13 @@ import subprocess
 import sys
 import time
 import urllib.parse
+from collections import deque
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import (autopilot, browser, cards, config, dev, finder, homefix, hypr, launcher, narrate, notifications, outbox,
-               paths, procs, providers, rest, routines, signin, snapshots, sysmap, version, voice, watch)
+from . import (autopilot, browser, cards, config, dev, finder, greet, holding, homefix, hypr, launcher, narrate,
+               notifications, outbox, paths, persona, procs, providers, rest, routines, signin, snapshots, sysmap,
+               version, voice, watch)
 from . import updates
 from .autopilot import Autopilot
 from .away import Away
@@ -320,6 +329,7 @@ from .connect import watch as connect_watch
 from .connect.driver import KINDS as CONNECT_KINDS
 from .desk import Desk, asked_for_desk
 from .jobs import JobError, Jobs, ending, started_text
+from .memory import Memory, clean, fact_id, fact_of, from_the_person, keeps
 from .loop.signals import Signals
 from .mail import client as mail_client
 from .mail import tools as mail_tools
@@ -358,6 +368,15 @@ POKE_TIMEOUT = 2.0
 # Claude Code's tools that write a file, and the input that names it.
 WRITE_TOOLS = {"Write": "file_path", "Edit": "file_path", "MultiEdit": "file_path",
                "NotebookEdit": "notebook_path"}
+# Tools that write no file. A turn that used only these did not change memory.md itself, so an edit the person made to
+# it meanwhile stays theirs. Anything not listed counts as one that can.
+CANNOT_WRITE = frozenset({"Read", "NotebookRead", "Grep", "Glob", "LS", "WebFetch", "WebSearch", "TodoWrite",
+                          "TaskCreate", "TaskUpdate", "TaskGet", "TaskList", "ToolSearch"}) | frozenset(
+    "mcp__bombadil-os__" + name for name in (
+        "screenshot", "remember", "forget", "unfinished", "finished", "holding", "show_card", "system_map",
+        "show_panel", "hide_panel", "desk", "asks", "list_snapshots", "snapshot", "notify", "list_apps",
+        "app_guide", "app_status", "app_template", "mail_search", "mail_read", "mail_mark", "mail_draft", "mail_show",
+        "messages_unread", "message_thread", "tasks_waiting", "connections", "propose"))
 # What the next turn is told for the brain's words, in place of the brain's own line.
 BRAIN_NOTES = {"brain": "opened the Brain", "whyhere": "the brain answered in the line"}
 # The CLI says nothing while it retries an unreachable provider. With no tool running and no event
@@ -441,8 +460,22 @@ class AgentD:
                  stopper: procs.Stopper | None = None, explain: str = "normal", desk: Desk | None = None,
                  jobs: Jobs | None = None, chosen: bool = True, auto_signin: bool = False, panel=None,
                  vitals: Vitals | None = None, sessions: dev.Dev | None = None, away: Away | None = None,
-                 tips: Tips | None = None, loop_service: bool = False, standing: Standing | None = None):
+                 tips: Tips | None = None, loop_service: bool = False, standing: Standing | None = None,
+                 memory: Memory | None = None):
         self.provider = provider
+        # What it knows about the person. Its links into the AIs' own files are made on an installed system only.
+        self.memory = memory or Memory(links=homefix.should_run())
+        self._said: deque[str] = deque(maxlen=6)     # what the person typed lately in this conversation
+        self._page = ""                              # what was last read from outside in this conversation
+        self._learned: list[str] = []                # what this turn kept with `remember`, and holds for Keep
+        self._held_now: list[dict] = []
+        self._memory_before: list[str] | None = None
+        self._notes_before: list[str] = []          # ... and the lines of memory.md that are no fact
+        self._glimpse = ""                          # outside words the turn saw that its read list does not count
+        self._could_write = False                   # the turn ran something that can write a file
+        self._forgot_by_tool: set[str] = set()      # what `forget` took out in this turn
+        self._memory_warned = False
+        self._shown_now = ""                         # the running turn's words, for the holding card
         self.explain = explain                      # brief | normal | teach: at brief no receipts
         self.snaps = snaps or snapshots.Snapshots()
         self.socket_path = socket_path or paths.socket_path()
@@ -635,6 +668,8 @@ class AgentD:
             return
         if isinstance(data.get("session_id"), str) and data["session_id"]:
             self.session_id = data["session_id"]
+            if isinstance(data.get("read_outside"), str):
+                self._page = data["read_outside"]
         if data.get("model") in config.CLAUDE_MODELS and self.provider.name == "claude":
             self._use_model(data["model"])
 
@@ -644,7 +679,7 @@ class AgentD:
             path.parent.mkdir(parents=True, exist_ok=True)
             tmp = path.with_suffix(".tmp")
             tmp.write_text(json.dumps({"provider": self.provider.name, "session_id": self.session_id,
-                                       "model": self.session_model}))
+                                       "model": self.session_model, "read_outside": self._page}))
             tmp.replace(path)
         except OSError as e:
             print(f"agentd: could not save its state: {e}", file=sys.stderr)
@@ -680,6 +715,7 @@ class AgentD:
         if self.socket_path.exists():
             self.socket_path.unlink()
         self._load_state()
+        await asyncio.to_thread(self.memory.link)
         # Probe for systemd scopes now, not on the first Enter.
         if not await asyncio.to_thread(procs.scope_supported) and Path("/run/systemd/system").exists():
             print("agentd: agent turns run without a systemd scope here, so the mail and connection services cannot "
@@ -915,6 +951,12 @@ class AgentD:
             await self._send(writer, await self._job_tool(msg))
         elif t == "standing-tool":
             await self._send(writer, await self._standing_tool(msg))
+        elif t == "memory-tool":
+            await self._send(writer, await self._memory_tool(msg))
+        elif t == "memory":
+            await self._memory_press(msg, writer)
+        elif t == "holding":
+            self._background(self._memory_card() if msg.get("card") == "memory" else self._holding_card())
         elif t == "standing-fire":
             self._background(self.autopilot.fire())   # only says there is something to read: the folders say what
         elif t == "mail-tool":
@@ -2146,6 +2188,8 @@ class AgentD:
                 await self._connect_say("The app that sent that is not holding it any more.", False)
         elif card == autopilot.CARD_ID:
             await self.autopilot.card_action(row, action)
+        elif card in (holding.HOLDING_ID, holding.MEMORY_ID):
+            await self._holding_action(card, row, action)
         elif card == update_card.CARD_ID:
             if action == update_card.UPDATE:
                 await self._queue_update()
@@ -2209,6 +2253,334 @@ class AgentD:
                         "target": action.target, "result": text[:200], "ok": ok,
                         **_local_keys(action, action.kind, via)})
 
+    # -- what it knows about you, and what it is holding (memory.py, holding.py) --
+
+    def _new_talk(self):
+        """The conversation starts again: what was read and said in the old one is not in the new one."""
+        self._said.clear()
+        self._page = ""
+
+    def _typed_here(self) -> str:
+        """The person's own words in the running turn, "" for one that nobody typed (an app's ask is not theirs)."""
+        prompt = self.turn_prompt or ""
+        return "" if _app_of(prompt) is not None else mail_tools.typed_words(prompt)
+
+    def _outside(self) -> str:
+        """The newest thing this conversation has read from outside (a page, the screen, a download), "" when none."""
+        reads = self.narrator.reads if self.narrator is not None else ()
+        latest = next((r for r in reversed(reads) if r.outside), None)
+        return latest.label if latest is not None else self._glimpse or self._page
+
+    def _since(self) -> float | None:
+        """When the running turn began, for the memory's journal (turn numbers start over after an install)."""
+        return self._facts.started if self._facts is not None else None
+
+    def _tainted(self, turn: int) -> bool:
+        return bool(self._outside()) or self.mail.tainted(turn)
+
+    async def _memory_tool(self, msg: dict) -> dict:
+        """The os-mcp `remember`, `forget`, `unfinished`, `finished` and `holding` tools, answered to the one client
+        that asked. Reading what is held needs no turn. The rest change what the AI is told about the person, so they
+        work in the turn that is running, and keep only the person's own words without asking (memory.keeps): anything
+        else waits for their Keep."""
+        def result(ok: bool, text: str) -> dict:
+            return {"type": "memory-result", "id": msg.get("id"), "ok": ok, "text": text}
+        op, turn = str(msg.get("op", "")), msg.get("turn")
+        try:
+            if op == "holding":
+                rows = await self._holding_rows()
+                if self.current is not None and turn == self.current:
+                    await self._heard_holding()
+                return result(True, holding.as_text(rows))
+            if self.current is None or isinstance(turn, bool) or turn != self.current or self.stopping:
+                return result(False, "That turn is over, so what I remember stays as it is.")
+            n = self.turns
+            if op == "remember":
+                return result(True, await self._remember(n, turn, msg.get("fact"), msg.get("source")))
+            if op == "forget":
+                return result(*await self._forget(n, msg.get("match")))
+            if op == "unfinished":
+                if not clean(msg.get("text"), 120):
+                    return result(False, "Say what is left to do in a few words.")
+                row = await asyncio.to_thread(self.memory.unfinished, msg.get("text"), n, self._tainted(turn))
+                return result(True, f"Noted as left unfinished ({row['id']}): {row['text']}")
+            if op == "finished":
+                row = await asyncio.to_thread(self.memory.finished, msg.get("row"), n)
+                return result(True, f"Crossed off: {row['text']}") if row else \
+                    result(False, "No unfinished row matches that. `holding` lists them with their ids.")
+            return result(False, "Memory can remember, forget, note what is unfinished or finished, and list.")
+        except Exception as e:  # noqa: BLE001 - a tool call is always answered
+            print(f"agentd: memory-tool: {type(e).__name__}: {e}", file=sys.stderr)
+            return result(False, f"Memory failed: {launcher._reason(e)}")
+
+    async def _heard_holding(self):
+        """The agent read the holding list. A line in it that was noted after reading something outside, or an ask
+        that waits from a coding session, is those words coming back: what it keeps from here needs the person's own."""
+        if any(o.get("outside") for o in await asyncio.to_thread(self.memory.open_rows)):
+            self._glimpse = self._glimpse or "a note made after reading"
+        if any(self.asked_by.get(i) for i, _ in self.pending):
+            self._glimpse = self._glimpse or "a coding session's ask"
+
+    async def _remember(self, n: int, turn: int, text, source) -> str:
+        fact, since = clean(text), self._since()
+        if fact_of(fact) is None:
+            return "Say the fact in a few words."
+        if keeps(fact, source, self._typed_here(), [*self._said], self._tainted(turn)):
+            def learn() -> bool:
+                self.memory.drop("h-" + fact_id(fact)[2:])     # it was waiting, and now they said it themselves
+                if not self.memory.add(fact):
+                    return False
+                self.memory.record(n, added=[fact], since=since)
+                return True
+            if not await asyncio.to_thread(learn):
+                return "I remember that already."
+            self._learned.append(fact)
+            self._held_now = [h for h in self._held_now if h["fact"] != fact]
+            return f"Remembered: {fact}"
+        if await asyncio.to_thread(self.memory.has, fact):
+            return "I remember that already."
+        where = self._outside() if from_the_person(source) else str(source or "")
+
+        def hold() -> dict:
+            row = self.memory.hold(fact, where, n)
+            self.memory.record(n, held=[row["id"]], since=since)
+            return row
+        row = await asyncio.to_thread(hold)
+        self._held_now = [h for h in self._held_now if h["id"] != row["id"]] + [row]
+        return ("Held for the user's Keep: it is not in their own words, so nothing reads it until they press Keep. "
+                "Do not save it any other way, and do not repeat it to them as something you know.")
+
+    async def _forget(self, n: int, words) -> tuple[bool, str]:
+        what = clean(words)
+        if not what:
+            return False, "Say which fact to forget."
+        found = await asyncio.to_thread(self.memory.match, what)
+        if len(found) > 1:
+            return False, "More than one fact fits. Say which, word for word:\n" + \
+                "\n".join(f"- {f}" for f in found[:10])
+        if not found:
+            return False, "Nothing I remember matches that."
+
+        since = self._since()
+
+        def forget() -> list[str]:
+            gone = self.memory.remove(found)
+            self.memory.record(n, removed=gone, since=since)
+            return gone
+        gone = await asyncio.to_thread(forget)
+        self._forgot_by_tool |= {fact_id(f) for f in gone}
+        self._learned = [f for f in self._learned if f not in gone]
+        return True, f"Forgotten: {'; '.join(gone)}"
+
+    async def _memory_over(self, n: int, shell: bool, alone: bool) -> dict:
+        """The turn is over: what it learned, forgot and left for Keep, as its turn_end carries it. A new line that it
+        wrote into the file itself is held like any other, unless it is the person's own word. A turn that ran nothing
+        that can write a file wrote none, so what changed in it meanwhile is the person's own editing."""
+        before, self._memory_before = self._memory_before, None
+        outside = self._outside()
+        if outside and not alone and not shell:      # a "!" command's output never reaches the model
+            self._page = outside[:200]     # what this conversation has read is still in it next turn
+            self._save_state()
+        if before is None:
+            return {}
+        words, tainted, since = self._typed_here(), self._tainted(self.current), self._since()
+        typed_shell = shell and self.turn_prompt is not None
+        wrote = shell or self._could_write
+
+        def theirs(fact: str) -> bool:
+            return typed_shell or keeps(fact, "you", words, [*self._said], tainted)
+
+        def settle() -> tuple[list[str], list[str]]:
+            self.memory.link()             # a program that saved over its link: take the copy back in
+            after = self.memory.facts()
+            was, now = {fact_id(f) for f in before}, {fact_id(f) for f in after}
+            known = {fact_id(f) for f in self._learned}
+            added = [f for f in after if fact_id(f) not in was]
+            new = [f for f in added if fact_id(f) in known or (wrote and theirs(f))]
+            out = [f for f in added if wrote and f not in new]
+            # Headings and the like are read by the AIs too: a new one that is not theirs waits as a fact does.
+            odd = [x for x in self.memory.notes() if x not in self._notes_before] if wrote else []
+            odd = [x for x in odd if fact_of(clean(x)) is not None and not theirs(clean(x))]
+            if out or odd:
+                self.memory.set_aside()
+            for fact in out:
+                self.memory.remove([fact])
+                self._held_now.append(self.memory.hold(fact, outside, n))
+            for line in odd:
+                self.memory.cut(line)
+                self._held_now.append(self.memory.hold(clean(line), outside, n))
+            gone = [f for f in before if fact_id(f) not in now and (wrote or fact_id(f) in self._forgot_by_tool)]
+            self.memory.record(n, added=new, removed=gone, held=[h["id"] for h in self._held_now], since=since)
+            return new, gone
+        try:
+            new, gone = await asyncio.to_thread(settle)
+        except OSError as e:
+            print(f"agentd: memory: {type(e).__name__}: {e}", file=sys.stderr)
+            return {}
+        held = list({h["id"]: h for h in self._held_now}.values())
+        out = {"learned": [{"id": fact_id(f), "text": f} for f in new],
+               "held": [{"id": h["id"], "text": h["fact"], "from": h["from"]} for h in held],
+               "forgot": [{"id": fact_id(f), "text": f} for f in gone]}
+        return {k: v for k, v in out.items() if v}
+
+    async def _memory_press(self, msg: dict, writer: asyncio.StreamWriter):
+        """Keep, Forget or Put back on a chip or a card: the person's own press, so none is for a process inside an
+        agent's turn. What happened goes to every client, and an open card is drawn again."""
+        op, id_ = msg.get("op"), msg.get("id")
+        if op not in ("keep", "forget", "put_back") or not isinstance(id_, str) or not await self._persons(writer):
+            return
+        await self._memory_apply(op, id_)
+
+    async def _memory_apply(self, op: str, id_: str):
+        ok = False
+        if op == "keep" and id_.startswith("h-"):
+            row = await asyncio.to_thread(self.memory.keep, id_)
+            if ok := row is not None:
+                self._pressed(added=[row["fact"]], held=id_)
+                self._tell(f"the user kept a fact about them: {row['fact']}")
+        elif op == "forget" and id_.startswith("h-"):
+            if ok := await asyncio.to_thread(self.memory.drop, id_) is not None:
+                self._pressed(held=id_)
+        elif op == "forget":
+            facts = await asyncio.to_thread(self.memory.facts)
+            fact = next((f for f in facts if fact_id(f) == id_), None)
+            if fact is not None:
+                await asyncio.to_thread(self.memory.unlearn, fact)
+                ok = True
+                self._pressed(removed=[fact])
+                self._tell(f"the user had you forget this about them, so do not use it or save it again: {fact}")
+        elif op == "put_back":
+            fact = await asyncio.to_thread(self.memory.put_back, id_)
+            if ok := fact is not None:
+                self._pressed(added=[fact])
+                self._tell(f"the user had you remember this about them again: {fact}")
+        await self.broadcast({"type": "memory", "op": op, "id": id_, "ok": ok})
+        for card in (holding.HOLDING_ID, holding.MEMORY_ID):
+            await self._redraw(card)
+
+    def _pressed(self, added=(), removed=(), held: str = ""):
+        """The person changed what is remembered while a turn runs: that is their doing and not the turn's."""
+        if held:
+            self._held_now = [h for h in self._held_now if h["id"] != held]
+        gone = {fact_id(f) for f in removed}
+        self._learned = [f for f in self._learned if fact_id(f) not in gone]
+        if self._memory_before is not None:
+            self._memory_before = [f for f in self._memory_before if fact_id(f) not in gone] + list(added)
+
+    async def _memory_undone(self, turns) -> str:
+        """Undo took these turns back: what they learned and forgot goes back too. A sentence for the line."""
+        try:
+            forgot, back = await asyncio.to_thread(self.memory.undone, turns)
+        except OSError as e:
+            print(f"agentd: memory: {type(e).__name__}: {e}", file=sys.stderr)
+            return ""
+        out = f" I also forgot {forgot} thing{'s' if forgot > 1 else ''} I learned then." if forgot else ""
+        if back:
+            out += f" What I had forgotten then is back ({back} thing{'s' if back > 1 else ''})."
+        return out
+
+    async def _holding_rows(self) -> list[dict]:
+        """What the holding card says, from what the machine has recorded: no model, and nothing somebody else wrote
+        except what waits for the person's Keep (holding.as_text leaves that out for the agent)."""
+        def read():
+            return (self.memory.held(), len(self.memory.facts()), self.memory.open_rows(), self.autopilot.running(),
+                    sysmap.run(["nmcli", "-t", "-g", "CONNECTIVITY", "general"]))
+        held, facts, loose, running, connectivity = await asyncio.to_thread(read)
+        sessions = [{"key": x["key"], "title": x["title"], "sub": "Waiting for you to answer"}
+                    for x in (await asyncio.to_thread(self.dev.snapshot))["sessions"]
+                    if x["state"] == "asked" and x["alive"]]
+        proposals = sum(1 for p in self.outbox.proposals.all()
+                        if p.get("state") == "open" and not is_empty(p.get("content"))) + await self._open_drafts()
+        asks = [{"turn": q["turn"], "prompt": q["prompt"], "wait": q.get("wait", "")}
+                for q in self._status()["queue"]]
+        now = None
+        if self.current is not None:
+            step = self.narrator.step.text if self.narrator is not None and self.narrator.step else ""
+            steps = (self.plan_msg or {}).get("steps") or []
+            if len(steps) > 1:
+                done = sum(1 for x in steps if x.get("status") == "completed")
+                step = f"Step {min(done + 1, len(steps))} of {len(steps)}" + (f" · {step}" if step else "")
+            started = self._facts.started if self._facts is not None else 0.0
+            now = {"title": self._shown_now or "Working", "sub": step, "when": holding.age(started, time.time())}
+        resting = self._rest_msg()
+        limit = rest.words(self._rest_cur, self._title())["row"] if resting is not None else ""
+        return holding.rows(held=held, sessions=sessions, proposals=proposals, now=now, asks=asks,
+                            rest=f"{self._title()} is {limit}" if limit else "",
+                            offline=self.access == "offline" or (connectivity or "").strip() in ("none", "portal"),
+                            running=running, loose=loose, facts=facts)
+
+    async def _open_drafts(self) -> int:
+        """Mail drafts that wait for the person's press (the service is asked; none when it is not there)."""
+        try:
+            got = await mail_watch.ask("list", DRAFT_CHECK_SECONDS, view="drafts", limit=50)
+        except (mail_client.MailUnavailable, mail_client.MailError):
+            return 0
+        return sum(1 for d in got if isinstance(d, dict) and d.get("state") == "open") if isinstance(got, list) else 0
+
+    async def _holding_card(self, refresh: bool = False) -> list[dict]:
+        rows = await self._holding_rows()
+        if not refresh or self._card_is_open(holding.HOLDING_ID):
+            await self._connect_card(holding.card(rows), refresh)
+        return rows
+
+    async def _memory_card(self, refresh: bool = False) -> int:
+        """Draw what it knows about the person; how many facts there are."""
+        name = persona.load().name
+        facts, held = await asyncio.to_thread(lambda: (self.memory.facts(), self.memory.held()))
+        empty = (greet.empty("know") if name else None) or \
+            "I don't know anything about you yet. Tell me what is worth keeping."
+        if not refresh or self._card_is_open(holding.MEMORY_ID):
+            await self._connect_card(holding.memory_card(name, facts, held, fact_id, empty), refresh)
+        return len(facts)
+
+    async def _redraw(self, card: str):
+        if not self._card_is_open(card):
+            return
+        if card == holding.MEMORY_ID:
+            await self._memory_card(refresh=True)
+        elif card == holding.HOLDING_ID:
+            await self._holding_card(refresh=True)
+
+    async def _holding_word(self, action: launcher.Action, typed: str, via: str = "typed"):
+        """ "what are you holding?" and "what do you know about me?": a card from the machine, no model and no turn."""
+        await self.event("local", turn=None, action=action.kind, phase="start", text=self.launcher.doing(action))
+        try:
+            if action.kind == "memory":
+                n = await self._memory_card()
+                text = f"I know {n} thing{'s' if n != 1 else ''} about you." if n else "I don't know much yet."
+            else:
+                rows = await self._holding_card()
+                n = sum(1 for r in rows if r["section"] in (holding.KEEP, holding.YOURS))
+                text = f"{n} thing{'s wait' if n > 1 else ' waits'} for you." if n else "Nothing waits for you."
+            ok = True
+        except Exception as e:  # noqa: BLE001 - one plain line, whatever broke
+            print(f"agentd: {action.kind} word: {type(e).__name__}: {e}", file=sys.stderr)
+            ok, text = False, f"{self.launcher.failed(action)}: {launcher._reason(e)}"
+        await self.event("local", turn=None, action=action.kind, phase="done", ok=ok, text=text)
+        self._log_line({"t": time.time(), "kind": "local", "prompt": typed, "action": action.kind, "target": "",
+                        "result": text, "ok": ok, **_local_keys(action, action.kind, via)})
+
+    async def _holding_action(self, card: str, row, action: str):
+        """A button on a row of either card, or a click on a row."""
+        if not isinstance(row, str):
+            return
+        if row.startswith(("h-", "f-")) and action in ("keep", "forget"):
+            await self._memory_apply(action, row)     # draws the card again itself
+            return
+        if row == "memory" and action == "open":
+            await self._memory_card()
+            return
+        if row.startswith("u-") and action == "done":
+            await asyncio.to_thread(self.memory.finished, row)
+        elif row.startswith("ask:") and action == "stop" and row[4:].isdigit():
+            await self._unqueue(int(row[4:]))
+        elif row.startswith("dev:") and action == "open":
+            await self.dev_action("open", row[4:])
+        elif card == holding.HOLDING_ID and row not in ("now", "drafts", "limit", "offline") \
+                and not row.startswith(("u-", "ask:", "dev:")):
+            await self.autopilot.card_action(row, action)
+        await self._redraw(card)
+
     # -- things that never wait for the model --
 
     async def local(self, action: launcher.Action, typed: str, via: str = "typed"):
@@ -2260,6 +2632,9 @@ class AgentD:
             return
         if action.kind in ("autopilot", "kept", "hold"):
             await self._autopilot_word(action, typed)
+            return
+        if action.kind in ("holding", "memory"):
+            await self._holding_word(action, typed, via)
             return
         if action.kind == "stop":
             of = self._turn_id()
@@ -2320,9 +2695,11 @@ class AgentD:
             self.voice.forget_restart()
         if ok and action.kind == "undo":
             # What those turns had kept lives in the home folder, where no restore point reaches.
-            gone = await self.autopilot.undone(self.launcher.undone_turns())
+            turns = self.launcher.undone_turns()
+            gone = await self.autopilot.undone(turns)
             if gone:
                 text += f" Gone from Autopilot: {', '.join(gone)}."
+            text += await self._memory_undone(turns)
             if self.away.up and self.away.undoes(await asyncio.to_thread(self.launcher.undoes)):
                 await self.broadcast(self.away.message())
         if ok and bye:
@@ -2831,6 +3208,7 @@ class AgentD:
             self.base_model = self.provider.model
             self.session_model = None
             self.session_id = None   # the other provider's conversation means nothing to this one
+            self._new_talk()
         self.chosen = True
         await self.check_access(start=True, announce=True)
 
@@ -3541,6 +3919,8 @@ class AgentD:
                 continue
             routine = self._routines.get(turn_id)
             self._outcome, self._overran, self._kept, self._followed = (None, "", ""), False, [], False
+            self._learned, self._held_now, self._memory_before = [], [], None
+            self._notes_before, self._glimpse, self._could_write, self._forgot_by_tool = [], "", False, set()
             alone = self._alone(turn_id)
             talk = None if alone else self.session_id      # a routine starts a conversation of its own
             self._quiet_until = 0.0
@@ -3571,6 +3951,7 @@ class AgentD:
                     self.mail.end(turn_id, self.session_id)   # what it read stays with the conversation it resumes into
                     self.connect.end(turn_id, self.session_id)
                 self.narrator = None
+                self._shown_now = ""
                 self._files = None
                 self.plan_msg = None
                 self.proc = None
@@ -3620,7 +4001,7 @@ class AgentD:
         # That nobody typed a routine is known by its being one, and by nothing that could get lost on the way.
         asked_by = self._turn_asked_by = routines.WHO if routine is not None else asked_by
         origin = self._origins.pop(self.current, "typed")
-        shown = self._shown(self.current, prompt)
+        shown = self._shown_now = self._shown(self.current, prompt)
         # What the person typed. A turn a coding session asked for has none, nor has one the loop wrote for a tap
         # on an offer (it only quotes them): the desk stays as it is.
         self.turn_prompt = None if asked_by or origin == "loop" else prompt
@@ -3653,6 +4034,12 @@ class AgentD:
             await self.event("turn_end", seconds=0, summary="", changed=False, irreversible=False,
                              stopped=False, line="")
             return
+        # What it knows now, to say afterwards what this turn learned or forgot. Read on the loop, as it is a few
+        # stats and one small file: a thread hop here would let a switch of AI slip in before the command is built.
+        self.memory.link()
+        self._memory_before, self._notes_before = self.memory.facts(), self.memory.notes()
+        if not shell and not self._alone(self.current) and (typed := self._typed_here()):
+            self._said.append(typed)
         self.turns += 1
         n = self.turns
         _mark_begun(n)   # before snapper and the brain hear of it
@@ -3897,6 +4284,7 @@ class AgentD:
                 except OSError as e:
                     print(f"agentd: autopilot: {e}", file=sys.stderr)
             await self._clear_streams()
+            ends = {**ends, **await self._memory_over(n, shell, self._alone(self.current))}
             await self.event("turn_end", seconds=round(time.time() - started, 1), summary=summary,
                              changed=bool(narrator.done), irreversible=narrator.irreversible,
                              stopped=stopped, line=line, read=narrator.read_list(), **ends)
@@ -3942,6 +4330,8 @@ class AgentD:
             return pending_session, reported_error
         if kind == "tool":
             self._note_tool(ev)
+        if kind == "file_change":   # Codex's edits
+            self._could_write = True
         if kind == "signed_out":   # the CLI's own sign that the login is gone
             if not turn.prompt.startswith("!"):
                 self._signed_out = True
@@ -4016,6 +4406,7 @@ class AgentD:
                     text = _limit_text(text)
                 if turn.session_id and (ev.get("num_turns") == 0 or "no conversation found" in text.lower()):
                     self.session_id = None
+                    self._new_talk()
                     self._save_state()
                     text += " (the previous conversation is gone; the next prompt starts a new one)"
                 if not turn.prompt.startswith("!") and (self._signed_out or self._turn_provider.signed_out(text)):
@@ -4120,11 +4511,19 @@ class AgentD:
         name = str(ev.get("name") or "")
         if name and name not in f.names and len(f.names) < 50:
             f.names.append(name)
+        if name not in CANNOT_WRITE:
+            self._could_write = True
+        self._glimpse = narrate.glimpsed(name, ev.get("input")) or self._glimpse
 
     def _note_meta(self, ev: dict):
         f = self._facts
         if f is None:
             return
+        if ev.get("auto_memory") and not self._memory_warned:
+            # The vendor's own hidden memory is on in spite of the settings: Forget here would not reach it.
+            self._memory_warned = True
+            self.notices.post("memory", "Claude is keeping notes of its own, which Forget here does not reach.",
+                              "ask")
         if ev.get("drift"):
             label = str(ev["drift"])
             if label not in f.drift and len(f.drift) >= MAX_DRIFT_TYPES:
