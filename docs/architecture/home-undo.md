@@ -18,13 +18,18 @@ The rule that shapes all of it: **putting back never loses anything newer, and n
 | the same, with several files | `Undone: Documents/plan.txt, a.txt, b.txt and 4 more are as they were before “…”.` (three names, then a count) |
 | you edited one of them after the turn | `… Left draft.txt alone: changed since.` |
 | you were writing one of them while the turn ran | `… Left draft.txt alone: you or an app wrote it meanwhile.` |
-| a program still has one open for writing | `… Left books.db alone: a program has it open.` (close it, then `redo` and `undo` again) |
+| a program still has one open for writing | `… Close the program and say undo again for the rest. Left books.db alone: a program has it open.` |
+| `undo` again while the program still has it, with nothing else to put back | `Nothing of “…” was put back; say undo again to go further back. Left books.db alone: a program has it open.` |
 | you put files in a folder the turn made | `… Left project alone: it holds other files now.` |
+| the turn renamed or moved a folder | it is renamed back, with everything in it: `Documents/ledger is as it was before “…”.` |
+| a folder the turn made holds an app's data or a database that is older than the turn, and cannot be renamed back | `… Left Apps/tasks alone: it holds data undo does not move.` |
+| you committed in a git repository the turn made | `… Left project/.git alone: it is a git repository with newer changes.` |
 | several of them for one reason | one sentence for each reason, in the plural (`Left a.txt and b.txt alone: …`) |
 | the turn changed no file of yours that can be put back | `Undone. System files go back to before “…” when you restart. No file of yours needed putting back; projects and apps’ data are never put back.` |
 | there are no restore points of home (a coding session's turn, or a turn before this was installed) | the older line: `… Your home folder and apps stay as they are.` |
-| putting back failed | `… Your files were not put back: <reason>.` The system undo still happens |
+| putting back failed | `… Your files were not put back: <reason>. Say undo to try again.` The system undo still happens |
 | putting back one turn failed, while a restart is pending | `Nothing of “…” was put back; say undo to try again.` |
+| the second restore point of home could not be taken | as an error on the line: `your files cannot be put back after this turn: snapper failed (…). Restore point <n> of your home folder still has them as they were before it.` |
 | `redo` before you restart | `Redone: notes.md is as “tidy my notes” left it. Nothing changes at restart now.` |
 | `redo` after you restarted | `Redone: notes.md is as “…” left it. The system stays as the undo left it.` |
 | `redo` failed | `Could not redo your files; say redo to try again.` The record stays |
@@ -33,11 +38,11 @@ The rule that shapes all of it: **putting back never loses anything newer, and n
 | `redo` while a turn is running | `Redo waits until this turn ends (or say stop).` The turn is not stopped |
 | `redo` with nothing to take back | `Nothing to redo.` |
 
-While the restart that applies an undo has not happened, turns that run are already covered for the system. Their files are not, so `undo` puts those back, a turn at a time: `notes.md is as it was before “…”. Its system changes go when you restart, with the rest.` The same after the restart, without the second sentence, for the turns that ran in between. A turn whose files could not be put back is not skipped: `undo` tries it again, and never goes further back past it first.
+While the restart that applies an undo has not happened, turns that run are already covered for the system. Their files are not, so `undo` puts those back, a turn at a time: `notes.md is as it was before “…”. Its system changes go when you restart, with the rest.` The same after the restart, without the second sentence, for the turns that ran in between. A turn whose files could not be put back is not skipped: `undo` tries it again, and never goes further back past it first. The marker of the last undo holds its number as `owed` until its files are back, so this also covers the turn whose own `undo` failed, was cut off half way, or left a file that a program held open. The same goes for going back to a restore point by number (the `rollback` tool, the update's `Restart and go back`) and for a [way back](recovery.md) after failed starts: they take back the system only, and a later `undo` still reaches the files.
 
 The line of an `undo` or a `redo` is never cut short: it may run to many lines, since it names files and reasons.
 
-The words are `redo`, `redo that`, `redo it` and `redo the last change`. The `Redo` button sits on the line of an undo and is there while that line is. In a terminal, `bombadil undo` and `bombadil redo` do the same. When you ask the agent in your own words, its `rollback` tool goes the same way, and leaves its own turn alone ([below](#an-undo-asked-of-the-agent)). With a number, it rolls only the system back to that restore point, says so, and ends `redo`.
+The words are `redo`, `redo that`, `redo it` and `redo the last change`. The `Redo` button sits on the line of an undo and is there while that line is. In a terminal, `bombadil undo` and `bombadil redo` do the same: they go through `agentd` when it is running, so a turn that is running is ended first (and `redo` waits for it). When you ask the agent in your own words, its `rollback` tool goes the same way, and leaves its own turn alone ([below](#an-undo-asked-of-the-agent)). With a number, it rolls only the system back to that restore point, says so, and ends `redo`.
 
 ## How it works
 
@@ -79,23 +84,24 @@ Around every turn that has a system restore point, `agentd` takes a snapper `pre
 `homefiles.put(want, expect)` runs as root through `sudo bombadil-home-files`, because snapper keeps `/home/.snapshots` for root. `want` is the `pre`, `expect` is the `post`.
 
 1. It walks both restore points and lists what differs: kind, owner, permissions, contents, and a link's target. Times and extended attributes alone are not a change. A file untouched between the two has the same inode number and times, so its contents are not read.
-2. For each, it looks at the file as it is now:
+2. A folder the turn moved is renamed back first. btrfs gives a folder the same inode number in every restore point and through a rename, so a folder that is gone from `post` at one path and new at another, with one number, is the same folder. It is renamed only when it still is the live one, nothing is at the old path now, and neither path was written by you during the turn. Everything in it goes along, what undo does not compare (an app's data, hidden databases) and what you added since included; the files the turn changed inside it are then put back one by one. A folder the turn had moved to the Trash comes back out, and the Trash's record of it goes.
+3. For each difference, it looks at the file as it is now:
    - already as `want` has it: nothing to do;
    - named by the Brain as written by you or an app while the turn ran: left;
    - not as `expect` has it: left, "changed since";
    - open for writing by some program (seen in `/proc`): left, "a program has it open", since what it writes next would go to the replaced copy;
    - otherwise planned.
-3. What the turn made goes first. A folder it made, still exactly as it left it, goes into the Trash in one piece. Other files and links go one by one, deepest first, and a folder is removed only once it is empty. The Trash is the usual one (`~/.local/share/Trash`, with a `.trashinfo` that records where the file was), so a file manager can put anything back.
-4. Then creations, parents first: a new copy is made beside the file (a btrfs reflink, so it costs no space), given the old owner and permissions, checked once more against `expect`, and renamed into place. A file that did not exist is linked in, never over one made in the meantime.
+4. What the turn made goes first. A folder it made, still exactly as it left it, goes into the Trash in one piece, unless it holds an app's data or a database from before the turn (one moved in that could not be renamed back): then all of it stays. Other files and links go one by one, deepest first, and a folder is removed only once it is empty. The Trash is the usual one (`~/.local/share/Trash`, with a `.trashinfo` that records where the file was), so a file manager can put anything back. A name the Trash had before the turn is not used again, so what the turn emptied can come back under its own.
+5. Then databases, and then creations, parents first: a new copy is made beside the file (a btrfs reflink, so it costs no space), given the old owner and permissions and whatever extended attributes (tags, comments) the file got since the turn, checked once more against `expect`, and renamed into place. A file that did not exist is linked in, never over one made in the meantime.
 
 Every path is walked one folder at a time without following symlinks, in the live home and in both restore points. A folder that is a subvolume or a mount of its own is never entered or removed. An error that is not "it is not there" (too many open files, a failing disk) stops the run or is reported for that one path, never taken as a missing folder, and the report still says what was done.
 
 Some things stay together or stay put:
 
-- A database and its write-ahead log (`-wal`) or journal (`-journal`) go back together or not at all, also when only one of them was written by someone else.
-- SQLite's shared memory (`-shm`) is never written: it is made again from the log, and an old one beside a newer log is wrong.
+- A database and its write-ahead log (`-wal`) or journal (`-journal`) go back together or not at all, also when only one of them was written by someone else. They are changed as one step: every copy is made before anything moves, and a step that fails takes back the ones before it.
+- SQLite's shared memory (`-shm`) is never written: it is made again from the log, and an old one beside a newer log is wrong. (`redo` restores a whole folder's, from the same moment as the rest.)
 - The Trash is only ever added to or restored from. What the turn put there stays there when the file comes back.
-- The objects of a git repository that existed before the turn are not taken away: a branch made since may need them, and unused ones do no harm. A repository the turn made goes to the Trash whole.
+- A git repository is told by what is in it (`HEAD`, `objects/`, `refs/`), so `.git`, a bare repository and a submodule's count alike. In one that existed before the turn, nothing under `objects/` or `lfs/` is taken away: a branch made since may need it, and unused objects do no harm. A repository the turn made goes to the Trash as a whole folder, and if anything in it is newer (you committed, or wrote in it), all of it stays.
 
 ### What is never put back
 
@@ -118,7 +124,7 @@ The list is `homefiles.SKIP_TREES`, `SKIP_FILES`, `SKIP_NAMES`, `HIDDEN_DIRS` an
 
 ### What you did while the turn ran
 
-The `post` holds whatever happened during the turn, yours included. The [Brain](brain.md) knows who wrote what (by the cgroup of the writer), so `homeundo` asks it (`written`, a time window) for what `you`, a coding session or an app wrote, moved or removed then, and leaves those. Without the Brain nothing is named, and a file is still only put back while it is as the turn left it.
+The `post` holds whatever happened during the turn, yours included. The [Brain](brain.md) knows who wrote what (by the cgroup of the writer), so `homeundo` asks it (`written`, a time window that ends a few seconds after the `post`) for what was not the turn's own work then, and leaves those: what `you`, a coding session or an app wrote, moved or removed; what was saved in a window or an app that a turn opened (the terminal, the browser, Files, an app of yours), which stays in that turn's cgroup; and what something an earlier turn left running wrote. Without the Brain nothing is named, and a file is still only put back while it is as the turn left it.
 
 The Brain writes those down (the `written` table of `brain.db`) before it decides what is a thing, so settings, `.env`, git-ignored files and temporary names count too, and a save of a database's `-wal` or journal names the database as well. The record holds about 100,000 rows (`WRITTEN_KEEP`) and 30 days (`WRITTEN_KEEP_S`). The answer also says whether the time was `covered`: it was not when the Brain or the watcher was not watching for all of it (the Brain writes down the stretches it watched, so a restart in between does not lose them), events were lost, the Brain was still reading about it, or the record no longer goes back that far. An `undo` of a turn that was not covered still puts files back, and its line says so: `The Brain did not see everything written during that turn, so something you saved then may have gone back too; redo brings it back.`
 
@@ -127,7 +133,7 @@ What can still be missed, and so put back over:
 - The watcher sends no save, create or delete under `.cache/` and `.local/share/Trash/expunged/` at the top of a home, or under `.git/objects/`, `node_modules/` and `__pycache__/` anywhere (a rename is still sent).
 - A file that a program holds open is heard of only when it is closed, and a change of permissions alone is not heard of.
 
-The other way round, a change the turn makes through a program that was already running, such as a settings daemon, counts as that program's write and stays.
+A program other than a window or an app that a turn starts (an editor run from its shell) counts as the turn. The other way round, a change the turn makes through a program that was already running, such as a settings daemon, counts as that program's write and stays.
 
 ### Redo
 
@@ -135,8 +141,8 @@ One level. `undo` writes `redo.json` as soon as the system part is done, and aga
 
 - puts the moved files back as the `post` has them, only where each is still as the `undo` left it, and takes away (to the Trash) what `undo` had restored;
 - before the restart, also cancels the waiting system rollback (`bombadil-rollback undone <name>` puts that root back), so nothing changes at restart. After two undos, it cancels the second and the system still goes back to before the first;
-- after the restart, leaves the system alone, since going back again would discard whatever ran since;
-- keeps the record when putting files back went wrong, so that saying `redo` again tries what is left.
+- after the restart, leaves the system alone, since going back again would discard whatever ran since; the next `undo` then takes back the files again, and only the files;
+- keeps the record when putting files back went wrong or a program held one open, so that saying `redo` again tries what is left. A second go at the same turn adds to the record, so `redo` still takes back all of it.
 
 A new turn ends `redo`, except while an `undo` still waits for its restart: every step is content-checked, so a late `redo` there cannot overwrite newer work. A `redo` while a turn runs waits for it rather than stopping it.
 
@@ -150,7 +156,7 @@ When restored files include units under `~/.config/systemd/user`, `systemd --use
 
 ### Deletions and "can't be undone"
 
-`rm` under home used to be marked irreversible. When a turn has restore points of home, the narrator marks it only if undo cannot bring it back (`narrate._undo_brings_back`): the home folder itself or a pattern over all of it, `~/Projects`, anything never put back (above), deleting a whole hidden folder or an app's folder, and any path it cannot read for certain (a variable, a substitution). It follows the shell's folder through `cd`, `pushd` and `popd`, subshells and `bash -c`, across the commands of one turn (`narrate.Cwd`), and looks through symlinks (`realpath`) and onto other volumes, so a delete that lands somewhere undo does not reach is marked. It does not see everything a command can do (`xargs rm`, a `python -c` script, a symlink made earlier in the same command); what it misses is still put back when it is under home.
+`rm` under home used to be marked irreversible. When a turn has restore points of home, the narrator marks it only if undo cannot bring it back (`narrate._undo_brings_back`): the home folder itself or a pattern over all of it, `~/Projects`, anything never put back (above), deleting a whole hidden folder or an app's folder, and any path it cannot read for certain (a variable, a substitution). It follows the shell's folder through `cd`, `pushd` and `popd`, subshells and `bash -c`, across the commands of one turn (`narrate.Cwd`), and looks through symlinks (`realpath`) and onto other volumes (also a mount inside the folder being deleted, or a subvolume one step down), so a delete that lands somewhere undo does not reach is marked. It does not see everything a command can do (`xargs rm`, a `python -c` script, a symlink made earlier in the same command); what it misses is still put back when it is under home.
 
 ### A turn that changed nothing
 
@@ -161,7 +167,7 @@ A turn the account's limit stopped at once leaves an empty restore point, which 
 | Name | What |
 |---|---|
 | `bombadil-home-files changes PRE POST` | JSON: each path from `/home` that differs, with `state` `restorable`, `back` or `changed` |
-| `bombadil-home-files put WANT EXPECT` | standard input `{"paths": [...], "leave": [...]}` (both optional; a `leave` entry ending in `/` is a folder with all in it); JSON report `written`, `removed`, `trashed` (those in `removed` that are in the Trash), `files` (what to tell of), `left` (path: why), `failed` (path: error) |
+| `bombadil-home-files put WANT EXPECT` | standard input `{"paths": [...], "leave": [...], "since": <when the turn began>, "redo": true}` (all optional; a `leave` entry ending in `/` is a folder with all in it; `redo` says `paths` are what an undo moved, so what undo does not compare comes back with them); JSON report `written`, `removed`, `trashed` (those in `removed` that are in the Trash), `files` (what to tell of), `left` (path: why), `failed` (path: error) |
 | `bombadil-rollback [--device DEV] undone [NAME]` | puts back the root a rollback kept as `NAME` (`@.undone-…`), else the newest |
 | `HomeUndo.before/after/mark/put_back/redo/changed` | the restore points round a turn and putting back; `put_back` and `redo` never raise |
 | `Launcher(files=HomeUndo())` | without `files`, the launcher undoes the system only |
@@ -175,16 +181,18 @@ A turn the account's limit stopped at once leaves an empty restore point, which 
 |---|---|
 | `/home/.snapshots/<n>/snapshot` | the restore points, `pre` and `post` |
 | `~/.local/state/bombadil/redo.json` | `snapshot`, `system`, `marker`, `what`, `turns`, `files` (groups of `want`, `expect`, `paths`), `aside` (the root the rollback kept), `gone` (Autopilot items it stopped), `t` |
-| `~/.local/state/bombadil/undo.json` | the undo marker, with `covered` (turns up to here the restart takes back), `filed` (turns since whose files went back) and `asked` (turns that only undid something so far) |
+| `~/.local/state/bombadil/undo.json` | the undo marker, with `covered` (turns up to here the restart takes back), `filed` (turns since whose files went back), `asked` (turns that only undid something so far) and `owed` (a turn whose system is taken back and whose files are not yet, or not all) |
 | `~/.local/share/Trash` | where what a turn made goes, as the freedesktop.org Trash specification says |
 
 ## Tests
 
 | What is checked | Where |
 |---|---|
-| What goes back, what is left, type changes, folders, links, permissions, redo, exclusions, symlink traps, databases, the Trash, git objects, files a program has open, running out of file descriptors, the command line | `tests/test_homefiles.py` |
-| The same on a real btrfs home: snapshots, placeholders of subvolumes, reflinks, volumes made or swapped in | `tests/test_homefiles_btrfs.py` (set `BOMBADIL_BTRFS_DIR`; see its header) |
-| The pairs and marks, the helper calls, the Brain's answer, the launcher's words and sentences, redo and its failures, turns since an undo, an undo asked of the agent | `tests/test_homeundo.py` |
+| What goes back, what is left, type changes, folders and renames, links, permissions, attributes, redo, exclusions, symlink traps, databases as one step, app data, the Trash, git repositories, files a program has open, running out of file descriptors, the command line | `tests/test_homefiles.py` |
+| The same on a real btrfs home: snapshots, placeholders of subvolumes, reflinks, volumes made or swapped in, renames by inode number | `tests/test_homefiles_btrfs.py` (set `BOMBADIL_BTRFS_DIR`; see its header) |
+| The pairs and marks, the helper calls, the Brain's answer, the launcher's words and sentences, redo and its failures, turns since an undo, retries, going back by number, an undo asked of the agent | `tests/test_homeundo.py` |
+| Saves in a window or app a turn opened are not the turn's | `tests/test_brain_service.py`: `test_written_names_what_you_save_in_a_window_or_app_a_turn_opened` |
+| `bombadil undo` in a terminal goes through `agentd` | `tests/test_bombadil_ask.py`: `test_undo_in_a_terminal_goes_through_agentd_when_it_is_there` |
 | The rollback script keeps what it replaced under a name, and puts that back | `tests/test_installer.py`: `test_redo_can_name_the_root_it_puts_back` |
 | `agentd` takes a `pre` and a `post` round every turn, and `undo` and `redo` reach the files; `redo` never stops a turn | `tests/test_agentd.py`: `test_every_turn_gets_a_restore_point_of_home_before_and_after_and_undo_puts_the_files_back`, `test_a_stopped_turn_still_gets_its_second_restore_point_of_home`, `test_redo_waits_for_a_running_turn_and_never_stops_it` |
 | The Redo button, and a long line in full | `tests/test_pill_qml.py`: `test_an_undo_that_can_be_taken_back_has_a_redo_button`, `test_what_undo_says_is_never_cut_short` |
@@ -205,6 +213,9 @@ A turn the account's limit stopped at once leaves an empty restore point, which 
 - A version that `undo` replaced is kept in the restore point after the turn, so `redo` and the restore points reach it only for as long as they are kept (about 30 turns).
 - What `undo` moved to the Trash takes disk space until you empty it.
 - A change of extended attributes or times alone is not put back.
+- A folder the turn moved is renamed back only when it kept its number (a move within the home's volume) and nothing took its old place. Otherwise its files are put back one by one, and a folder that holds older data stays.
+- An `undo` cut off half way (a power cut) is completed by saying `undo` again, but `redo` may then miss what the first run had already taken away: it is in the Trash.
+- A subvolume or mount more than one step inside a deleted folder is not looked for when deciding whether to warn.
 - A change a turn makes through a program that was already running (a settings daemon) counts as that program's write and stays.
 - The warning before a destructive command reads the command, and misses some ([above](#deletions-and-cant-be-undone)).
 - The open-file check is made before anything is written: a program that opens a file in the moment between writes to the replaced copy from then on.

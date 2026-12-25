@@ -92,10 +92,10 @@ sequenceDiagram
 **Between the undo and the restart.** The running root still holds what was undone, so a restore point taken before the restart would bring it back. `undo.json` records the boot id (`/proc/sys/kernel/random/boot_id`), and while it matches, the undo is pending (`launcher.py:863-900,1189-1193`):
 
 - a turn does not clear the marker (`Launcher.clear_undo`, called from `AgentD.turn`, skips a pending one);
-- an `undo` rolls nothing back when a `turn:` restore point numbered above the marker's is newer than the marker's `covered`. A turn that ran since counts, because the restart takes its system changes back too. Its files are not taken back by the restart, so this `undo` puts them back now, one such turn at a time (`filed` in the marker keeps which), and says "Already undone" only when none are left. A turn whose files could not be put back is tried again before anything older. When an `undo` does go one turn further back, the new marker's `covered` keeps the turns already taken back, so they are not counted again;
+- an `undo` rolls nothing back when a `turn:` restore point numbered above the marker's is newer than the marker's `covered`. A turn that ran since counts, because the restart takes its system changes back too. Its files are not taken back by the restart, so this `undo` puts them back now, one such turn at a time (`filed` in the marker keeps which), and says "Already undone" only when none are left. A turn whose files could not be put back, or not all of them, is kept as `owed` and tried again before anything older. When an `undo` does go one turn further back, the new marker's `covered` keeps the turns already taken back, so they are not counted again;
 - after the restart the marker is no longer pending. The files of turns that ran since the undo still go back first; then each further `undo` goes one turn further back, until a turn runs and `clear_undo` removes the marker.
 
-A way back that worked writes a marker too, with `boot` null, so the next `undo` goes further back than what it took away ([after a way back](recovery.md#after-a-way-back)).
+A way back that worked writes a marker too, with `boot` null and the restore point as `owed`, so the next `undo` first puts back the files of the turns it took away and then goes further back ([after a way back](recovery.md#after-a-way-back)).
 
 **A turn the limit refused before it changed anything.** `AgentD.turn` reads the marker with `Launcher.undo_marker` before `clear_undo` removes it (`agentd.py:2836-2839`). When the account's limit ends the turn and no step of it changed anything, and its restore points of home show no changed file (`HomeUndo.changed`: a script can write one with no step to show for it), the turn's restore point is empty, and `Launcher.skip_restore_point` is called with its number and the marker that was read (`agentd.py:3023-3024`, `launcher.py:902-917`):
 
@@ -112,8 +112,8 @@ The point stays in snapper. A turn that was not stopped goes back to the front o
 |---|---|---|---|
 | The four words typed in the pill or sent with `bombadil ask undo` (`bin/bombadil:420-421`: the line goes through `launcher.match` like a typed one), or the Undo button | `AgentD.local`, `Launcher._undo` | yes | one turn further back each time; before the restart, the files of turns that ran since go back first |
 | Any other sentence that means undo | the agent calls `rollback` with no number (its system prompt says to): `Launcher._undo`, which skips the running turn's own restore point (`BOMBADIL_TURN_SNAPSHOT`), marks it covered and takes a restore point of home, so that a later `undo` can take back only what the turn did after | yes | the same as the words |
-| `bombadil undo` in a terminal (not `bombadil ask undo`, which is the row above) | `bin/bombadil`, `Launcher._undo` | yes | the same as the words |
-| `rollback` with a `number` | `Launcher.go_back`: rolls the system to that restore point, leaves your files, ends `redo` | yes | as the words |
+| `bombadil undo` in a terminal (not `bombadil ask undo`, which is the row above) | `bin/bombadil` sends the word to `agentd` as above; with no `agentd`, or in a turn's own shell, `Launcher._undo` | yes | the same as the words |
+| `rollback` with a `number` | `Launcher.go_back`: rolls the system to that restore point, leaves your files for the next `undo` (`owed`), ends `redo` | yes | as the words |
 | `sudo bombadil-rollback N` | any snapshot by number | no | not applicable |
 | A way back in GRUB's menu, chosen by the person, or by GRUB after failed starts | the initramfs runs `bombadil-rollback` on the restore point the entry names | after the start, by `bombadil-boot early`, when the swap worked | not applicable |
 
