@@ -145,6 +145,7 @@ The current state is in [the roadmap](roadmap.md) and the plan is in the design 
   - On the first installed start a card shows the disk's recovery key with a QR code, and "I saved it" deletes the file. The words `recovery key` and `new recovery key` show it or make a new one.
   - `MODE=recover` of `scripts/test-vm.sh` installs, breaks the installed desktop and watches it go back.
   See [a start that fails](architecture/recovery.md).
+- Notes, piece 5 of Bombadil at work: a line that starts with `note:` is written to a plain file in `~/Notes`, the meeting's or today's, with no model and with its own Undo (`note` alone shows it). See [notes](architecture/notes.md).
 
 ## In flight
 

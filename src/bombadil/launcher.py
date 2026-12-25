@@ -35,9 +35,10 @@ import subprocess
 import sys
 import time
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path, PurePosixPath
 
-from . import apps, browser, dev, hardware, hypr, paths, remote, snapshots, sysmap, version
+from . import apps, browser, dev, hardware, hypr, notes, paths, remote, snapshots, sysmap, version
 from .brain import client as brain_client
 from .brain import this
 from .connect.cardmake import SERVICE_TITLES
@@ -529,6 +530,9 @@ def match(text: str, app_list: list | None = None, dev_names=None, busy: bool = 
     raw = str(text).strip()
     if not raw or raw.startswith("!"):
         return None   # "!cmd" is a shell command, whatever follows the "!"
+    noted = notes.body(raw)
+    if noted:
+        return Action("note", noted, "add", "your notes")     # written to ~/Notes (notes.py), with no model
     t = normalize(raw)
     if not t:
         return None
@@ -619,6 +623,9 @@ def match(text: str, app_list: list | None = None, dev_names=None, busy: bool = 
             if util and (verbs or word == t):
                 # "calendar" alone is the day too, unless an app of yours has that name.
                 return Action("messages", "today", "open", CONNECT_TITLES["today"]) if util == CALENDAR else Action(util)
+        if verb == "open" and word == notes.WORD:
+            # After the app lookup above, so an app called Note keeps its name.
+            return Action("note", "", "open", "your notes")
         if verb != "close" and word == NOTICED:
             # After the app lookup above, so an app called Noticed keeps its name. The verb is
             # in target too: the loop service reads whichever it likes.
@@ -828,6 +835,8 @@ class Launcher:
             return f"Setting up {action.title}"
         if action.kind == "noticed":
             return "Hiding Noticed" if action.verb == "hide" else "Opening Noticed"
+        if action.kind == "note":
+            return "Noting it" if action.verb == "add" else "Opening your notes"
         return {"undo": "Undoing the last change", "history": "Opening the history", "hide": "Putting things away",
                 "lock": "Locking the screen", "sleep": "Going to sleep", "restart": "Restarting",
                 "shutdown": "Shutting down",
@@ -873,6 +882,8 @@ class Launcher:
             return f"Could not set up {action.title}"
         if action.kind == "noticed":
             return "Could not hide Noticed" if action.verb == "hide" else "Could not open Noticed"
+        if action.kind == "note":
+            return "Could not write that note" if action.verb == "add" else "Could not open your notes"
         return {"undo": "Could not undo", "history": "Could not open the history", "hide": "Could not put things away",
                 "lock": "Could not lock the screen", "sleep": "Could not go to sleep", "restart": "Could not restart",
                 "shutdown": "Could not shut down", "wifi": "Could not open Wi-Fi",
@@ -1063,6 +1074,22 @@ class Launcher:
         # agentd hands "noticed" to the loop service before it gets here; this is only what is
         # left when the service is not running (it failed to start, or the loop is off).
         return False, "Noticed is not running."
+
+    # -- notes --
+
+    def _note(self, a: Action) -> tuple[bool, str]:
+        # agentd writes notes and picks the meeting's file before it gets here (AgentD._note); this answers the
+        # word "note" with today's file, which is all there is without a calendar.
+        if a.verb == "add":
+            return False, "Notes are written by Bombadil's own service, which is not running."
+        return self.open_notes(notes.day_place(datetime.now()))     # noqa: DTZ005  (the person's own clock)
+
+    def open_notes(self, place: "notes.Place") -> tuple[bool, str]:
+        """Show the file a note would go to now, else today's last one, in the drawer."""
+        path = notes.file_to_open(place, datetime.now())     # noqa: DTZ005
+        if path is None:
+            return True, notes.NONE_YET
+        return self.open_thing("path", str(path))
 
     # -- the brain --
 

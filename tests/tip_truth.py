@@ -352,6 +352,27 @@ def agent_says(said, monkeypatch):
     asyncio.run(run())
 
 
+def note_says(said, monkeypatch):
+    """What a "note:" line says while it is written and once it is, in a meeting of the made-up day."""
+    async def run():
+        d = agentd.AgentD(providers.Fake("x"), agentd._NoSnapshots())
+        seen = []
+
+        async def event(kind, **kw):
+            seen.append(kw)
+
+        async def meeting():
+            return EVENTS[0]
+        d.event, d.agenda.meeting_now = event, meeting
+        words = "note: Leo owns the empty state"
+        await d._note(launcher.match(words, []), words, "typed")
+        for kw in seen:
+            said.add("line", kw["text"], "agentd.AgentD._note")
+            if kw.get("undo_msg"):
+                said.changes.add(kw["text"])       # a note has its own Undo: writing it is the change
+    asyncio.run(run())
+
+
 def brain_says(said, brain, monkeypatch):
     """What the Brain answers to "where did this come from?", and what "brain" opens, through the launcher."""
     ing = brain.ingest

@@ -95,7 +95,7 @@ The change that puts Bombadil on laptops, with and without NVIDIA graphics, was 
 
 That change came from `main` after them, still on the day the calendar was added, and then the start that puts itself back (below), the suite that passes on GitHub's runner, the updates on laptops, and what Bombadil knows about the person ([memory](../architecture/memory.md)). In the tree that holds them all, `pytest --collect-only -q` collected 12934 tests in all 191 `test_*.py` files with the same versions installed, and 11310 in 159 files with PySide6 kept from being imported. They were run there in the same way, each file on its own and four at a time, and 188 files passed. Two tests failed. One was from `main` and called `PillState.compose` without its new fourth argument; the other, in `tests/test_mail_app_backend.py`, did not wait for the box to be drawn on a busy machine. Both tests were corrected. Python itself stopped once in `tests/test_brain_app.py`, inside PySide6; that file passed three times when it was run again. The last four corrections to the bar and to what `agentd` counts as outside words came after that run, each with a test, and the 82 test files around them were run again: none failed. Counted together, the last run of every file has 12883 tests passed and 51 skipped
 
-The browser hands came to `main` after them all. In the tree that holds everything, `pytest --collect-only -q` collected 15437 tests in all 201 `test_*.py` files with PySide6, `httpx` and `mcp` installed. They were run there, each file on its own and five at a time, with a real headless Chromium: 15364 passed, 49 were skipped and none failed. The last corrections, where the hands meet a call's window and the calendars, came after that run with 24 tests of their own, and the files they touch were run again: none failed.
+The browser hands came to `main` after them all, and after the notes. In the tree that holds everything, `pytest --collect-only -q` collected 15562 tests in all 202 `test_*.py` files with PySide6, `httpx` and `mcp` installed. They were run there, each file on its own and five at a time, with a real headless Chromium: 15364 passed, 49 were skipped and none failed. The last corrections, where the hands meet a call's window and the calendars, came after that run with 24 tests of their own, and the files they touch were run again: none failed.
 
 The change that lets a start that fails put itself back, and puts the disk's recovery key on a card, was added on 2026-12-25 ([a start that fails](../architecture/recovery.md)). It adds four test files (`tests/test_recovery.py`, `tests/test_recovery_key.py`, `tests/test_recovery_card.py` and `tests/test_recovery_card_qml.py`), changes `tests/test_installer.py` and `tests/test_vm_harness.py`, and adds the mode `recover` to the smoke and to `scripts/test-vm.sh`.
 
@@ -252,7 +252,7 @@ On 2026-10-01 (Python 3.11.15, pytest 9.1.1, pytest-asyncio 1.4.1, PySide6 6.11.
 | Failure | Count | Cause | Environment-only? |
 |---|---|---|---|
 | `test_vault_*` and `test_lists_from_native_types_are_real_arrays` in `tests/test_appkit_native.py` | 27 | `cryptography` is not installed, so `Vault.create` returns false | Yes. With the package installed that file passed (70 of 70), and no extra declares it. Neither that file nor `vault.py` has changed since |
-| `test_a_stopped_turn_sends_no_more_plan` in `tests/test_agentd.py` | 1, in a `.[dev]` run | the assertion that the child wrote its last step on its way out (`u3`, line 1624 on 2026-11-12 and line 1626 now) failed. SIGINT was at its default. The test passed in the run with `cryptography` and in 18 runs of it alone (six on an idle machine, twelve with eight busy loops running) | Not established |
+| `test_a_stopped_turn_sends_no_more_plan` in `tests/test_agentd.py` | 1, in a `.[dev]` run | the assertion that the child wrote its last step on its way out (`u3`, line 1624 on 2026-11-12 and line 1651 now) failed. SIGINT was at its default. The test passed in the run with `cryptography` and in 18 runs of it alone (six on an idle machine, twelve with eight busy loops running) | Not established |
 
 With `cryptography` installed and SIGINT at its default, nothing failed in the run with `.[dev,apps]`. The
 table is not a complete list of what can fail: `tests/test_appkit_native.py::test_agent_talks_to_agentd`
@@ -1214,6 +1214,7 @@ Variables a developer sets. The paths come from `src/bombadil/paths.py`.
 | `BOMBADIL_STATE` | `paths.state_dir` | `turns.jsonl`, `turns/`, `desk.toml`, `jobs/`, `brain.db`, `rest.json`, `mail.db`, `presses.jsonl`, `proposals.json`, `loop/` and more (see Where state lives); default `$XDG_STATE_HOME/bombadil`, else `~/.local/state/bombadil` |
 | `BOMBADIL_CONFIG` | `paths.config_dir`, `shell/Wallpaper.qml` | `config.toml`, `words.toml` (the words the loop made), and the optional `wallpaper` file; default `$XDG_CONFIG_HOME/bombadil`, else `~/.config/bombadil`. The bar reads the same folder for `wallpaper`: one path (`~/`, `/` or `file://`) on the last line that is not a `#` comment names a picture, and a picture that fails to load falls back to `share/wallpaper/bombadil.png` (`tests/test_wallpaper.py`) |
 | `BOMBADIL_DATA`, `BOMBADIL_APPS` | `paths` | data (default `$XDG_DATA_HOME/bombadil`, else `~/.local/share/bombadil`; it holds `browser/`, the browser's profile, and `mail/`, Thunderbird's profile for Mail) and generated apps (default `~/Apps`) |
+| `BOMBADIL_NOTES` | `paths` | the folder `note:` lines are written to (default `~/Notes`) |
 | `BOMBADIL_PROJECTS` | `paths.projects_dir` | the folder whose subfolders are the projects that coding sessions start in; default `~/Projects`. A session's own copy of a repository goes in `<it>/.work/<project>/<role>` |
 | `BOMBADIL_UNITS` | `paths.user_units` | the folder the units of promises, watchers and routines are written in; default `$XDG_CONFIG_HOME/systemd/user`, else `~/.config/systemd/user` |
 | `BOMBADIL_LOOP`, `BOMBADIL_MACHINE` | `paths.loop_dir`, `loop/versions.py` | the loop's folder (default `<state>/loop`), and the person's own word for this kind of machine in a report, such as `laptop VM` |
@@ -1665,8 +1666,8 @@ Each of these was verified in the files named. Defects of the product are in
   `OLD_SECONDS` (120 s, `src/bombadil/connect/watch.py:58`), so the notice they wait for never comes. Seen on 2026-12-25,
   and repeated by making `M` 125 s older; run alone the file passes.
 - agentd's handling of a coding tool's hook line has no unit test. No test sends `dev-signal` to a running
-  `AgentD` (`src/bombadil/agentd.py:1032`), and none reads the `kind: "dev"` row that `_dev_signals` writes to the
-  turn log when a session ends on its own (`agentd.py:1282`) or the line `bombadil history` prints for it
+  `AgentD` (`src/bombadil/agentd.py:1064`), and none reads the `kind: "dev"` row that `_dev_signals` writes to the
+  turn log when a session ends on its own (`agentd.py:1320`) or the line `bombadil history` prints for it
   (`src/bombadil/watch.py:283`). `Dev.signal` is tested on its own in `tests/test_dev.py`, and the desktop test
   sends real hooks through `bin/bombadil-signal`.
 - The repository has no pre-commit file. The Packages workflow (`.github/workflows/packages.yml`) runs the packaging

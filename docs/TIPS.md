@@ -30,7 +30,7 @@ scene is not true are in [`TIP-SCENES.md`](TIP-SCENES.md).
 
 | File | What it is |
 |---|---|
-| `share/tips/tips.toml` | The twenty-six tips, one `[[tip]]` row each, each with its scene in `beats`: the twenty of the brief's seed, `tell-me-when`, which came with promises and watchers, `browser`, which came with the hands in the browser, and `today`, which came with the calendar. The only place a tip's words live. |
+| `share/tips/tips.toml` | The twenty-seven tips, one `[[tip]]` row each, each with its scene in `beats`: the twenty of the brief's seed, `tell-me-when`, which came with promises and watchers, `browser`, which came with the hands in the browser, `today`, which came with the calendar, `computer`, `lock` and `bluetooth`, which came with the machine's own words, and `note`, which came with the notes. The only place a tip's words live. |
 | `src/bombadil/tips.py` | Loads and checks the table, decides which tips this machine can back (`Facts`, `backed`), fills the placeholders, keeps `tips.json`, picks the card, counts tips as tried. Standard library only; every file it reads and the clock are parameters, so the tests hand it text and a date. |
 | `src/bombadil/agentd.py` | Owns one `Tips`. Tells every client the `tips` message when it changed, answers the shell's `tips` ops, remembers a button's words, and feeds `Tips` the evidence it sees (the words typed, a launcher action, a tool, a job, a `!` command, a stop). |
 | `src/bombadil/paths.py` | `tips_file()` (`~/.local/state/bombadil/tips.json`) and `tips_table()` (`share/tips/tips.toml` beside the package). |

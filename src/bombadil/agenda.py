@@ -32,7 +32,7 @@ import time
 from collections.abc import Awaitable, Callable, Iterable
 from datetime import date, timedelta
 
-from . import calls, greet, today
+from . import calls, greet, notes, today
 from .connect import calendar_setup
 from .connect import client as connect_client
 from .connect.protocol import CALENDAR, valid_ref
@@ -41,6 +41,7 @@ from .notices import one_line
 
 ASK_SECONDS = 3.0          # what `today` may wait for the copy
 GREET_SECONDS = 0.6        # and the welcome line, which is not held up by a service that is slow to start
+NOTE_SECONDS = 0.8         # and a note, which goes to today's file rather than wait
 LOOK_AHEAD_DAYS = 4        # how far "Monday starts at 09:30" looks: over a weekend and a day off
 LIMIT = 500
 STORE_SECONDS = 40.0       # storing a link looks at the calendar at once
@@ -145,6 +146,16 @@ class Agenda:
         got = got if isinstance(got, dict) else {}
         return ([e for e in got.get("events") or [] if isinstance(e, dict)],
                 [c for c in got.get("calendars") or [] if isinstance(c, dict)])
+
+    async def meeting_now(self) -> dict | None:
+        """The meeting a note typed now belongs to (notes.py), from the copy: None when there is none, or when the
+        copy did not answer in time."""
+        now = self._now()
+        try:
+            events, _calendars = await self._events(now - 3600, now + notes.SOON, NOTE_SECONDS)
+        except (connect_client.ConnectUnavailable, connect_client.ConnectError):
+            return None
+        return notes.meeting_now(events, now)
 
     async def _event(self, ref) -> dict | None:
         if not valid_ref(ref):
