@@ -25,8 +25,9 @@ scripts rely on it. The smoke's picture checks (a wait for a calm guest, and a c
 more time) were checked on 2026-11-09 by running the five tests that exercise the script's `picture()`
 function in bash. The coding-sessions checks, the checks of the name and voice card and the 23 checks of the
 connection service, the browser service and the notifications were read from the script, which passes `bash
--n`. The ten checks of the browser hands, added on 2026-12-25, were run without a VM ([Tests that need no
-VM](#tests-that-need-no-vm)) and have not run on an image; the stop at Send and the takeover were tried by hand that day on Hyprland in an emulated VM. The modes added on 2026-11-12 (the encrypted install, the refresh, the layout checks, the idle cost) were
+-n`. The ten checks of the browser hands, added on 2026-12-25, passed that day on the image under KVM on
+GitHub's machines (`image.yml`), in the `live`, `install`, `install-encrypted` and `update` modes, and run without a VM
+too ([Tests that need no VM](#tests-that-need-no-vm)). The modes added on 2026-11-12 (the encrypted install, the refresh, the layout checks, the idle cost) were
 read, not run.
 
 ## How it fits together
