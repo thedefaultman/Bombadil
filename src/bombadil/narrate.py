@@ -19,7 +19,7 @@ import math
 import os
 import re
 import shlex
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import PurePosixPath
 
 from . import desk, jobs, paths
@@ -887,6 +887,16 @@ _PROPOSE_WORDS = {"slack_reply": "Drafting a reply", "task_create": "Drafting a 
                   "task_comment": "Drafting a comment"}
 
 
+def _and_runs(step: Step, a: dict) -> Step:
+    """A promise or a watcher that starts a command says so, with that command's own mark: it runs when nobody is
+    looking, so what it can do to the machine is said now."""
+    run = str(a.get("run") or "").strip()
+    if not run:
+        return step
+    does = shell_step(run)
+    return replace(step, text=f"{step.text}, and running a command then", risk=does.risk, command=does.command)
+
+
 def _os_tool(tool: str, a: dict) -> Step | None:
     """bombadil-os tools (os-mcp), for both providers."""
     name = str(a.get("name") or "")
@@ -960,6 +970,16 @@ def _os_tool(tool: str, a: dict) -> Step | None:
         if op == "stop":
             return Step(f"Stopped {jobs.title_of(a.get('id')) or 'a background job'}")
         return Step("Checking the background jobs")
+    # Promises and watchers: lines only. Autopilot lists them, so there is no closing sentence and no Undo.
+    if tool == "promise":
+        title = _job_title(a.get("title"))
+        return _and_runs(Step(f"Making a note to tell you: {title}" if title else "Making a note to tell you"), a)
+    if tool == "set_watcher":
+        title = _job_title(a.get("title"))
+        return _and_runs(Step(f"Keeping an eye on {title}" if title else "Keeping an eye on something"), a)
+    if tool == "autopilot":
+        return Step({"pause": "Pausing something in Autopilot", "resume": "Resuming something in Autopilot",
+                     "stop": "Stopping something in Autopilot"}.get(str(a.get("op") or ""), "Looking at Autopilot"))
     if tool == "show_card":
         title = " ".join(str(a.get("title") or "").split())
         return Step(f"Drawing {_quote(title, 40)}" if title else "Drawing a picture")

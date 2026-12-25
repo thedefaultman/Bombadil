@@ -30,6 +30,7 @@ from . import launcher, paths
 LIMIT = 3           # chips shown
 MIN_SCORE = 0.25    # what a thing must cover of the sentence, at least
 PAST_ASKS = 400     # how far back in turns.jsonl it looks
+NOT_THEIRS = frozenset({"app", "session", "routine", "loop"})   # a row's `origin` when somebody else asked
 LABEL = 60          # a chip's label is cut to this many characters
 
 # Words that carry no meaning of their own in a request. "app" and its kin are here because every
@@ -201,8 +202,8 @@ def _cut(text: str, n: int) -> str:
 
 def read_asks(path: Path | None = None, limit: int = PAST_ASKS) -> list[dict]:
     """The latest successful asks of the user, newest last, from turns.jsonl. Not what an app or a coding
-    session asked, not a "!" command, not a launcher word, not a turn that was stopped, failed or is waiting
-    for the limit to lift."""
+    session asked, not what a routine or a tap on Noticed did, not a "!" command, not a launcher word, not a turn
+    that was stopped, failed or is waiting to run again."""
     path = path or paths.turns_log()
     try:
         lines = path.read_text().splitlines()[-limit * 3:]
@@ -216,7 +217,7 @@ def read_asks(path: Path | None = None, limit: int = PAST_ASKS) -> list[dict]:
             continue
         prompt = str(e.get("prompt") or "").strip() if isinstance(e, dict) else ""
         if (not prompt or e.get("kind") or e.get("stopped") or e.get("requeued") or e.get("ok") is not True
-                or prompt.startswith(("!", "[from app"))):
+                or prompt.startswith(("!", "[from app")) or e.get("origin") in NOT_THEIRS):
             continue
         out.append(e)
     return out[-limit:]

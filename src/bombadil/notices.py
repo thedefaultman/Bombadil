@@ -12,7 +12,9 @@ Why it is shaped this way:
   `emit` as the message the shell gets, so agentd decides who hears it, and the tests read the
   messages. A client that connects later is given `live()`, the notices nobody has ended.
 - At most MAX_NOTICES, and the oldest goes first. A burst of mail must not bury the screen, and
-  nothing here is worth a scroll bar.
+  nothing here is worth a scroll bar. One the person asked for (`keep`: a promise's line) goes after
+  the ordinary ones, and its end then says `room`: whoever posted it still has it, and posts it again
+  when there is a place.
 - A chip runs its notice's handler once. A second tap while it still runs does nothing (a double
   click on Reply must not make two drafts), and when the handler is done the notice ends, unless
   the handler says otherwise or has already replaced it with something new.
@@ -75,12 +77,14 @@ class Notice:
     at: float
     until: float | None              # on the monotonic clock; None waits for ever
     handler: Handler | None = None
+    keep: bool = False               # the person asked to be told this: ordinary lines go before it does
     version: int = 0                 # counts replacements, so a handler can tell it was replaced
     busy: bool = field(default=False, repr=False)
 
     def wire(self) -> dict:
         return {"type": "notice", "id": self.id, "source": self.source, "line": self.line, "tone": self.tone,
-                "actions": [dict(a) for a in self.actions], "ttl": self.ttl, "at": self.at}
+                "actions": [dict(a) for a in self.actions], "ttl": self.ttl, "at": self.at,
+                **({"keep": True} if self.keep else {})}
 
 
 class Notices:
@@ -94,16 +98,21 @@ class Notices:
         self._next = 0
 
     def post(self, source: str, line: str, tone: str = "step", actions=(), ttl: float = 0,
-             handler: Handler | None = None) -> int:
-        """Say something. The oldest notice that is not an error makes room when the stack is full."""
+             handler: Handler | None = None, keep: bool = False, at: float | None = None) -> int:
+        """Say something. When the stack is full, the oldest notice that is neither an error nor one to `keep` (a
+        promise's line) makes room, then the oldest to keep. `at` is when it came about, for one that is said
+        again."""
         self._next += 1
         ttl = max(0.0, float(ttl or 0))
         notice = Notice(self._next, str(source), one_line(line), tone if tone in TONES else "step",
-                        _actions(actions), ttl, self.clock(), self.mono() + ttl if ttl else None, handler)
+                        _actions(actions), ttl, self.clock() if at is None else float(at),
+                        self.mono() + ttl if ttl else None, handler, keep)
         while len(self._live) >= self.limit:
             # An error is something the person must not miss (a send nobody can be sure of, one that was not
             # theirs): a run of new mail does not push it off. Only when every one is an error does one go.
-            self.dismiss(next((i for i, n in self._live.items() if n.tone != "error"), next(iter(self._live))))
+            kept = sorted((n.at, i) for i, n in self._live.items() if n.tone != "error" and n.keep)
+            self.dismiss(next((i for i, n in self._live.items() if n.tone != "error" and not n.keep),
+                              kept[0][1] if kept else next(iter(self._live))), room=True)
         self._live[notice.id] = notice
         self.emit(notice.wire())
         return notice.id
@@ -148,10 +157,11 @@ class Notices:
             self.dismiss(id)
         return True
 
-    def dismiss(self, id: int) -> bool:
+    def dismiss(self, id: int, room: bool = False) -> bool:
+        """End a notice. `room`: nobody put it away, it only made room for another."""
         if self._live.pop(id, None) is None:
             return False
-        self.emit({"type": "notice_end", "id": id})
+        self.emit({"type": "notice_end", "id": id, **({"room": True} if room else {})})
         return True
 
     def expire(self) -> list[int]:
@@ -173,6 +183,9 @@ class Notices:
 
     def get(self, id: int) -> Notice | None:
         return self._live.get(id)
+
+    def full(self) -> bool:
+        return len(self._live) >= self.limit
 
     def __len__(self) -> int:
         return len(self._live)

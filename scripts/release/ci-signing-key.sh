@@ -57,10 +57,10 @@ while read -r sub end cap; do
   [[ -n "$line" ]] || fail "The signing subkey $sub of the secret is not in ${asc#"$root"/}: the file lists other subkeys (was the key replaced, or the secret made again?)."
   pub_end="$(awk '{ print $2 }' <<<"$line")"
   if [[ "$end" != never ]] && (( end <= now )); then
-    fail "The signing subkey $sub in the secret ended on $(date -u -d "@$end" +%Y-%m-%d 2>/dev/null || echo "$end"): export the subkey again from the master key and replace the secret (docs/architecture/releases.md, \"Extending the key\")."
+    fail "The signing subkey $sub in the secret ended on $(date -u -d "@$end" +%Y-%m-%d 2>/dev/null || echo "$end"): export the subkey again from the master key and replace the secret (docs/architecture/releases.md, \"When the key changes\")."
   fi
   if [[ "$end" != never ]] && { [[ "$pub_end" == never ]] || (( end < pub_end )); }; then
-    fail "The signing subkey $sub in the secret ends before the end the public key file says: the subkey was extended and the secret was not replaced. Export it again with gpg --export-secret-subkeys and replace the secret BOMBADIL_SIGNING_KEY (docs/architecture/releases.md, \"Extending the key\")."
+    fail "The signing subkey $sub in the secret ends before the end the public key file says: the subkey was extended and the secret was not replaced. Export it again with gpg --export-secret-subkeys and replace the secret BOMBADIL_SIGNING_KEY (docs/architecture/releases.md, \"When the key changes\")."
   fi
 done < <(subkeys_of <<<"$secret")
 (( found )) || fail "The secret holds no signing subkey."

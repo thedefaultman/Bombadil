@@ -1231,6 +1231,75 @@ def feed(bar, **msg):
     bar.pump()
 
 
+def _notice(bar, **over):
+    feed(bar, **{"type": "notice", "id": 1, "source": "mail", "line": "x", "tone": "ask", "ttl": 0, "at": 1.0,
+                 "actions": [], **over})
+
+
+def _asked_for(bar, id=1, line="Call the dentist", **over):
+    _notice(bar, id=id, source="autopilot", line=line, tone="done", keep=True, **over)
+
+
+def test_what_you_asked_to_be_told_does_not_wait_for_a_sign_in(bar):
+    bar.send(type="setup", state="signed_out", line="Claude is signed out.", actions=[])
+    assert bar.pill.property("mode") == "setup"
+    _notice(bar, id=9, line="New mail from Sam", tone="ask")
+    assert not bar.pill.property("noticeShown")               # news waits, as it did
+    _asked_for(bar)
+    assert bar.text() == "Call the dentist"
+    bar.call("dismissNotice", 1)
+    assert bar.text() == "Claude is signed out."
+    assert not bar.warnings
+
+
+def test_what_you_asked_to_be_told_comes_over_a_line_that_stays_for_its_card(bar):
+    bar.send(kind="local", turn=None, action="autopilot", phase="done", ok=True, text="1 thing runs on its own.")
+    _card_event(bar, _diagram())
+    bar.pill.setProperty("fadeAfter", 400)
+    _asked_for(bar)
+    assert bar.text() == "1 thing runs on its own."           # an answer is read first
+    bar.pump(1.0)
+    assert bar.text() == "Call the dentist" and bar.pill.property("card") is not None
+    bar.call("dismissNotice", 1)
+    bar.pump(0.1)
+    assert bar.text() == "1 thing runs on its own."
+    assert not bar.item("statusLine").findChild(QtCore.QObject, "lineTimer").property("running")
+    # A new answer has its own time again.
+    bar.send(kind="local", turn=None, action="autopilot", phase="done", ok=True, text="Paused: The site.")
+    bar.pill.setProperty("fadeAfter", 60000)
+    _asked_for(bar, id=2)
+    bar.pump(0.5)
+    assert bar.text() == "Paused: The site."
+    assert not bar.warnings
+
+
+def test_what_you_asked_to_be_told_shows_for_a_moment_while_a_turn_runs_and_after_it(bar):
+    bar.send(kind="turn_start", turn=1, prompt="install blender")
+    bar.send(kind="status", turn=1, text="Installing Blender", source="step")
+    _asked_for(bar, id=1, line="An old one", at=time.time() - 3600)     # (a bar that connects is sent what waits)
+    assert bar.text() == "Installing Blender"
+    _asked_for(bar, id=2, at=time.time())
+    assert bar.text() == "Call the dentist" and bar.pill.property("mode") == "working"
+    bar.pill.setProperty("flashFor", 200)
+    bar.pump(0.6)
+    assert bar.text() == "Installing Blender"
+    bar.send(kind="turn_end", turn=1, seconds=3, changed=False, summary="Installed Blender.")
+    assert bar.text() == "Installed Blender."
+    bar.pill.setProperty("fadeAfter", 100)
+    bar.pump(0.6)
+    assert bar.text() == "Call the dentist"                   # still there, until it is put away
+    assert not bar.warnings
+
+
+def test_what_you_asked_to_be_told_is_before_the_news_and_after_a_warning(bar):
+    now = time.time()
+    _asked_for(bar, id=1, at=now - 60)
+    _notice(bar, id=2, line="New mail", at=now)
+    assert bar.text() == "Call the dentist"
+    _notice(bar, id=3, line="That was not your press on Send", tone="error", at=now - 90)
+    assert bar.text() == "That was not your press on Send"
+
+
 def test_every_screens_line_shows_the_same_notice_and_the_cross_on_one_puts_it_away_on_all(bar):
     bar.win.setProperty("screens", 2)
     bar.pump(0.2)

@@ -149,7 +149,7 @@ Three pieces, in this order: mail, then messages and connections, then the day. 
 - A `bombadil-calendar` user timer fetches each private link every 15 minutes into ~/.local/state/bombadil/calendar.db (python-icalendar, python-recurring-ical-events and python-x-wr-timezone from Arch's extra repository, with Outlook's Windows time zone names mapped) [calendars]. Join links come from Meet's, Teams' and Zoom's fields. Times show in your zone, with a far guest's beside it ("14:00 · 13:00 for Leo in Lisbon"). Autopilot lists it: "Calendar copy · every 15 minutes · no AI".
 - The links are taken at sign-in by the browser service off each calendar's settings page (Google's secret address, a Canvas or Moodle feed) into a file only you can read, never through the model. Microsoft's needs your press on Outlook's own Publish, because it changes your account; putting the panel away skips it.
 - os-mcp gains `calendar(from, to)`, which returns events and never the links; `launcher.py` gains "today", drawn with the list card.
-- The meeting line is a check with no model, one of passenger piece 4's lasting watchers, at the event's own reminder time or 5 minutes before. It stands in for the calendar's own reminder, which the setup turns off, so nothing pings twice. Autopilot lists it with Stop.
+- The meeting line is a check with no model, one of passenger piece 4's lasting watchers (on `main` since 2026-12-25: `Autopilot.own` and `Autopilot.schedule`, [Autopilot](../architecture/autopilot.md#a-watcher-of-bombadils-own)), at the event's own reminder time or 5 minutes before. It stands in for the calendar's own reminder, which the setup turns off, so nothing pings twice. Autopilot lists it with Stop.
 - Calls open as Chromium app windows in the same profile, on the stage, because a hidden panel stops drawing and a shared window freezes once its workspace is hidden [browser]. They need a Hyprland window rule and pipewire-pulse (on main).
 - `greet.py` (the welcome-line module, on `main` since 2026-11-09, with its sources in `greet_sources.py`) gains four fact sources, ranked after anything failing: the first meeting today, anything due within 48 hours, drafts waiting for your press, and a routine's result ready.
 
@@ -173,7 +173,7 @@ Three pieces, in this order: mail, then messages and connections, then the day. 
 1. **VM checks before code:** Thunderbird keeping mail in sync from a hidden workspace; its sign-in pages for Gmail, Outlook.com and Microsoft 365 opening in the panel; the add-on's native messaging; a reply sent from a compose window on the hidden workspace; Slack's manifest link and an internal app's install in a real workspace; web notifications reaching Quickshell; Google sign-in with the browser's remote-control port open.
 2. **Piece 1.**
 3. **Piece 2**, with the card kinds and the NotificationServer.
-4. **Passenger piece 4's lasting watchers and Autopilot**, which the meeting lines and routines need.
+4. **Passenger piece 4's lasting watchers and Autopilot**, which the meeting lines and routines need. (The watchers and the list are on `main` since 2026-12-25; the routines are not.)
 5. **Piece 3.**
 6. **Piece 4**, which is passenger piece 3 extended.
 7. **Then 5 to 10.**

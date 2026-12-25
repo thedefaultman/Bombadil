@@ -199,6 +199,11 @@ def test_stop_lets_pacman_finish_its_package_before_the_rest_stops(tmp_path):
     ("user.slice/user-1000.slice/user@1000.service/app.slice/bombadil-turn-1-2-3.scope", True),
     # a coding session is an agent's hands as much as a turn is: what only the person does is refused to it
     ("user.slice/user-1000.slice/user@1000.service/bombadil-dev-acme.slice/bombadil-dev-acme-main-ab12cd.scope", True),
+    # and so are what an agent left to run on its own: a job, a timer's command, the check of a promise or a watcher
+    ("user.slice/user-1000.slice/user@1000.service/app.slice/bombadil-job-3f9a01.service", True),
+    ("user.slice/user-1000.slice/user@1000.service/app.slice/bombadil-timer-3f9a01.service", True),
+    ("user.slice/user-1000.slice/user@1000.service/app.slice/bombadil-promise-tea.service", True),
+    ("user.slice/user-1000.slice/user@1000.service/app.slice/bombadil-watch-new-pdfs-first.service", True),
     ("user.slice/user-1000.slice/user@1000.service/app.slice/app-foot-4242.scope", False),
     ("user.slice/user-1000.slice/user@1000.service/bombadil-shell.service", False),
     ("user.slice/user-1000.slice/user@1000.service/bombadil-dev-acme.slice/bombadil-viewer.scope", False),

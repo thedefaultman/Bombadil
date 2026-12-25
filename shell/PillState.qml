@@ -59,10 +59,15 @@ QtObject {
     // A warning also takes the line from a finished turn, an answer and the setup line, which can last
     // for good (a sticky Undo, a signed-out AI) and so would keep a warning from ever being read; only a
     // turn that is running keeps the line from it, and the warning is there when it ends. News waits.
-    property var notices: []         // [{id, source, line, tone, actions: [{id, label, style, notice}], ttl, at, ended}]
+    // What the person asked to be told (`keep`: a promise's line) cannot wait for what may last for good either: it
+    // takes the line from the setup line, and from a line that stays only for its picture once that line has had its
+    // time. While a turn runs it shows for a moment over the turn's line, and is there when the turn ends.
+    property var notices: []         // [{id, source, line, tone, actions: [{id, label, style, notice}], ttl, at, keep, ended}]
     readonly property var notice: notices.length > 0 ? notices[0] : null
     readonly property bool noticeShown: notice !== null && flash === ""
-                                        && (mode === "idle" || (notice.tone === "error" && mode !== "working"))
+                                        && (mode === "idle" || (notice.tone === "error" && mode !== "working")
+                                            || (notice.keep && (mode === "setup"
+                                                || (mode !== "working" && pictureStays && lineRead))))
     readonly property int maxNotices: 8   // agentd keeps four; a number here only guards against a runaway
 
     // The line: "working" while a turn runs, "closing" for how it ended, "local" for an
@@ -83,8 +88,11 @@ QtObject {
     property bool irreversible: false
     property bool stopped: false
     property bool sticky: false      // a closing line that stays until the next prompt
+    property var undoMsg: null       // a local receipt's own Undo: the message the button sends, not the machine's undo
     property double lineAt: 0        // when the closing or local line appeared
     property int fadeAfter: 12000    // how long a closing or local line stays (ms)
+    property bool lineRead: false    // a line kept by its picture has been there that long (StatusLine keeps the time)
+    onLineAtChanged: lineRead = false
     property string flash: ""        // a local answer shown over a running turn for a moment
     property double flashAt: 0
     property int flashFor: 3500      // how long it stays (ms); the reason for "why" stays longer
@@ -126,6 +134,9 @@ QtObject {
     // switch. aiRows is agentd's "ai" message: [{name, title, state, text, on, enabled, current}].
     property var aiRows: []
     property bool aiOpen: false
+    // Details was asked for and not put away since: the bar cannot see the drawer, so this is its
+    // guess, enough to tell an Esc that should have closed something from one that had nothing to close.
+    property bool drawerUp: false
     // Esc and the Stop dot act while a turn runs, from the moment Enter showed "On it", and
     // while a sign-in is under way (they call it off).
     readonly property bool stoppable: busy || optimistic || setupState === "signing_in"
@@ -179,6 +190,7 @@ QtObject {
     property bool _foundOwed: false  // the same for the line of what was found
     property var _gone: []           // asks that left the queue (dropped, or started): a found for one is late news
     property string _backLine: ""    // "Claude is back. Running your 3 waiting asks.", while it is on screen
+    property var _drawerTurn: null
 
     function _now() { return Date.now() }
 
@@ -190,8 +202,10 @@ QtObject {
     function _setQueue(q) { queue = q }
 
     // A picture from agentd: a whole card, a half-drawn one ("partial") or {id, gone} taking one back.
-    function _takeCard(c) {
+    // `refresh`: agentd drew the open card's rows again, for whoever still has it. One put away stays away.
+    function _takeCard(c, refresh) {
         if (!c || typeof c !== "object") return
+        if (refresh === true && (!card || card.id !== c.id)) return
         if (c.gone) {
             if (card && card.id === c.id) card = null
             return
@@ -201,7 +215,7 @@ QtObject {
         // Another card: what the last press said, and a press still out, were about that one.
         if (!card || card.id !== c.id) { pressLine = ""; pressLineFor = "" }
         card = c
-        cardAt = _now()
+        if (refresh !== true) cardAt = _now()
         cardEpoch += 1
         // A receipt comes just after the closing line: read the two together, so both start their time now.
         if (c.receipt && mode === "closing") { lineAt = cardAt; fadeAfter = Math.max(fadeAfter, 15000) }
@@ -290,7 +304,10 @@ QtObject {
     function cardAction(cardId, action, row, text) {
         if (_offline()) return
         // (a card's own "Open in Slack" leaves for another window, and a card that comes after it was not asked for)
-        if (action === "open" && row !== undefined && row !== null && row !== "") _askedAt = _now()
+        if (action === "open" && row !== undefined && row !== null && row !== "") {
+            _askedAt = _now()
+            clickedAt = _askedAt      // the window that opens is what the click asked for: the card stays beside it
+        }
         const m = { type: "card_action", card: cardId, action: action }
         if (row !== undefined && row !== null && row !== "") m.row = row
         if (typeof text === "string") m.text = text
@@ -415,7 +432,7 @@ QtObject {
         if (ev.type === "ai") { aiRows = ev.rows && typeof ev.rows === "object" ? Array.from(ev.rows) : []; return }
         if (ev.type === "found") { _takeFound(ev); return }
         // A card for the bar (as the event below, from agentd itself), a draft that changed, an answer to a press.
-        if (ev.type === "card") { _takeCard(ev.card); return }
+        if (ev.type === "card") { _takeCard(ev.card, ev.refresh === true); return }
         if (ev.type === "proposal") { _takeProposal(ev.proposal); return }
         if (ev.type === "press_result") { _pressResult(ev); return }
         if (ev.type === "summon") { summon(typeof ev.text === "string" ? ev.text : "", ev.tip === true); return }
@@ -424,7 +441,7 @@ QtObject {
         if (ev.type === "persona") { personaAsk = null; return }
         if (ev.type === "local") {
             // agentd answered our prompt without the model: no turn is coming.
-            if (optimistic) { optimistic = false; mode = "local"; line = "…"; source = "step"; sticky = false; lineAt = _now() }
+            if (optimistic) { optimistic = false; mode = "local"; line = "…"; source = "step"; sticky = false; undoMsg = null; lineAt = _now() }
             return
         }
         if (ev.type === "queued") {
@@ -457,7 +474,7 @@ QtObject {
             optimistic = false
             mode = "working"; turn = ev.turn; busy = true
             line = "On it"; source = "step"; risk = ""; command = ""; because = ""; after = ""
-            changed = false; irreversible = false; stopped = false; sticky = false
+            changed = false; irreversible = false; stopped = false; sticky = false; undoMsg = null
             _result = ""; _resultOk = true; _error = ""
             break
         case "status":
@@ -472,7 +489,7 @@ QtObject {
         case "error":
             if (ev.turn === null || ev.turn === undefined) {
                 if (mode === "working" && !optimistic) { flash = _firstLines(ev.text, 1); flashAt = _now(); flashFor = 3500 }
-                else { optimistic = false; mode = "local"; line = _firstLines(ev.text, 2); source = "error"; sticky = false; lineAt = _now() }
+                else { optimistic = false; mode = "local"; line = _firstLines(ev.text, 2); source = "error"; sticky = false; undoMsg = null; lineAt = _now() }
             } else if (ev.turn === turn) {
                 _error = ev.text || ""
             }
@@ -524,6 +541,10 @@ QtObject {
                 optimistic = false
                 mode = "local"; line = ev.text || ""; source = ev.ok === false ? "error" : "step"
                 risk = ""; command = ""; sticky = false; lineAt = _now()
+                // A receipt that knows how to take itself back (a word the loop made) stays, with
+                // Undo, like a turn that changed something, and its Undo sends that message.
+                undoMsg = ev.undo_msg && typeof ev.undo_msg === "object" ? ev.undo_msg : null
+                sticky = undoMsg !== null
                 // Undo says what it covered, and a picture brings its own words: give people time to read them.
                 fadeAfter = ev.action === "undo" && ev.phase === "done" ? 15000
                           : ev.action === "picture" && ev.phase === "done" ? 8000 : 5000
@@ -690,7 +711,7 @@ QtObject {
             // "Signed in to Claude. Ask me for anything.": said once, then it fades. (Not said
             // again to a bar that has just started: it was not there for it.)
             optimistic = false
-            mode = "local"; line = setupLine; source = "step"; risk = ""; command = ""
+            mode = "local"; line = setupLine; source = "step"; risk = ""; command = ""; undoMsg = null
             sticky = false; lineAt = _now(); fadeAfter = 8000
             if (was === "resting") _backLine = line
         } else if (mode === "setup" || mode === "resting") {
@@ -721,11 +742,11 @@ QtObject {
     property int _seq: 0
     property var _acted: ({})        // ids the person pressed a chip of: agentd's end of them is not to be read
 
-    // Errors first, then the newest. (`at` is agentd's clock, and a replaced notice carries a new one;
+    // Errors first, then what the person asked to be told, then the newest. (`at` is agentd's clock, and a replaced notice carries a new one;
     // `seq` settles a tie by arrival.)
     function _newer(a, b) {
-        const e = (b.tone === "error" ? 1 : 0) - (a.tone === "error" ? 1 : 0)
-        return e !== 0 ? e : (b.at - a.at) || (b.seq - a.seq)
+        const rank = n => n.tone === "error" ? 2 : n.keep ? 1 : 0
+        return (rank(b) - rank(a)) || (b.at - a.at) || (b.seq - a.seq)
     }
 
     // An ended notice goes at once, unless it is the line being read.
@@ -747,7 +768,9 @@ QtObject {
         const n = { id: id, source: _plain(ev.source, 40), line: words,
                     tone: ["step", "ask", "done", "error"].indexOf(ev.tone) >= 0 ? ev.tone : "step",
                     actions: actions, ttl: Number(ev.ttl) || 0, at: Number(ev.at) || _now() / 1000,
-                    seq: ++_seq, ended: false }
+                    keep: ev.keep === true, seq: ++_seq, ended: false }
+        // (Only one that has just come true: a bar that connects during a turn is sent the old ones too.)
+        if (n.keep && mode === "working" && _now() / 1000 - n.at < 60) { flash = words; flashAt = _now(); flashFor = 8000 }
         notices = _settled(notices.filter(x => x.id !== id).concat([n]).sort(_newer)).slice(0, maxNotices)
     }
 
@@ -806,7 +829,7 @@ QtObject {
         const t = String(text || "").trim()
         if (!t) return false
         if (!connected) {
-            mode = "local"; line = "Not connected to the agent yet."; source = "error"; sticky = false
+            mode = "local"; line = "Not connected to the agent yet."; source = "error"; sticky = false; undoMsg = null
             lineAt = _now(); fadeAfter = 4000
             return false
         }
@@ -833,7 +856,7 @@ QtObject {
             // Something true on screen at once; agentd confirms with turn_start (or a local answer).
             optimistic = true
             mode = "working"; line = "On it"; source = "step"; risk = ""; command = ""
-            startedAt = _now(); turn = null; sticky = false; stopped = false
+            startedAt = _now(); turn = null; sticky = false; stopped = false; undoMsg = null
             flash = ""   // a "Stopped while…" still showing would hide "On it"
         } else if (mode === "closing" || mode === "local" || mode === "welcome") {
             mode = "idle"
@@ -859,7 +882,7 @@ QtObject {
         // A press that was out may have gone: the button stays dim until agentd says what became of it, and says so.
         if (pressOut !== "") { pressLine = "I lost touch with the agent while that went, so I can't tell whether it did."; pressLineFor = pressOut }
         if (mode === "working") {
-            mode = "local"; line = "Lost touch with the agent. Reconnecting."; source = "error"
+            mode = "local"; line = "Lost touch with the agent. Reconnecting."; source = "error"; undoMsg = null
             risk = ""; command = ""; lineAt = _now(); fadeAfter = 8000
         } else if (mode === "setup") {
             // "Sign in" and "Claude" chips under a dead agentd answer nobody; the new one sends the setup again.
@@ -931,24 +954,34 @@ QtObject {
 
     function undo() {
         if (_offline()) return
-        outgoing({ type: "local", action: "undo" }); sticky = false
+        // A receipt with its own Undo puts back only what it made; the machine's undo is for turns.
+        if (mode === "local" && undoMsg !== null) { outgoing(undoMsg); undoMsg = null }
+        else outgoing({ type: "local", action: "undo" })
+        sticky = false
     }
 
     // Details opens the drawer, and closes it when it already shows this turn.
     function details() {
         if (_offline()) return
         handOff()
+        drawerUp = !(drawerUp && _drawerTurn === turn)
+        _drawerTurn = turn
         outgoing({ type: "details", turn: turn })
     }
 
     // Esc in the pill with nothing to stop or clear: put the drawer away too.
-    function closeDetails() { if (connected) outgoing({ type: "close_details" }) }
+    function closeDetails() {
+        if (!connected) return
+        drawerUp = false
+        outgoing({ type: "close_details" })
+    }
 
     // The finished line goes; before sign-in the setup line comes back rather than an empty pill. A
     // resting line that is due (a turn the limit stopped had the line) comes now, once.
     function _putLineAway() {
         if (mode === "closing" || mode === "local" || mode === "resting") {
             sticky = false
+            undoMsg = null
             const foundDue = _foundOwed && found !== null && resting
             const owed = _restOwed && resting && setupLine !== "" && line !== setupLine
             _restOwed = false; _foundOwed = false

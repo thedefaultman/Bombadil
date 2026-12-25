@@ -99,7 +99,7 @@ stage_tree() {  # stage_tree DEST VERSION_LINE
 # The three files pacman-key --populate reads, made from a public key file: the keys themselves, the fingerprint of each
 # primary key (all of them are trusted), and the fingerprints that are no longer trusted. The file may hold more than one
 # key, which is how a key is replaced: the new one is added, a release signed by the old one carries it to every
-# computer, and only then does the new one start to sign (docs/architecture/releases.md, "Replacing the key"). Refuses a file
+# computer, and only then does the new one start to sign (docs/architecture/releases.md, "When the key changes"). Refuses a file
 # with no key in it, and a key with nothing left that can sign (everything in it expired or revoked), because a keyring that
 # cannot verify anything would be published as if it did. Prints the fingerprints of the primary keys, one per line.
 keyring_files() {  # keyring_files ASC DEST

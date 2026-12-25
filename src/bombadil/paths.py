@@ -94,6 +94,21 @@ def dev_dir() -> Path:
     return state_dir() / "dev"
 
 
+def loop_dir() -> Path:
+    """What the self-improvement loop keeps: counts, findings, reports, and what the bar and agentd
+    report about themselves. Outside the restore points, so an undo never rewinds a count."""
+    return _env_path("BOMBADIL_LOOP", state_dir() / "loop")
+
+
+def loop_db() -> Path:
+    return loop_dir() / "loop.db"
+
+
+def words_file() -> Path:
+    """The words Bombadil made from what you keep asking (launcher.py reads them)."""
+    return config_dir() / "words.toml"
+
+
 def is_turn_row(row) -> bool:
     """Is this row of turns.jsonl a turn? The log also holds launcher actions (kind "local")
     and the self-improvement loop's rows (kind "improve"); a turn's row has no kind, so any
@@ -115,6 +130,17 @@ def desk_file() -> Path:
 
 def jobs_dir() -> Path:
     return state_dir() / "jobs"
+
+
+def standing_dir() -> Path:
+    """One folder for each promise and watcher: its check, and what it found the last time (standing.py)."""
+    return state_dir() / "standing"
+
+
+def user_units() -> Path:
+    """The person's own systemd units, where promises and watchers are files that systemd runs (standing.py)."""
+    base = os.environ.get("XDG_CONFIG_HOME") or str(home() / ".config")
+    return _env_path("BOMBADIL_UNITS", Path(base) / "systemd" / "user")
 
 
 def home_file() -> Path:

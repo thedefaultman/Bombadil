@@ -1984,7 +1984,7 @@ def test_a_signing_subkey_that_has_ended_is_refused(work):
     k = split_key(work, "owner", subkey_expire="30d")
     later = str(int(datetime.now(UTC).timestamp()) + 40 * 86400)
     r = ci_key(work, secret_of(k), k.asc, now=later)
-    assert r.returncode == 1 and "ended on" in r.stderr and "Extending the key" in r.stderr
+    assert r.returncode == 1 and "ended on" in r.stderr and "When the key changes" in r.stderr
 
 
 def test_a_key_that_ends_within_thirty_days_stops_the_release_and_one_that_ends_within_four_months_only_warns(work):

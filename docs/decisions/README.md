@@ -18,7 +18,7 @@ This page lists the decisions in Bombadil's design briefs, one row each, grouped
 | [Installed OS and updates](installed-os-and-updates.md) | 186 | D-1112 to D-1283, D-1769 to D-1770, D-1780 to D-1791 |
 | [Everyday work](everyday-work.md) | 135 | D-1284 to D-1418 |
 | [Limits and recovery](limits-and-recovery.md) | 178 | D-1419 to D-1596 |
-| [Self-improvement](self-improvement.md) | 164 | D-1597 to D-1760 |
+| [Self-improvement](self-improvement.md) | 173 | D-1597 to D-1760, D-1771 to D-1779 |
 
 A decision belongs to the area of the brief that owns it. IDs run across the whole log, so an area that gained rows later lists more than one range. The file for an ID is the one in this table, or the one the link from the row that mentions it points to.
 
@@ -54,7 +54,7 @@ The words in the Built column are the roadmap's, and each links to it.
 | [Designed](../roadmap.md) | Decided, with no code. |
 | n/a | Nothing to build on its own: a cut idea, an open question or a rule that applies to everything. |
 
-Built is the state of each decision on `main` at `7d37bc5` and on the unmerged branches on the remote, checked on 2026-11-12. The Built column was refreshed three times, for the work that has shipped since the log was first written: the brain, the Machine card and the vitals, dragging cards on the desk, resting when the AI runs out of plan and the finder, the first piece of mail, the session services, coding sessions, the Away card, reduced motion, Bombadil's voice, Tips (the data, the app, the scenes and the card on the desk), messages and connections, Your desk (keep and the Widgets card), idle cost, and the installed OS (the encrypted layout, the guided install, refresh and remote control; its install card, packages and updates as a turn are still designed). A row whose decision asks for more than what shipped reads Partly shipped, and a row the refresh could not confirm kept its old word. A brief can lag the code, and the log is not re-checked on every change: the [roadmap](../roadmap.md) is the live record, and where the two differ it is the one to believe.
+Built is the state of each decision on `main` at `7d37bc5` and on the unmerged branches on the remote, checked on 2026-11-12. The Built column was refreshed three times, for the work that has shipped since the log was first written: the brain, the Machine card and the vitals, dragging cards on the desk, resting when the AI runs out of plan and the finder, the first piece of mail, the session services, coding sessions, the Away card, reduced motion, Bombadil's voice, Tips (the data, the app, the scenes and the card on the desk), messages and connections, Your desk (keep and the Widgets card), idle cost, and the installed OS (the encrypted layout, the guided install, refresh and remote control; its install card, packages and updates as a turn are still designed). On 2026-12-25 it was refreshed for the self-improvement area alone, when the first two pieces of the loop came to `main`. A row whose decision asks for more than what shipped reads Partly shipped, and a row the refresh could not confirm kept its old word. A brief can lag the code, and the log is not re-checked on every change: the [roadmap](../roadmap.md) is the live record, and where the two differ it is the one to believe.
 
 ## How to add a decision
 

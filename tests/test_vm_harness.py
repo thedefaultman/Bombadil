@@ -346,12 +346,13 @@ def test_the_smokes_unit_lists_are_the_packages_own():
     system, user, static = (set(words.split()) for words in loops)
     assert system == {u.removesuffix(".service") for u in enable_list("enable.system")}
     assert user == {u.removesuffix(".service") for u in enable_list("enable.user")}
-    # The two that Hyprland starts have no [Install] section, and are not in either list.
+    # The two that Hyprland starts, and the prober that agentd starts, have no [Install] section, and are not in
+    # either list.
     units = PAYLOAD / "usr/lib/systemd/user"
     no_install = {
         p.stem for p in units.glob("*.service") if not re.search(r"^\[Install\]", p.read_text(), re.M)
     }
-    assert static == no_install == {"bombadil-agentd", "bombadil-shell"}
+    assert static == no_install == {"bombadil-agentd", "bombadil-probe", "bombadil-shell"}
 
 
 def test_the_ledger_check_wants_exactly_the_six_lines(tmp_path):
