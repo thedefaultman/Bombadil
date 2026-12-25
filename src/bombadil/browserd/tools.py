@@ -114,8 +114,9 @@ NOT_KEPT = "[page not kept]"
 TYPED_NOT_KEPT = "[typed text not kept]"
 
 OVER = "That turn is over, so the browser stays as it is."
-BUSY = ("Slack is being connected in the browser just now, so the hands stay off it. Finish anything else, then end "
-        "with one short line saying what is left for the user, like: Say continue when Slack is connected.")
+BUSY = ("Slack is being connected in the browser just now, so the hands stay off it. Finish anything else, "
+        "then end with one short line saying what is left for the user, like: Say continue when Slack is "
+        "connected.")
 RESTARTED = "The browser service started again. Look at the page again."
 NO_SUCH = "The browser cannot do that. It can open, look, click, type, key, scroll, read and hand over."
 LOOK_FIRST = "Look at the page first: browser_look gives the refs, and browser_open opens a page."
@@ -129,8 +130,8 @@ RULE_5 = ("This turn has read other people's words, so the hands go only to addr
 IN_THE_BOX = "Your text is in the box."
 HAS_IT = "The user has the browser{at}"
 WAITS_FOR_THEM = "The browser waits for the user to press a button there{at}"
-LINK_WAITS = (", so that link was not opened over it. Leave the browser alone, and give them the address in your "
-              "closing line if they need it.")
+LINK_WAITS = (", so that link was not opened over it. Leave the browser alone, and give them the address "
+              "in your closing line if they need it.")
 YOURS = "You have the browser"
 THEIRS_TO_PRESS = "That button is yours to press"
 WORKED = "clicking or typing on a page in the browser"      # what a turn that runs again had done there
@@ -178,13 +179,14 @@ NOT_YOURS = (HAS_IT + ". Leave it alone for the rest of this turn: finish anythi
 WAITED_ON = NOT_YOURS.replace(HAS_IT, WAITS_FOR_THEM)
 THEIRS = "it is the user's to "             # (the service says it too, of a link that answers somebody)
 THEIR_PRESS = THEIRS + "press."
-FIRST_THE_REST = ("Do what else is left on this page first, without leaving it (the button would wait no more), then "
-                  "end with one short line ")
+FIRST_THE_REST = ("Do what else is left on this page first, without leaving it (the button would wait no "
+                  "more), then end with one short line ")
 WAITS = FIRST_THE_REST + "saying it is ready; never say it was sent."
-# Nobody knows what a button with no name does: a menu, as often as not, with the work still to come behind it.
-UNREAD = FIRST_THE_REST + "saying what is left for them, like: Press the button under my pointer, then say continue."
-NO_MORE = ("{button} does not wait for the user any more (its page changed, you left it, or they are done with it): "
-           "never say it is ready.")
+# Nobody knows what a button with no name does: a menu, as often as not, with the work still to come behind.
+UNREAD = FIRST_THE_REST + ("saying what is left for them, like: Press the button under my pointer, then say "
+                           "continue.")
+NO_MORE = ("{button} does not wait for the user any more (its page changed, you left it, or they are done "
+           "with it): never say it is ready.")
 HANDED = ("signin", "code", "puzzle", "pay", "file", "shared", "dialog")   # the stops that hand it over
 HAPPENED = {
     "navigated": "The page changed, so look again before you use a ref.",
@@ -324,9 +326,9 @@ def put_away() -> None:
 def kept_input(tool: str, given) -> dict:
     """The input of a browser tool as agentd may log it and tell its clients: what is typed is replaced,
     whatever name the model gave it, and so is a key that is none of the named ones (letters could be typed
-    one at a time). An address stays without the parts that can be a way in to somebody's account. Of any other
-    call only what the tool takes stays, and not the words looked for: a model that adds which button it means,
-    or looks for a name it has just read, says what the page says."""
+    one at a time). An address stays without the parts that can be a way in to somebody's account. Of any
+    other call only what the tool takes stays, and not the words looked for: a model that adds which button it
+    means, or looks for a name it has just read, says what the page says."""
     given = given if isinstance(given, dict) else {}
     if tool == "browser_type":
         return {k: v if (k in ("add", "enter") and isinstance(v, bool))
@@ -337,9 +339,9 @@ def kept_input(tool: str, given) -> dict:
     if tool == "browser_open":
         return {k: _bare(v) if isinstance(v, str)
                 else v if v is None or isinstance(v, bool | int) else NOT_KEPT for k, v in given.items()}
-    return {k: v if v is None or isinstance(v, bool | int)
-            or (isinstance(v, str) and (k == "ref" and _REF.fullmatch(v) or v in ONE_OF.get(k, ()))) else NOT_KEPT
-            for k, v in given.items()}
+    return {k: v if v is None or isinstance(v, bool | int) or (
+                isinstance(v, str) and (k == "ref" and _REF.fullmatch(v) or v in ONE_OF.get(k, ())))
+            else NOT_KEPT for k, v in given.items()}
 
 
 def _bare(address: str) -> str:
@@ -831,12 +833,13 @@ class Broker:
         return ""
 
     def link_waits(self) -> str:
-        """What a program is told whose link was not opened, because the browser is the person's or waits for them.
-        (Not `make_way`'s sentence: that one can name a button, and what a command prints is in the turn's
-        log.)"""
+        """What a program is told whose link was not opened, because the browser is the person's or waits for
+        them. (Not `make_way`'s sentence: that one can name a button, and what a command prints is in the
+        turn's log.)"""
         hand = self._hand
         waits = hand is not None and hand.wants and hand.holder != "person"
-        return (WAITS_FOR_THEM if waits else HAS_IT).format(at=_at(hand.host if hand is not None else "")) + LINK_WAITS
+        at = _at(hand.host if hand is not None else "")
+        return (WAITS_FOR_THEM if waits else HAS_IT).format(at=at) + LINK_WAITS
 
     async def _put_away(self) -> None:
         hand = self._hand
@@ -933,12 +936,12 @@ class Broker:
                 self._refresh()
             self._said_waits = label
             if why == "unreadable" or not button:
-                return (f"That button has no name I can read, so {THEIR_PRESS} The pointer is on it, and its label "
-                        f"says that it is theirs. {UNREAD}")
+                return (f"That button has no name I can read, so {THEIR_PRESS} The pointer is on it, and its "
+                        f"label says that it is theirs. {UNREAD}")
             if button == "Enter":
                 return f"“Enter” reaches other people here, so {THEIR_PRESS} {WAITS}"
-            return (f"“{button}” reaches other people, so {THEIR_PRESS} The pointer is on it, and its label says that "
-                    f"it is theirs. {WAITS}")
+            return (f"“{button}” reaches other people, so {THEIR_PRESS} The pointer is on it, and its label "
+                    f"says that it is theirs. {WAITS}")
         self._take(hand, why if why in HANDED else "took")
         return self._theirs()
 
@@ -961,7 +964,7 @@ class Broker:
             lines += ["", text or "(nothing to read on it)"]
         taken = [self._theirs()] if self._taken else []      # it was done, and then they took the browser
         if self._said_waits and not taken and not self.wants:
-            # Told that it waits, the model ends by saying that it is ready, and there would be nothing to press.
+            # Told that it waits, the model ends by saying that it is ready, with nothing there to press.
             button = "That button" if self._said_waits == THIS_BUTTON else f"“{self._said_waits}”"
             more, self._said_waits = _also(more, NO_MORE.format(button=button)), ""
         word = secrets.token_hex(6)   # 48 bits: more than a page can guess by listing
