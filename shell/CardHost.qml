@@ -47,6 +47,8 @@ Rectangle {
     // A card of the person's connections is about as wide as its words need (a diagram takes the width it is given).
     readonly property int preferredWidth: kind === "message" || kind === "task" || day ? 560 : kind === "list" ? 480 : 0
     readonly property int bodyMax: Math.max(160, maxHeight - 120)
+    // With less than this a card gets no smaller: the body has its floor, a reply its box and buttons.
+    readonly property int least: 290
 
     // The keyboard goes to the card's box (the bar was just given it), or to the rows of a list. False when this card
     // has none. `focusFrom` is Tab in the pill's empty `field`: Shift+Tab in the rows leads back to it.

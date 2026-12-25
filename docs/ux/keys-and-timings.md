@@ -678,7 +678,8 @@ A picture that breaks a limit is refused, with an error that names the limit (`v
 | `40` characters | A box's `id` (and `key`, which is cut) | `src/bombadil/cards.py:49, 163-164` |
 | `120`, `80`, `9` | A unit name, a package name, and the digits of a turn number in `opens` | `src/bombadil/cards.py:50-51, 71-89` |
 | `3` lines | The `say` sentence in the picture host | `shell/CardHost.qml:214` |
-| `60` percent of the screen's height | The tallest picture host (`maxHeight`). The scroll area is `maxHeight - 120` | `shell/shell.qml:629-630`, `shell/CardHost.qml:20, 49, 170` |
+| `60` percent of the screen's height | The tallest picture host (`maxHeight`), less where what stands under it leaves less. The scroll area is `maxHeight - 120` | `shell/shell.qml:629-630`, `shell/CardHost.qml:20, 49, 170` |
+| `290` px | The least a card above the line is drawn in (`CardHost.least`). With less than that left beside the recovery key card, the key card waits until the card is closed | `shell/CardHost.qml:51`, `shell/CardRoom.qml` |
 | `1` picture | One at a time: a newer one replaces it, `Esc` and its `×` put it away, the next turn clears it. A message or task card with the keyboard or words in its box (`composing`) is kept through the next turn and a window opening. A picture that comes while the person is writing (`writing`: not for words that were sent or copied, nor for a draft only the agent wrote) is shown when that is over, and so is a list that a turn shows in the middle of a sentence. One the person asked for by a word is shown at once when the keyboard is not on the card and agentd keeps what the card holds | `shell/PillState.qml:109-111, 221-248, 290-316, 529` |
 
 ### Cards of the person's connections
