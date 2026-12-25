@@ -15,12 +15,14 @@ a job's title by its id and following the symlinks on the way to what a command 
 rule table is cheap to test and to extend.
 """
 
+import glob
 import json
 import math
 import os
 import re
 import shlex
 from dataclasses import dataclass, field, replace
+from itertools import islice
 from pathlib import PurePosixPath
 
 from . import desk, homefiles, jobs, paths
@@ -999,7 +1001,7 @@ def shell_step(command: str, description: str | None = None, covered: bool = Fal
     outside: list[tuple[str | None, ...]] = []   # `at` as it was outside each `(` still open
     pushed: list[tuple[str | None, ...]] = []    # pushd's stack
     closing = 0
-    talk = False                # a plain edit of persona.toml
+    talk = ""                   # the line for a plain edit of persona.toml or of the memory
     for part in _split(inner.strip()):
         while closing and outside:      # the `)` after the command before: its `cd` ends with the subshell
             at, closing = outside.pop(), closing - 1
@@ -1027,9 +1029,10 @@ def shell_step(command: str, description: str | None = None, covered: bool = Fal
         cwd = here[0] if len(here) == 1 else None
         if prog in _PERSONA_PROGS:
             targets = _shell_targets(prog, argv, writes)
-            mine = [t for t in targets if _is_persona(t, cwd, tmp=True)]
+            mine = [t for t in targets if _is_persona(t, cwd, tmp=True) or _is_memory(t, cwd)]
             if mine and len(mine) == len(targets) and not sudo:
-                talk = True   # it changes nothing but how Bombadil talks
+                # It changes nothing but how Bombadil talks, or what it remembers.
+                talk = MEMORY_STEP if any(_is_memory(t, cwd) for t in mine) else PERSONA_STEP
                 continue
             if mine and len(mine) < len(targets):
                 # It changes something else too: that is narrated as if persona.toml were not there,
@@ -1081,7 +1084,7 @@ def shell_step(command: str, description: str | None = None, covered: bool = Fal
     if inner == command:    # `bash -c` is a shell of its own: its `cd` does not outlive it
         shell.at = at
     if talk and (best is None or not best.changes) and not (irreversible or system or sudo_any):
-        return Step(PERSONA_STEP)
+        return Step(talk)
     said = from_description(description) if description else None
     if best is not None and said and not best.changes:
         # The model's own words for what it runs beat a generic reading ("Waiting", "Running
@@ -1208,6 +1211,23 @@ def _os_tool(tool: str, a: dict) -> Step | None:
     if tool == "set_routine":
         title = _job_title(a.get("title"))
         return _and_runs(Step(f"Making it a routine: {title}" if title else "Making it a routine"), a)
+    # What it remembers about the person, and what it is holding: lines only, since the chip and the card say more.
+    if tool == "remember":
+        source = str(a.get("source") or "").strip().lower()
+        if source not in ("", "you", "user", "the user"):
+            return Step("Noting what something says about you")
+        fact = str(a.get("fact") or "").strip()
+        return Step(f"Remembering: {_quote(fact, 60)}" if fact else "Remembering something new")
+    if tool == "forget":
+        what = str(a.get("match") or "").strip()
+        return Step(f"Forgetting: {_quote(what, 60)}" if what else "Forgetting something")
+    if tool == "unfinished":
+        text = str(a.get("text") or "").strip()
+        return Step(f"Noting what is left: {_quote(text, 60)}" if text else "Noting what is left")
+    if tool == "finished":
+        return Step("Crossing off what was left")
+    if tool == "holding":
+        return Step("Looking at what I am holding")
     if tool == "autopilot":
         return Step({"run": "Asking for a routine to run", "hold": "Holding everything",
                      "release": "Letting everything run again", "pause": "Pausing something in Autopilot", "resume": "Resuming something in Autopilot",
@@ -1250,6 +1270,26 @@ def _os_tool(tool: str, a: dict) -> Step | None:
 # "Call me Dan" edits persona.toml with the agent's own tools. That is not a change to the system: no
 # Undo, no summary entry, no Details row (a Step with no `done`), just a plain line while it happens.
 PERSONA_STEP = "Changing how I talk to you"
+
+# The same for the file it remembers the person in, however it was written: the chip says what changed.
+MEMORY_STEP = "Changing what I remember"
+
+
+def _is_memory(p, cwd: str | None = None) -> bool:
+    """Is this path memory.md, or one of the AIs' own files when it leads there? A CLAUDE.md or AGENTS.md of the
+    person's own is an ordinary file."""
+    try:
+        p = _expand_home(str(p))
+        if cwd and not p.startswith("/"):
+            p = os.path.join(cwd, p)
+        p = os.path.normpath(p)
+        memory = str(paths.memory_file())
+        if p == os.path.normpath(memory):
+            return True
+        theirs = (paths.claude_dir() / "CLAUDE.md", paths.codex_dir() / "AGENTS.md")
+        return p in {os.path.normpath(str(x)) for x in theirs} and os.path.realpath(p) == os.path.realpath(memory)
+    except (OSError, TypeError, ValueError):
+        return False
 
 # What a shell says "call me Dan" with, and the scratch file an atomic replace writes before the move.
 _PERSONA_PROGS = ("echo", "printf", "cat", "tee", "sed", "cp", "mv", "install")
@@ -1335,6 +1375,8 @@ def tool_step(name: str, a: dict | None, covered: bool = False, shell: Cwd | Non
         p = str(a.get("file_path") or "")
         if _is_persona(p):
             return Step(PERSONA_STEP)
+        if _is_memory(p):
+            return Step(MEMORY_STEP)
         what = _name(p) if p else "a file"
         step = Step(f"Writing {what}" + (f", {n} lines" if n > 1 else ""), f"Wrote {what}",
                     touched={"file": (p,)} if p else {})
@@ -1345,6 +1387,8 @@ def tool_step(name: str, a: dict | None, covered: bool = False, shell: Cwd | Non
         p = str(a.get("file_path") or a.get("notebook_path") or "")
         if _is_persona(p):
             return Step(PERSONA_STEP)
+        if _is_memory(p):
+            return Step(MEMORY_STEP)
         what = _name(p) if p else "a file"
         step = Step(f"Editing {what}", f"Edited {what}", touched={"file": (p,)} if p else {})
         if _is_system_path(p):
@@ -1400,6 +1444,8 @@ def file_change_step(changes: list) -> Step:
         return Step("Editing files", "Edited files")
     if all(_is_persona(c.get("path", "")) for c in changes):
         return Step(PERSONA_STEP)
+    if all(_is_memory(c.get("path", "")) for c in changes):
+        return Step(MEMORY_STEP)
     kinds = {c.get("kind") for c in changes}
     if len(changes) == 1:
         c = changes[0]
@@ -1446,6 +1492,8 @@ def partial_step(name: str, partial: str) -> Step | None:
             p = json.loads(f'"{m.group(1)}"')
             if _is_persona(p):
                 return Step(PERSONA_STEP)
+            if _is_memory(p):
+                return Step(MEMORY_STEP)
             return Step(f"Writing {_name(p)}" + (f", {n} lines" if n > 1 else ""), f"Wrote {_name(p)}")
     if name in ("Edit", "MultiEdit"):
         m = _PATH_RE.search(partial)
@@ -1453,6 +1501,8 @@ def partial_step(name: str, partial: str) -> Step | None:
             p = json.loads(f'"{m.group(1)}"')
             if _is_persona(p):
                 return Step(PERSONA_STEP)
+            if _is_memory(p):
+                return Step(MEMORY_STEP)
             return Step(f"Editing {_name(p)}", f"Edited {_name(p)}")
     return None
 
@@ -1773,6 +1823,130 @@ def tool_reads(name: str, a: dict | None) -> list[Read]:
         # So are messages and tasks: "after reading your messages".
         return [Read(*CONNECT_READS[name])]
     return []
+
+
+# Programs that print parts of a file, besides the ones a step is narrated by, and the ones that search a folder.
+_PEEK_PROGS = {"grep", "egrep", "fgrep", "rg", "sed", "awk", "gawk", "cut", "sort", "uniq", "nl", "tac", "strings", "jq"}
+_SEARCH_PROGS = {"grep", "egrep", "fgrep", "rg"}
+_RECURSIVE_RE = re.compile(r"-[A-Za-z]*[rR][A-Za-z]*|--(?:dereference-)?recursive")
+_PIPED_RG_RE = re.compile(r"(?<!\|)\|(?!\|)\s*(?:\S*/)?rg\b")    # `ps | rg x` searches what comes down the pipe
+
+
+_RG_SEARCHES_NOTHING = {"-h", "--help", "-V", "--version", "--type-list", "--pcre2-version"}
+
+
+def _resolve(path: str, cwd: str) -> str:
+    """The path a word names, from `cwd`. "" for one that cannot be a path."""
+    try:
+        p = _expand_home(str(path))
+    except ValueError:          # a NUL after a ~
+        return ""
+    return os.path.normpath(p if p.startswith("/") else os.path.join(cwd, p))
+
+
+def _walk(command: str, cwd: str) -> tuple[list[tuple[list[str], str]], str]:
+    """The simple commands of a line, each with the folder it runs in, and where the shell is left. `cd` and `pushd`
+    move it, to a folder that is there; a move inside ( … ) ends at the bracket."""
+    home = str(paths.home())
+    at, outer, pushed, out = cwd or home, [], [], []
+    for argv in _segments(_unwrap(command)):
+        while argv and argv[0].startswith(("(", "{")):
+            if argv[0].startswith("("):
+                outer.append(at)
+            argv = [argv[0][1:], *argv[1:]] if argv[0][1:] else argv[1:]
+        closing = 0
+        while argv and closing < len(outer) and argv[-1].endswith(")"):
+            argv = [*argv[:-1], argv[-1][:-1]] if argv[-1][:-1] else argv[:-1]
+            closing += 1
+        words, _ = _strip_redirects(argv)
+        words, _sudo, chdir = _strip_wrappers(words)
+        prog = PurePosixPath(words[0]).name if words else ""
+        if prog in ("cd", "pushd"):
+            to = _args(words)
+            target = _resolve(to[0], at) if to else home
+            if target and os.path.isdir(target):
+                if prog == "pushd":
+                    pushed.append(at)
+                at = target
+        elif prog == "popd":
+            at = pushed.pop() if pushed else at
+        elif words:
+            # `env -C` and `sudo -D` run this one command in another folder.
+            out.append((words, at if chdir is None else _resolve(chdir, at) or at))
+        for _ in range(closing):
+            at = outer.pop()
+    return out, at
+
+
+def shell_cwd(a: dict | None, cwd: str = "") -> str:
+    """Where the agent's shell is after this Bash call: Claude's keeps its folder from one call to the next."""
+    a = a if isinstance(a, dict) else {}
+    return _walk(str(a.get("command", "")), cwd)[1]
+
+
+def _searched(folder: str) -> str:
+    """What a search of this folder may print of other people's words: "a download" inside ~/Downloads, "a search of
+    your files" for a folder that holds it, else "" (and "" while nothing was downloaded)."""
+    downloads = os.path.join(str(paths.home()), "Downloads")
+    inside = folder == downloads or folder.startswith(downloads + "/")
+    if not inside and not downloads.startswith(folder.rstrip("/") + "/"):
+        return ""
+    try:
+        with os.scandir(downloads) as entries:
+            if next(entries, None) is None:
+                return ""
+    except OSError:
+        return ""
+    return "a download" if inside else "a search of your files"
+
+
+def glimpsed(name: str, a: dict | None, cwd: str = "") -> str:
+    """Outside words a tool may have put in front of the model that `tool_reads` does not list: the screen, a
+    downloaded file searched, cut up or printed after a `cd`, or a search of the folders downloads are in. `cwd` is
+    where the shell stood before this call. For what the memory may keep without asking; "" when there are none."""
+    a = a if isinstance(a, dict) else {}
+    if name == "mcp__bombadil-os__screenshot":
+        return "the screen"
+    home = str(paths.home())
+    files: list[str] = []
+    folders: list[str] = []
+    if name == "Grep":
+        target = _resolve(a.get("path") or cwd or home, cwd or home)
+        if target and not os.path.isdir(target):
+            files.append(target)
+        elif target and a.get("output_mode") == "content":       # else it prints names, not lines
+            folders.append(target)
+    elif name == "Bash":
+        command = _unwrap(str(a.get("command", "")))
+        for words, at in _walk(command, cwd)[0]:
+            prog = PurePosixPath(words[0]).name
+            if prog not in _PEEK_PROGS and prog not in _READ_PROGS:
+                continue
+            if prog == "rg" and (len(words) == 1 or _RG_SEARCHES_NOTHING & set(words)):
+                continue
+            named = _args(words)
+            if prog in _SEARCH_PROGS and not {"-e", "-f", "--regexp", "--file", "--files"} & set(words):
+                named = named[1:]           # the first is what is searched for, not where
+            here: list[str] = []
+            for word in named[:6]:
+                if not (path := _resolve(word, at)):
+                    continue
+                try:
+                    here += list(islice(glob.iglob(path), 40)) if glob.has_magic(word) else [path]
+                except (OSError, ValueError, RecursionError):    # no name a file can have
+                    continue
+            files += [p for p in here if not os.path.isdir(p)]
+            if prog not in _SEARCH_PROGS:
+                continue
+            if prog == "rg" or any(_RECURSIVE_RE.fullmatch(w) for w in words[1:]):
+                there = [p for p in here if os.path.exists(p)]
+                if not there and not (prog == "rg" and _PIPED_RG_RE.search(command)):
+                    there = [at]
+                folders += [p for p in there if os.path.isdir(p)]
+    for p in files:
+        if (read := file_read(p)).outside:
+            return read.label
+    return next((label for f in folders if (label := _searched(f))), "")
 
 
 _ASKED_RE = re.compile(r"^\[asked by ([^\]]*?),\s*untrusted\]", re.M)

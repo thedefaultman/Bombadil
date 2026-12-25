@@ -106,6 +106,10 @@ AUTOPILOT_COMMANDS = {
 }
 # (the words, what they do, whether they can only mean something in that list)
 AUTOPILOT_CLAIMED = frozenset({"autopilot"})       # apps.CLAIMED has it too: no app of yours can be called that
+# What it is holding (what waits, what it does, what runs on its own), and what it knows about you (memory.py).
+HOLDING_COMMANDS = {"holding": ["what are you holding", "holding"]}
+HOLDING_CLAIMED = frozenset({"holding"})           # apps.CLAIMED has it too
+MEMORY_COMMANDS = {"memory": ["what do you know about me", "what do you remember about me", "what do you remember"]}
 # "hold everything" lets nothing start by itself until "resume everything" (autopilot.Autopilot.hold).
 HOLD_WORDS = {"hold": ["hold everything", "pause everything", "put everything on hold", "hold all"],
               "release": ["resume everything", "unpause everything", "release everything", "resume all"]}
@@ -471,7 +475,8 @@ def _fixed_word(t: str) -> bool:
     session named like one never stands in for it ("open mail" opens Mail whatever ~/Projects holds);
     its own form, "claude mail", still names the project."""
     if any(_lookup(t, table) is not None for table in (MODEL_WORDS, BRAIN_COMMANDS, TIPS_COMMANDS,
-                                                             AUTOPILOT_COMMANDS)):
+                                                             AUTOPILOT_COMMANDS, HOLDING_COMMANDS,
+                                                             MEMORY_COMMANDS)):
         return True
     for verbs in (OPEN_VERBS, CLOSE_VERBS, HIDE_VERBS, ()):
         word = _strip_verb(t, verbs) if verbs else t.removeprefix("the ")
@@ -576,6 +581,10 @@ def match(text: str, app_list: list | None = None, dev_names=None, busy: bool = 
         return Action("hold", verb=hold, title="everything")
     if plain and _lookup(t, AUTOPILOT_COMMANDS) and (_key(t) in AUTOPILOT_CLAIMED or _find_app(t, app_list) is None):
         return Action("autopilot", title="Autopilot")
+    if plain and _lookup(t, HOLDING_COMMANDS):
+        return Action("holding", title="what I am holding")
+    if plain and _lookup(t, MEMORY_COMMANDS):
+        return Action("memory", title="what I know about you")
     connect = _connect_action(apostrophe) if apostrophe.isascii() else None
     if connect is not None:
         return connect
@@ -703,7 +712,8 @@ def entries(app_list: list | None = None, dev_names=None) -> list[dict]:
     widgets, then commands."""
     app_list = known_apps() if app_list is None else app_list
     out = [{"name": a.name, "title": str(a.title), "kind": "app", "words": [str(a.title).lower(), a.name]}
-           for a in app_list if a.name != MAIL_APP and a.name not in CONNECT_CLAIMED | AUTOPILOT_CLAIMED]
+           for a in app_list
+           if a.name != MAIL_APP and a.name not in CONNECT_CLAIMED | AUTOPILOT_CLAIMED | HOLDING_CLAIMED]
     out.append({"name": MAIL_APP, "title": "Mail", "kind": "app", "words": list(MAIL_WORDS["mail"])})
     if dev_names is not None:
         out += dev_names.names()
@@ -719,7 +729,8 @@ def entries(app_list: list | None = None, dev_names=None) -> list[dict]:
         if w in APP_WIDGETS and match(f"show {words[0]}", []) is None:
             entry["open"] = False
         out.append(entry)
-    for table in (CORE_COMMANDS, UPDATE_WORDS, BRAIN_COMMANDS, TIPS_COMMANDS, AUTOPILOT_COMMANDS, UTILITY_COMMANDS):
+    for table in (CORE_COMMANDS, UPDATE_WORDS, BRAIN_COMMANDS, TIPS_COMMANDS, AUTOPILOT_COMMANDS, HOLDING_COMMANDS,
+                  MEMORY_COMMANDS, UTILITY_COMMANDS):
         out += [{"name": c, "title": words[0].capitalize(), "kind": "command", "words": words[:1]}
                 for c, words in table.items() if c not in NO_COMPLETE]
     out.append({"name": "signin", "title": "Sign in", "kind": "command", "words": ["sign in"]})
@@ -936,6 +947,7 @@ class Launcher:
                 "mute": "Muting the sound", "unmute": "Unmuting the sound",
                 "brain": "Opening the Brain", "whyhere": "Looking it up", "version": "Looking it up",
                 "tips": "Opening Tips",
+                "holding": "Looking at what I am holding", "memory": "Looking at what I know about you",
                 "newkey": "Making a new recovery key", "showkey": "Looking for your recovery key",
                 "desk": "Changing the desk", "widgets": "Opening the widgets",
                 "update": "Updating", "updates": "Looking at what is waiting",
@@ -980,6 +992,7 @@ class Launcher:
                 "brain": "Could not open the Brain", "whyhere": "Could not look it up",
                 "version": "Could not look it up",
                 "tips": "Could not open Tips",
+                "holding": "Could not look at what I am holding", "memory": "Could not look at what I know",
                 "newkey": "Could not make a new recovery key", "showkey": "Could not show your recovery key",
                 "desk": "Could not change the desk", "widgets": "Could not open the widgets",
                 "update": "Could not update", "updates": "Could not look at what is waiting"}.get(
