@@ -211,6 +211,8 @@ On the live USB on main plus this design. The Tips card and app and the voice's 
 
 Twenty tips, all backed by main today, each with its gate. Lines are proposals for [the voice](voice-brief.md), in the teaching register: one line, no name, no "!", no em-dash, no "will", "tomorrow" or "later". `{app}`, `{project}` and `{ai}` are filled from the machine: the newest app in `~/Apps`, the newest folder in `~/Projects`, the AI in use.
 
+A twenty-first, `browser` ("Watch it click. Move the mouse to take over."), came after this seed, on 2026-12-25, with [the machine's hands in the browser](../architecture/browser-hands.md).
+
 | # | Section | Line | Button (exact words) | Needs | What the scene shows |
 |---|---|---|---|---|---|
 | 1 | Start here | Say what you need. It gets made. | Make me a ticketing app | the AI | ⊞, the words, ↵; "On it", the stone rolls; "Building Tickets, 140 lines"; Tickets slides in; the closing reply with Undo and Details; the hop |

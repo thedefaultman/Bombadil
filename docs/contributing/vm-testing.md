@@ -1,9 +1,9 @@
 # Testing the whole system in a VM
 
 > **Status:** Shipped
-> **Code:** `scripts/test-vm.sh`, `scripts/qmp.py`, `scripts/build-iso.sh`, `scripts/build-package.sh`, `scripts/build-in-container.sh`, `scripts/wsl-vm.sh`, `packaging/bombadil/root/usr/bin/bombadil-smoke`, `packaging/bombadil/root/usr/bin/bombadil-install`, `packaging/bombadil/root/usr/bin/bombadil-rollback`, `packaging/bombadil/root/usr/lib/systemd/system/bombadil-smoke.service`, `iso/efiboot/loader/entries/02-bombadil-serial.conf`, `iso/efiboot/loader/entries/03-bombadil-install-test.conf`, `iso/efiboot/loader/entries/04-bombadil-install-encrypted-test.conf`, `iso/efiboot/loader/entries/05-bombadil-refresh-test.conf`, `iso/efiboot/loader/entries/06-bombadil-install-update-test.conf`, `src/bombadil/fake_signin.py`, `scripts/vm-tools/vmsmoke`, `tests/desktop/idle.py`, `tests/test_iso_profile.py`, `tests/test_installer.py`, `tests/test_boot_console.py`, `tests/test_brain_service.py`, `tests/test_vm_harness.py`
+> **Code:** `scripts/test-vm.sh`, `scripts/qmp.py`, `scripts/build-iso.sh`, `scripts/build-package.sh`, `scripts/build-in-container.sh`, `scripts/wsl-vm.sh`, `packaging/bombadil/root/usr/bin/bombadil-smoke`, `packaging/bombadil/root/usr/bin/bombadil-install`, `packaging/bombadil/root/usr/bin/bombadil-rollback`, `packaging/bombadil/root/usr/lib/systemd/system/bombadil-smoke.service`, `iso/efiboot/loader/entries/02-bombadil-serial.conf`, `iso/efiboot/loader/entries/03-bombadil-install-test.conf`, `iso/efiboot/loader/entries/04-bombadil-install-encrypted-test.conf`, `iso/efiboot/loader/entries/05-bombadil-refresh-test.conf`, `iso/efiboot/loader/entries/06-bombadil-install-update-test.conf`, `src/bombadil/fake_signin.py`, `scripts/vm-tools/vmsmoke`, `tests/desktop/idle.py`, `tests/test_iso_profile.py`, `tests/test_installer.py`, `tests/test_boot_console.py`, `tests/test_brain_service.py`, `tests/test_vm_harness.py`, `tests/test_smoke_hands.py`
 > **Design:** there is no brief for the test layers; [developing and testing](development.md) places this layer among the others
-> **Verified:** 2026-11-13 against the merge of `main` (`dbad5ec`) into the installed-OS branch (`ff02c26`), for the modes and host logic of `scripts/test-vm.sh` and `scripts/wsl-vm.sh`, the six boot entries and the build flags that add them, `scripts/build-package.sh`, `scripts/build-in-container.sh`, and the smoke's checks of the package, the update, the layout, the refresh and the homefix steps. All of it was read from the scripts and from the tests that pin them. Run for this check: `tests/test_iso_profile.py` (52 passed), `tests/test_packaging.py` (42) and `tests/test_vm_harness.py` (63 passed, `test_no_file_in_the_repo_names_the_retired_updater` among them), and `bash -n` on `scripts/test-vm.sh`, `scripts/wsl-vm.sh`, `scripts/build-package.sh`, `scripts/build-iso.sh`, `scripts/build-in-container.sh`, `bombadil-smoke`, `bombadil-install` and `bombadil-rollback`. No VM was booted and no ISO or package was built, so what a mode does on a disk is what its code and tests say. The page's other claims (the pill shortcuts, Super+Return, the sign-in cancel, the idle cost, the stone's knock and the mail and notification blocks) are `main`'s check of 2026-11-12 at `7d37bc5`: their anchors were moved through the diff and the claims were not read again. The rest was checked on 2026-11-09 against `main` at `ca7f80a` and on 2026-11-08 at `7176e55`.
+> **Verified:** 2026-11-13 against the merge of `main` (`dbad5ec`) into the installed-OS branch (`ff02c26`), for the modes and host logic of `scripts/test-vm.sh` and `scripts/wsl-vm.sh`, the six boot entries and the build flags that add them, `scripts/build-package.sh`, `scripts/build-in-container.sh`, and the smoke's checks of the package, the update, the layout, the refresh and the homefix steps. All of it was read from the scripts and from the tests that pin them. Run for this check: `tests/test_iso_profile.py` (52 passed), `tests/test_packaging.py` (42) and `tests/test_vm_harness.py` (63 passed, `test_no_file_in_the_repo_names_the_retired_updater` among them), and `bash -n` on `scripts/test-vm.sh`, `scripts/wsl-vm.sh`, `scripts/build-package.sh`, `scripts/build-iso.sh`, `scripts/build-in-container.sh`, `bombadil-smoke`, `bombadil-install` and `bombadil-rollback`. No VM was booted and no ISO or package was built, so what a mode does on a disk is what its code and tests say. The page's other claims (the pill shortcuts, Super+Return, the sign-in cancel, the idle cost, the stone's knock and the mail and notification blocks) are `main`'s check of 2026-11-12 at `7d37bc5`: their anchors were moved through the diff and the claims were not read again. The rest was checked on 2026-11-09 against `main` at `ca7f80a` and on 2026-11-08 at `7176e55`. What the page says about the browser hands was added on 2026-12-25 on a branch, not on `main`, with `tests/test_smoke_hands.py` (3 passed), `tests/test_iso_profile.py` (53) and `tests/test_vm_harness.py` (64) run and no VM booted.
 
 Unit tests cover the Python and the QML that load without a compositor, and a headless desktop test
 (`tests/desktop/run.sh`) drives the bar and the daemon in a sway session against a scripted model
@@ -25,7 +25,8 @@ scripts rely on it. The smoke's picture checks (a wait for a calm guest, and a c
 more time) were checked on 2026-11-09 by running the five tests that exercise the script's `picture()`
 function in bash. The coding-sessions checks, the checks of the name and voice card and the 23 checks of the
 connection service, the browser service and the notifications were read from the script, which passes `bash
--n`. The modes added on 2026-11-12 (the encrypted install, the refresh, the layout checks, the idle cost) were
+-n`. The ten checks of the browser hands, added on 2026-12-25, were run without a VM ([Tests that need no
+VM](#tests-that-need-no-vm)) and have not run on an image. The modes added on 2026-11-12 (the encrypted install, the refresh, the layout checks, the idle cost) were
 read, not run.
 
 ## How it fits together
@@ -294,7 +295,7 @@ when the kernel has one. The host reads the log every two seconds, answers a `SH
 | `FAIL <name>: <tail>` | A check failed. The tail is the last 300 bytes of its output, with newlines turned into spaces. | none |
 | `SHOT <name>` | The guest wants a picture, then sleeps `SHOT_WAIT` seconds (8 by default). | A screenshot to `out/test/<boot>-<name>.png`, once per name, so the second pass of the undo round trip takes none of the shots whose names the first pass used. The name matches `[a-z0-9-]*`. Nothing reads the picture; it is for the person who opens it. |
 | `KEYS <bootid>-<n> <qcode>...` | The guest wants these keys pressed, then sleeps `KEYS_WAIT` seconds (8 by default). | One QMP `send-key` per word, once per `<bootid>-<n>`. A `+` joins keys pressed together. |
-| `NOTE <text>` | The machine was still busy when the keys went in, when the pictures were taken or when the idle cost was measured. After the `idle-cpu` check, passing or failing, one `NOTE` line also holds that check's whole output with its newlines turned into spaces: the three slices, `middle slice <n> (limit <n>)` and, when one did not run, `not running: <names>`. | none |
+| `NOTE <text>` | The machine was still busy when the keys went in, when the pictures were taken, when the hands went on the page or when the idle cost was measured. After the `idle-cpu` check, passing or failing, one `NOTE` line also holds that check's whole output with its newlines turned into spaces: the three slices, `middle slice <n> (limit <n>)` and, when one did not run, `not running: <names>`. | none |
 | `DIAG <text>` | What the machine looked like when something went wrong: after each of the first four `FAIL` lines, two lines `DIAG <name> windows:` and `DIAG <name> programs:`, and the cases under [When a check fails](#when-a-check-fails). | none |
 | `AGENTD-LOG: <line>`, `MAIL-LOG: <line>` | The last 60 lines of `/tmp/smoke.agentd.log`, printed at the end of the sign-in block, and the last 30 of `/tmp/smoke.mail.log`, printed at the end of the mail block. Each appears in a passing run of the modes that run its block: `MAIL-LOG:` in every mode but `undo`, `AGENTD-LOG:` in `live` and `install`. `AGENTD-LOG:` is printed again when `signin-page-again` fails. | none |
 | `SKIP signin: <reason>` | The sign-in checks did not run. It is printed in the `live` and `install` modes only, the ones that run those checks. | The run exits 1 when this is in the first log, except in `refresh`, which does not look. |
@@ -325,8 +326,8 @@ Every mode runs the common checks. The catalogue, with every check name, is in
   checks below look for one.
 - **Panels and apps.** The browser panel slides in (`browser-window` and `browser-shown` read
   Hyprland). The hide steps (`browser-hide`, `browser-hide-again`, `browser-hide-third` and
-  `mail-engine-browser-hide`) prove only that `hide_panel` returns without `"isError": true`; no check
-  reads Hyprland to see the panel go. `create_app` opens apps each in its own drawer, `app-hide` is
+  `mail-engine-browser-hide`) prove only that `hide_panel` returns without `"isError": true`. The one check that
+  reads Hyprland to see the panel go is `hands-browser-away`, after the browser hands. `create_app` opens apps each in its own drawer, `app-hide` is
   read back from Hyprland, the skills are installed for both CLIs, and the example apps open.
 - **Pictures.** `system_map` captures network, boot, disks, sound, screens and one service from this
   machine, and agentd answers that a client besides the caller was there to draw each (the reply says
@@ -377,6 +378,18 @@ Every mode runs the common checks. The catalogue, with every check name, is in
   live image has no connection and no account, so the
   service is then put on its fake engine through a drop-in, answers `status`, `connections` and `messages`, and the
   unit is put back (`connect-unit-restored`). No real Slack or work tool is reached, and no key is held.
+- **The browser hands**, ten checks, in every mode but `undo` and `update`, after the connection checks. They are the
+  one place where [the machine's hands](../architecture/browser-hands.md) meet the real panel and the real
+  compositor's mouse. The script writes a page of its own (a button that counts and a Send), serves it on
+  `127.0.0.1:47812` and asks the browser service itself, which answers any process that is not inside an agent's turn,
+  so no model is needed and no site is reached. `hands-open-a-page` and `hands-panel-shown`: the page is in a tab of the
+  hands' own and Hyprland shows the panel. `hands-click-a-button`: the page counted one press.
+  `hands-leave-the-mouse-alone`: Hyprland's mouse is where it was, because the press is made inside the page.
+  `hands-stop-at-send`: the press on Send was held back, the page says nothing was sent and the browser is still the
+  machine's; the picture `hands` is taken then, with the frame and the pointer that says `Yours: Send`.
+  `hands-mouse-takes-over`: the script moves Hyprland's mouse over the page (`hl.dsp.cursor.move`) and the service says
+  the person took it. `hands-stay-off`: the next look is refused. `hands-end`, `hands-browser-hide` and
+  `hands-browser-away`: the hand is gone, the panel is away, and the mouse was put back.
 - **Sign-in**, in the `live` and `install` modes only, when no provider is chosen. The modes that plant a
   sign-in of their own (`install-encrypted`, `refresh`) and the ones that run on a disk do not run it. The real
   Codex and Claude pages are opened in the browser panel (or the offline line shows when the VM has no internet)
@@ -498,6 +511,13 @@ Every mode runs the common checks. The catalogue, with every check name, is in
   `restore_connect` removes both and restarts it (`connect-unit-restored`). A run that stops between the two leaves
   the unit on the fake engine until the drop-in is removed or the guest restarts, and in a VM kept up with `vmsmoke`
   that is a service that answers with sample messages.
+- **A hand is over when nobody asks about it for 45 seconds** (`LEASE_S` in `src/bombadil/browserd/hands.py`), so the
+  checks of the browser hands follow on each other, and the picture between them has to fit: a `SHOT_WAIT` near that
+  makes `hands-mouse-takes-over` and what follows it fail with `no_hand`. They wait up to 240 seconds for calm first
+  (`NOTE the machine was still busy when the hands went on the page`), and they need port 47812 of the guest free.
+- **A pointer that moves by itself takes the browser.** The hands let go when Hyprland's mouse has moved 8 pixels. In a
+  VM window that a person is looking at, their own mouse over the window can do that in the middle of the checks: run it
+  headless, or keep the mouse away.
 - **Keys are QMP `send-key`.** `scripts/qmp.py` sends one `send-key` command per word, with one
   `qcode` per part of a `+` chord, so a chord is pressed together. The words are QEMU's key names
   (`meta_l`, `alt+spc`, `ret`, `esc`).
@@ -617,7 +637,12 @@ at once and is not asked again (the boot picture must still hold three timed lin
 the script for the wait: it comes before the picture checks, and `calm` is defined once, before the wait
 for the pictures and the wait for the keys. A third reads the script for the connection and notification checks: it
 holds 21 of the 23 names (not `notification-agentd-signed-in` and `notification-agentd-unit-again`), the fake engine, its scratch folder and `restore_connect`, and what the smoke asks of the loaded
-unit equal to what `bombadil-connect.service` says. `tests/test_brain_service.py` runs `bash -n` on it and matches the loop that looks
+unit equal to what `bombadil-connect.service` says. A fourth holds the ten names of the browser hands and the words that move Hyprland's mouse.
+`tests/test_smoke_hands.py` runs those ten checks: it takes their lines out of the script and runs them in bash against
+the real browser service and a real headless Chromium, with a stand-in for `hyprctl` whose mouse also moves in the page
+the way a person's does. A second test there sees that they can fail (a page whose sending button is called Next, and a
+mouse that takes nothing over). What it cannot say is what the image adds: the panel, Hyprland's answer to
+`hl.dsp.cursor.move` and to `j/cursorpos`, and the image's own Chromium. It skips without a Chromium. `tests/test_brain_service.py` runs `bash -n` on it and matches the loop that looks
 for the brain's two programs one by one. `tests/test_iso_profile.py` also holds that the smoke asks Hyprland for the bar's shortcuts before the
 first Super tap (`pill-shortcuts-registered` comes before the first `keys meta_l`), and that the binds name the
 shortcuts the bar registers. `tests/test_installer.py` runs the installer and the rollback script as sourced
