@@ -23,6 +23,7 @@ Why the broker is shaped the way it is:
   back to the model, and the turn carries on.
 """
 
+import contextlib
 import os
 import re
 import secrets
@@ -152,6 +153,9 @@ class Broker:
     def __init__(self, says: Says, request: Callable = ask):
         self.says = says
         self.request = request
+        # Round a window that opens for the agent and not at the person's press: it goes in front of the browser panel,
+        # and that is not the person taking the browser (agentd gives browserd.tools.Broker.in_front).
+        self.in_front: Callable = contextlib.nullcontext
         self._seen: set[int] = set()   # turns that have had other people's words put in front of them
         # The conversation a turn that read mail ended in. A resumed session still holds what was read, so
         # its later turns are as much a reader of it as the turn that read.
@@ -241,7 +245,8 @@ class Broker:
         said_so = ""
         if alive():
             try:
-                await self.says.show(**_where(draft))
+                with self.in_front():
+                    await self.says.show(**_where(draft))
             except Exception as e:  # noqa: BLE001 - the draft is made; the notice's Open tries again
                 said_so = (f"\nThe Mail window would not open ({one_line(e, 120)}); the person can open it "
                            "themselves.")
@@ -265,7 +270,8 @@ class Broker:
         if not alive():
             raise Refused("That turn is over, so the window stays as it is.")
         try:
-            await self.says.show(**args)
+            with self.in_front():
+                await self.says.show(**args)
         except Exception as e:  # noqa: BLE001 - said to the model in words
             raise Refused(f"The Mail window would not open: {one_line(e, 160)}") from None
         return f"The Mail window is open on {view or 'that mail'}."

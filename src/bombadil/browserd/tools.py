@@ -2,9 +2,11 @@
 
 os-mcp side (`register`): browser_open, browser_look, browser_click, browser_type, browser_key,
 browser_scroll, browser_read and browser_hand_over, each one line to agentd ({"type": "browser-tool", "id",
-"turn", "op", ...}) for the turn BOMBADIL_TURN names, answered with a "browser-result". `put_away` is the
-ninth op and no tool: hide_panel says it before the panel goes, so that the machine's own putting away is not
-taken for the person's, and so that a panel with the person in it stays where it is.
+"turn", "op", ...}) for the turn BOMBADIL_TURN names, answered with a "browser-result". Two more ops are no
+tools. hide_panel says `put_away` before the panel goes, so that the machine's own putting away is not taken for
+the person's, and so that a panel with the person in it stays where it is. A tool that puts a window in front of
+the browser says `hiding` before it acts and keeps the connection open while it does (`in_front`), for the same
+reason.
 
 agentd side (`Broker`): asks the browser service's hands_* ops from the event loop, answers in text for the
 model, turns what the service says about the hand into the line above the pill and the row "You have the
@@ -58,6 +60,7 @@ import contextlib
 import os
 import re
 import secrets
+import socket
 import sys
 import time
 import uuid
@@ -71,7 +74,7 @@ from ..notices import one_line
 from . import LEFT_FOR_YOU
 from . import client as browserd_client
 
-OPS = ("open", "look", "click", "type", "key", "scroll", "read", "over", "put_away")
+OPS = ("open", "look", "click", "type", "key", "scroll", "read", "over", "put_away", "hiding")
 TOOLS = ("browser_open", "browser_look", "browser_click", "browser_type", "browser_key", "browser_scroll",
          "browser_read", "browser_hand_over")
 KEYS = ("Enter", "Tab", "Shift+Tab", "Escape", "Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
@@ -319,6 +322,25 @@ def put_away() -> None:
         return
     if reply.get("ok") is False:
         raise mcp_server.ToolError(str(reply.get("text") or OVER))
+
+
+@contextlib.contextmanager
+def in_front():
+    """What runs inside puts another panel or an app of the machine's own in front of the browser. agentd is told
+    before it begins, because the service sees only that its panel has gone, and it holds until this connection
+    closes, however that comes about. It is said here, where the tool runs, and not read from the CLI's stream: that
+    announces a call before it is made, and a long one may come first, with the person putting the browser away
+    meanwhile. Best effort: the window opens all the same."""
+    from .. import mcp_server
+    turn = _turn()
+    if turn is None:
+        yield
+        return
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+        with contextlib.suppress(mcp_server.ToolError, OSError):
+            mcp_server._ask_on(s, {"type": "browser-tool", "id": uuid.uuid4().hex, "turn": turn, "op": "hiding"},
+                               "browser-result", PUT_AWAY_S, "the browser")
+        yield
 
 
 # -- what the log keeps --
@@ -659,6 +681,22 @@ class Broker:
             self._hiding.discard(call)
             self._hid_until = time.monotonic() + HID_S
 
+    def theirs(self) -> None:
+        """The person opens a window themselves: what goes in front of the browser from now on is their doing, also
+        when something of the machine's has just come."""
+        self._hiding.clear()
+        self._hid_until = 0.0
+
+    @contextlib.contextmanager
+    def in_front(self):
+        """The same for a window that agentd opens itself on the agent's behalf (the Mail window)."""
+        call = uuid.uuid4().hex
+        self.hiding(call)
+        try:
+            yield
+        finally:
+            self.hid(call)
+
     async def close(self) -> None:
         """agentd is ending: nothing waits any more, and the hand goes if the service hears it in time (else
         the service ends it by itself, after its lease)."""
@@ -748,6 +786,9 @@ class Broker:
         if op == "put_away":
             theirs = await self.make_way()
             return (False, theirs) if theirs else (True, "The browser is free to be put away.")
+        if op == "hiding":
+            self.hiding(str(call.args.get("id") or ""))     # agentd says `hid` when that connection closes
+            return True, "Noted."
         async with self._acting:
             try:
                 if not alive():
@@ -1044,6 +1085,7 @@ class Broker:
         press = why == "pressed" and hand.why != "pressed"
         wants = (_name(state["wants"], NAME_CUT) or THIS_BUTTON) if state.get("wants") is not None else ""
         self._on(hand, state.get("page"))
+        waited = wants or hand.wants
         if press:
             hand.pressed, hand.wanted = True, hand.wanted or hand.wants
         hand.wants = wants
@@ -1056,8 +1098,9 @@ class Broker:
             left = next((d for d in reversed(hand.did) if d.get("did") == "gone"), None)
             if left is not None:
                 hand.gone = _name(left.get("name"), NAME_CUT) or THIS_BUTTON
-        if state.get("holder") == "person" and why == "hidden" and hand.holder != "person" \
+        if state.get("holder") == "person" and why == "hidden" and hand.holder != "person" and not waited \
                 and (self._hiding or time.monotonic() < self._hid_until):
+            # (With a button that waits for them behind it the row stays up, and is the way back to the page.)
             self._finish(hand)
             return True
         if state.get("holder") == "person":

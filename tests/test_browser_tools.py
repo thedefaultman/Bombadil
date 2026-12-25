@@ -1330,6 +1330,73 @@ def test_putting_the_panel_away_says_so_first_and_never_fails(os_tools, monkeypa
     tools.put_away()
 
 
+def test_a_window_in_front_of_the_browser_is_said_for_as_long_as_it_takes_to_come(os_tools, monkeypatch):
+    held = []
+
+    def ask(s, msg, answer, timeout, subject):
+        held.append((s, msg, timeout))
+        if len(held) == 2:
+            raise mcp_server.ToolError("agentd hung up before it answered")
+        if len(held) == 3:
+            raise TimeoutError
+        return {"ok": True}
+    monkeypatch.setattr(mcp_server, "_ask_on", ask)
+    with pytest.raises(ValueError), tools.in_front():
+        [(s, msg, wait)] = held
+        assert {k: v for k, v in msg.items() if k != "id"} == {"type": "browser-tool", "turn": 7, "op": "hiding"}
+        assert msg["id"] and wait <= 3 and s.fileno() >= 0        # the connection is what says that it goes on
+        raise ValueError("no such app")
+    assert s.fileno() == -1
+    for _ in range(2):
+        with tools.in_front():                                      # no answer: the window comes all the same
+            assert held[-1][0].fileno() >= 0
+    monkeypatch.delenv("BOMBADIL_TURN")
+    with tools.in_front():
+        assert len(held) == 3
+
+
+@pytest.mark.asyncio
+async def test_what_goes_in_front_is_noted_also_when_the_hands_may_not_act(browserd, told):
+    told.broker.begin(1, watched=False)                           # nobody watches: every act gets a no
+    assert await told("look") == (False, tools.UNWATCHED)
+    assert await told("hiding", id="w1") == (True, "Noted.") and told.broker._hiding == {"w1"}
+    told.broker.hid("w1")
+    with told.broker.in_front():
+        assert len(told.broker._hiding) == 1
+    assert told.broker._hiding == set() and told.broker._hid_until > time.monotonic()
+    assert browserd.ops() == []                                   # nothing was asked of the service for it
+    await told("look", turn=2)
+    browserd.takes()
+    await until(lambda: told.row() == "You have the browser")
+    assert await told("hiding", turn=2, id="w2") == (True, "Noted.") and told.broker._hiding == {"w2"}
+
+
+@pytest.mark.asyncio
+async def test_a_window_the_person_opens_is_theirs_also_right_after_one_of_the_machines(browserd, told):
+    await told("look")
+    with told.broker.in_front():
+        pass
+    told.broker.hiding("w1")                                      # one just came, and one is on its way
+    told.broker.theirs()
+    browserd.sets(holder="person", why="hidden")
+    await until(lambda: told.row() == "You have the browser")
+
+
+@pytest.mark.asyncio
+async def test_a_button_behind_a_window_of_the_machines_keeps_its_row(browserd, told):
+    """The row is the way back to the page. Without it nothing would say where the button is that waits."""
+    await told("look")
+    browserd.stop_at("hands_click", "leaving", "Send")
+    await told("click", ref="e1")
+    first = browserd.hand
+    assert told.row() == "Yours: Send"
+    with told.broker.in_front():
+        browserd.sets(holder="person", why="hidden", wants=None)
+        await until(lambda: told.row() == "You have the browser")
+    told.broker.end(1)
+    assert browserd.hand is first and told.row() == "You have the browser"
+
+
 def test_a_no_to_putting_the_panel_away_is_the_tools_answer(os_tools):
     _, _, ask = os_tools
     ask.reply = {"ok": False, "text": "The user has the browser at example.com."}
