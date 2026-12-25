@@ -42,7 +42,7 @@ not been tried on a booted image.
 
 The shell and the runtime read it once, when they start; agentd reads its own environment each time it begins to
 work in a page. The overlay in the page also honours the page's `prefers-reduced-motion`, so a person who asked
-Chromium for less motion gets it without Bombadil's switch (`still`, `src/bombadil/browserd/handpage.py:146`).
+Chromium for less motion gets it without Bombadil's switch (`still`, `src/bombadil/browserd/handpage.py:257`).
 It cannot use the Theme: it is drawn by a fixed script in the page, in an isolated world, and there is no QML
 there. The property itself is live: whatever sets it, every
 surface follows at once (the tests do exactly that).

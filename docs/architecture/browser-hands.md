@@ -164,7 +164,7 @@ The rules behind the arrows:
 - **A routine has no hands.** A turn that a [routine](autopilot.md#a-routines-run) runs is refused every browser tool, whoever has the browser, because it runs by itself and the hands work only while somebody watches: `The hands in the browser work only while the user watches, and this turn runs by itself.` The answer goes on to tell the agent to read public pages another way and to say in its closing line what needs the browser. Such a turn never takes the browser from the person and never opens the panel for a page.
 - **The end of a turn lets go**, except of a browser the person has, or a button that waits for them. Those stay with the row until the person does something about them. A browser they have goes after 30 minutes. A button that waits has no time limit of its own.
 - **Stop during a turn** lets go of the page at once, before the CLI has reacted to its signal. A browser the person already has stays theirs. Stop with nothing running takes the row away, but only the person's own stop does.
-- **What the machine puts away is not a takeover.** When the agent hides the panel, opens an app or shows another panel, the browser goes out of sight too. For `hide_panel` the hand goes first (`put_away`). For the others (`HIDES_BROWSER`, `src/bombadil/agentd.py:383`) agentd knows for the length of the call and 5 s after it that the machine did it, and the next look begins with a new hand.
+- **What the machine puts away is not a takeover.** When the agent hides the panel, opens an app or shows another panel, the browser goes out of sight too. For `hide_panel` the hand goes first (`put_away`). For the others (`HIDES_BROWSER`, `src/bombadil/agentd.py:430`) agentd knows for the length of the call and 5 s after it that the machine did it, and the next look begins with a new hand.
 
 The next turn is told what the person did, in one bracket before their words: the pages they went to (title and address, without what stands after `?` or `#`), the names of the buttons they pressed, whether the button that waited was pressed, and that the titles and names are the page's words. It is never told what they typed, because the service never had it.
 
@@ -178,15 +178,15 @@ So the machine marks its own input, and whatever carries no mark is the person's
 |---|---|
 | Pointer and press | a random `tangentialPressure`, one per hand. Only a stylus with a barrel wheel reports one at all |
 | Wheel | the same random fraction of a pixel in `deltaX` |
-| Keys | a time stamp months in the future (`FAR_S`, `src/bombadil/browserd/handtab.py:39`) |
+| Keys | a time stamp months in the future (`FAR_S`, `src/bombadil/browserd/handtab.py:49`) |
 | Text | needs none: it is inserted and presses no key |
 
-The listener that reads the marks (`src/bombadil/browserd/handpage.py:84`) runs in every frame, in an isolated world the page's own scripts cannot see, before the page's handlers, and it is passive, so it neither slows nor stops anything the person does. Events the page made up itself are not trusted and not heard. A frame from another site is held until the listener is in it.
+The listener that reads the marks (`src/bombadil/browserd/handpage.py:106`) runs in every frame, in an isolated world the page's own scripts cannot see, before the page's handlers, and it is passive, so it neither slows nor stops anything the person does. Events the page made up itself are not trusted and not heard. A frame from another site is held until the listener is in it.
 
 What counts, and when:
 
 - **A press, a key or a touch takes the browser at once.** A lone Shift, Ctrl, Alt or Super does not, because those begin the person's own shortcuts, the tap of Super that opens the pill among them.
-- **A move takes it from 8 px on**, measured by the compositor and not by the page. A page sees "moves" when it scrolls under a still mouse or when the panel slides in under it, and a bumped table is not a decision. So a move in the page only makes the service ask Hyprland where the mouse is (`cursor`, `src/bombadil/browserd/hands.py:150`) and compare that with where it was when the act began. Nothing is polled: with no move in the page there is no question. Without Hyprland the page's own numbers have to do.
+- **A move takes it from 8 px on**, measured by the compositor and not by the page. A page sees "moves" when it scrolls under a still mouse or when the panel slides in under it, and a bumped table is not a decision. So a move in the page only makes the service ask Hyprland where the mouse is (`cursor`, `src/bombadil/browserd/hands.py:164`) and compare that with where it was when the act began. Nothing is polled: with no move in the page there is no question. Without Hyprland the page's own numbers have to do.
 - **Just after the panel slid in or a tab came up** moves do not count for 1.2 s and the wheel does not for 0.3 s (the end of a flick on a touchpad). Presses and keys always count.
 - **Putting the panel away, going to another tab, typing an address, going Back or closing the tab** is a takeover too, unless the machine did it.
 
@@ -209,7 +209,7 @@ With no page of its own, the first look borrows the tab in front of the person, 
 
 ### The guard
 
-The guard answers one question about one control: may the machine do this, or is it the person's? It is a pure function over a table (`Table`, `src/bombadil/browserd/leaving.py:633`), so every case is one line in a test and nothing about it depends on a page being open.
+The guard answers one question about one control: may the machine do this, or is it the person's? It is a pure function over a table (`Table`, `src/bombadil/browserd/leaving.py:733`), so every case is one line in a test and nothing about it depends on a page being open.
 
 ```mermaid
 flowchart TB
@@ -224,10 +224,10 @@ flowchart TB
 
 | Asked before | Stops |
 |---|---|
-| a click (`click`, `src/bombadil/browserd/leaving.py:678`) | a button whose name begins or ends with an act that leaves (Send, Post, Pay, Submit, Accept, Share, Delete my account), or has it after a connector ("Save & send"). A link only when the whole name is the act, because a link is a way to somewhere |
-| Enter or Space (`enter`, `src/bombadil/browserd/leaving.py:691`) | whatever that key would press: the form's own button, or a message box where Enter sends. In a box of several lines Enter is a stop unless the site's row says it only makes a new line |
-| typing (`typing`, `src/bombadil/browserd/leaving.py:726`) | a sign-in, a code, a card number, a file, a puzzle, and a page where other people see each letter as it is typed |
-| opening an address (`opening`, `src/bombadil/browserd/leaving.py:759`) | an address that answers for the person when it is merely opened, such as a mail's accept link |
+| a click (`click`, `src/bombadil/browserd/leaving.py:783`) | a button whose name begins or ends with an act that leaves (Send, Post, Pay, Submit, Accept, Share, Delete my account), or has it after a connector ("Save & send"). A link only when the whole name is the act, because a link is a way to somewhere |
+| Enter or Space (`enter`, `src/bombadil/browserd/leaving.py:796`) | whatever that key would press: the form's own button, or a message box where Enter sends. In a box of several lines Enter is a stop unless the site's row says it only makes a new line |
+| typing (`typing`, `src/bombadil/browserd/leaving.py:832`) | a sign-in, a code, a card number, a file, a puzzle, and a page where other people see each letter as it is typed |
+| opening an address (`opening`, `src/bombadil/browserd/leaving.py:865`) | an address that answers for the person when it is merely opened, such as a mail's accept link |
 
 The table is `share/bombadil/leaving.toml`: 38 sites by name, general words in 20 languages, and a few lists for boxes, puzzles and cookie banners. All languages are tried on every page, because the language a page says it is in is only its word for it.
 
@@ -267,7 +267,7 @@ Rule 5 of the everyday work brief says that other people's words are read and ne
 - a link that stood on a page the machine looked at, or a page they were on, letter for letter;
 - a web search at Google, Bing or DuckDuckGo.
 
-Anything else is refused with a sentence that says so and what to do: search for it, or ask the person for the address. What was typed and seen is kept in memory with the conversation and nowhere else (`Talk`, `src/bombadil/browserd/tools.py:378`). What the turn has read is the same ledger that mail and connections use, so a mail read before a page counts too. This is a rule and not a wall as well: clicking a link on a page is still possible, and the agent's shell can reach the network.
+Anything else is refused with a sentence that says so and what to do: search for it, or ask the person for the address. What was typed and seen is kept in memory with the conversation and nowhere else (`Talk`, `src/bombadil/browserd/tools.py:421`). What the turn has read is the same ledger that mail and connections use, so a mail read before a page counts too. This is a rule and not a wall as well: clicking a link on a page is still possible, and the agent's shell can reach the network.
 
 ### What is kept and what is not
 
@@ -289,11 +289,11 @@ Each limit is inside the next one out, so that the innermost gives up first and 
 
 | Who waits | How long | Where |
 |---|---|---|
-| the service, for one act | 40 s | `ACT_S`, `src/bombadil/browserd/hands.py:58` |
-| agentd, for one act of the service | 45 s | `ACT_S`, `src/bombadil/browserd/tools.py:74` |
-| agentd, for one whole tool call with a hand to make first | 50 s | `CALL_S`, `src/bombadil/browserd/tools.py:73` |
-| os-mcp, for agentd | 55 s | `BROWSER_TIMEOUT`, `src/bombadil/browserd/tools.py:72` |
-| Codex, for os-mcp | 120 s | `TOOL_TIMEOUT_SEC`, `src/bombadil/providers.py:560` |
+| the service, for one act | 40 s | `ACT_S`, `src/bombadil/browserd/hands.py:64` |
+| agentd, for one act of the service | 45 s | `ACT_S`, `src/bombadil/browserd/tools.py:86` |
+| agentd, for one whole tool call with a hand to make first | 50 s | `CALL_S`, `src/bombadil/browserd/tools.py:85` |
+| os-mcp, for agentd | 55 s | `BROWSER_TIMEOUT`, `src/bombadil/browserd/tools.py:84` |
+| Codex, for os-mcp | 120 s | `TOOL_TIMEOUT_SEC`, `src/bombadil/providers.py:623` |
 
 | What ends by itself | After | Why |
 |---|---|---|
@@ -333,17 +333,17 @@ The fields of every op, the act answer, the state and the codes are in [CONNECT.
 
 | Name | Kind | What it is |
 |---|---|---|
-| `browser_open(url)`, `browser_look(find?)`, `browser_click(ref)`, `browser_type(ref, text, add?, enter?)`, `browser_key(key)`, `browser_scroll(to, ref?)`, `browser_read(start?)`, `browser_hand_over(why)` | os-mcp tools | `register`, `src/bombadil/browserd/tools.py:178`. They have no function that takes a script, a selector or a coordinate |
-| `browser-tool`, `browser-result` | messages on agentd's socket | os-mcp to agentd and back (`_browser_tool`, `src/bombadil/agentd.py:1710`). Accepted only for the turn that runs |
+| `browser_open(url)`, `browser_look(find?)`, `browser_click(ref)`, `browser_type(ref, text, add?, enter?)`, `browser_key(key)`, `browser_scroll(to, ref?)`, `browser_read(start?)`, `browser_hand_over(why)` | os-mcp tools | `register`, `src/bombadil/browserd/tools.py:204`. They have no function that takes a script, a selector or a coordinate |
+| `browser-tool`, `browser-result` | messages on agentd's socket | os-mcp to agentd and back (`_browser_tool`, `src/bombadil/agentd.py:2147`). Accepted only for the turn that runs |
 | `wheel` | message | agentd to every client: `{"type": "wheel", "on", "line", "host"}` at every change, and in the greeting while it is on. A client sends `{"type": "wheel", "op": "done"}`, which counts only from the person |
-| `hands_begin`, `hands_open`, `hands_look`, `hands_click`, `hands_type`, `hands_key`, `hands_scroll`, `hands_read`, `hands_over`, `hands_watch`, `hands_end` | ops on `browserd.sock` | `ARGS`, `src/bombadil/browserd/hands.py:98`. Refused to a process inside a turn |
+| `hands_begin`, `hands_open`, `hands_look`, `hands_click`, `hands_type`, `hands_key`, `hands_scroll`, `hands_read`, `hands_over`, `hands_watch`, `hands_end` | ops on `browserd.sock` | `ARGS`, `src/bombadil/browserd/hands.py:107`. Refused to a process inside a turn |
 | `continue` | a prompt | an ordinary turn. The row's button sends that word and nothing else |
-| `share/bombadil/leaving.toml` | table | the guard. Its path comes from `paths.leaving_table` (`src/bombadil/paths.py:136`), with no environment variable on purpose: the agent could set one |
+| `share/bombadil/leaving.toml` | table | the guard. Its path comes from `paths.leaving_table` (`src/bombadil/paths.py:162`), with no environment variable on purpose: the agent could set one |
 | `BOMBADIL_REDUCE_MOTION` | environment, agentd | no glide and no fade |
 | `BOMBADIL_DEVTOOLS_PORT` | environment, the service | the port of the panel's Chromium |
 | `BOMBADIL_BAR_INJECT` | environment, the bar | lets `desk inject` show a `wheel` message in a test. Without it an injected one is dropped, so that nothing but agentd says who has the browser |
 
-"send it" while the pointer waits on a button does not open the Mail window and does not press. It answers "Sending is yours. It's under the pointer." (`SEND_LINE`, `src/bombadil/launcher.py:121`).
+"send it" while the pointer waits on a button does not open the Mail window and does not press. It answers "Sending is yours. It's under the pointer." (`SEND_LINE`, `src/bombadil/launcher.py:142`).
 
 ## Where state lives
 
@@ -361,7 +361,7 @@ The service is the user unit `bombadil-browserd.service` ([session services](ses
 
 ## Principles it keeps
 
-- [The person's press reaches people](../principles.md#the-persons-press-reaches-people): no press, no Enter and no typing goes out before the guard was asked (`_judge`, `src/bombadil/browserd/hands.py:794`), and a press is judged again with nothing between the answer and the input (`_press`, `src/bombadil/browserd/hands.py:970`). The trap is a new act that presses something by another way, such as submitting a form by script. An act that skips the guard is a send tool under another name.
+- [The person's press reaches people](../principles.md#the-persons-press-reaches-people): no press, no Enter and no typing goes out before the guard was asked (`_judge`, `src/bombadil/browserd/hands.py:946`), and a press is judged again with nothing between the answer and the input (`_press`, `src/bombadil/browserd/hands.py:1162`). The trap is a new act that presses something by another way, such as submitting a form by script. An act that skips the guard is a send tool under another name.
 - [The person is a passenger](../principles.md#the-person-is-a-passenger): every act is shown before it happens, and the glide is there to give the eye time and not for looks. The trap is making it faster by leaving the pointer out.
 - [Colour says who](../principles.md#colour-says-who): orange is the machine. The frame goes the moment the browser is the person's. The trap is an orange mark that stays on a page the person holds; only the pointer on a button they still have to press may.
 - [Quiet at rest](../principles.md#quiet-at-rest): the frame does not move and the mouse is not polled, so a page the hands rest on costs no drawing and no wake-ups beyond one question every 20 s.
@@ -374,10 +374,10 @@ The service is the user unit `bombadil-browserd.service` ([session services](ses
 
 **A new act** (hover, drag, go back):
 
-1. Write it as a method of `Hand` beside `click` (`src/bombadil/browserd/hands.py:950`), run through `act`, which gives it the lock, the time limit and the cancel on takeover. Say what it is doing with `_do` before anything moves, so that the line and the label are true.
+1. Write it as a method of `Hand` beside `click` (`src/bombadil/browserd/hands.py:1138`), run through `act`, which gives it the lock, the time limit and the cancel on takeover. Say what it is doing with `_do` before anything moves, so that the line and the label are true.
 2. Ask the guard with `_judge` before it, and again right before the input goes out. If it can press, it goes through `_press` or `_key`.
 3. Send input only through `HandTab`'s marked functions (`hover`, `press`, `wheel`, `key`). Input without the mark takes the browser away from the machine in the middle of its own act.
-4. Add the op to `ARGS` in `src/bombadil/browserd/hands.py:98` and an `_op_` function that checks each argument. The service refuses arguments it does not know.
+4. Add the op to `ARGS` in `src/bombadil/browserd/hands.py:107` and an `_op_` function that checks each argument. The service refuses arguments it does not know.
 5. Add it to `OPS`, `TOOLS`, `DID` and `doing_line` in `src/bombadil/browserd/tools.py`, register the tool there, and give the narrator its words (`src/bombadil/narrate.py:897`).
 6. If its input or its answer holds typed text or page words, make sure `kept_input` or `NOT_KEPT` covers it.
 7. Tests: the act in `tests/test_hands_chromium.py`, the tool in `tests/test_browser_tools.py`, the count of tools in `tests/test_mcp_server.py`. Then the op table in [CONNECT.md](../CONNECT.md#the-browser-hands).

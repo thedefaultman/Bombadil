@@ -569,7 +569,7 @@ Every mode runs the common checks. The catalogue, with every check name, is in
   name the smoke typed. A sign-in that turns ready with no `persona.toml` puts the first-run card up and writes
   the file, and the mail and notification blocks sign in on the stand-in before the voice block does. So the
   smoke removes the file itself: `forget_persona` (`bombadil-smoke:359`) runs in every mode but `undo` and `update`, after
-  the notification checks and before the sign-in block (`bombadil-smoke:568`), and `no-persona-before-voice`
+  the notification checks and before the sign-in block (`bombadil-smoke:655`), and `no-persona-before-voice`
   does not fail on a second run in a VM that stays up (`vmsmoke`). What stays: in `install` the installer
   carries `~/.config/bombadil` to the disk (it is on `install/carry.list`, and on the encrypted plan's own
   list), so the installed system starts with the name the smoke typed and the voice card does not ask again

@@ -223,7 +223,7 @@ can (see Known gaps).
 
 A run also reports pytest warnings, each a stray thread exception in a test stand-in. One
 appears in every run: a `BrokenPipeError` in the `serve` function of the `_agentd` stand-in
-(`tests/test_mcp_server.py`, line 148, the greeting's `conn.sendall`). It writes its greeting after the
+(`tests/test_mcp_server.py`, line 149, the greeting's `conn.sendall`). It writes its greeting after the
 client has hung up, and pytest reports it against
 `test_without_a_turn_the_job_tool_says_so_and_asks_nobody` (seen again on 2026-11-08: 32 passed, 1
 warning, on 2026-11-09: 46 passed, 1 warning, and on 2026-11-12: 48 passed, 1 warning). The other appears sometimes: a `PytestUnhandledThreadExceptionWarning` from the `_browse` thread
@@ -1560,9 +1560,9 @@ Each of these was verified in the files named. Defects of the product are in
   pytest reports as a warning in every run. The stand-in browser in `tests/test_signin.py` sometimes leaves
   an `http.client.IncompleteRead` in its `_browse` thread, which pytest reports as a second warning.
 - agentd's handling of a coding tool's hook line has no unit test. No test sends `dev-signal` to a running
-  `AgentD` (`src/bombadil/agentd.py:753`), and none reads the `kind: "dev"` row that `_dev_signals` writes to the
-  turn log when a session ends on its own (`agentd.py:957`) or the line `bombadil history` prints for it
-  (`src/bombadil/watch.py:279`). `Dev.signal` is tested on its own in `tests/test_dev.py`, and the desktop test
+  `AgentD` (`src/bombadil/agentd.py:801`), and none reads the `kind: "dev"` row that `_dev_signals` writes to the
+  turn log when a session ends on its own (`agentd.py:1020`) or the line `bombadil history` prints for it
+  (`src/bombadil/watch.py:284`). `Dev.signal` is tested on its own in `tests/test_dev.py`, and the desktop test
   sends real hooks through `bin/bombadil-signal`.
 - The repository has no pre-commit file. The Packages workflow (`.github/workflows/packages.yml`) runs the packaging
   and release tests, `tests/repo/run.sh` and `docs/tools/check_docs.py` on every pull request and every push to `main`,
