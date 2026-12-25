@@ -375,6 +375,198 @@ def test_sessions_started_by_hand_are_listed_as_yours(projects):
     assert "yours/gone" not in d.sessions
 
 
+# -- what Codex says, which is not quite what Claude says --
+
+def _codex(d, event, turn="", **kw):
+    m = {"type": "dev-signal", "tool": "codex", "event": event, "turn_id": turn, "session_id": "main",
+         "dev_id": "bombadil/reviewer", **kw}
+    return d.signal(m)
+
+
+def _rollout(path, *turns):
+    """A Codex rollout as it grows: (turn, error message or None) for each turn that has ended."""
+    events = []
+    for turn, error in turns:
+        events.append({"type": "event_msg", "payload": {"type": "task_started", "turn_id": turn}})
+        done = {"type": "task_complete", "turn_id": turn, "last_agent_message": None}
+        if error:
+            done["error"] = {"message": error, "codex_error_info": "other"}
+        events.append({"type": "event_msg", "payload": done})
+    path.write_text("".join(json.dumps(e) + "\n" for e in events))
+    return str(path)
+
+
+def test_codex_notify_ends_only_the_turn_that_is_in_hand(projects):
+    d, _, _ = _dev()
+    d.open("codex", "bombadil", "reviewer")
+    s = d.sessions["bombadil/reviewer"]
+    _codex(d, "UserPromptSubmit", "t1", text="fix the login bug")
+    # A title or a subagent has its own thread and its own turn: it says nothing about this one.
+    assert _codex(d, "agent-turn-complete", "title-turn", session_id="title",
+                  text='{"title": "Fix the login bug"}') is None
+    _codex(d, "agent-turn-complete", "sub-turn", session_id="sub", text="sub done")
+    _codex(d, "agent-turn-complete", "", text="no turn at all")
+    assert (s.state, s.last, d.line()) == ("working", "", "")
+    _codex(d, "Stop", "t1", text="Fixed it.")
+    # Its notify says the same again, and adds nothing.
+    assert _codex(d, "agent-turn-complete", "t1", text="Fixed it.") is None
+    assert (s.state, s.lines) == ("done", ["› fix the login bug", "✓ Fixed it."])
+    # The other way round is one line too: notify first, then the Stop hook.
+    _codex(d, "UserPromptSubmit", "t2", text="and the docs")
+    _codex(d, "agent-turn-complete", "t2", text="Docs done.")
+    _codex(d, "Stop", "t2", text="Docs done.")
+    assert s.lines[-3:] == ["✓ Fixed it.", "› and the docs", "✓ Docs done."]
+    # `/review` ends with a notify from a thread of its own, on the turn the prompt began.
+    _codex(d, "UserPromptSubmit", "r1", text="Review the current code changes.")
+    _codex(d, "agent-turn-complete", "r1", session_id="review-thread", text="One harmless change.")
+    assert (s.state, s.last) == ("done", "One harmless change.")
+
+
+def test_a_codex_started_by_hand_gets_no_row_from_a_notify(projects):
+    d, _, _ = _dev()
+    d.signal({"event": "agent-turn-complete", "tool": "codex", "session_id": "title", "turn_id": "x",
+              "text": '{"title": "Fix it"}', "cwd": str(projects / "myapp")})
+    assert d.sessions == {}
+    d.signal({"event": "UserPromptSubmit", "tool": "codex", "session_id": "main", "turn_id": "r1", "text": "review",
+              "cwd": str(projects / "myapp")})
+    d.signal({"event": "agent-turn-complete", "tool": "codex", "session_id": "review-thread", "turn_id": "r1",
+              "text": "Fine.", "cwd": str(projects / "myapp")})
+    assert list(d.sessions) == ["yours/main"]
+    assert (d.sessions["yours/main"].state, d.sessions["yours/main"].last) == ("done", "Fine.")
+
+
+def test_a_codex_turn_that_fails_turns_red_from_its_rollout(projects, tmp_path):
+    t = [1000.0]
+    d, _, _ = _dev(clock=lambda: t[0])
+    d.open("codex", "bombadil", "reviewer")
+    s = d.sessions["bombadil/reviewer"]
+    file = tmp_path / "rollout.jsonl"
+    path = _rollout(file, ("t0", "an older failure"))
+    _codex(d, "UserPromptSubmit", "t1", text="go", transcript_path=path)
+    d.check()
+    assert s.state == "working"   # an earlier turn's error is not this one's
+    _rollout(file, ("t0", "an older failure"), ("t1", None))
+    d.check()
+    assert s.state == "working"   # this one ended well: the Stop hook says so
+    _rollout(file, ("t1", "You've hit your usage limit. Try again later."))
+    t[0] += 5
+    d.check()
+    assert (s.state, s.unseen, s.since) == ("failed", True, t[0])
+    assert s.last == "You've hit your usage limit. Try again later."
+    assert d.line() == "reviewer on Bombadil stopped: You've hit your usage limit. Try again later."
+    assert s.lines[-1] == "✗ You've hit your usage limit. Try again later."
+    t[0] += 5
+    d.check()
+    assert s.since == t[0] - 5   # told once
+    # An API's whole answer is kept as JSON: only what it says is shown. A fresh read of the registry knows the
+    # turn, as agentd restarting does.
+    _codex(d, "UserPromptSubmit", "t2", text="again", transcript_path=path)
+    d2, z2, _ = _dev()
+    z2.running.add(d2.sessions["bombadil/reviewer"].zellij)
+    _rollout(file, ("t2", json.dumps({"error": {"message": "bad input thing", "type": "invalid_request_error"}})))
+    d2.check()
+    assert (d2.sessions["bombadil/reviewer"].state, d2.sessions["bombadil/reviewer"].last) == ("failed", "bad input thing")
+
+
+def test_a_rollout_that_cannot_be_read_changes_nothing(tmp_path):
+    fifo = tmp_path / "fifo"
+    os.mkfifo(fifo)
+    assert dev.turn_error(str(tmp_path / "nothing"), "t1") is None
+    assert dev.turn_error(str(fifo), "t1") is None and dev.turn_error(str(tmp_path), "t1") is None
+    half = tmp_path / "half.jsonl"
+    half.write_text('ut off", "turn_id": "t1", "type": "task_complete"}\n{"not": "one"}\n"task_complete"\n')
+    assert dev.turn_error(str(half), "t1") is None
+
+
+def test_codex_asks_when_the_question_is_put(projects):
+    d, _, _ = _dev()
+    d.open("codex", "bombadil", "reviewer")
+    s = d.sessions["bombadil/reviewer"]
+    q = {"questions": [{"question": "Which indent width?"}]}
+    # The blocking question (plan mode): asked while its dialog is open, working once it is answered.
+    _codex(d, "UserPromptSubmit", "t1", text="plan this")
+    _codex(d, "PreToolUse", "t1", tool_name="request_user_input", tool_input=q)
+    assert (s.state, s.last, d.line()) == ("asked", "Which indent width?", "reviewer on Bombadil: Which indent width?")
+    _codex(d, "PostToolUse", "t1", tool_name="request_user_input", tool_input=q)
+    assert s.state == "working"
+    _codex(d, "Stop", "t1", text="Planned.")
+    assert s.state == "done"
+    # The async one returns at once: its own tool call and the turn's end leave the question open.
+    q = {"questions": [{"question": "Tabs or spaces?"}]}
+    _codex(d, "UserPromptSubmit", "t2", text="go")
+    _codex(d, "PreToolUse", "t2", tool_name="request_user_input_async", tool_input=q)
+    _codex(d, "PostToolUse", "t2", tool_name="request_user_input_async", tool_input=q)
+    assert (s.state, s.lines.count("? Tabs or spaces?")) == ("asked", 1)
+    _codex(d, "Stop", "t2", text="I asked you a question.")
+    assert (s.state, s.last, s.unseen) == ("asked", "Tabs or spaces?", True)
+    assert d.line() == "reviewer on Bombadil: Tabs or spaces?"
+    # Answering is the next prompt.
+    _codex(d, "UserPromptSubmit", "t3", text="Tabs")
+    _codex(d, "Stop", "t3", text="Tabs it is.")
+    assert (s.state, s.last) == ("done", "Tabs it is.")
+    # It goes on working after asking (other tools run), and the question is still there at the end.
+    _codex(d, "UserPromptSubmit", "t4", text="and this")
+    _codex(d, "PreToolUse", "t4", tool_name="request_user_input_async", tool_input=q)
+    _codex(d, "PostToolUse", "t4", tool_name="Bash")
+    assert s.state == "working"
+    _codex(d, "Stop", "t4", text="Done for now.")
+    assert (s.state, s.last) == ("asked", "Tabs or spaces?")
+    # Esc is an answer of its own.
+    _codex(d, "UserPromptSubmit", "t5", text="stop that")
+    _codex(d, "PreToolUse", "t5", tool_name="request_user_input_async", tool_input=q)
+    _codex(d, "Interrupt", "t5")
+    assert (s.state, s.question) == ("idle", "")
+
+
+def test_a_codex_subagent_never_wakes_a_session_that_finished(projects):
+    d, _, _ = _dev()
+    d.open("codex", "bombadil", "reviewer")
+    s = d.sessions["bombadil/reviewer"]
+    _codex(d, "UserPromptSubmit", "t1", text="delegate")
+    _codex(d, "PostToolUse", "sub-turn", tool_name="Bash", agent_id="a1")
+    assert s.state == "working"
+    _codex(d, "Stop", "t1", text="Done.")
+    _codex(d, "PostToolUse", "sub-turn", tool_name="Bash", agent_id="a1")   # it can outlive the turn
+    assert (s.state, s.last) == ("done", "Done.")
+    # An approval a subagent asks for is still yours, and the approved call settles it.
+    _codex(d, "UserPromptSubmit", "t2", text="again")
+    _codex(d, "PermissionRequest", "sub-turn", tool_name="Bash", tool_input={"description": "Run it"}, agent_id="a1")
+    assert (s.state, s.last) == ("asked", "Run it?")
+    _codex(d, "PostToolUse", "sub-turn", tool_name="Bash", agent_id="a1")
+    assert s.state == "working"
+    _codex(d, "Stop", "t2", text="Done.")
+    _codex(d, "PermissionRequest", "sub-turn", tool_name="Bash", tool_input={"description": "Run it"}, agent_id="a1")
+    _codex(d, "PostToolUse", "sub-turn", tool_name="Bash", agent_id="a1")
+    assert s.state == "idle"
+    # Claude's subagents are not Codex's: a Claude one still wakes the dot.
+    d.open("claude", "bombadil", "builder")
+    d.signal({"event": "Stop", "tool": "claude", "dev_id": "bombadil/builder", "text": "Done."})
+    d.signal({"event": "PostToolUse", "tool": "claude", "dev_id": "bombadil/builder", "agent_id": "a2"})
+    assert d.sessions["bombadil/builder"].state == "working"
+
+
+def test_a_new_conversation_in_the_same_codex_replaces_its_row(projects):
+    d, _, _ = _dev()
+    me, start = os.getpid(), dev._pid_start(os.getpid())
+
+    def say(event, sid, pid=me, turn="", **kw):
+        d.signal({"event": event, "tool": "codex", "session_id": sid, "pid": pid, "pid_start": start,
+                  "turn_id": turn, "cwd": str(projects / "myapp"), **kw})
+
+    say("SessionStart", "first")
+    say("UserPromptSubmit", "first", turn="t1", text="hello")
+    say("Stop", "first", turn="t1", text="hi")
+    say("SessionStart", "elsewhere", pid=1)
+    # /clear, /new, /fork: nothing ends the old one; the new one's start (which can come after its prompt) does.
+    say("UserPromptSubmit", "second", turn="t2", text="after clear")
+    say("SessionStart", "second")
+    assert sorted(d.sessions) == ["yours/elsewhere", "yours/second"]
+    assert d.sessions["yours/second"].state == "working"
+    # A shared daemon (turned back on by the person) runs two at once: the one at work is left.
+    say("SessionStart", "third")
+    assert sorted(d.sessions) == ["yours/elsewhere", "yours/second", "yours/third"]
+
+
 def test_the_registry_is_what_the_wrapper_and_the_list_read(projects):
     d, _, _ = _dev()
     d.open("claude", "myapp")
@@ -446,6 +638,69 @@ def test_the_hook_program_spools_when_agentd_is_away_and_skips_the_machine(home)
     assert (m["tool"], m["event"], m["session_id"], m["text"]) == ("codex", "agent-turn-complete", "t-9", "All green.")
 
 
+def test_the_hook_program_says_what_codex_asks_in_the_same_words(home, tmp_path):
+    env = {"BOMBADIL_STATE": str(home / "state"), "BOMBADIL_RUNTIME": str(home / "run")}
+
+    def sent(payload, args=("codex",)):
+        assert _signal(list(args), json.dumps(payload), env).returncode == 0
+        return dev.take_spool()
+
+    base = {"hook_event_name": "PermissionRequest", "session_id": "s1", "turn_id": "t1", "cwd": "/w",
+            "transcript_path": "/w/rollout-s1.jsonl", "agent_id": "a1", "tool_name": "apply_patch"}
+    patch = ("*** Begin Patch\n*** Add File: /root/notes/outside.txt\n+hello\n"
+             "*** Update File: /root/notes/other.txt\n*** End Patch")
+    [m] = sent({**base, "tool_input": {"command": patch}})
+    assert (m["tool_name"], m["tool_input"]) == ("Edit", {"file_path": "/root/notes/outside.txt"})
+    assert (m["turn_id"], m["transcript_path"], m["agent_id"]) == ("t1", "/w/rollout-s1.jsonl", "a1")
+    assert dev.asked_text(m) == "allow editing outside.txt?"
+    [m] = sent({**base, "tool_input": {"command": "*** Begin Patch\n*** Delete File: old.py\n*** End Patch"}})
+    assert dev.asked_text(m) == "allow deleting old.py?"
+    # Codex's async question has a `title` where the others have a `question`.
+    [m] = sent({**base, "hook_event_name": "PreToolUse", "tool_name": "request_user_input_async",
+                "tool_input": {"questions": [{"title": "Tabs or spaces?", "options": ["Tabs", "Spaces"]}]}})
+    assert dev.asked_text(m) == "Tabs or spaces?"
+    # `/review` ends in JSON: its own summary is what a person reads.
+    review = {"findings": [], "overall_correctness": "patch is correct", "overall_explanation": "Looks fine."}
+    note = {"type": "agent-turn-complete", "thread-id": "r", "turn-id": "t9", "cwd": "/w",
+            "last-assistant-message": json.dumps(review)}
+    [m] = sent({}, args=("codex-notify", json.dumps(note)))
+    assert (m["turn_id"], m["text"]) == ("t9", "Looks fine.")
+    [m] = sent({}, args=("codex-notify", json.dumps({**note, "last-assistant-message": '{"a": 1}'})))
+    assert m["text"] == '{"a": 1}'
+
+
+def test_the_hook_program_leaves_out_the_threads_codex_runs_for_itself(home, tmp_path):
+    env = {"BOMBADIL_STATE": str(home / "state"), "BOMBADIL_RUNTIME": str(home / "run")}
+
+    def thread(name, source):
+        path = tmp_path / f"rollout-2026-{name}.jsonl"
+        path.write_text(json.dumps({"type": "session_meta", "payload": {"source": source}}) + "\n")
+        return str(path)
+
+    def sent(event="UserPromptSubmit", sid="main", path=None):
+        payload = {"hook_event_name": event, "session_id": sid, "cwd": "/w", "transcript_path": path}
+        assert _signal(["codex"], json.dumps(payload), env).returncode == 0
+        return [m["event"] for m in dev.take_spool()]
+
+    # The title writer keeps no rollout at all.
+    for event in ("SessionStart", "UserPromptSubmit", "Stop", "SessionEnd"):
+        assert sent(event, path=None) == [], event
+    # The reviewer of an approval has its own, and says what it is; it speaks for the session it reviews.
+    guardian = thread("guardian", {"subagent": {"other": "guardian"}})
+    for event in ("SessionStart", "UserPromptSubmit", "Stop"):
+        assert sent(event, path=guardian) == [], event
+    # `/review` is the person's, a subagent's tool calls are the session's work, and so is the person's own.
+    assert sent(path=thread("review", {"subagent": "review"})) == ["UserPromptSubmit"]
+    child = thread("child", {"subagent": {"thread_spawn": {"parent_thread_id": "main"}}})
+    assert sent("PostToolUse", path=child) == ["PostToolUse"]
+    assert sent(path=thread("main", "cli")) == ["UserPromptSubmit"]
+    assert sent(path=str(tmp_path / "rollout-2026-gone.jsonl")) == ["UserPromptSubmit"]
+    # Claude's payload has no such thing to say.
+    payload = json.dumps({"hook_event_name": "Stop", "session_id": "s1", "cwd": "/w", "transcript_path": None})
+    assert _signal(["claude"], payload, env).returncode == 0
+    assert [m["event"] for m in dev.take_spool()] == ["Stop"]
+
+
 def test_managed_hooks_cover_the_events_the_dots_need():
     claude = json.loads((PAYLOAD / "etc/claude-code/managed-settings.d/50-bombadil.json").read_text())
     hooks = claude["hooks"]
@@ -456,12 +711,17 @@ def test_managed_hooks_cover_the_events_the_dots_need():
     assert hooks["PreToolUse"][0]["matcher"] == "AskUserQuestion"
     import tomllib
     codex = tomllib.loads((PAYLOAD / "etc/codex/requirements.toml").read_text())
-    for ev in ("SessionStart", "UserPromptSubmit", "PermissionRequest", "PostToolUse", "Stop", "Interrupt",
-               "SessionEnd"):
+    for ev in ("SessionStart", "UserPromptSubmit", "PermissionRequest", "PostToolUse", "PreToolUse", "Stop",
+               "Interrupt", "SessionEnd"):
         assert codex["hooks"][ev][0]["hooks"][0]["command"] == "bombadil-signal codex", ev
+    # Codex asks through these two tools and no other event says so.
+    assert codex["hooks"]["PreToolUse"][0]["matcher"] == "request_user_input|request_user_input_async"
+    assert codex["features"]["hooks"] is True   # a person's config or --disable cannot switch the hooks off
     system = tomllib.loads((PAYLOAD / "etc/codex/config.toml").read_text())
     assert system["notify"] == ["bombadil-signal", "codex-notify"]
     assert system["check_for_update_on_startup"] is False and system["tui"]["notification_method"] == "osc9"
+    # A shared daemon would outlive the window, go on working, and report every codex as the first one started.
+    assert system["features"]["daemon_auto_start"] is False
     assert not (PAYLOAD / "etc/skel/.codex").exists()   # a skel copy is never updated on an install
 
 

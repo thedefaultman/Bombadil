@@ -177,6 +177,8 @@ The word `stopped` is for the exit codes -2, -15 and -9. A command's exit code i
 
 A coding session ([coding sessions](coding-sessions.md)) is the vendor's own tool in a zellij session that `agentd` starts. It is not a unit of this page. It has to outlive `agentd`, the bar and the compositor, so it runs in a transient systemd scope of its own.
 
+A `codex` typed into a plain terminal is not one of them and is meant to end with its window. `/etc/codex/config.toml` sets `features.daemon_auto_start = false`, so Codex starts no shared daemon or updater beside it that would outlive the window and go on working with no dot to show it (checked with the Codex CLI 0.180.0 by closing the terminal in the middle of a turn; no test does this).
+
 | Part | What it is | Where |
 |---|---|---|
 | The scope | `Dev._launch_now` runs `systemd-run --user --scope --quiet --collect --expand-environment=no --unit=bombadil-dev-<project>-<role>-<run> --slice=bombadil-dev-<project>.slice -- zellij ... attach --create-background bombadil-<project>-<role> --close-on-exit -- bombadil dev run <key>`. The scope is outside `bombadil-agentd.service`, the bar and the compositor, so a restart of the daemon, of the bar (Super+Ctrl+Esc) or a crash of the compositor is meant to leave the session running. The daemon unit's `KillMode=process` is not what does it. Only a restart of `agentd` has a check, and that one runs with no scope (see [what is checked](#what-is-checked-and-what-is-not)) | `dev.py:423-454`, the flags are `procs.SCOPE` (`procs.py:139`) |
