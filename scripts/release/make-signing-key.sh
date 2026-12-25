@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Makes the key that signs Bombadil's packages and images. Run it once, on your own computer, with GnuPG
 # installed (Linux, macOS, or WSL on Windows). Not in CI, and not on a machine other people use.
+# On Windows use WSL and keep the folder in the Linux home (not under /mnt/c): Git Bash and the Windows drives
+# cannot keep a folder private, so the script stops before it asks for anything.
 #
 #   scripts/release/make-signing-key.sh [DIR]          DIR defaults to ./bombadil-signing-key
 #
@@ -41,23 +43,63 @@ if [[ -e "$out" ]]; then
   exit 1
 fi
 
-passphrase="${BOMBADIL_KEY_PASSPHRASE:-}"
-if [[ -z "$passphrase" ]]; then
-  [[ -t 0 ]] || { echo "Error: this asks for a passphrase and needs a terminal" >&2; exit 1; }
-  echo "Choose a passphrase for the backup of the master key. You will need it only to extend or replace the signing subkey."
-  echo "Keep it where you keep other passwords. Nothing shows as you type."
-  read -r -s -p "Passphrase: " passphrase; echo
-  read -r -s -p "Again: " again; echo
-  [[ "$passphrase" == "$again" ]] || { echo "Error: the two did not match, so nothing was made" >&2; exit 1; }
-  unset again
-fi
-[[ ${#passphrase} -ge 12 ]] || { echo "Error: the passphrase is under 12 characters, so nothing was made" >&2; exit 1; }
+die() { echo "Error: $*" >&2; exit 1; }
+
+# A key is only as private as the folder it is made in, so before anything is asked or made: can this computer keep
+# a folder and a file private (700 and 600), where the secrets will be made and where they will be written? Git Bash
+# on Windows cannot, and neither can a Windows drive seen from WSL (/mnt/c).
+mode_of() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1" 2>/dev/null; }
+keeps_private() {   # DIR: true when a folder and a file made in DIR stay readable by the owner alone
+  local dir="$1" probe ok=1
+  probe="$(mktemp -d "$dir/.bombadil-probe.XXXXXX" 2>/dev/null)" || return 1
+  if chmod 700 "$probe" 2>/dev/null && mkdir -m 700 "$probe/d" 2>/dev/null \
+     && : > "$probe/f" && chmod 600 "$probe/f" 2>/dev/null \
+     && [[ "$(mode_of "$probe")" == 700 && "$(mode_of "$probe/d")" == 700 && "$(mode_of "$probe/f")" == 600 ]]; then
+    ok=0
+  fi
+  rm -rf "$probe"
+  return "$ok"
+}
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*)
+    die "this is Git Bash (or another Windows shell), which cannot keep a folder private, so nothing was made.
+Run it in WSL instead: open PowerShell, type  wsl  and then, in the Linux shell, run it from the Linux home:
+  bash make-signing-key.sh ~/bombadil-signing-key" ;;
+esac
+parent="$(dirname "$out")"
+[[ -d "$parent" ]] || die "the folder $parent does not exist, so nothing was made"
 
 # Everything secret is made in a folder that is gone when this ends, in a GnuPG home of its own, so the keys
 # you already have are not read or touched.
 work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
-chmod 700 "$work"
+cleanup() {
+  local h
+  for h in "$work/home" "$work/check" "$work/verify"; do
+    if [[ -d "$h" ]]; then GNUPGHOME="$h" gpgconf --kill gpg-agent >/dev/null 2>&1 || true; fi
+  done
+  rm -rf "$work"
+}
+trap cleanup EXIT
+chmod 700 "$work" 2>/dev/null || true
+keeps_private "$work" \
+  || die "this computer's temporary folder ($work) cannot keep a folder private, so nothing was made.
+That happens in Git Bash on Windows. Run it in WSL (open PowerShell, type  wsl) instead."
+keeps_private "$parent" \
+  || die "$parent cannot keep files private, so nothing was made. A Windows drive (/mnt/c in WSL) cannot.
+Choose a folder in the Linux home, for example  ~/bombadil-signing-key"
+
+passphrase="${BOMBADIL_KEY_PASSPHRASE:-}"
+if [[ -z "$passphrase" ]]; then
+  [[ -t 0 ]] || die "this asks for a passphrase and needs a terminal"
+  echo "Choose a passphrase for the backup of the master key. You will need it only to extend or replace the signing subkey."
+  echo "Keep it where you keep other passwords. Nothing shows as you type."
+  read -r -s -p "Passphrase: " passphrase; echo
+  read -r -s -p "Again: " again; echo
+  [[ "$passphrase" == "$again" ]] || die "the two did not match, so nothing was made"
+  unset again
+fi
+[[ ${#passphrase} -ge 12 ]] || die "the passphrase is under 12 characters, so nothing was made"
+
 export GNUPGHOME="$work/home"
 mkdir -m 700 "$GNUPGHOME"
 echo "allow-loopback-pinentry" > "$GNUPGHOME/gpg-agent.conf"
