@@ -99,6 +99,7 @@ def said(home, monkeypatch, brain, desk, bar, widgets_card, day_bar):  # noqa: F
     tt.vital(s)
     tt.drawn(s)
     tt.agent_says(s, monkeypatch)
+    tt.note_says(s, monkeypatch)
     tt.brain_says(s, brain, monkeypatch)
     tt.shell_says(s)
     tt.desk_says(s, desk, s.touched)
@@ -386,7 +387,8 @@ EXTRA = {"esc": {"install docker and set it up"}, "pause": {"tidy my downloads",
 GOES = {"How am I connected?": "picture", "Where did my disk go?": "picture", "How's the machine?": "widget",
         "pause Claude": "rest", "resume Claude": "rest", "undo": "undo", "desk": "desk", "brain": "brain",
         "where did this come from?": "whyhere", "why": "why", "!uname -r": "bang", "widgets": "widgets", "today": "messages",
-        "this computer": "picture", "lock": "lock", "set a password": "password", "bluetooth": "bluetooth"}
+        "this computer": "picture", "lock": "lock", "set a password": "password", "bluetooth": "bluetooth",
+        "note: Leo owns the empty state": "note"}
 
 
 def goes(text):

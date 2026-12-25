@@ -297,6 +297,26 @@ beats = [
 ]
 
 [[tip]]
+id = "note"
+section = "work"
+order = 8
+line = "Start with note: to keep a thought at once."
+words = "note: …"
+marks = []
+needs = []
+card = true
+tried_when = ["local:note"]
+captions = ["You ask", "It works", "You have it"]
+beats = [
+  { key = "super" },
+  { type = "note: Leo owns the empty state" },
+  { key = "enter", phase = 1 },
+  { stone = "rest", line = "Noting it", tag = "template" },
+  { stone = "rest", line = "Noted in Design review.", tag = "template", buttons = ["Undo"], phase = 2 },
+  { hold = 2500 },
+]
+
+[[tip]]
 id = "toolchain"
 section = "code"
 order = 1
