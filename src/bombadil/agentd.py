@@ -531,6 +531,7 @@ class AgentD:
         self._memory_before: list[str] | None = None
         self._notes_before: list[str] = []          # ... and the lines of memory.md that are no fact
         self._glimpse = ""                          # outside words the turn saw that its read list does not count
+        self._carried = ""                           # what the conversation it resumes had read from outside
         self._shell_at = ""                          # where the agent's shell is in the running turn, "" for home
         self._could_write = False                   # the turn ran something that can write a file
         self._forgot_by_tool: set[str] = set()      # what `forget` took out in this turn
@@ -2590,7 +2591,7 @@ class AgentD:
         """The newest thing this conversation has read from outside (a page, the screen, a download), "" when none."""
         reads = self.narrator.reads if self.narrator is not None else ()
         latest = next((r for r in reversed(reads) if r.outside), None)
-        return latest.label if latest is not None else self._glimpse or self._page
+        return latest.label if latest is not None else self._glimpse or self._page or self._carried
 
     def _since(self) -> float | None:
         """When the running turn began, for the memory's journal (turn numbers start over after an install)."""
@@ -4478,6 +4479,7 @@ class AgentD:
             self._outcome, self._overran, self._kept, self._followed = (None, "", ""), False, [], False
             self._learned, self._held_now, self._memory_before = [], [], None
             self._notes_before, self._glimpse, self._could_write, self._forgot_by_tool = [], "", False, set()
+            self._carried = ""
             self._shell_at = ""
             alone = self._alone(turn_id)
             talk = None if alone else self.session_id      # a routine starts a conversation of its own
@@ -4586,7 +4588,7 @@ class AgentD:
     async def turn(self, prompt: str):
         # The AI this turn was begun for (_worker), and its conversation. "use codex" can come while the restore
         # point is saved; that is for the next turn, so nothing below asks self.provider.
-        ai, was = self._turn_provider, self.session_id
+        ai, was, page = self._turn_provider, self.session_id, self._page
         shell = prompt.startswith("!")
         update = updates.is_update_prompt(prompt)
         self._update = up = update_turn.UpdateTurn() if update else None
@@ -4691,8 +4693,10 @@ class AgentD:
                       started=started, files=files)
             self._poke(kind="turn_end", n=n)
             return
-        # (A switch of AI cleared the conversation for the new one; this turn still resumes its own.)
+        # (A switch of AI cleared the conversation, and what it had read from outside, for the new one. This turn
+        # still resumes its own, so what that one had read still counts for it.)
         talk = self.session_id if ai is self.provider else was
+        self._carried = page if talk and not self._alone(self.current) else ""
         turn = providers.Turn(prompt=prompt, session_id=None if self._alone(self.current) else talk)
         files.cwd = str(turn.cwd)
         self.workdir.mkdir(parents=True, exist_ok=True)
@@ -4918,8 +4922,10 @@ class AgentD:
             if self._limit is not None:
                 # The account said no (providers.limit): not a failure of this ask. It waits for the limit
                 # to lift and runs again, and what it changed before that stays (Undo and Details too).
+                # (One the person switched away from, that had done nothing, runs on the AI now picked.)
                 again = self._requeued = not stopped and (self._turn_provider is self.provider
-                                                          or self.current in self._routines)
+                                                          or self.current in self._routines
+                                                          or not self._was_done(narrator))
                 if again:
                     ends = {"requeued": True}
                     line = self._cut_off_line(narrator)
@@ -5204,6 +5210,8 @@ class AgentD:
         routine = self._routines.get(self.current)
         if routine is not None:              # it is no ask of theirs, and runs again when they are away
             return f"“{routine.title}” stopped at {title}’s limit. It runs again once that has lifted."
+        if tp is not self.provider and not self._was_done(narrator):
+            return f"{title} is at its limit, so this goes to {self._title()}."
         if not narrator.done:
             return rest.words(r, title)["line"]
         return rest.cut_off(title, r, narrator.touched_text().removesuffix(" so far"))

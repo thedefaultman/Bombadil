@@ -698,7 +698,8 @@ def test_a_rule_from_the_year_one_costs_no_more_than_any_other(rule, monkeypatch
     looked, bounds = [], ics._Rule._bounds
     monkeypatch.setattr(ics._Rule, "_bounds", lambda self, period: looked.append(period) or bounds(self, period))
     got = read(cal(event("DTSTART:00010101T000000Z", f"RRULE:{rule}"), event(SOON, uid="two")))
-    assert got["dropped"] == 0 and len(looked) < 1000          # walked from the year one, it is 2,027 at the least
+    # Walked from the year one it is 2,027 at the least (but for the huge INTERVAL, which steps past the window).
+    assert got["dropped"] == 0 and len(looked) < 1000
     assert any(e["start"] == at(2027, 1, 4, 10) for e in got["events"])
 
 
