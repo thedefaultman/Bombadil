@@ -260,7 +260,8 @@ def test_undo_in_a_terminal_goes_through_agentd_when_it_is_there(home, word, mon
 
     threading.Thread(target=serve, daemon=True).start()
     try:
-        done = subprocess.run([sys.executable, str(BOMBADIL), word], capture_output=True, text=True, timeout=10)
+        done = subprocess.run([sys.executable, str(BOMBADIL), word], capture_output=True, text=True, timeout=10,
+                              check=False)
     finally:
         srv.close()
         path.unlink(missing_ok=True)

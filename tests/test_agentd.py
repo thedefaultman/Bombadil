@@ -749,8 +749,9 @@ async def test_a_second_restore_point_of_home_that_fails_is_said_on_the_line(hom
     await _ask(w, "!echo one")
     msgs = await _events_until(r, lambda m: m.get("kind") == "turn_end")
     said = [m["text"] for m in msgs if m.get("kind") == "error"]
-    assert said == ["your files cannot be put back after this turn: snapper failed (no space left). Restore point "
-                    "101 of your home folder still has them as they were before it."]
+    expected = ("your files cannot be put back after this turn: snapper failed (no space left). Restore point "
+                "101 of your home folder still has them as they were before it.")
+    assert said == [expected]
     w.close()
     server.cancel()
 
