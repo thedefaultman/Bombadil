@@ -1,0 +1,13 @@
+# An update that changes what GRUB reads (the menu scripts, the kernel arguments) takes effect on an installed
+# system: the menu is written again. The initramfs is mkinitcpio's own hook (usr/lib/initcpio/*).
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Path
+Target = etc/grub.d/*bombadil*
+Target = etc/default/grub.d/*bombadil*
+
+[Action]
+Description = Bombadil: writing the boot menu
+When = PostTransaction
+Exec = /usr/bin/bombadil-grub-config --if-installed

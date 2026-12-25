@@ -309,7 +309,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from . import (autopilot, browser, cards, config, dev, finder, homefix, hypr, launcher, narrate, notifications, outbox,
-               paths, procs, providers, rest, routines, signin, snapshots, sysmap, version, voice, watch)
+               paths, procs, providers, recovery_card, rest, routines, signin, snapshots, sysmap, version, voice, watch)
 from . import updates
 from .autopilot import Autopilot
 from .awake import Awake, jobs_work, sessions_work
@@ -489,6 +489,9 @@ class AgentD:
         self._after: dict[int, int] = {}                     # queued turn -> the turn that has to finish first
         self._offers: dict[int, dict] = {}                   # turn -> what the buttons under its closing line do
         self.voice = voice.Voice(self)
+        # The disk's recovery key card, and the line after a start that went back (recovery_card.py).
+        self.keycard = recovery_card.KeyCard(self)
+        self.recovered = recovery_card.Recovered(self)
         self._tasks: set[asyncio.Task] = set()      # local actions and stops running beside the reader
         self._files: TurnFiles | None = None        # what the running turn wrote and read
         self._poking: asyncio.Task | None = None    # the last note to the brain, still going
@@ -691,6 +694,10 @@ class AgentD:
                   "processes stands between a shell and a press", file=sys.stderr, flush=True)
         self._loop = asyncio.get_running_loop()
         self._say_recovered()
+        # A start that went back by itself first pauses what could redo the change, and then says so, before
+        # anybody is here to hear it and before any routine's time is looked at.
+        await self.recovered.hold_back()
+        self.recovered.say()
         server = await asyncio.start_unix_server(self._client, path=str(self.socket_path), limit=LINE_LIMIT)
         tasks = [asyncio.create_task(t) for t in (self._worker(), self._watch_apps(), self._mail_watch.run(),
                                                   self._connect_watch.run(), self._dev_signals(), self._dev_watch(),
@@ -809,6 +816,13 @@ class AgentD:
                                           "text": "Connecting a service is yours to do. It cannot be done from an "
                                                   "agent's turn."})
                 return
+            if (action is not None and action.kind in ("newkey", "showkey")
+                    and (msg.get("asked_by") or not await self._persons(writer))):
+                # The key opens the disk: a turn does not get the card, or a new one, by asking.
+                await self._send(writer, {"type": "event", "kind": "error",
+                                          "text": "The recovery key is yours to see. It cannot be asked for from an "
+                                                  "agent's turn."})
+                return
             if action is not None and action.kind == "noticed" and not await self._persons(writer):
                 # Hiding what Bombadil noticed is the person's to say, as every press on the card is. A turn may
                 # open the window, as it may open any app; what the person hid stays hidden.
@@ -876,7 +890,8 @@ class AgentD:
             self._background(self._updates_card())
         elif t == "local":
             action = _action(msg)
-            if action is not None:
+            # No button makes or shows a recovery key: only words the person typed do, checked above.
+            if action is not None and action.kind not in ("newkey", "showkey"):
                 self._background(self.local(action, str(msg.get("action")), via="button"))
         elif t == "details":
             self._background(self.details(msg.get("turn")))
@@ -905,6 +920,8 @@ class AgentD:
             await self.voice.handle(t, msg, writer)
             if t in ("bar", "presence"):
                 self._presence()
+            if t == "bar" and await self._persons(writer):
+                await self.keycard.on_bar(writer)
         elif t == "desk":
             await self._desk_op(msg, writer)
         elif t == "desk-tool":
@@ -933,6 +950,8 @@ class AgentD:
             await self._proposal_op(msg, writer)
         elif t == "card_action":
             self._background(self._card_action(msg, writer))
+        elif t in ("recovery_saved", "recovery_later"):
+            self._background(self.keycard.handle(t, writer, msg.get("card")))
         elif t == "notification":
             await self._notification(msg, writer)
         elif t == "notice_action":
@@ -1928,6 +1947,7 @@ class AgentD:
             self._notices_kick()
         elif msg["type"] == "notice_end":
             self.notifier.notice_ended(msg["id"])
+            self.recovered.notice_ended(msg["id"], bool(msg.get("room")))   # first: its line takes a free place
             self.autopilot.notice_ended(msg["id"], bool(msg.get("room")))
 
     def _notices_kick(self):
@@ -2271,6 +2291,14 @@ class AgentD:
             return
         if action.kind in ("autopilot", "kept", "hold"):
             await self._autopilot_word(action, typed)
+            return
+        if action.kind in ("newkey", "showkey"):
+            await self.event("local", turn=None, action=action.kind, phase="start", text=self.launcher.doing(action))
+            ok, text = await self.keycard.word(action.kind)
+            await self.event("local", turn=None, action=action.kind, phase="done", ok=ok, text=text)
+            self._log_line({"t": time.time(), "kind": "local", "prompt": typed, "action": action.kind,
+                            "target": action.target, "result": text, "ok": ok,
+                            **_local_keys(action, action.kind, via)})
             return
         if action.kind == "stop":
             of = self._turn_id()
@@ -4075,7 +4103,9 @@ class AgentD:
             result, stopped = {"text": routines.OVERRAN, "ok": False}, False
         extra = {"routine": routine.name,
                  "line": routines.closing(routine, result["text"]),
-                 "undo": snap is not None and bool(getattr(self.narrator, "system", False))} if routine else {}
+                 "undo": snap is not None and bool(getattr(self.narrator, "system", False)),
+                 # A step that cannot be undone is not counted as `system`; after a way back it must still count.
+                 "irreversible": bool(getattr(self.narrator, "irreversible", False))} if routine else {}
         self._log_line({"t": time.time(), "prompt": self._shown(self.current, prompt), "result": result["text"],
                         "ok": result["ok"], **extra,
                         "snapshot": snap.number if snap else None,

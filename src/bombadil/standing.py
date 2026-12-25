@@ -292,6 +292,7 @@ class Item:
     result: str = ""             # what it said at the end
     fails: int = 0               # runs of a routine that failed in a row
     waits: bool = False          # a routine whose time has come and that has not run yet
+    unfinished: bool = False     # a routine whose last run has not said how it went: running, or cut off
 
     @property
     def name(self) -> str:
@@ -555,7 +556,8 @@ class Standing:
                     paused=(folder / "paused").exists(), spoke=last.get("at"), failing=self._failing(folder),
                     when=text("When"), model=text("Model") == "yes", exact=text("Exact") == "yes",
                     tell=text("Tell") == "yes", ok=last.get("ok"), result=last.get("line", ""),
-                    fails=last.get("fails", 0), waits=kind == ROUTINE and (folder / "due").exists())
+                    fails=last.get("fails", 0), waits=kind == ROUTINE and (folder / "due").exists(),
+                    unfinished=last.get("unfinished", False))
 
     @staticmethod
     def _kept_run(folder: Path) -> str:
@@ -580,6 +582,8 @@ class Standing:
             out["line"] = clean(got["line"], MAX_WORDS)
         if isinstance(got.get("fails"), int):
             out["fails"] = max(0, got["fails"])
+        if got.get("unfinished") is True:
+            out["unfinished"] = True
         return out
 
     @staticmethod
@@ -727,7 +731,7 @@ class Standing:
             raise StandingError(f"Only “{old.title}” can be made again here, under that title.")
         if not still():
             raise StandingError(OVER)
-        new = replace(old, paused=False, spoke=None, ok=None, result="", fails=0, waits=False,
+        new = replace(old, paused=False, spoke=None, ok=None, result="", fails=0, waits=False, unfinished=False,
                       **{k: v for k, v in what.items() if v is not None})
         folder, triggers = self.folder(name), self._triggers(name)
         try:
@@ -1180,7 +1184,7 @@ class Standing:
             for f in ("due", "asked"):
                 (folder / f).unlink(missing_ok=True)
             try:
-                self._note_run(name, None, "", item.fails, self.now())
+                self._note_run(name, None, "", item.fails, self.now(), unfinished=True)
             except OSError as e:             # a full disk, which may be what this run is there to mend
                 print(f"standing: {name}: {e}", file=sys.stderr)
             return item, run
@@ -1198,7 +1202,7 @@ class Standing:
             if before.spoke is None:
                 (folder / "last.json").unlink(missing_ok=True)
             else:
-                self._note_run(name, before.ok, before.result, before.fails, before.spoke)
+                self._note_run(name, before.ok, before.result, before.fails, before.spoke, before.unfinished)
             self.mark_due(name)
             os.utime(folder / "due", (run.since, run.since))        # it keeps its place among those that wait
             if asked:
@@ -1241,11 +1245,15 @@ class Standing:
         item = self.get(name)
         return item is not None and (item.paused or max(item.fails, self._unsaved.get(name, 0)) >= GIVE_UP)
 
-    def _note_run(self, name: str, ok: bool | None, line: str, fails: int, at: float | None):
+    def _note_run(self, name: str, ok: bool | None, line: str, fails: int, at: float | None,
+                  unfinished: bool = False):
+        """`unfinished` is for the start of a run, until it says how it went (also: that the person stopped it)."""
         if at is None:
             return
-        self._write(self.folder(name) / "last.json",
-                    json.dumps({"at": at, "ok": ok, "line": clean(line, MAX_WORDS), "fails": fails}), 0o600)
+        last = {"at": at, "ok": ok, "line": clean(line, MAX_WORDS), "fails": fails}
+        if unfinished:
+            last["unfinished"] = True
+        self._write(self.folder(name) / "last.json", json.dumps(last), 0o600)
 
     def made_in(self, turn: int, since: float | None = None) -> list[Item]:
         """What a turn made, by its number: undoing the turn takes these back. `since` is when that turn began, when it

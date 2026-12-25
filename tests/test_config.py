@@ -43,3 +43,20 @@ def test_switching_provider_keeps_the_models(home):
     path.write_text('provider = "claude"\n[models]\ncodex = "gpt-x"\n')
     config.save_user("codex")
     assert config.load().model_for("codex") == "gpt-x" and config.load().provider == "codex"
+
+
+def test_switches_set_by_hand_stay_when_the_provider_changes(home):
+    path = config.user_config_path()
+    path.parent.mkdir(parents=True)
+    path.write_text('provider = "claude"\nrecovery = false\nsnapshots = false\n')
+    config.save_user("codex")
+    text = path.read_text()
+    assert "recovery = false" in text and "snapshots = false" in text
+
+
+def test_a_config_file_with_a_typo_is_left_out_instead_of_stopping_the_daemon(home, capsys):
+    path = config.user_config_path()
+    path.parent.mkdir(parents=True)
+    path.write_text('provider = "codex\n')
+    assert config.load().provider == "claude"
+    assert "not valid TOML" in capsys.readouterr().err

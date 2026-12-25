@@ -16,6 +16,8 @@ diag() {
   say "DIAG $1 programs: $(for n in Hyprland quickshell foot footclient zellij; do printf '%s=%s ' "$n" "$(pgrep -x "$n" | tr '\n' ,)"; done) agentd=$(pgrep -f agentd | head -3 | tr '\n' ,) chromium=$(pgrep -xc chromium)"
 }
 wait_for() { local n=$1; shift; for _ in $(seq "$n"); do "$@" && return 0; sleep 1; done; return 1; }
+# Ask the host (scripts/test-vm.sh) for a screenshot of the VM screen.
+shot() { say "SHOT $1"; sleep "${SHOT_WAIT:-8}"; }
 # bombadil.smoke          live checks, then power off
 # bombadil.smoke=install  live checks, install to /dev/vda, power off (the host then boots the disk)
 # bombadil.smoke=install-encrypted
@@ -23,6 +25,9 @@ wait_for() { local n=$1; shift; for _ in $(seq "$n"); do "$@" && return 0; sleep
 # bombadil.smoke=refresh  on a disk an older Bombadil installed: plant a marker in its home folder, refresh, power off
 # bombadil.smoke=install-update
 #                         the same as install, but the installed system starts as `update`
+# bombadil.smoke=install-recover
+#                         the installer alone, then the installed system starts as `recover`
+# bombadil.smoke=recover  on an installed system: break its desktop, let it fail to start, and watch it go back
 # bombadil.smoke=undo     on an installed system: its layout, then an undo round trip over a reboot
 # bombadil.smoke=update   on an installed system: a pacman update from a newer build the host serves, then an undo
 #                         round trip over a reboot that brings the old build back
@@ -33,10 +38,91 @@ say "START mode=${mode:-live}"
 # something else (the update), which is what the cmdline of the installed system names.
 installed_mode=undo
 if [[ "$mode" == install-update ]]; then mode=install; installed_mode=update; fi
+[[ "$mode" == install-recover ]] && installed_mode=recover
 # The installed system is tried through a round trip over a reboot in these modes: what plays a mail account or a
 # connection on the live stick does not run there.
 round_trip=""
 [[ "$mode" == undo || "$mode" == update ]] && round_trip=1
+
+uid=$(id -u user 2>/dev/null || echo 1000)
+run="/run/user/$uid"
+sock="$run/bombadil/agentd.sock"
+# Run a command inside the user's Hyprland session (the newest: one that was killed leaves its folder behind).
+# shellcheck disable=SC2010
+as_user() {
+  sudo -u user env HOME=/home/user XDG_RUNTIME_DIR="$run" \
+    HYPRLAND_INSTANCE_SIGNATURE="$(ls -t "$run/hypr" 2>/dev/null | head -1)" \
+    WAYLAND_DISPLAY="$(cd "$run" 2>/dev/null && ls wayland-* 2>/dev/null | grep -v lock | head -1)" "$@"
+}
+# A start that fails goes back (docs/contributing/vm-testing.md). The installed system takes a restore point, masks
+# greetd (so its desktop never comes up), adds a kernel argument that stands for a bad one, and restarts until GRUB
+# goes back by itself, which must boot without that argument and write the menu again. A file in the home folder, which
+# no undo rolls back, says which start this is; the log accumulates across the restarts. Nothing here needs the
+# desktop on the two starts that have none, so this runs before the checks of a desktop and ends the script.
+if [[ "$mode" == "recover" ]]; then
+  step_file=/home/user/.bombadil-smoke-recover
+  env_has() { grub-editenv /efi/grub/grubenv list | tee /dev/stderr | grep -qx "$1"; }
+  env_get() { grub-editenv /efi/grub/grubenv list | sed -n "s/^$1=//p"; }
+  env_matches() { grub-editenv /efi/grub/grubenv list | tee /dev/stderr | grep -Eq "$1"; }
+  desktop_up() { pgrep -x Hyprland >/dev/null && [[ -S "$sock" ]]; }
+  marked_good() { env_matches '^bombadil_good=[0-9]+$' && env_has bombadil_try=0 && test -e /var/lib/bombadil/recovery/armed; }
+  greetd_is() { local o; o=$(systemctl is-enabled greetd 2>&1); echo "$o"; [[ "$o" == "$1" ]]; }
+  # A restart within 30 seconds of power-on does not count against the start (it is one on purpose), so wait it out.
+  restart_after_a_moment() {
+    echo "$1" >"$step_file"; chown user: "$step_file"
+    while (( $(cut -d. -f1 /proc/uptime) < 45 )); do sleep 3; done
+    say "REBOOT pass=$ok fail=$fail"
+    [[ "${BOMBADIL_SMOKE_NO_POWEROFF:-}" ]] || systemctl reboot
+    exit 0
+  }
+  step=$(cat "$step_file" 2>/dev/null)
+  say "recover: start ${step:-first}"
+  case "${step:-}" in
+    "")
+      check recover-desktop-up wait_for 300 desktop_up
+      check recover-initramfs bash -c 'l=$(lsinitcpio /boot/initramfs-linux.img) && grep -q "usr/lib/bombadil/recover$" <<<"$l" && grep -q initrd.target.wants/bombadil-rollback.service <<<"$l" && grep -q "usr/lib/bombadil/bin/mv$" <<<"$l"'
+      check recover-menu bash -c 'grep -q "bombadil.rollback=" /efi/grub/grub.cfg && grep -q "bombadil-step" /efi/grub/grub.cfg'
+      check recover-marked wait_for 300 marked_good
+      check recover-kernel-line-kept wait_for 60 bash -c 'grub-editenv /var/log/bombadil/boot-args.env list | grep "^bombadil_args=.*bombadil.smoke=recover"'
+      check recover-restore-point bash -c 'n=$(snapper -c root create --description "turn:1: break the desktop" --print-number) && echo "$n" >/home/user/.bombadil-smoke-recover-n'
+      check recover-break bash -c 'systemctl mask greetd && touch /etc/bombadil-smoke-broke'
+      check recover-bad-argument bash -c 'mkdir -p /etc/default/grub.d && echo '\''GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT bombadil_smoke_bad=1"'\'' >/etc/default/grub.d/zzz-smoke-bad.cfg && bombadil-grub-config && grep -q bombadil_smoke_bad /efi/grub/grub.cfg'
+      n=$(cat /home/user/.bombadil-smoke-recover-n 2>/dev/null)
+      check recover-offered wait_for 60 env_has "bombadil_t1=$n"
+      restart_after_a_moment 1 ;;
+    1)
+      check recover-first-failure-counted env_has bombadil_try=1
+      check recover-first-failure-broken greetd_is masked
+      check recover-no-desktop bash -c '! pgrep -x Hyprland'
+      restart_after_a_moment 2 ;;
+    2)
+      check recover-second-failure-counted env_has bombadil_try=2
+      check recover-bad-argument-in-use grep -w bombadil_smoke_bad=1 /proc/cmdline
+      restart_after_a_moment 3 ;;
+    3)
+      n=$(cat /home/user/.bombadil-smoke-recover-n 2>/dev/null)
+      check recover-went-back bash -c '! test -e /etc/bombadil-smoke-broke'
+      check recover-greetd-back greetd_is enabled
+      check recover-kernel-line bash -c "cat /proc/cmdline; grep -q 'bombadil.rollback=$n' /proc/cmdline && grep -q 'bombadil.auto=1' /proc/cmdline"
+      # The arguments are those that last reached the desktop, each a word of its own.
+      check recover-without-the-bad-argument bash -c "cat /proc/cmdline; grep -qw 'bombadil.smoke=recover' /proc/cmdline && ! grep -q -e bombadil_smoke_bad -e '\"' /proc/cmdline"
+      check recover-menu-written-again wait_for 600 bash -c '! grep -q bombadil_smoke_bad /efi/grub/grub.cfg && ! test -e /var/lib/bombadil/recovery/menu-due'
+      check recover-note python3 -c 'import json; d=json.load(open("/var/lib/bombadil/recovery/note.json")); print(d); assert d["ok"] and d["auto"] and d["kind"] == "change" and d["label"] == "break the desktop", d'
+      check recover-keeps-the-broken-root bash -c 'top=$(mktemp -d); mount -o subvolid=5 "$(findmnt -no SOURCE / | sed "s/\[.*//")" "$top" && ls -d "$top"/@.undone-* && test -e "$(ls -d "$top"/@.undone-* | tail -n 1)/etc/bombadil-smoke-broke"; r=$?; umount "$top"; exit $r'
+      check recover-desktop-back wait_for 300 desktop_up
+      check recover-marked-again wait_for 300 marked_good
+      # The line that says what happened is on the bar's line, and stays until the person puts it away.
+      line_has_the_way_back() { as_user timeout 10 quickshell ipc -p /usr/share/bombadil/shell/shell.qml call line state | tee /dev/stderr | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(not any(n["source"] == "recovery" for n in d["notices"]))'; }
+      check recover-line wait_for 120 line_has_the_way_back
+      SHOT_WAIT=10 shot recover-line
+      rm -f "$step_file" /home/user/.bombadil-smoke-recover-n ;;
+    *)
+      check recover-step-known false ;;
+  esac
+  say "DONE pass=$ok fail=$fail"
+  [[ "${BOMBADIL_SMOKE_NO_POWEROFF:-}" ]] || systemctl poweroff
+  exit 0
+fi
 
 check user-exists id user
 check tools-installed bash -c 'command -v Hyprland quickshell python3 chromium agentd bombadil bombadil-app bombadil-os-mcp'
@@ -50,16 +136,6 @@ check mako-is-not-installed bash -c '! command -v mako'
 check pyside6-imports python3 -c 'import PySide6.QtQml, PySide6.QtQuick'
 check greetd-active wait_for 60 systemctl is-active --quiet greetd
 check hyprland-running wait_for 120 pgrep -x Hyprland
-uid=$(id -u user 2>/dev/null || echo 1000)
-run="/run/user/$uid"
-sock="$run/bombadil/agentd.sock"
-# Run a command inside the user's Hyprland session (the newest: one that was killed leaves its folder behind).
-# shellcheck disable=SC2010
-as_user() {
-  sudo -u user env HOME=/home/user XDG_RUNTIME_DIR="$run" \
-    HYPRLAND_INSTANCE_SIGNATURE="$(ls -t "$run/hypr" 2>/dev/null | head -1)" \
-    WAYLAND_DISPLAY="$(cd "$run" 2>/dev/null && ls wayland-* 2>/dev/null | grep -v lock | head -1)" "$@"
-}
 # Call one os-mcp tool the way the agent would.
 mcp_call() {
   printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' \
@@ -89,8 +165,6 @@ drawer_gone() {
   python3 -c 'import json,sys; c, m = json.loads(sys.argv[1]), json.loads(sys.argv[2]); sys.exit(any(x["class"] == "bombadil-details" for x in c) or any((x.get("specialWorkspace") or {}).get("name") == "special:details" for x in m))' "$c" "$m"
 }
 grab() { as_user grim /tmp/smoke.png && test -s /tmp/smoke.png; }
-# Ask the host (scripts/test-vm.sh) for a screenshot of the VM screen.
-shot() { say "SHOT $1"; sleep "${SHOT_WAIT:-8}"; }
 # Ask the host to press keys on the VM's keyboard, over QMP: "meta_l" taps Super, "meta_l+esc"
 # is Super+Escape, "b r o w s e r ret" types a word and Enter.
 nkeys=0
@@ -907,6 +981,7 @@ unsigned_is_refused() { local rc; refusals; rc=$?; rm -rf "$scratch"; return $rc
 # The units the package turns on once (usr/share/bombadil/enable.system and enable.user), and the ledger that says it did.
 ledger=/var/lib/bombadil/enabled-units
 listed_units=("system bombadil-brain-watch.service" "system bombadil-connect.service" "system bombadil-smoke.service"
+              "system bombadil-boot-snapshot.service" "system bombadil-boot-ok.service"
               "system bluetooth.service" "system power-profiles-daemon.service" "system cups.socket"
               "system bombadil-updates-check.timer" "system linux-modules-cleanup.service"
               "user bombadil-brain.service" "user bombadil-browserd.service" "user bombadil-mail.service")
@@ -917,7 +992,7 @@ ledger_has_the_listed() { local got want; got=$(sort "$ledger" 2>&1); want=$(pri
 unit_checks() {
   local p=$1 off=${2:-} u
   for u in bombadil-brain-watch.service bombadil-connect.service bombadil-smoke.service bluetooth.service \
-           power-profiles-daemon.service cups.socket linux-modules-cleanup.service; do
+           power-profiles-daemon.service cups.socket bombadil-boot-snapshot.service bombadil-boot-ok.service linux-modules-cleanup.service; do
     check "$p-system-unit-${u%.*}-enabled" prints enabled systemctl is-enabled "$u"
   done
   check "$p-system-timer-updates-check-enabled" prints enabled systemctl is-enabled bombadil-updates-check.timer
@@ -1096,6 +1171,11 @@ if [[ "$mode" == "install" ]]; then
   check install bash -c "BOMBADIL_INSTALL_CMDLINE='$cmdline_installed' bombadil-install /dev/vda --yes"
 fi
 
+if [[ "$mode" == "install-recover" ]]; then
+  check booted-in-uefi no_uefi_needed
+  check install-recover bash -c "BOMBADIL_INSTALL_GRUB_SERIAL=1 BOMBADIL_INSTALL_CMDLINE='$cmdline_installed' bombadil-install /dev/vda --yes"
+fi
+
 if [[ "$mode" == "install-encrypted" ]]; then
   check booted-in-uefi no_uefi_needed
   [[ -z "$stick" ]] || check install-refuses-the-stick stick_refused
@@ -1176,6 +1256,12 @@ layout_checks() {
   # The boot menu Esc shows has the way out of a black screen, on this same system and disk.
   safe_graphics_entry() { sed -n "/^menuentry 'Bombadil (safe graphics)'/,/^}/p" /efi/grub/grub.cfg | tee /dev/stderr | grep -q 'subvol=@.* nomodeset'; }
   check layout-safe-graphics-entry safe_graphics_entry
+  # The way back from a failed start (docs/architecture/recovery.md): the swap is in the initramfs, the menu names
+  # the ways back, and this start, once the desktop is up, is marked as the last one that worked.
+  check layout-recovery-initramfs bash -c 'l=$(lsinitcpio /boot/initramfs-linux.img) && grep -q "usr/lib/bombadil/recover$" <<<"$l" && grep -q initrd.target.wants/bombadil-rollback.service <<<"$l" && grep -q "usr/lib/bombadil/bin/mv$" <<<"$l"'
+  check layout-recovery-menu bash -c 'grep -q "bombadil.rollback=" /efi/grub/grub.cfg && grep -q "bombadil-good" /efi/grub/grub.cfg && grub-editenv /efi/grub/grubenv list >/dev/null'
+  marked_good() { grub-editenv /efi/grub/grubenv list | tee /dev/stderr | grep -q '^bombadil_good=' && test -e /var/lib/bombadil/recovery/armed; }
+  check layout-recovery-marked wait_for 180 marked_good
   # The drivers the installer added are the ones it wrote down, each with its module for this kernel. Their files, and what
   # only the stick does with them, did not come along.
   drivers_recorded() { python3 -c 'import json; print(" ".join(json.load(open("/var/lib/bombadil/install.json"))["drivers"]))'; }
@@ -1194,7 +1280,7 @@ layout_checks() {
     check layout-encrypted bash -c 'cryptsetup status root | grep -q "type: *LUKS2"'
     check layout-three-ways-in bash -c 'dev=$(cryptsetup status root | awk "/device:/ {print \$2}"); [[ "$(cryptsetup luksDump "$dev" | grep -cE "^ +[0-9]+: luks2")" == 3 ]]'
     check layout-key-in-initramfs bash -c 'lsinitcpio /boot/initramfs-linux.img | grep -q etc/cryptsetup-keys.d/root.key'
-    check layout-recovery-key-waits bash -c 'test "$(stat -c %a /var/lib/bombadil/recovery-key)" = 600'
+    check layout-recovery-key-waits bash -c 'test "$(stat -c %a /var/log/bombadil/recovery-key)" = 600 && bombadil-recovery-key show | grep -q "\"qr\": \[\"1"'
     check layout-record-encrypted python3 -c 'import json; d=json.load(open("/var/lib/bombadil/install.json")); assert d["encrypted"] and d["recovery_key_pending"] and d["timezone_source"] == "detected" and d["timezone"] == "Europe/Lisbon", d'
     check layout-hostname bash -c '[[ "$(cat /etc/hostname)" == smoke-laptop ]]'
     check layout-carry-list bash -c 'test "$(cat /home/user/.claude/credentials.json)" = stick-login && test ! -e /home/user/Apps/demo && test ! -e /home/user/Notes'
