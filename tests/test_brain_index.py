@@ -192,6 +192,22 @@ def test_reconcile_sees_renames_by_inode_deletions_and_new_files(home):
     w.close()
 
 
+@pytest.mark.parametrize("ago, made_by", [(-60, "unknown"), (0.004, "unknown"), (3600, "before")])
+def test_a_file_the_first_index_did_not_see_is_dated_against_its_end(home, ago, made_by):
+    """The kernel dates a file with its last tick, some milliseconds behind the clock, so a file made just after the
+    first index can be dated before its end. An old file copied in with its date is still from before."""
+    _tree(home)
+    w = Walker(_db(home), str(home))
+    w.first_index()
+    late = home / "late.txt"
+    late.write_text("late")
+    at = float(w.store.get_meta("indexed")) - ago
+    os.utime(late, (at, at))
+    w.reconcile()
+    assert w.store.by_path(str(late))["made_by"] == made_by
+    w.close()
+
+
 def test_reconcile_does_not_take_a_reused_inode_for_a_move(home):
     a, b = home / "a.txt", home / "b.txt"
     a.write_text("a")

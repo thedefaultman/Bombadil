@@ -235,8 +235,9 @@ class Walker:
             return None
         if is_dir:
             self._note_ino(tid, st)
-        if new and indexed and st.st_mtime > indexed:
-            # Made after the first index while nobody watched: not "there before the brain".
+        if new and indexed and st.st_mtime > indexed - CHANGED_SLACK_S:
+            # Made after the first index while nobody watched: not "there before the brain". (With the slack, because a
+            # file's time is the kernel's last tick, so one made just after the walk can be dated before its end.)
             thing = self.store.get(tid)
             if thing is not None and thing["made_by"] == "before":
                 self.store.update(tid, made_by="unknown")

@@ -7,6 +7,7 @@ time.
 """
 
 import asyncio
+import contextlib
 import json
 import os
 import signal
@@ -133,6 +134,17 @@ class Bar:
         said = (await self.hears(lambda m: m.get("kind") == "text"))["text"]
         self.turn = self.d.current
         return said
+
+    @contextlib.asynccontextmanager
+    async def in_front(self):
+        """A tool of os-mcp's puts something in front of the browser: a connection of its own while it runs."""
+        r, w = await _another(self.d)
+        await _say(w, {"type": "browser-tool", "id": "front", "turn": self.turn, "op": "hiding"})
+        got = (await _events_until(r, lambda m: m.get("type") == "browser-result"))[-1]
+        assert got["ok"] and self.d.hands._hiding == {"front"}
+        yield
+        w.close()
+        await until(lambda: not self.d.hands._hiding)
 
     async def tool(self, op, turn=None, timeout=5, **args) -> tuple[bool, str]:
         await _say(self.tool_w, {"type": "browser-tool", "id": op, "turn": turn or self.turn, "op": op, **args})
@@ -1176,22 +1188,66 @@ async def test_undo_while_nothing_runs_does_not_take_the_row(browserd, monkeypat
 @pytest.mark.asyncio
 async def test_the_machines_own_app_in_front_of_the_browser_is_not_the_person_putting_it_away(browserd):
     async with Bar() as bar:
-        await bar.ask("look at this page, then open notes")
-
-        async def calls(tool, **given):
-            name = {"kind": "tool", "name": f"mcp__bombadil-os__{tool}", "input": given, "id": tool}
-            await bar.d._on_event(name, None, {}, None, False)
-            await bar.d._on_event({"kind": "tool_result", "id": tool, "output": "ok", "error": False}, None, {}, None, False)
-        for tool, given in (("open_app", {"name": "notes"}), ("show_panel", {"name": "terminal"})):
-            assert (await bar.tool("look"))[0]
-            await calls(tool, **given)
+        await bar.ask("open notes, then look at this page")
+        async with bar.in_front():
+            pass
+        assert not bar.d._browsed                                   # opening an app uses no page
+        assert (await bar.tool("look"))[0]
+        async with bar.in_front():                                  # while the window comes
             browserd.sets(holder="person", why="hidden")
             await until(lambda: browserd.hand is None)
+            bar.d.hands._hid_until = 0.0
+        assert (await bar.tool("look"))[0]
+        browserd.sets(holder="person", why="hidden")                # ... and just after, or its os-mcp died in it
+        await until(lambda: browserd.hand is None)
         assert bar.said(type="wheel") == [] and (await bar.tool("look"))[0]
         bar.d.hands._hid_until = 0.0                                # a while later
-        await calls("show_panel", name="browser")                   # its own panel in front is not in its way
         browserd.sets(holder="person", why="hidden")
         assert await bar.hears(lambda m: m.get("type") == "wheel") == ROW
+        await bar.end()
+
+
+@pytest.mark.asyncio
+async def test_os_mcps_own_show_panel_tells_agentd_whose_doing_it_is(browserd, monkeypatch):
+    async with Bar() as bar:
+        await bar.ask("look at this page, then show the terminal")
+        assert (await bar.tool("look"))[0]
+        monkeypatch.setenv("BOMBADIL_TURN", str(bar.turn))
+        shown = []
+
+        class Hyprland:
+            def panel(self, name, show=True):
+                shown.append((name, set(bar.d.hands._hiding)))
+                browserd.sets(holder="person", why="hidden")      # what the service makes of it
+                return f"panel {name} shown"
+        os_mcp = mcp_server.OsTools(Hyprland(), agentd._NoSnapshots())
+        for name in ("terminal", "browser"):
+            call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                    "params": {"name": "show_panel", "arguments": {"name": name}}}
+            answer = await asyncio.to_thread(os_mcp.handle, call)
+            assert answer["result"]["content"][0]["text"] == f"panel {name} shown"
+            await until(lambda: not bar.d.hands._hiding)
+            if name == "terminal":
+                assert (await bar.tool("look"))[0] and bar.said(type="wheel") == []
+                bar.d.hands._hid_until = 0.0
+        assert [(name, len(under_way)) for name, under_way in shown] == [("terminal", 1), ("browser", 0)]
+        assert await bar.hears(lambda m: m.get("type") == "wheel") == ROW     # its own panel is not in its way
+        await bar.end()
+
+
+@pytest.mark.asyncio
+async def test_a_browser_put_away_before_an_announced_panel_comes_is_the_persons_doing(browserd):
+    """Claude Code prints all calls of a message before it makes the first. With a long command in front of show_panel
+    the browser that goes meanwhile was put away by the person."""
+    async with Bar() as bar:
+        await bar.ask("look at this page, then build it and show the terminal")
+        assert (await bar.tool("look"))[0]
+        for step in ({"name": "Bash", "input": {"command": "make"}, "id": "b1"},
+                     {"name": "mcp__bombadil-os__show_panel", "input": {"name": "terminal"}, "id": "p1"}):
+            await bar.d._on_event({"kind": "tool", **step}, None, {}, None, False)
+        browserd.sets(holder="person", why="hidden")
+        assert await bar.hears(lambda m: m.get("type") == "wheel") == ROW
+        assert (await bar.tool("look"))[0] is False
         await bar.end()
 
 

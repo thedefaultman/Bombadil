@@ -11,6 +11,7 @@ Implemented by hand rather than with the `mcp` package to keep the base image sm
 """
 
 import base64
+import contextlib
 import json
 import os
 import socket
@@ -38,6 +39,9 @@ JOB_TIMEOUT = 25.0    # and a job request: starting one waits for systemd
 ASKS_DEFAULT, ASKS_MOST = 10, 50   # how many of the person's most asked requests `asks` tells
 STANDING_TIMEOUT = 75.0   # and a promise or a watcher: its check is tried once first, for up to half a minute
 MEMORY_TIMEOUT = 20.0     # and the memory and the holding list: a file or two, and a few reads
+# The tools that put something of the machine's own in front of the browser panel (show_panel with another panel).
+# mail_show and mail_draft do too, and are not here: agentd opens that window itself (mail/tools.py).
+HIDES_BROWSER = ("show_panel", "create_app", "open_app", "show_app")
 
 
 class ToolError(Exception):
@@ -324,6 +328,15 @@ class OsTools:
 
     # MCP plumbing
 
+    @staticmethod
+    def _in_front(name: str, args: dict):
+        """While a tool puts a window over the browser, agentd knows that the person did not put the browser away."""
+        if name not in HIDES_BROWSER or (name == "show_panel" and args.get("name") == "browser") \
+                or (name == "create_app" and not args.get("open", True)):
+            return contextlib.nullcontext()
+        from .browserd import tools as browser_tools
+        return browser_tools.in_front()
+
     def handle(self, msg: dict) -> dict | None:
         method = msg.get("method")
         mid = msg.get("id")
@@ -344,7 +357,8 @@ class OsTools:
             if name not in self.tools:
                 return _error(mid, -32602, f"unknown tool {name}")
             try:
-                out = self.tools[name][1](args)
+                with self._in_front(name, args):
+                    out = self.tools[name][1](args)
             except ToolError as e:
                 return _result(mid, {"content": [{"type": "text", "text": str(e)}], "isError": True})
             except Exception as e:  # noqa: BLE001 - the agent should see failures as text, not a dead server
@@ -512,32 +526,37 @@ def _ask_agentd(msg: dict, answer: str, timeout: float, subject: str = "the desk
     agentd greets every client with its status and names, and broadcasts what the turn does:
     all of that is skipped. `subject` is what may be unchanged when no answer comes."""
     path = paths.socket_path()
-    deadline = time.monotonic() + timeout
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
-            s.settimeout(timeout)
-            s.connect(str(path))
-            s.sendall(_line(msg))
-            buf = b""
-            while True:
-                s.settimeout(max(deadline - time.monotonic(), 0.001))
-                chunk = s.recv(65536)
-                if not chunk:
-                    raise ToolError(f"agentd hung up before it answered, so {subject} may be unchanged.")
-                *lines, buf = (buf + chunk).split(b"\n")
-                for line in lines:
-                    try:
-                        m = json.loads(line)
-                    except ValueError:
-                        continue
-                    if isinstance(m, dict) and m.get("type") == answer and m.get("id") == msg["id"]:
-                        return m
+            return _ask_on(s, msg, answer, timeout, subject)
     except TimeoutError:
         raise ToolError(f"agentd did not answer within {timeout:g} seconds, so {subject} may be unchanged; "
                         f"{recheck}") from None
     except OSError as e:
         raise ToolError(f"agentd is not answering on {path} ({e.strerror or e}), so {subject} is unchanged."
                         ) from None
+
+
+def _ask_on(s: socket.socket, msg: dict, answer: str, timeout: float, subject: str) -> dict:
+    """`_ask_agentd` on a socket of the caller's own, which stays open. An OSError is the caller's to word."""
+    deadline = time.monotonic() + timeout
+    s.settimeout(timeout)
+    s.connect(str(paths.socket_path()))
+    s.sendall(_line(msg))
+    buf = b""
+    while True:
+        s.settimeout(max(deadline - time.monotonic(), 0.001))
+        chunk = s.recv(65536)
+        if not chunk:
+            raise ToolError(f"agentd hung up before it answered, so {subject} may be unchanged.")
+        *lines, buf = (buf + chunk).split(b"\n")
+        for line in lines:
+            try:
+                m = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(m, dict) and m.get("type") == answer and m.get("id") == msg["id"]:
+                return m
 
 
 def main() -> None:

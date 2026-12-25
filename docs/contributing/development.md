@@ -1666,8 +1666,8 @@ Each of these was verified in the files named. Defects of the product are in
   `OLD_SECONDS` (120 s, `src/bombadil/connect/watch.py:58`), so the notice they wait for never comes. Seen on 2026-12-25,
   and repeated by making `M` 125 s older; run alone the file passes.
 - agentd's handling of a coding tool's hook line has no unit test. No test sends `dev-signal` to a running
-  `AgentD` (`src/bombadil/agentd.py:1077`), and none reads the `kind: "dev"` row that `_dev_signals` writes to the
-  turn log when a session ends on its own (`agentd.py:1333`) or the line `bombadil history` prints for it
+  `AgentD` (`src/bombadil/agentd.py:1082`), and none reads the `kind: "dev"` row that `_dev_signals` writes to the
+  turn log when a session ends on its own (`agentd.py:1338`) or the line `bombadil history` prints for it
   (`src/bombadil/watch.py:283`). `Dev.signal` is tested on its own in `tests/test_dev.py`, and the desktop test
   sends real hooks through `bin/bombadil-signal`.
 - The repository has no pre-commit file. The Packages workflow (`.github/workflows/packages.yml`) runs the packaging

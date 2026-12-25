@@ -9,6 +9,7 @@ import contextlib
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -897,6 +898,29 @@ async def test_a_show_push_brings_the_window_in_once(home, mail):
     assert lx.windows == 1 and lx.opened == []       # and it did not ask the service to show it again
     w.close()
     server.cancel()
+
+
+@pytest.mark.asyncio
+async def test_whose_doing_it_is_that_the_mail_window_goes_in_front_of_the_browser(home, mail):
+    """The browser panel goes out of sight behind it. When the agent opened it, that is no word of the person's."""
+    mail.answer("draft", DRAFT)
+    d, lx, _ = make(Scripted(DESK_TURN))
+    server, r, w, tool_r, tool_w, _ = await _in_a_turn(d, "reply to priya")
+    await tool(tool_r, tool_w, 1, "search", query="priya")
+    assert d.hands._hid_until < time.monotonic()                   # no window came for that
+    for op, args in (("draft", {"body": "Yes.", "reply_to": "a1/k1"}), ("show", {"view": "all"})):
+        d.hands._hid_until = 0.0
+        await tool(tool_r, tool_w, 1, op, **args)
+        assert d.hands._hid_until > time.monotonic() and d.hands._hiding == set(), op
+    assert len(lx.opened) == 2
+    # The person's own press or word opens it for them, and what goes away then is their doing.
+    for msg_, theirs in (({"type": "notice_action", "id": 99, "action": "open"}, True),
+                         ({"type": "prompt", "text": "mail"}, True), ({"type": "prompt", "text": "why"}, False)):
+        d.hands._hid_until = time.monotonic() + 60
+        await _say(w, msg_)
+        await asyncio.sleep(0.2)
+        assert (d.hands._hid_until == 0.0) is theirs, msg_
+    await _stop(r, w, server, tool_w)
 
 
 @pytest.mark.asyncio

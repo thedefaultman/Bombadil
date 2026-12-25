@@ -280,14 +280,14 @@ Which `bombadil-app` runs: the tools start and check apps with `apps.runner()`, 
 | `src/bombadil/brain/this.py:35` (`APP_CLASS`) | the window class `bombadil-app-<name>` makes "this" the ref `app:<name>`, except for `brain` itself |
 | `src/bombadil/launcher.py:2220` (`_app_running`), `open_brain` and `open_mail_window` | `pgrep -f "bombadil-app run <name>$"`; the Brain and Mail windows are opened with `placement.show("brain")` and `placement.show("mail")`. The fallback for a tree without `appkit.placement` (`_placement()` returns `None`) also runs `pkill -f "bombadil-app run <name>$"` (`:1124`) and focuses the class `bombadil-app-<name>` (`:1119`) |
 | `src/bombadil/narrate.py:859` | `bombadil-app` with `check`, `run`, `show`, `close` or `status` and a name becomes a line such as "Checking <name>" |
-| `src/bombadil/mcp_server.py:389-398` (`_is_running`, `_stop`) | the same `pgrep` and `pkill` patterns; only the first-milestone `create_app` and `open_app` call them (and `_app_state`, which only those two call), and `appkit.tools.register` removes those from the tool table |
+| `src/bombadil/mcp_server.py:403-412` (`_is_running`, `_stop`) | the same `pgrep` and `pkill` patterns; only the first-milestone `create_app` and `open_app` call them (and `_app_state`, which only those two call), and `appkit.tools.register` removes those from the tool table |
 | `src/bombadil/hypr.py:206-238` (`place_app`) | windows whose class starts with `bombadil-app-`, and a rule named `bombadil-app-<name>`; only the two fallbacks above call it |
 
 **Who imports the kit's Python.** Code outside `appkit/` imports these modules, so they stay free of Qt at module level (see [Principles it keeps](#principles-it-keeps)).
 
 | Code | What it imports |
 |---|---|
-| `src/bombadil/mcp_server.py:322` | `appkit.tools`, whose `register` replaces the first-milestone app tools |
+| `src/bombadil/mcp_server.py:326` | `appkit.tools`, whose `register` replaces the first-milestone app tools |
 | `src/bombadil/launcher.py:2211` (`_placement`) | `appkit.placement`, for the drawer calls; `None` when it cannot be imported |
 | `src/bombadil/mail/engine.py:62` | `placement.lua_str`, to quote text in the Lua of its `hl.dsp.focus` and `toggle_special` calls (`:848-861`). Renaming it, or a module-level PySide6 import in `placement`, breaks the Mail engine too; `test_lua_strings_are_exact_and_escaped` in `tests/test_appkit_runtime.py` pins its output |
 | `src/bombadil/app_runtime.py:6` | `appkit.runtime`, inside `run` only (see [Known gaps](#known-gaps)) |
@@ -298,7 +298,7 @@ Which `bombadil-app` runs: the tools start and check apps with `apps.runner()`, 
 |---|---|
 | `src/bombadil/brain/rules.py:127-128` and `:154-155` | a write under `~/Apps/<name>/data/` is a private rollup, counted as the app changing; `~/Apps/<name>` is the area `app` |
 | `src/bombadil/brain/service.py:628` (`_prescan`) and `:656` (`_app_title`), `src/bombadil/brain/ingest.py:804` | the `title` in `~/Apps/<name>/app.toml` names the app's thing, and a save there renames it |
-| `src/bombadil/agentd.py:5408` (`_apps_key`), polled by `_watch_apps` (`:1226`) every 3 s | the folder names that hold a `main.qml` and the mtime of each `app.toml`; a change sends the `entries` message that completes app names in the pill |
+| `src/bombadil/agentd.py:5402` (`_apps_key`), polled by `_watch_apps` (`:1231`) every 3 s | the folder names that hold a `main.qml` and the mtime of each `app.toml`; a change sends the `entries` message that completes app names in the pill |
 | `src/bombadil/narrate.py:142` (`_app_exists`) | `apps.slug` of the title and `~/Apps/<slug>/main.qml`, to say "Changing" or "Building" for `create_app` |
 
 **Reply sentences.** `placement.show`, `hide` and `close` each return one sentence, and `launcher.Launcher._app` in `src/bombadil/launcher.py` reads it to answer the words `open`, `hide` and `quit <app>`: it takes `<name> hidden` (ends with ` hidden`) as done for a hide, `<name> closed` (ends with ` closed`) or a sentence containing ` was killed` as done for a close, and treats `could not be killed` as a failure. `tests/test_launcher.py` pins this, and the ISO smoke test matches `*' hidden'` in the output of `bombadil-app hide` (`app_hidden` in `packaging/bombadil/root/usr/bin/bombadil-smoke`). Changing the wording of those sentences breaks the launcher words and the smoke test.
@@ -437,6 +437,6 @@ The drawer requests are tested against a fake Hyprland object (`FakeHypr` in `te
 - **`Highlighter` keeps its own hex palette** (`native/highlighter.py:18-36`). Only some entries equal `Theme` tokens, and no test ties the two, so a change of theme leaves the editor's colours behind.
 - **`appDir` is set and unused.** `engine.make_engine` sets a root context property `appDir` (`engine.py:92`) that no QML, test or skill file uses; `App.dir` is the documented way.
 - **`pyproject.toml` does not declare `cryptography`.** The `apps` extra lists PySide6 only (`pyproject.toml:9`), and `Vault` needs `cryptography` (`native/vault.py:114`); the ISO installs `python-cryptography`.
-- **A first-milestone cascade placement is still in the tree.** `Hyprland.place_app` and `app_slots` in `src/bombadil/hypr.py` are called only by code the kit has replaced: the fallback in `launcher.py` for when `appkit.placement` cannot be imported (`_placement()` and the `place_app` calls in `_app` and `open_mail_window`) and the first-milestone `create_app` and `open_app` in `mcp_server.py` (lines 90 and 97), which `appkit.tools.register` pops from the tool table; see [os-mcp.md](os-mcp.md).
+- **A first-milestone cascade placement is still in the tree.** `Hyprland.place_app` and `app_slots` in `src/bombadil/hypr.py` are called only by code the kit has replaced: the fallback in `launcher.py` for when `appkit.placement` cannot be imported (`_placement()` and the `place_app` calls in `_app` and `open_mail_window`) and the first-milestone `create_app` and `open_app` in `mcp_server.py` (lines 104 and 111), which `appkit.tools.register` pops from the tool table; see [os-mcp.md](os-mcp.md).
 
 Other open items are in [known-issues.md](../known-issues.md).
