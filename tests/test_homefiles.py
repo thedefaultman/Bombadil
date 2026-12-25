@@ -3,6 +3,7 @@
 The restore points here are plain copies of the folder; tests/test_homefiles_btrfs.py does the same on a real
 btrfs home with snapper, where that is possible."""
 
+import contextlib
 import errno
 import io
 import json
@@ -409,6 +410,35 @@ def test_a_hidden_database_and_its_journal_are_treated_as_one(h):
     assert {".config/app/data", ".config/app/data-journal"} <= paths
 
 
+@contextlib.contextmanager
+def only_free_descriptors(count: int):
+    """A limit that leaves exactly `count` file descriptors to open. Counting /proc/self/fd is not enough: a thread
+    that an earlier test left in accept() holds a number that is listed nowhere."""
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+
+    def free() -> int:
+        held = []
+        try:
+            while len(held) < count:
+                held.append(os.dup(0))
+        except OSError:
+            pass
+        finally:
+            for fd in held:
+                os.close(fd)
+        return len(held)
+
+    try:
+        limit = len(os.listdir("/proc/self/fd"))
+        resource.setrlimit(resource.RLIMIT_NOFILE, (limit, hard))
+        while free() < count:
+            limit += 1
+            resource.setrlimit(resource.RLIMIT_NOFILE, (limit, hard))
+        yield
+    finally:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
+
+
 def test_many_files_do_not_run_out_of_open_files(h):
     for i in range(150):
         h.write(f"many/{i}.txt", "before")
@@ -421,12 +451,8 @@ def test_many_files_do_not_run_out_of_open_files(h):
         h.write("many/books.db-wal", "log")
 
     pre, post = h.turn(work)
-    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
-    resource.setrlimit(resource.RLIMIT_NOFILE, (len(os.listdir("/proc/self/fd")) + 40, hard))
-    try:
+    with only_free_descriptors(40):
         report = h.put(pre, post)
-    finally:
-        resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
     assert report["failed"] == {} and report["left"] == {}
     assert h.read("many/149.txt") == "before" and h.read("many/books.db") == "before"
     assert not h.has("many/books.db-wal") and len(report["files"]) == 152
