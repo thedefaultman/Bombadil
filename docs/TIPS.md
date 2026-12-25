@@ -523,9 +523,11 @@ first when that turn's closing line has faded (12 s after the turn ends), and no
 running turn.
 
 The persona card (the name card after sign-in) holds the card back by itself: `tipsCalm` reads the pill's
-`personaAsk`, so the Tips card comes when the person has answered or skipped it. `DeskState.cardsUp` is the hook
-for the one that is still to come, the recovery key: nothing sets it yet, so the piece that builds that card binds
-`deskState.cardsUp` to "it is on screen".
+`personaAsk`, so the Tips card comes when the person has answered or skipped it. The recovery key card holds it
+back too: `shell.qml` binds `DeskState.cardsUp` to "the shell holds a key to show and no turn runs"
+(`pillState.recoveryKey !== null && !pillState.busy`), so the Tips card comes once the person has pressed
+`I saved it` or `Later` ([the recovery key](architecture/recovery.md#the-recovery-key)). Another card of the first
+minutes binds it the same way.
 
 The desk's own rules apply as for any widget: a window over the slot folds the card to its `tips` strip (150 ms
 out, 400 ms back), a screen narrower than 1016 px keeps it as a strip, a full-screen window hides it, and the

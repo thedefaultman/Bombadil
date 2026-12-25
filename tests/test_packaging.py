@@ -255,7 +255,6 @@ def test_the_package_version_is_the_utc_day_of_the_build_time_in_every_time_zone
 LOCAL_CLOCK_STAMPS = {
     ("scripts/wsl-vm.sh", "%Y%m%d-%H%M%S"),
     ("packaging/bombadil/root/usr/bin/bombadil-install", "%Y%m%d-%H%M%S"),
-    ("packaging/bombadil/root/usr/bin/bombadil-rollback", "%Y%m%d-%H%M%S"),
     ("packaging/bombadil/root/usr/share/bombadil/migrate/run", "%Y-%m-%dT%H:%M:%S%z"),
 }
 

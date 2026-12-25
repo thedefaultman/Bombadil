@@ -992,10 +992,18 @@ record() {
     # The old system's zone is kept; an install that only ever knew UTC has not been told one.
     if [[ "$zone" == UTC ]]; then zone_source="unset"; else zone_source="chosen"; fi
   fi
+  # The recovery key waits for its first showing under /var/log, which is outside every restore point, so a
+  # copy of the system never keeps it. (A refresh can bring the one an earlier install had not shown yet.)
+  local keydir="$target/var/log/bombadil" early="$target/var/lib/bombadil/recovery-key"
+  if [[ -f "$early" || -n "${recovery:-}" ]]; then
+    install -d -m 700 "$keydir"
+    [[ ! -f "$early" ]] || mv -f "$early" "$keydir/recovery-key"
+    [[ -z "${recovery:-}" ]] || (umask 077; printf '%s\n' "$recovery" >"$keydir/recovery-key")
+  fi
   INSTALL_JSON="$target/var/lib/bombadil/install.json" LAYOUT="$LAYOUT" VERSION_TEXT="$version" MODE="$mode" \
     ENCRYPTED="$encrypt" KIND="${kind:-internal}" ZONE="$zone" ZONE_SOURCE="$zone_source" \
     DRIVERS_ADDED="${drivers_added[*]:-}" \
-    RECOVERY_PENDING="$([[ -n "${recovery:-}" || -s "$target/var/lib/bombadil/recovery-key" ]] && echo 1 || echo 0)" BROUGHT="$(printf '%s\n' "${stick_brought[@]:-}")" \
+    RECOVERY_PENDING="$([[ -s "$keydir/recovery-key" ]] && echo 1 || echo 0)" BROUGHT="$(printf '%s\n' "${stick_brought[@]:-}")" \
     KEPT_ASIDE="${old:-}" OLD_RECORD="$([[ "$mode" == refresh && -n "${old:-}" ]] && echo "$work/top/$old/var/lib/bombadil/install.json")" python3 - <<'PY'
 import json, os, time
 e = os.environ
@@ -1031,10 +1039,6 @@ with open(e["INSTALL_JSON"], "w") as f:
 PY
   chmod 644 "$target/var/lib/bombadil/install.json"
   rm -f "$target/$INCOMPLETE"
-  if [[ -n "${recovery:-}" ]]; then
-    # Only until the first start shows it once.
-    (umask 077; printf '%s\n' "$recovery" >"$target/var/lib/bombadil/recovery-key")
-  fi
 }
 
 cleanup() {
@@ -1260,7 +1264,7 @@ run() {
   snapshot "Bombadil $version, as installed" >/dev/null
   replay_stick_packages
   if (( guided_run )) && [[ -n "${recovery:-}" ]]; then
-    show_recovery_key || say "The recovery key could not be shown here; the new system keeps it in /var/lib/bombadil/recovery-key until its first start shows it."
+    show_recovery_key || say "The recovery key could not be shown here; the new system keeps it in /var/log/bombadil/recovery-key until its first start shows it."
   fi
   if runs_from_memory; then say "Installed. Take out the USB stick, then Restart."
   else say "Installed. Restart, and take out the USB stick when the screen goes dark."; fi

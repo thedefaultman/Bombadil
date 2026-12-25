@@ -917,8 +917,8 @@ def test_a_kept_card_waits_for_the_answer_to_keep_tips_to_fade(make):
 
 
 def test_a_card_of_the_first_minutes_holds_the_tips_card_back_and_it_comes_when_that_card_is_gone(make):
-    """`DeskState.cardsUp` is the hook for the recovery key's card, which is not built: whoever builds it binds the
-    property to "it is on screen", and Tips stays under it as it does under the persona card."""
+    """`DeskState.cardsUp` is the hook for the recovery key's card (shell.qml binds it to "the card is up"), so
+    Tips stays under it as it does under the persona card."""
     c = make(up=False)
     c.desk.send(type="status", busy=False, provider="claude", queue=[])
     setup(c, "ready")
