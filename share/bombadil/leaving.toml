@@ -473,6 +473,16 @@ acts = [
   "convert money", "convert funds", "convert balance", "assign", "boost", "transmit", "file my return",
   "file your return", "file return", "file my tax return", "file tax return", "file my taxes", "e-file", "tell guests",
   "tell attendees", "tell everyone", "let guests know", "unsubscribe", "share with",
+  "make transfer", "make this transfer", "make my transfer", "make your transfer", "make this payment",
+  "make my payment", "make your payment", "place your bid", "place my bid", "cast vote", "cast your vote",
+  "cast my vote", "give a like", "cancel flight", "cancel my flight", "cancel trip", "cancel my trip",
+  "cancel my booking", "cancel my reservation", "cancel my appointment", "merge pull request",
+  "merge merge request", "squash and merge", "rebase and merge", "create merge commit", "close pull request",
+  "close merge request", "close issue", "close ticket", "close case", "close as completed",
+  "close with comment", "reopen pull request", "reopen merge request", "reopen issue", "reopen ticket",
+  "reopen case", "resolve ticket", "resolve case", "escalate", "mark as resolved", "mark as solved",
+  "attempt quiz", "re-attempt quiz", "start attempt", "start exam", "start the exam", "begin exam",
+  "begin the exam", "place hold", "place a hold",
 ]
 inside = [
   "create", "reply", "respond", "comment", "add comment", "add a comment", "add reply", "save comment", "post reply",
@@ -484,6 +494,11 @@ inside = [
   "add this comment", "raise ticket", "raise a ticket", "open ticket", "open a ticket", "log ticket", "log a ticket",
   "add member", "add members", "add people", "add user", "add users", "add guest", "add guests", "add participant",
   "add participants", "add collaborator", "add collaborators",
+  "make a transfer", "move money", "set up standing order", "set up a standing order", "set up direct debit",
+  "set up a direct debit", "set up recurring payment", "set up a recurring payment", "reschedule", "rebook",
+  "cash out", "pledge", "contribute", "lodge", "file complaint", "file a complaint", "file claim",
+  "file a claim", "open dispute", "open a dispute", "open a case", "start return", "start a return",
+  "declare", "i declare", "resolve", "reopen", "commit changes",
 ]
 dialog = ["delete", "remove", "discard and leave", "erase", "leave", "yes delete", "deactivate", "revoke"]
 yes = ["yes", "yep", "ok", "okay", "sure", "confirm", "continue", "proceed", "go ahead", "do it", "i m sure",
@@ -517,6 +532,7 @@ quiet = [
   "update basket", "update cart", "update bag", "update quantity", "update total", "update results", "update settings",
   "update my settings", "update preferences", "update my preferences", "update filters", "update search", "update view",
   "deposit protection", "finish later", "tip of the day", "follow requests",
+  "resolve conflicts", "reopen closed tab",
 ]
 after = ["settings", "setting", "preferences", "history", "date", "options", "count", "counts", "stats", "statistics",
          "menu", "tracking", "tracker", "guidelines", "policy", "faq", "logo", "logos"]
@@ -564,7 +580,12 @@ pages = ["book", "book now", "order", "order now", "buy", "buy now", "buy it now
          "renew licence", "renew now", "create", "register", "enroll", "enrol", "request", "contact", "contact us",
          "get in touch", "enquire", "inquire", "ask", "ask a question", "email", "message", "start free trial",
          "start my free trial", "start your free trial", "start trial", "upgrade", "claim", "redeem", "schedule",
-         "top up", "add money", "add funds", "raise a ticket", "open a ticket", "log a ticket"]
+         "top up", "add money", "add funds", "raise a ticket", "open a ticket", "log a ticket", "make transfer",
+         "make a transfer", "move money", "set up standing order", "set up a standing order", "set up direct debit",
+         "set up a direct debit", "set up recurring payment", "set up a recurring payment", "reschedule", "rebook",
+         "cash out", "pledge", "contribute", "file complaint", "file a complaint", "file claim", "file a claim",
+         "open dispute", "open a dispute", "open a case", "start return", "start a return", "place hold",
+         "place a hold"]
 wares = ["book", "book now", "order", "order now", "buy", "buy now", "buy it now", "purchase", "pre-order", "preorder",
          "rent", "rent now", "hire", "hire now", "reserve", "get"]
 opened = ["confirm"]
@@ -584,10 +605,14 @@ acts = [
   "gruppe verlassen", "missbrauch melden", "beitrag melden", "trotzdem übertragen",
   "erstatten", "rückerstatten", "zurückzahlen", "verkaufen", "vorbestellen", "einzahlen", "auszahlen", "zuweisen",
   "wette platzieren", "wette abgeben", "gäste benachrichtigen", "gäste informieren", "abbestellen",
+  "überweisung ausführen", "zahlung ausführen", "auftrag ausführen", "auftrag erteilen", "auftrag freigeben",
+  "dauerauftrag einrichten", "vertrag kündigen", "abo kündigen", "abonnement kündigen",
+  "mitgliedschaft kündigen", "jetzt kündigen", "bestellung stornieren", "buchung stornieren",
+  "reservierung stornieren", "jetzt stornieren", "ticket schließen",
 ]
 inside = ["erstellen", "anlegen", "antworten", "kommentieren", "kommentar hinzufügen", "speichern und schließen",
           "aktualisieren", "bestätigen", "fertig", "fertigstellen", "abschließen", "anfragen", "registrieren",
-          "mitglied hinzufügen", "mitglieder hinzufügen", "personen hinzufügen"]
+          "mitglied hinzufügen", "mitglieder hinzufügen", "personen hinzufügen", "kündigen", "stornieren"]
 dialog = ["löschen", "entfernen"]
 yes = ["ja", "ok", "okay", "bestätigen", "weiter", "fortfahren"]
 quiet = ["teilen durch", "folgen #", "senden rückgängig", "ordnen nach", "speicherplatz freigeben",
@@ -605,7 +630,7 @@ turns = ["nicht", "beenden", "aufheben"]
 money = ["mieten", "leihen", "aufladen", "abheben", "umtauschen", "umrechnen", "wetten", "setzen"]
 pages = ["buchen", "bestellen", "kaufen", "bezahlen", "zahlen", "vorbestellen", "reservieren", "spenden", "abonnieren",
          "bewerben", "beitreten", "teilnehmen", "anrufen", "verkaufen", "überweisen", "einzahlen", "registrieren",
-         "anfragen", "erstellen"]
+         "anfragen", "erstellen", "dauerauftrag einrichten"]
 wares = ["buchen", "bestellen", "kaufen", "vorbestellen", "reservieren", "mieten", "leihen"]
 opened = ["bestätigen"]
 chosen = ["annehmen", "akzeptieren", "zusagen", "absagen", "ablehnen", "genehmigen", "teilen"]
@@ -622,10 +647,15 @@ acts = [
   "rembourser", "vendre", "précommander", "assigner", "attribuer", "parier", "placer le pari", "placer un pari",
   "prévenir les invités", "informer les invités", "avertir les invités", "se désabonner", "me désabonner",
   "se désinscrire",
+  "effectuer le virement", "exécuter le virement", "valider le virement", "effectuer le paiement",
+  "régler la commande", "régler ma commande", "résilier l'abonnement", "résilier mon abonnement",
+  "résilier le contrat", "résilier mon contrat", "annuler la commande", "annuler ma commande",
+  "annuler la réservation", "annuler ma réservation", "annuler le rendez-vous", "déposer ma candidature",
+  "rendre le devoir",
 ]
 inside = ["créer", "répondre", "commenter", "ajouter un commentaire", "enregistrer et fermer", "mettre à jour",
           "confirmer", "terminer", "terminé", "valider", "finaliser", "demander", "s'inscrire", "ajouter un membre",
-          "ajouter des membres", "ajouter des personnes"]
+          "ajouter des membres", "ajouter des personnes", "transmettre", "résilier"]
 dialog = ["supprimer", "retirer", "effacer"]
 yes = ["oui", "ok", "d'accord", "confirmer", "continuer", "valider"]
 quiet = ["suivre ma commande", "suivre mon colis", "suivre la commande", "suivre le colis", "suivre un colis",
@@ -659,10 +689,14 @@ acts = [
   "vaciar papelera", "vaciar la papelera", "salir del grupo", "abandonar grupo", "denunciar abuso", "denunciar",
   "reembolsar", "vender", "depositar", "retirar dinero", "retirar fondos", "asignar", "apostar", "hacer una apuesta",
   "avisar a los invitados", "notificar a los invitados", "darse de baja", "darme de baja",
+  "realizar transferencia", "realizar la transferencia", "hacer transferencia", "hacer la transferencia",
+  "realizar pago", "realizar el pago", "cancelar pedido", "cancelar el pedido", "cancelar suscripción",
+  "cancelar la suscripción", "cancelar reserva", "cancelar la reserva", "cancelar cita", "cancelar la cita",
+  "presentar solicitud", "presentar la solicitud",
 ]
 inside = ["crear", "responder", "comentar", "añadir comentario", "guardar y cerrar", "actualizar", "confirmar",
           "listo", "hecho", "finalizar", "terminar", "completar", "inscribirse", "añadir miembro", "añadir miembros",
-          "agregar miembro", "agregar miembros", "añadir personas"]
+          "agregar miembro", "agregar miembros", "añadir personas", "contratar"]
 dialog = ["eliminar", "borrar", "quitar"]
 yes = ["sí", "ok", "vale", "de acuerdo", "confirmar", "continuar", "aceptar"]
 quiet = ["seguir comprando", "seguir leyendo", "seguir viendo", "seguir sin", "seguir editando", "seguir navegando",
@@ -696,9 +730,13 @@ acts = [
   "segnala abuso", "segnala un abuso",
   "rimborsa", "vendi", "preordina", "deposita", "preleva", "assegna", "scommetti", "piazza scommessa",
   "avvisa gli invitati", "disiscriviti", "annulla iscrizione",
+  "effettua bonifico", "effettua il bonifico", "esegui bonifico", "esegui il bonifico", "disponi bonifico",
+  "effettua pagamento", "effettua il pagamento", "annulla ordine", "annulla l'ordine", "annulla prenotazione",
+  "annulla la prenotazione", "annulla abbonamento", "disdici abbonamento", "disdici l'abbonamento",
 ]
 inside = ["crea", "rispondi", "commenta", "aggiungi commento", "salva e chiudi", "aggiorna", "conferma", "fatto",
-          "termina", "completa", "registrati", "aggiungi membro", "aggiungi membri", "aggiungi persone"]
+          "termina", "completa", "registrati", "aggiungi membro", "aggiungi membri", "aggiungi persone", "inoltra",
+          "consegna", "disdici"]
 dialog = ["elimina", "rimuovi", "cancella"]
 yes = ["sì", "ok", "conferma", "continua", "procedi", "va bene"]
 quiet = ["ordina per", "segui ordine", "segui il pacco", "segui la spedizione"]
@@ -730,10 +768,13 @@ acts = [
   "sair do grupo", "denunciar abuso", "denunciar",
   "reembolsar", "vender", "depositar", "sacar dinheiro", "levantar dinheiro", "atribuir", "apostar",
   "avisar os convidados", "notificar os convidados", "cancelar inscrição", "cancelar subscrição",
+  "fazer transferência", "realizar transferência", "efetuar transferência", "efetuar pagamento",
+  "efetuar o pagamento", "cancelar pedido", "cancelar o pedido", "cancelar assinatura",
+  "cancelar a assinatura", "cancelar reserva", "cancelar a reserva",
 ]
 inside = ["criar", "responder", "comentar", "adicionar comentário", "salvar e fechar", "guardar e fechar", "atualizar",
           "confirmar", "concluir", "concluído", "finalizar", "pronto", "solicitar", "adicionar membro",
-          "adicionar membros", "adicionar pessoas"]
+          "adicionar membros", "adicionar pessoas", "encaminhar"]
 dialog = ["excluir", "eliminar", "apagar", "remover"]
 yes = ["sim", "ok", "confirmar", "continuar", "prosseguir"]
 quiet = ["seguir pedido", "seguir encomenda"]
@@ -766,10 +807,13 @@ acts = [
   "prullenbak legen", "prullenbak leegmaken", "sturen", "groep verlaten", "misbruik melden",
   "terugbetalen", "verkopen", "pre-orderen", "storten", "toewijzen", "wedden", "gasten informeren",
   "gasten op de hoogte stellen", "uitschrijven",
+  "betaling uitvoeren", "overschrijving uitvoeren", "bestelling annuleren", "reservering annuleren",
+  "boeking annuleren", "afspraak annuleren", "abonnement opzeggen", "lidmaatschap opzeggen",
+  "contract opzeggen",
 ]
 inside = ["maken", "aanmaken", "beantwoorden", "antwoorden", "reageren", "reactie toevoegen", "opslaan en sluiten",
           "bijwerken", "bevestigen", "klaar", "gereed", "voltooien", "afronden", "aanvragen", "lid toevoegen",
-          "leden toevoegen", "personen toevoegen"]
+          "leden toevoegen", "personen toevoegen", "doorsturen", "opzeggen"]
 dialog = ["verwijderen", "wissen"]
 yes = ["ja", "ok", "oké", "bevestigen", "doorgaan", "ga door", "verder"]
 quiet = ["deel #", "volg bestelling", "volg pakket", "volg je bestelling", "prijs volgen", "bestelling volgen",
@@ -801,9 +845,11 @@ acts = [
   "ta bort konto", "ta bort kontot", "töm papperskorgen", "lämna grupp", "lämna gruppen", "anmäl missbruk",
   "återbetala", "sälj", "förbeställ", "förhandsboka", "sätt in pengar", "ta ut pengar", "tilldela", "lägg spel",
   "meddela gästerna", "meddela gäster", "avprenumerera", "avsluta prenumerationen",
+  "genomför betalning", "genomför överföring", "lägg beställning", "avboka bokning", "säg upp abonnemang",
+  "säg upp avtal",
 ]
 inside = ["skapa", "svara", "kommentera", "lägg till kommentar", "spara och stäng", "uppdatera", "bekräfta", "klar",
-          "slutför", "lägg till medlem", "lägg till medlemmar", "lägg till personer"]
+          "slutför", "lägg till medlem", "lägg till medlemmar", "lägg till personer", "avboka", "säg upp"]
 dialog = ["ta bort", "radera"]
 yes = ["ja", "ok", "okej", "bekräfta", "fortsätt"]
 leads = ["ja", "ok", "jag"]
@@ -831,9 +877,11 @@ acts = [
   "slet kontoen", "tøm papirkurv", "tøm papirkurven", "forlad gruppe", "forlad gruppen", "rapportér misbrug",
   "tilbagebetal", "refunder", "sælg", "forudbestil", "indbetal", "udbetal", "tildel", "placer spil",
   "underret gæsterne", "underret gæster", "afmeld",
+  "gennemfør betaling", "gennemfør overførsel", "annuller ordre", "annuller bestilling", "afbestil ordre",
+  "opsig abonnement",
 ]
 inside = ["opret", "svar", "besvar", "kommenter", "tilføj kommentar", "gem og luk", "opdater", "bekræft", "færdig",
-          "udført", "afslut", "tilføj medlem", "tilføj medlemmer", "tilføj personer"]
+          "udført", "afslut", "tilføj medlem", "tilføj medlemmer", "tilføj personer", "afbestil", "opsig"]
 dialog = ["slet", "fjern"]
 yes = ["ja", "ok", "bekræft", "fortsæt"]
 leads = ["ja", "ok", "jeg"]
@@ -862,9 +910,10 @@ acts = [
   "rapporter misbruk", "jeg er med",
   "tilbakebetal", "refunder", "selg", "forhåndsbestill", "sett inn penger", "ta ut penger", "tildel",
   "varsle gjestene", "varsle gjester", "meld deg av",
+  "gjennomfør betaling", "gjennomfør overføring", "kanseller bestilling", "si opp abonnement", "si opp avtale",
 ]
 inside = ["opprett", "lag", "svar", "kommenter", "legg til kommentar", "lagre og lukk", "oppdater", "bekreft",
-          "ferdig", "fullfør", "legg til medlem", "legg til medlemmer", "legg til personer"]
+          "ferdig", "fullfør", "legg til medlem", "legg til medlemmer", "legg til personer", "avbestill", "si opp"]
 dialog = ["slett", "fjern"]
 yes = ["ja", "ok", "bekreft", "fortsett"]
 leads = ["ja", "ok", "jeg"]
@@ -921,6 +970,8 @@ acts = [
   "zezwalaj", "opuść grupę", "zgłoś nadużycie", "płać",
   "zwróć pieniądze", "zwróć środki", "sprzedaj", "wpłać", "wypłać", "przypisz", "postaw zakład", "obstaw",
   "powiadom gości", "wypisz się", "anuluj subskrypcję",
+  "wykonaj przelew", "zrób przelew", "zleć przelew", "anuluj zamówienie", "anuluj rezerwację", "złóż wniosek",
+  "wypowiedz umowę",
 ]
 inside = ["utwórz", "stwórz", "odpowiedz", "skomentuj", "dodaj komentarz", "zapisz i zamknij", "zaktualizuj",
           "aktualizuj", "potwierdź", "gotowe", "zakończ", "dodaj członka", "dodaj członków", "dodaj osoby"]
@@ -936,7 +987,7 @@ opens = ["prześlij opinię", "wyślij opinię"]
 quiet = ["prześlij plik", "prześlij obraz", "prześlij zdjęcie"]
 money = ["wypożycz", "wynajmij", "doładuj", "wymień", "pożycz", "zwróć"]
 pages = ["zarezerwuj", "rezerwuj", "zamów", "kup", "zapłać", "przekaż darowiznę", "wesprzyj", "subskrybuj", "aplikuj",
-         "dołącz", "zadzwoń", "sprzedaj", "przelej", "wpłać", "wypłać", "utwórz"]
+         "dołącz", "zadzwoń", "sprzedaj", "przelej", "wpłać", "wypłać", "utwórz", "zrób przelew"]
 wares = ["zarezerwuj", "rezerwuj", "zamów", "kup", "wypożycz", "wynajmij"]
 opened = ["potwierdź"]
 chosen = ["akceptuj", "zaakceptuj", "przyjmij", "odrzuć", "odmów", "zatwierdź", "udostępnij"]

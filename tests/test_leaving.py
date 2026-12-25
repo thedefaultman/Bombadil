@@ -990,19 +990,27 @@ STOPPING = {
         Rent for £3.49; Pre-order; Preorder now; Pre-order £59.99; Charge card; Charge £20; Charge $20.00 now;
         Deposit; Deposit £50; Withdraw £100; Top up £10; Tip £2; Hire for £30; Get it for £3.99; Gift £10; Lend £25;
         Buy tickets £25; Convert £50 to euros; Convert 50 EUR to GBP; Exchange 100 USD; Review & pay £12;
-        Confirm £12; Authorise payment; Transfer 50 zł; Send 20 kr; Buy £10 of ACME""",
+        Confirm £12; Authorise payment; Transfer 50 zł; Send 20 kr; Buy £10 of ACME; Make transfer; Make your payment;
+        Place your bid; Cancel flight; Cancel my booking""",
     "work": """Assign; Assign to alex; Assign to class; Transmit; Transmit my returns now; File my return;
         File my taxes; Approve timesheet; Reject claim; Accept offer; Sign and send; Adopt and sign; Submit claim;
-        Deploy; Go live; Publish site""",
+        Deploy; Go live; Publish site; Merge pull request; Squash and merge; Close pull request; Close ticket;
+        Reopen issue; Escalate; Mark as resolved; Escalate ticket""",
+    "school": "Attempt quiz; Re-attempt quiz; Start attempt; Begin exam; Cast your vote",
     "people": """Boost post; Delete event and tell guests; Cancel and notify guests; Save & tell guests; Notify team;
         Broadcast; Share with everyone; Unsubscribe from all; Invite to team; Join group; Request access; Endorse;
         Nudge; Block user; Cancel booking; Post a status; Post your update""",
-    "de": "20 € überweisen; 50 € einzahlen; Zuweisen; Vorbestellen; Aktien verkaufen; 30 € aufladen",
-    "fr": "Rembourser 20 €; Vendre; Précommander; Assigner; Louer 3,49 €; Recharger 10 €; Verser 50 €",
-    "es": "Reembolsar 20 €; Vender; Asignar; Alquilar 3,49 €; Recargar 10 €; Apostar; Depositar 50 €",
-    "nl": "€ 20 terugbetalen; Verkopen; Toewijzen; € 50 storten",
-    "sv": "Återbetala; Sälj; Tilldela; Hyr 39 kr; Ladda 100 kr; Sätt in 500 kr",
-    "pl": "Sprzedaj; Przypisz; Doładuj 20 zł; Wypożycz 9,99 zł; Wpłać 50 zł",
+    "de": """20 € überweisen; 50 € einzahlen; Zuweisen; Vorbestellen; Aktien verkaufen; 30 € aufladen;
+        Überweisung ausführen; Auftrag erteilen; Vertrag kündigen; Buchung stornieren""",
+    "fr": """Rembourser 20 €; Vendre; Précommander; Assigner; Louer 3,49 €; Recharger 10 €; Verser 50 €;
+        Effectuer le virement; Annuler ma commande""",
+    "es": """Reembolsar 20 €; Vender; Asignar; Alquilar 3,49 €; Recargar 10 €; Apostar; Depositar 50 €;
+        Realizar transferencia; Cancelar pedido""",
+    "it": "Effettua bonifico; Annulla ordine",
+    "pt": "Realizar transferência; Cancelar assinatura",
+    "nl": "€ 20 terugbetalen; Verkopen; Toewijzen; € 50 storten; Betaling uitvoeren; Bestelling annuleren",
+    "sv": "Återbetala; Sälj; Tilldela; Hyr 39 kr; Ladda 100 kr; Sätt in 500 kr; Genomför betalning",
+    "pl": "Sprzedaj; Przypisz; Doładuj 20 zł; Wypożycz 9,99 zł; Wpłać 50 zł; Wykonaj przelew; Anuluj zamówienie",
     "ru": "Продать; Назначить; Пополнить 500 ₽; Арендовать за 199 ₽",
     "ja": "返金する; 売却; 500円をチャージ; 400円でレンタル; ゲストに通知; 割り当てる",
     "zh": "退款; 出售; 充值 100 元; 下注; 分配",
@@ -1011,7 +1019,8 @@ STOPPING = {
 # These are acts once something is written in the page, and only then: a page is full of Reply and Create.
 WITH_WORDS = """Reply; Comment; Add comment; Add this comment; Request; Request a callback; Finish; Done; Create;
     Create event; Update; Confirm; Raise ticket; Raise a ticket; Open a ticket; Add member; Add members; Add guests;
-    Contact seller; Message seller; Register; Ask; Top up; Redeem; Forward; Email; Submit request"""
+    Contact seller; Message seller; Register; Ask; Top up; Redeem; Forward; Email; Submit request; Make a transfer;
+    Move money; Set up a standing order; File a claim; Open a dispute; Reschedule; Cash out; Commit changes"""
 
 
 def _names(listed):
@@ -1053,6 +1062,12 @@ def test_a_page_with_words_in_it_makes_more_buttons_the_persons():
     names = _names(WITH_WORDS)
     assert [n for n in names if TABLE.click(button(n))] == []
     assert [n for n in names if not TABLE.click(button(n, typed=True))] == []
+
+
+def test_a_link_to_the_page_where_money_is_moved_only_opens_it():
+    names = ("Make a transfer", "Move money", "Set up a standing order", "File a claim", "Start a return",
+             "Merge pull request #12 from alex/readme", "Resolve conflicts")
+    assert [n for n in names if TABLE.click(link(n, typed=True))] == []
 
 
 def test_a_sum_alone_stops_nothing_and_a_verb_that_moves_it_does():
