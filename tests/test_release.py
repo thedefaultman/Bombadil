@@ -1151,3 +1151,298 @@ def test_make_signing_key_takes_the_name_and_the_life_of_the_subkey_from_the_env
     stop_agents(work)
 
 
+# ==================================================================================================================
+# 5. bombadil-channel on a fake root
+# ==================================================================================================================
+
+SOURCE_CHANNEL = ("# Which releases this computer takes. A comment that says stable, and testing.\n"
+                  "# Server = https://example.com/commented-out/stable\n"
+                  f"Server = {URL}/stable\n"
+                  "Server = https://mirror.example.com/bombadil/stable\n")
+
+
+def channel_root(base: Path, text: str | None = SOURCE_CHANNEL, *, mode: int = 0o644) -> Path:
+    root = base / "root"
+    (root / "etc/pacman.d").mkdir(parents=True)
+    (root / "var/lib/pacman/sync").mkdir(parents=True)
+    for name in ("bombadil.db", "bombadil.db.sig", "bombadil.files", "core.db", "core.db.sig"):
+        (root / "var/lib/pacman/sync" / name).write_text(f"{name}\n")
+    if text is not None:
+        channel = root / "etc/pacman.d/bombadil-channel"
+        channel.write_text(text)
+        channel.chmod(mode)
+    return root
+
+
+def channel(root: Path, *args) -> subprocess.CompletedProcess:
+    return run([CHANNEL_CMD, *args], env={"BOMBADIL_ROOT": str(root)})
+
+
+def synced(root: Path) -> list[str]:
+    return sorted(p.name for p in (root / "var/lib/pacman/sync").iterdir())
+
+
+@pytest.mark.parametrize("server, said", [
+    (f"{URL}/stable", "stable"),
+    (f"{URL}/testing", "testing"),
+    ("http://10.0.2.2:8123/stable", "stable"),
+    ("https://mirror.example.com/bombadil", "custom (https://mirror.example.com/bombadil)"),
+    (f"{URL}/unstable", f"custom ({URL}/unstable)"),
+    (f"{URL}/stable/", f"custom ({URL}/stable/)"),
+])
+def test_the_channel_command_with_no_argument_says_which_channel_the_first_server_line_names(tmp_path, server, said):
+    root = channel_root(tmp_path, f"# Which releases.\nServer = {server}\n")
+    r = channel(root)
+    assert r.returncode == 0 and r.stdout == said + "\n" and r.stderr == ""
+
+
+def test_the_channel_command_with_no_argument_says_what_a_file_with_no_server_line_means(tmp_path):
+    root = channel_root(tmp_path, "# This build was made with no address to take releases from.\n"
+                                  "# Server = https://example.com/x/stable\n")
+    r = channel(root)
+    assert r.returncode == 0 and r.stdout.startswith("This computer takes no releases from the internet")
+    # Whitespace around the line and its equals sign is read the way pacman reads it.
+    root = channel_root(tmp_path / "spaces", f"  Server=  {URL}/testing  \n")
+    assert channel(root).stdout == "testing\n"
+
+
+def test_switching_channel_rewrites_the_last_word_of_the_first_server_line_and_nothing_else(tmp_path):
+    root = channel_root(tmp_path, mode=0o640)
+    before = root / "etc/pacman.d/bombadil-channel"
+    r = channel(root, "testing")
+    assert r.returncode == 0, r.stderr
+    assert before.read_text() == SOURCE_CHANNEL.replace(f"{URL}/stable", f"{URL}/testing", 1)
+    # The second Server line, the comment that looks like a server and the comments are as they were.
+    assert "Server = https://mirror.example.com/bombadil/stable\n" in before.read_text()
+    assert "# Server = https://example.com/commented-out/stable\n" in before.read_text()
+    assert stat.S_IMODE(before.stat().st_mode) == 0o640
+    assert r.stdout.splitlines()[0] == "This computer now takes the testing channel."
+    assert "every merge that has passed its tests" in r.stdout and r.stderr == ""
+    assert sorted(p.name for p in before.parent.iterdir()) == ["bombadil-channel"], "no temporary file is left"
+    # And back, which is the file as it was.
+    r = channel(root, "stable")
+    assert r.stdout.splitlines()[0] == "This computer now takes the stable channel." and "the stable build" in r.stdout
+    assert before.read_text() == SOURCE_CHANNEL and stat.S_IMODE(before.stat().st_mode) == 0o640
+
+
+def test_switching_channel_takes_the_synced_bombadil_database_away_so_the_next_sync_reads_the_new_channels(tmp_path):
+    root = channel_root(tmp_path)
+    assert synced(root) == ["bombadil.db", "bombadil.db.sig", "bombadil.files", "core.db", "core.db.sig"]
+    channel(root, "testing")
+    # The database of Bombadil's repository and its signature; the other repositories' and the file list stay.
+    assert synced(root) == ["bombadil.files", "core.db", "core.db.sig"]
+    assert channel(root, "testing").returncode == 0 and synced(root) == ["bombadil.files", "core.db", "core.db.sig"]
+
+
+def test_a_channel_that_is_already_set_is_said_so_and_changes_nothing(tmp_path):
+    root = channel_root(tmp_path)
+    file = root / "etc/pacman.d/bombadil-channel"
+    stamp = file.stat().st_mtime_ns
+    r = channel(root, "stable")
+    assert r.returncode == 0 and r.stdout == "This computer already takes the stable channel.\n"
+    assert file.read_text() == SOURCE_CHANNEL and file.stat().st_mtime_ns == stamp
+    assert len(synced(root)) == 5, "a database that is still the right one stays"
+    channel(root, "testing")
+    r = channel(root, "testing")
+    assert r.stdout == "This computer already takes the testing channel.\n"
+
+
+@pytest.mark.parametrize("args, code, message", [
+    (["nightly"], 2, "bombadil-channel: a channel is stable or testing, not nightly"),
+    (["Stable"], 2, "a channel is stable or testing, not Stable"),
+    ([""], 2, "a channel is stable or testing, not "),
+    (["stable", "testing"], 2, "usage: bombadil-channel [stable|testing]"),
+])
+def test_an_unknown_channel_or_a_wrong_call_is_refused_and_the_file_is_not_touched(tmp_path, args, code, message):
+    root = channel_root(tmp_path)
+    file = root / "etc/pacman.d/bombadil-channel"
+    r = channel(root, *args)
+    assert r.returncode == code and message in r.stderr and r.stdout == ""
+    assert file.read_text() == SOURCE_CHANNEL and len(synced(root)) == 5
+
+
+def test_a_server_that_is_not_one_of_bombadils_channels_is_left_as_it_is_and_says_so(tmp_path):
+    custom = "# A mirror a person chose.\nServer = https://mirror.example.com/bombadil\n"
+    root = channel_root(tmp_path, custom)
+    file = root / "etc/pacman.d/bombadil-channel"
+    r = channel(root, "testing")
+    assert r.returncode == 1 and r.stdout == ""
+    assert (f"bombadil-channel: the server in {file} (https://mirror.example.com/bombadil) is not one of Bombadil's channels, "
+            "so it is left as it is") in r.stderr
+    assert file.read_text() == custom and len(synced(root)) == 5
+    # Asking for the channel it already would be is not an excuse to change it either.
+    assert channel(root, "stable").returncode == 1
+
+
+def test_a_file_with_no_server_line_cannot_be_switched_and_says_the_build_had_no_address(tmp_path):
+    root = channel_root(tmp_path, "# This build was made with no address to take releases from.\n")
+    r = channel(root, "testing")
+    assert r.returncode == 1 and "names no server, because this build was made with no address for releases" in r.stderr
+    assert len(synced(root)) == 5
+
+
+def test_with_no_channel_file_the_command_says_so_and_does_not_make_one(tmp_path):
+    root = channel_root(tmp_path, None)
+    for args in ([], ["testing"], ["nightly"]):
+        r = channel(root, *args)
+        assert r.returncode == 1 and r.stdout == ""
+        assert (f"bombadil-channel: there is no {root}/etc/pacman.d/bombadil-channel; "
+                "is the bombadil package installed?") in r.stderr
+    assert not (root / "etc/pacman.d/bombadil-channel").exists()
+
+
+def test_the_root_prefix_may_end_in_a_slash(tmp_path):
+    root = channel_root(tmp_path)
+    r = run([CHANNEL_CMD, "testing"], env={"BOMBADIL_ROOT": f"{root}/"})
+    assert r.returncode == 0 and f"{URL}/testing" in (root / "etc/pacman.d/bombadil-channel").read_text()
+
+
+# ==================================================================================================================
+# 6. bombadil-keyring: the scriptlet and the PKGBUILD
+# ==================================================================================================================
+
+def keyring_world(base: Path, *, pacman_key: bool = True) -> tuple[Path, Path]:
+    """A fake root with a pacman-key that logs what it is asked and answers by the environment: PK_NO_KEYRING makes
+    --list-keys fail (the computer has no keyring yet), PK_FAIL_POPULATE makes --populate fail."""
+    root = base / "root"
+    (root / "usr/bin").mkdir(parents=True)
+    log = base / "pacman-key.log"
+    if pacman_key:
+        fake = root / "usr/bin/pacman-key"
+        fake.write_text('#!/bin/sh\necho "$*" >> "$PK_LOG"\n'
+                        'case "$1" in\n'
+                        '  --list-keys) [ -z "$PK_NO_KEYRING" ] ;;\n'
+                        '  --populate) [ -z "$PK_FAIL_POPULATE" ] ;;\n'
+                        'esac\n')
+        fake.chmod(0o755)
+    return root, log
+
+
+def keyring_scriptlet(function: str, root: Path, log: Path, **env) -> subprocess.CompletedProcess:
+    # Under set -e, which pacman may run it with: a function that fails stops the shell before "rc" is printed.
+    return bash('set -euo pipefail; source "$1"; "$2"; echo "rc=$?"', KEYRING_INSTALL, function,
+                env={"BOMBADIL_ROOT": str(root), "PK_LOG": str(log), **env})
+
+
+def pk_calls(log: Path) -> list[str]:
+    return log.read_text().splitlines() if log.exists() else []
+
+
+@pytest.mark.parametrize("function", ["post_install", "post_upgrade"])
+def test_the_keyring_scriptlet_loads_the_bombadil_keyring_when_pacman_has_a_keyring(tmp_path, function):
+    root, log = keyring_world(tmp_path)
+    r = keyring_scriptlet(function, root, log)
+    assert r.stdout == "rc=0\n" and r.stderr == ""
+    assert pk_calls(log) == ["--list-keys", "--populate bombadil"]
+
+
+@pytest.mark.parametrize("function", ["post_install", "post_upgrade"])
+def test_the_keyring_scriptlet_loads_nothing_where_pacmans_keyring_does_not_exist_yet(tmp_path, function):
+    root, log = keyring_world(tmp_path)
+    r = keyring_scriptlet(function, root, log, PK_NO_KEYRING="1")
+    assert r.stdout == "rc=0\n" and r.stderr == ""
+    assert pk_calls(log) == ["--list-keys"], "populate runs only when the keyring can be listed"
+
+
+@pytest.mark.parametrize("function", ["post_install", "post_upgrade"])
+def test_the_keyring_scriptlet_never_fails_the_transaction_and_says_what_mends_a_failed_load(tmp_path, function):
+    root, log = keyring_world(tmp_path)
+    r = keyring_scriptlet(function, root, log, PK_FAIL_POPULATE="1")
+    assert r.stdout == "rc=0\n"
+    assert r.stderr == "bombadil-keyring: the keys were not loaded; run: sudo pacman-key --populate bombadil\n"
+    assert pk_calls(log) == ["--list-keys", "--populate bombadil"]
+    # No pacman-key at all (a root that is not a system) is no failure either.
+    root, log = keyring_world(tmp_path / "bare", pacman_key=False)
+    assert keyring_scriptlet(function, root, log).stdout == "rc=0\n" and pk_calls(log) == []
+
+
+def test_the_keyring_scriptlet_uses_the_pacman_key_of_the_root_and_not_the_one_on_the_path(tmp_path):
+    root, log = keyring_world(tmp_path)
+    other = tmp_path / "bin"
+    other.mkdir()
+    (other / "pacman-key").write_text(f'#!/bin/sh\necho "the one on the path" >> "{tmp_path}/path.log"\n')
+    (other / "pacman-key").chmod(0o755)
+    r = keyring_scriptlet("post_upgrade", root, log, PATH=f"{other}:{TOOLS}")
+    assert r.stdout == "rc=0\n" and not (tmp_path / "path.log").exists() and pk_calls(log)
+
+
+def keyring_stage(base: Path) -> Path:
+    stage = base / "kstage"
+    stage.mkdir(parents=True)
+    for i, name in enumerate(KEYRING_FILES):
+        (stage / name).write_bytes(f"{name} {i}\n".encode())
+    return stage
+
+
+def run_keyring_package(base: Path, stage: Path, *, umask: str = "022",
+                        stage_var: bool = True) -> tuple[subprocess.CompletedProcess, Path]:
+    pkgdir = base / "pkgdir"
+    pkgdir.mkdir(exist_ok=True)
+    # makepkg runs package() under set -e: a command that fails in it ends the build.
+    script = f'set -e; umask {umask}; pkgdir="$1"; {"BOMBADIL_KEYRING_STAGE=$2;" if stage_var else ""} source "$3"; package'
+    r = bash(script, pkgdir, stage, KEYRING_PKGBUILD, env={"BOMBADIL_KEYRING_PKGVER": "20261201"})
+    return r, pkgdir
+
+
+@pytest.mark.parametrize("umask, stage_mode", [("022", 0o644), ("077", 0o600)])
+def test_the_keyring_package_installs_its_three_files_at_usr_share_pacman_keyrings_with_mode_644(tmp_path, umask, stage_mode):
+    stage = keyring_stage(tmp_path)
+    for p in stage.iterdir():
+        p.chmod(stage_mode)     # a checkout made under a restrictive umask must not make an unreadable package
+    r, pkgdir = run_keyring_package(tmp_path, stage, umask=umask)
+    assert r.returncode == 0, r.stderr
+    keyrings = pkgdir / "usr/share/pacman/keyrings"
+    assert sorted(str(p.relative_to(pkgdir)) for p in pkgdir.rglob("*")) == sorted([
+        "usr", "usr/share", "usr/share/pacman", "usr/share/pacman/keyrings",
+        *(f"usr/share/pacman/keyrings/{n}" for n in KEYRING_FILES)])
+    for name in KEYRING_FILES:
+        assert (keyrings / name).read_bytes() == (stage / name).read_bytes()
+        assert stat.S_IMODE((keyrings / name).stat().st_mode) == 0o644, name
+    modes = {p.relative_to(pkgdir).as_posix(): stat.S_IMODE(p.stat().st_mode) for p in pkgdir.rglob("*") if p.is_dir()}
+    assert set(modes.values()) == {0o755}, modes
+
+
+def test_the_keyring_package_stops_where_the_build_did_not_give_it_the_three_files(tmp_path):
+    r, _ = run_keyring_package(tmp_path / "a", keyring_stage(tmp_path / "a"), stage_var=False)
+    assert r.returncode != 0 and "BOMBADIL_KEYRING_STAGE is set by scripts/build-package.sh" in r.stderr
+    for missing in KEYRING_FILES:
+        base = tmp_path / missing
+        base.mkdir()
+        stage = keyring_stage(base)
+        (stage / missing).unlink()
+        r, _ = run_keyring_package(base, stage)
+        assert r.returncode != 0, f"a package with no {missing} was made"
+
+
+def test_the_keyring_pkgbuild_says_what_the_package_is_and_names_a_scriptlet_that_is_there():
+    r = bash('source "$1"; printf "%s\\n" "$pkgname" "$pkgver" "$pkgrel" "${arch[*]}" "${license[*]}" "$install" '
+             '"${#source[@]}" "${options[*]}"', KEYRING_PKGBUILD, env={"BOMBADIL_KEYRING_PKGVER": "20261201"})
+    assert r.returncode == 0, r.stderr
+    name, ver, rel, arch, licence, install, sources, options = r.stdout.split("\n")[:8]
+    assert (name, ver, rel, arch, licence, install, sources) == (
+        "bombadil-keyring", "20261201", "1", "any", "MIT", "bombadil-keyring.install", "0")
+    assert options == "!strip !debug !docs !emptydirs" and (KEYRING / install).is_file()
+    # It cannot be built without the version the build gives it.
+    r = bash('source "$1"', KEYRING_PKGBUILD)
+    assert r.returncode != 0 and "BOMBADIL_KEYRING_PKGVER is set by scripts/build-package.sh" in r.stderr
+
+
+def test_the_bombadil_package_depends_on_the_keyring_and_the_image_lists_it():
+    r = bash('source "$1"; printf "%s\\n" "${depends[@]}"', BOMBADIL_PKGBUILD, env={"BOMBADIL_PKGVER": "1"})
+    depends = r.stdout.split()
+    assert "bombadil-keyring" in depends
+    lines = (ROOT / "iso/packages.x86_64").read_text().splitlines()
+    packages = [ln.strip() for ln in lines if ln.strip() and not ln.startswith("#")]
+    assert "bombadil" in packages and "bombadil-keyring" in packages
+
+
+@needs_gpg
+def test_the_files_keyring_files_makes_are_the_files_the_keyring_package_installs(work, keys):
+    assert keyring_files(keys["a"].asc, work / "stage").returncode == 0
+    r, pkgdir = run_keyring_package(work, work / "stage")
+    assert r.returncode == 0, r.stderr
+    installed = pkgdir / "usr/share/pacman/keyrings"
+    assert sorted(p.name for p in installed.iterdir()) == sorted(KEYRING_FILES)
+    assert (installed / "bombadil-trusted").read_text() == f"{keys['a'].fpr}:4:\n"
+
+
