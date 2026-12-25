@@ -54,9 +54,6 @@ def configure(check: bool) -> None:
     # Qt redraws a window whose frame the compositor answered after 100 ms, and a compositor that draws in
     # software answers later than that for a big window: the window then redraws forever (see bin/bombadil-shell).
     os.environ.setdefault("QT_WAYLAND_FRAME_CALLBACK_TIMEOUT", "2000")
-    # Qt's default clock for animations counts frames, and when the last animation ends every Timer jumps forward by
-    # the time slow frames took: a wait of five seconds can be over after one (see bin/bombadil-shell).
-    os.environ.setdefault("QSG_USE_SIMPLE_ANIMATION_DRIVER", "1")
 
 
 def make_app(ctx: AppContext):

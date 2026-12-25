@@ -311,7 +311,7 @@ Piece 5, and the lid lock of piece 4, were built on 2026-12-25. The owner asked 
 
 **Who changes the sound and the light?** Default: a small command that the key starts, and not the bar, so the keys work when the bar is down and on the lock screen. It tells the bar which of a fixed list of things to show, and no program can put words of its own on the line.
 
-**Why was a tap on Super lost on the stick?** Two taps made while the bar was still starting arrived together, and the second took back what the first gave. Taps closer than 0.4 seconds now count as one. And the pill let go of the keyboard early, because Qt moved every running timer forward by the time that slow frames had taken; the bar now asks Qt to go by the clock.
+**Why was a tap on Super lost on the stick?** Two taps made while the bar was still starting arrived together, and the second took back what the first gave. Taps closer than 0.4 seconds now count as one. And the pill let go of the keyboard early, because Qt moved every running timer forward by the time that slow frames had taken; a wait that matters now looks at the time when it rings, and waits for the rest.
 
 ## Extends or changes the earlier briefs
 
