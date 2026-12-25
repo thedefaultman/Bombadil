@@ -73,8 +73,9 @@ class Tab:
     async def outermost(self, el):
         return "o1"
 
-    async def press(self, x, y):
+    async def press(self, spot):
         self.did.append("press")
+        return True
 
     async def settled(self, *a, **kw):
         await asyncio.sleep(0)
@@ -89,7 +90,7 @@ class Tab:
 
     async def nothing(self, *a, **kw):
         pass
-    choosers = watch = forget = hover = nothing
+    choosers = watch = forget = hover = aim = nothing
 
     async def close(self):
         await asyncio.sleep(self.closing)
@@ -550,8 +551,13 @@ def test_the_listener_never_says_which_key_nor_what_a_box_holds():
     said = re.findall(r"say\(\{(.*?)\}\)", source)
     assert len(said) >= 7
     assert not any("e.key" in s or "value" in s or "innerText" in s for s in said)
+    # nothing is stopped but what is left of a press of the machine's own that went astray
+    own = [re.search(r"\n  function " + name + r"\(e\) \{.*?\n  \}", source, re.DOTALL).group()
+           for name in ("meets", "rest")]
+    assert "if (ours(e)) {" in source and source.count("meets(e)") == 2
+    assert "performance.now() > until" in own[1]
     for word in ("preventDefault", "stopPropagation", "stopImmediate"):
-        assert word not in source
+        assert word not in source.replace(own[0], "").replace(own[1], "")
     assert "setInterval" not in source and "requestAnimationFrame" not in source and "infinite" not in source
 
 

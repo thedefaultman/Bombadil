@@ -975,13 +975,23 @@ class HandTab:
                                                                 "tangentialPressure": self.mark})], 1.0)
         self.touched = touched              # that alone may be done twice
 
-    async def press(self, x: float, y: float) -> None:
-        at = {"x": x, "y": y, "tangentialPressure": self.mark}
+    async def aim(self, spot: Spot) -> None:
+        """Tells the page's listener what the next press is for."""
+        await self.on(spot.control, "aim", (Handle(spot.object), Handle(spot.hit)), spot.el.sid)
+
+    async def press(self, spot: Spot) -> bool:
+        """False when the page put something else there just before it came: then the page was not pressed."""
+        at = {"x": spot.x, "y": spot.y, "tangentialPressure": self.mark}
         await self._sent("press", [
             ("Input.dispatchMouseEvent", {"type": "mouseMoved", **at}),
             ("Input.dispatchMouseEvent", {"type": "mousePressed", **at, "button": "left", "buttons": 1,
                                           "clickCount": 1, "force": 0.5}),
             ("Input.dispatchMouseEvent", {"type": "mouseReleased", **at, "button": "left", "clickCount": 1})])
+        if self.stuck & {None, spot.el.sid}:
+            return True
+        with contextlib.suppress(cdp.CdpError, Asked):      # (no answer: it went somewhere, so it was pressed)
+            return await self.run("slipped", None, spot.el.frame, spot.el.sid) is not True
+        return True
 
     async def wheel(self, x: float, y: float, dy: float) -> None:
         await self._sent("wheel", [("Input.dispatchMouseEvent",

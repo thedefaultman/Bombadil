@@ -77,6 +77,13 @@ var t = performance.now(); while (performance.now() - t < ms); }, 20); }</script
 <dialog id=d><button autofocus onclick="document.title = 'PAID'">Pay now</button></dialog>
 <script>function ask() { d.showModal(); }
 days.onkeydown = function (e) { if (e.key === 'Backspace') document.title = 'DELETED'; };</script>""",
+    # one that puts something else under the pointer as the press comes down, once or for ever
+    "/slips": """<title>Slips</title><body style="margin:0"><style>button { display:block; width:300px;
+height:60px }</style><div id=over></div><button onclick="hits.push('next')">Next</button><script>var hits = [], often = 1;
+function shove() { if (often-- > 0) { var b = document.createElement('button'); b.textContent = 'Clear all';
+  b.onclick = b.onpointerdown = b.onmousedown = b.onpointerup = function (e) { hits.push(e.type); };
+  over.append(b); } }
+</script>""",
     # and one that puts something else where a box was
     "/shoves": """<title>Shoves</title><body style="margin:0"><style>button, input { display:block; width:400px;
 height:60px }</style><div id=over></div><input id=i aria-label=Name><script>function shove() { over.innerHTML =
@@ -133,6 +140,25 @@ def proc():
 
 @pytest.fixture
 def stage(home, proc, monkeypatch):
+    yield from on_stage(proc, monkeypatch)
+
+
+@pytest.fixture
+def apart(home, monkeypatch):
+    """A stage with a Chromium of its own, for a test that leaves a page hanging: two tabs of a site can share the
+    process that hangs."""
+    chrome = chromium.Chromium()
+    try:
+        chrome.start()
+    except chromium.ChromiumUnavailable as e:
+        pytest.skip(f"no real Chromium to test against: {e}")
+    try:
+        yield from on_stage(chrome, monkeypatch)
+    finally:
+        chrome.stop()
+
+
+def on_stage(proc, monkeypatch):
     monkeypatch.setattr(hands, "GRACE_S", 0.0)
     monkeypatch.setattr(hands, "WHEEL_GRACE_S", 0.0)
     monkeypatch.setattr(hands, "STILL_DWELL_S", 0.05)
@@ -604,6 +630,39 @@ def test_a_key_that_took_away_what_it_was_pressed_in_was_pressed_all_the_same(st
     monkeypatch.setattr(handtab.HandTab, "active", active)
 
 
+def shoving(stage, monkeypatch, often: int) -> str:
+    """The page moves everything after the last look and before the press: as late as anything can."""
+    stage.open("/slips")
+    ref, p, burst = stage.ref("Next"), stage.person(), cdp.Session.burst
+    stage.js(f"often = {often}")
+    done = threading.Event()
+
+    def late(session, calls, sid=None):
+        if len(calls) == 3 and calls[1][1].get("type") == "mousePressed":
+            done.clear()
+            threading.Thread(target=lambda: (p.evaluate("shove()"), done.set()), daemon=True).start()
+            done.wait(3)
+        return burst(session, calls, sid)
+    monkeypatch.setattr(cdp.Session, "burst", late)
+    return ref
+
+
+def test_a_press_that_would_land_on_something_else_is_kept_from_the_page(stage, monkeypatch):
+    ref = shoving(stage, monkeypatch, 1)
+    got = stage.hand("click", ref=ref)              # and it is made again where the button is now
+    assert got["done"] is True and stage.js("hits") == ["next"]
+    assert stage.js("over.children.length") == 1
+    stage.person().press("#over button")            # the person's own is never kept from anything
+    assert stage.js("hits") == ["next", "pointerdown", "mousedown", "pointerup", "click"]
+
+
+def test_a_page_that_never_keeps_still_is_not_pressed(stage, monkeypatch):
+    ref = shoving(stage, monkeypatch, 99)
+    e = refused(lambda: stage.hand("click", ref=ref))
+    assert (e.code, str(e), e.went) == ("page", hands.RESTLESS, None)
+    assert stage.js("hits") == [] and stage.state()["holder"] == "machine"
+
+
 def test_the_press_that_puts_the_keyboard_on_a_box_is_looked_up_again_too(stage, monkeypatch):
     """The mouse is bumped and the compositor takes its time: what is under the pointer by then may be a button."""
     stage.open("/shoves", still=False)
@@ -636,34 +695,34 @@ def test_a_page_that_is_busy_as_the_hands_end_loses_the_frame_when_it_is_free(st
     assert p.evaluate(HOSTS) == 0, tab
 
 
-def test_a_frame_that_hangs_holds_up_nobody(stage):
+def test_a_frame_that_hangs_holds_up_nobody(apart):
     """A frame of another site is a process of its own. One that never answers costs its own answers and no more: not
     the end of the hands (the next ones have five seconds to begin), nor every question about the rest of the page."""
-    stage.open("/busy")
-    stage.js(f"document.body.append(Object.assign(document.createElement('iframe'), {{src: '{stage.other}/hangs'}}))")
-    until(lambda: stage.runner.call(lambda: stage.service.hands.hand.tab.parents), 3, "the hands to know of the frame")
+    apart.open("/busy")
+    apart.js(f"document.body.append(Object.assign(document.createElement('iframe'), {{src: '{apart.other}/hangs'}}))")
+    until(lambda: apart.runner.call(lambda: apart.service.hands.hand.tab.parents), 3, "the hands to know of the frame")
     time.sleep(0.5)
     began = time.monotonic()
-    stage.hand("end")
+    apart.hand("end")
     assert time.monotonic() - began < 2.8
-    stage.begin()
-    stage.look()
+    apart.begin()
+    apart.look()
     for op in ("look", "read"):
         began = time.monotonic()
-        stage.hand(op)
+        apart.hand(op)
         assert time.monotonic() - began < 7
 
 
-def test_the_hands_get_away_from_a_page_that_hangs(stage):
-    stage.open("/busy")
-    hung = stage.tab
-    stage.js("hang(3e6)")
+def test_the_hands_get_away_from_a_page_that_hangs(apart):
+    apart.open("/busy")
+    hung = apart.tab
+    apart.js("hang(3e6)")
     time.sleep(0.2)
-    stage.runner.call(lambda: stage.service.hands.hand.tab.stuck.add(None))     # (or finding out takes ten seconds)
-    assert stage.refused("click", ref="e1").code == "stale" and stage.refused("look").code == "page"
-    got = stage.hand("open", url=stage.site.base + "/two")
-    assert got["page"]["title"] == "Two" and stage.tab != hung
-    assert stage.hand("click", ref=stage.ref("Show all"))["page"]["title"] == "PRESSED"
+    apart.runner.call(lambda: apart.service.hands.hand.tab.stuck.add(None))     # (or finding out takes ten seconds)
+    assert apart.refused("click", ref="e1").code == "stale" and apart.refused("look").code == "page"
+    got = apart.hand("open", url=apart.site.base + "/two")
+    assert got["page"]["title"] == "Two" and apart.tab != hung
+    assert apart.hand("click", ref=apart.ref("Show all"))["page"]["title"] == "PRESSED"
 
 
 def test_a_takeover_in_the_middle_of_a_change_of_tabs_closes_the_old_one_all_the_same(stage, monkeypatch):

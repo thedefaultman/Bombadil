@@ -26,6 +26,9 @@ Why it is shaped this way:
   is drawn in its place takes over; after `GONE_S` with none it is said to be gone.
 - The listener says that something was pressed and the name of a button or link, never which key, never a
   field's value and never the words of an editor. It is passive: nothing the person does is slowed or stopped.
+- The one thing it stops is a press of the machine's own that has just missed what it was judged for (`meets`):
+  between the last look and the press a page can still put something else there, and only the page itself can
+  tell in time.
 - The overlay is a `popover="manual"` element with a closed shadow root: a popover is drawn in the browser's
   top layer, above every z-index, and can be put above a page's own dialog again. It takes no click, no key
   and no focus.
@@ -57,9 +60,11 @@ _INSTALL = r"""
   var LONE = {Shift: 1, Control: 1, Alt: 1, AltGraph: 1, Meta: 1, CapsLock: 1, NumLock: 1, Fn: 1, OS: 1};
   var TYPES = ['pointermove', 'pointerdown', 'keydown', 'wheel', 'touchstart'];
   var AGAIN = ['pointerrawupdate', 'pointerup', 'keypress', 'keyup'];
+  var REST = ['pointerup', 'mousedown', 'mouseup', 'click'];
   var top = window === window.top, quiet = false, wanted = null, sx = NaN, sy = NaN, seen = null;
   // Was there a page here already, with listeners of its own? One that is only just beginning has no element.
   var late = !!document.documentElement, mine = 0, down = false, keys = {}, focused = performance.now() - 1e3;
+  var aim = null, slipped = false, until = 0;
 
   function say(o) { try { globalThis[a.binding](JSON.stringify(o)); } catch (e) {} }
 
@@ -105,7 +110,12 @@ _INSTALL = r"""
 
   function hear(e) {
     if (!e.isTrusted) return;
-    if (ours(e)) { if (e.type === 'pointermove' || e.type === 'pointerrawupdate') mine++; return; }
+    if (e.type === 'pointerdown') until = 0;
+    if (ours(e)) {
+      if (e.type === 'pointermove' || e.type === 'pointerrawupdate') mine++;
+      else if (e.type === 'pointerdown' && aim) meets(e);
+      return;
+    }
     if (e.type === 'keydown' || e.type === 'keypress' || e.type === 'keyup') {
       if (e.type === 'keydown') keys[e.code] = 1;
       else if (!missed(e)) return;
@@ -128,18 +138,40 @@ _INSTALL = r"""
     say({k: e.type === 'wheel' ? 'wheel' : 'touch'});
   }
 
-  // Is this event on the button the machine stopped at? Inside a closed shadow root an event only names the
-  // host, so there the point decides; a button the page has drawn again since is known by its name.
-  function on(e) {
-    var el = wanted.el, path = e.composedPath();
-    if (path.indexOf(el) >= 0) return true;
-    if (!el.isConnected) return same(label(e));
+  // -- the machine's own press: does it land on what it was judged for? --
+
+  // The page can put something else under the point in the few thousandths of a second a press is on its way.
+  // Here nothing comes in between: what lands on something else is kept from the page, and hands.py hears of it.
+  function meets(e) {
+    var path = e.composedPath(), at = -1, i;
+    for (i = 0; i < path.length && at < 0; i++) if (aim.indexOf(path[i]) >= 0) at = i;
+    if (at < 0) slipped = !within(aim[0], e);
+    for (i = 0; i < at; i++) if (path[i].nodeType === 1 && path[i].matches(PRESS)) slipped = true;
+    aim = null;
+    if (slipped) { until = performance.now() + 500; e.stopImmediatePropagation(); }
+  }
+  // The rest of a press that is kept from the page. One of the person's begins with a pointerdown of theirs, and
+  // the click of a key has no count.
+  function rest(e) {
+    if (!e.isTrusted || performance.now() > until || (e.type === 'click' && !e.detail)) return;
+    if (e.type === 'click') until = 0;
+    e.stopImmediatePropagation();
+    e.preventDefault();
+  }
+  // Inside a closed shadow root an event only names the host, so there the point decides.
+  function within(el, e) {
     for (var r = el.getRootNode(); r && r.host; r = r.host.getRootNode()) {
-      if (path.indexOf(r.host) < 0) continue;
+      if (e.composedPath().indexOf(r.host) < 0) continue;
       var b = el.getBoundingClientRect();
       return e.clientX >= b.left && e.clientX <= b.right && e.clientY >= b.top && e.clientY <= b.bottom;
     }
     return false;
+  }
+
+  // Is this event on the button the machine stopped at? One the page has drawn anew is known by its name.
+  function on(e) {
+    if (e.composedPath().indexOf(wanted.el) >= 0) return true;
+    return wanted.el.isConnected ? within(wanted.el, e) : same(label(e));
   }
   function clicked(e) { if (wanted && !wanted.enter && e.isTrusted && on(e)) say({k: 'wanted'}); }
 
@@ -239,6 +271,7 @@ _INSTALL = r"""
     for (i = late ? 0 : AGAIN.length; i < AGAIN.length; i++) {
       if (stop === true || !quiet || AGAIN[i] !== 'pointerrawupdate') window[act](AGAIN[i], hear, how);
     }
+    for (i = 0; i < REST.length; i++) window[act](REST[i], rest, {capture: true, passive: false});
     window[act]('focus', focusing, how);
     window[act]('click', clicked, how);
     if (window.navigation) window.navigation[act]('navigate', went, how);
@@ -553,7 +586,9 @@ _INSTALL = r"""
   }
   globalThis.__bombadil = {mark: a.mark, listen: listen, off: off, hold: hold, glide: glide, nudge: nudge,
     tap: tap, rested: rested, wait: wait, back: back, letgo: letgo, keep: keep, watch: watch, calm: calm,
-    unwatch: unwatch, want: want, waiting: function () { return wanted && wanted.el; },
+    unwatch: unwatch, want: want, aim: function (l) { aim = l; slipped = false; return true; },
+    slipped: function () { aim = null; return slipped; },
+    waiting: function () { return wanted && wanted.el; },
     heard: function () { return {mine: mine, late: late}; },
     quiet: function () {
       quiet = true;
@@ -564,7 +599,15 @@ _INSTALL = r"""
   return true;
 """
 
-INSTALL = "(function (a) {" + _INSTALL + "})"
+# What a press presses: the button, link or box it is on or in.
+_PRESS = """
+  var PRESS = 'button, a[href], area[href], input, select, textarea, summary, option, [role~=button], ' +
+    '[role~=link], [role~=menuitem], [role~=menuitemcheckbox], [role~=menuitemradio], [role~=tab], ' +
+    '[role~=checkbox], [role~=radio], [role~=switch], [role~=option], [role~=treeitem], [role~=combobox], ' +
+    '[role~=textbox], [role~=searchbox], ' +
+    '[contenteditable=""], [contenteditable=true], [contenteditable=plaintext-only]';
+"""
+INSTALL = "(function (a) {" + _PRESS + _INSTALL + "})"
 
 # The calls on the installed object. A page that has none (it is being replaced) answers null, which the
 # caller takes as "not there", not as an error.
@@ -575,7 +618,7 @@ CALLS = {name: _ASK % body for name, body in {
     "keep": "(b.keep(a.ms), true)", "watch": "b.watch()",
     "calm": "b.calm(a)", "unwatch": "b.unwatch()",
     "off": "(b.mark === a.mark && b.off())", "quiet": "b.quiet()", "unwant": "b.want(null)",
-    "waiting": "b.waiting()", "heard": "b.heard()",
+    "waiting": "b.waiting()", "heard": "b.heard()", "slipped": "b.slipped()",
 }.items()}
 
 # Looks at a frame that need nothing installed.
@@ -738,13 +781,6 @@ ON["here"] = "function () { return this.isConnected; }"
 ON["label"] = "function () { return (this.labels && this.labels[0]) || null; }"
 # The button, link or box that a press at this node presses: itself or the nearest one round it, and through a
 # label the thing the label is for.
-_PRESS = """
-  var PRESS = 'button, a[href], area[href], input, select, textarea, summary, option, [role~=button], ' +
-    '[role~=link], [role~=menuitem], [role~=menuitemcheckbox], [role~=menuitemradio], [role~=tab], ' +
-    '[role~=checkbox], [role~=radio], [role~=switch], [role~=option], [role~=treeitem], [role~=combobox], ' +
-    '[role~=textbox], [role~=searchbox], ' +
-    '[contenteditable=""], [contenteditable=true], [contenteditable=plaintext-only]';
-"""
 ON["control"] = "function () {\n  " + _UP + _PRESS + """
   for (var n = this; n; n = up(n)) {
     if (n.nodeType !== 1) continue;
@@ -1049,6 +1085,11 @@ ON["state"] = """function () {
 }"""
 ON["wait"] = "function (a) { var b = globalThis.__bombadil; return b ? b.wait(this, a) : null; }"
 ON["want"] = "function (a) { var b = globalThis.__bombadil; return b ? b.want(this, a) : null; }"
+# The press that comes next is for this, which is or is in the others, or is what they are the label of.
+ON["aim"] = """function (thing, hit) {
+  var b = globalThis.__bombadil;
+  return b ? b.aim([this, thing, hit]) : null;
+}"""
 ON["active"] = "function () { return this.activeElement; }"
 
 FRAME_PX = 3        # the frame's line. Hyprland draws one of 1 px in the same orange round a focused window

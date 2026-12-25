@@ -127,6 +127,7 @@ SPEAKS = "That page does not answer. It may be showing a message that waits for 
 MOVED_ON = "The page went on to something else while it was typed in. Look again."
 KEYS_MOVED = "The page went on to something else, so the key was not pressed. Look again."
 FIDGETS = "The mouse did not keep still, so nothing was pressed. Try again."
+RESTLESS = "The page did not keep still, so nothing was pressed. Look again."
 SLACKS = "Slack is being connected in that page, so the hands stay off it."
 DEAF = ("That page keeps the mouse to itself, so the hands would not notice the user reaching for it, and they stay "
         "off it.")
@@ -1207,11 +1208,24 @@ class Hand:
             now = await self.tab.locate(el, scroll=False)
             await self.tab.look_round(now)
             stop = self._judge("click", now.about)
-            if stop is None and now.other:
-                raise Refusal(STALE, IS_OTHER)
-            if stop is not None or not await self._sure():
+            if stop is not None:
                 return now, stop
+            if now.other:
+                raise Refusal(STALE, IS_OTHER)
+            await self.tab.aim(now)
+            if not await self._sure():
+                return now, None
         raise Refusal(PAGE, FIDGETS)
+
+    async def _pressed_on(self, el: El) -> tuple[Spot, leaving.Stop | None]:
+        """Presses the element, or says what stops that. A page that moves everything at that very moment is
+        given a few tries: a press that came down beside it was none."""
+        for _ in range(4):
+            now, stop = await self._right_there(el)
+            if stop is not None or await self.tab.press(now):
+                return now, stop
+            self.went = None
+        raise Refusal(PAGE, RESTLESS)
 
     async def _press(self, spot: Spot) -> dict:
         tab, sid = self.tab, spot.el.sid
@@ -1228,10 +1242,9 @@ class Hand:
         await tab.choosers(True)
         try:
             await tab.watch(frames)
-            now, stop = await self._right_there(spot.el)
+            now, stop = await self._pressed_on(spot.el)
             if stop is not None:
                 return await self._stopped(stop, now, self._name(now.about.get("name") or ""))
-            await tab.press(now.x, now.y)
             return await self._after(frames, differs)
         finally:
             if not tab.gone:
@@ -1338,10 +1351,8 @@ class Hand:
             raise Refusal(STALE, IS_OTHER)
         await tab.watch([(el.sid, el.frame)])
         if not await tab.focused(handle, el):
-            spot, stop = await self._right_there(el)
-            if stop is not None:
+            if (await self._pressed_on(el))[1] is not None:
                 raise Refusal(PAGE, MOVED_ON)
-            await tab.press(spot.x, spot.y)
             await asyncio.sleep(0.05)
         handle, el = await self._keyboard_on(handle, el)
 
