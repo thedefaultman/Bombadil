@@ -555,16 +555,75 @@ def test_a_cut_off_undo_that_left_a_program_holding_a_file_is_said_to_be_unfinis
                            "undo again."), text
 
 
-def test_a_later_step_back_cut_off_before_a_file_moved_leaves_redo_about_the_one_before(pc, monkeypatch):
+def test_a_later_step_back_cut_off_before_a_file_moved_is_still_the_last_undo(pc, monkeypatch):
     pc.write("a.txt", "a before")
     pc.write("b.txt", "b before")
     pc.turn(1, "first", lambda: pc.write("a.txt", "a after"))
     pc.say("undo")
     pc.turn(2, "second", lambda: pc.write("b.txt", "b after"))
     cut_off_before_a_file_is_written(pc, monkeypatch, "undo")
+    assert pc.say("redo") == "Redone: “second” stays."
+    assert (pc.read("a.txt"), pc.read("b.txt")) == ("a before", "b after") and not pc.root.cancelled
+
+
+def test_a_redo_of_a_cut_off_step_back_never_reaches_the_undo_before_it(pc):
+    pc.write("a.txt", "a before")
+    pc.turn(1, "first", lambda: pc.write("a.txt", "a after"))
+    pc.say("undo")
+    pc.turn(2, "second", lambda: pc.write("b.txt", "made"))
+    pc.cut_off("undo")
+    pc.cut_off("redo")
     text = pc.say("redo")
-    assert (pc.read("a.txt"), pc.read("b.txt")) == ("a after", "b after"), text
-    assert "“first”" in text and "Nothing changes at restart now." in text
+    assert text == "Redone: “second” stays.", text
+    assert (pc.read("a.txt"), pc.read("b.txt")) == ("a before", "made") and not pc.root.cancelled
+
+
+def test_a_redo_that_brings_nothing_back_leaves_undo_where_it_was(pc):
+    pc.write("a.txt", "a0")
+    pc.write("b.txt", "b0")
+    pc.turn(1, "first", lambda: pc.write("a.txt", "a1"))
+    pc.turn(2, "second", lambda: pc.write("b.txt", "b1"))
+    pc.say("undo")
+    pc.boot = "boot-2"
+    pc.write("b.txt", "mine")
+    marker = pc.marker()
+    assert pc.say("redo").startswith("Nothing was redone.")
+    assert pc.marker() == marker and pc.launcher().undoes() == 1
+    text = pc.say("undo")
+    assert pc.read("a.txt") == "a0" and "b.txt" not in text, text
+
+
+def test_a_redo_the_helper_cannot_run_for_does_not_hold_undo_on_that_turn(pc):
+    pc.write("a.txt", "a0")
+    pc.write("b.txt", "b0")
+    pc.turn(1, "first", lambda: pc.write("a.txt", "a1"))
+    pc.turn(2, "second", lambda: pc.write("b.txt", "b1"))
+    pc.say("undo")
+    pc.boot = "boot-2"
+    run, marker = pc._run, pc.marker()
+
+    def refused(cmd, **kw):
+        raise subprocess.CalledProcessError(1, cmd, stderr="not allowed\n")
+
+    pc.files._run = refused
+    assert pc.say("redo").startswith("Could not redo your files")
+    assert pc.marker() == marker
+    pc.files._run = run
+    pc.say("redo")
+    assert pc.read("b.txt") == "b1" and pc.marker()["owed"] == 2
+
+
+def test_a_redo_that_fails_part_way_after_the_restart_can_be_undone_again(pc, monkeypatch):
+    pc.write("a.txt", "a before")
+    pc.write("b.txt", "b before")
+    pc.turn(1, "rewrite both", lambda: (pc.write("a.txt", "a after"), pc.write("b.txt", "b after")))
+    pc.say("undo")
+    pc.boot = "boot-2"
+    helper_stops_part_way(pc, monkeypatch, after=1)
+    assert pc.say("redo").startswith("Could not redo your files")
+    assert pc.marker()["owed"] == 1
+    pc.say("undo")
+    assert (pc.read("a.txt"), pc.read("b.txt")) == ("a before", "b before")
 
 
 def test_an_undo_asked_of_the_agent_that_stops_part_way_is_not_undone_by_the_next(pc, monkeypatch):

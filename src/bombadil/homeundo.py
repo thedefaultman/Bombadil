@@ -74,6 +74,7 @@ class Outcome:
     moved: dict[str, list[int]] = field(default_factory=dict)   # path -> [restore point for "redo", what undo left]
     cut: list[list[int]] = field(default_factory=list)  # [pre, post] whose putting back stopped part way
     unended: bool = False                   # a turn on it has no restore point from after it: its files stay
+    partly: bool = False                    # "redo" went wrong, but some of what it asked for is back
     turn: str = ""                          # what that turn was asked, for the line
 
     def add(self, report: dict, want: int, expect: int) -> None:
@@ -243,8 +244,20 @@ class HomeUndo:
         except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as e:
             print(f"redo: files: {type(e).__name__}: {e}", file=sys.stderr)
             out.error = _why(e)
+            out.partly = self._brought_back(record, cut)
         self._reload_units(out)
         return out
+
+    def _brought_back(self, record: list[dict], cut) -> bool:
+        """After a "redo" that went wrong: is anything it asked for as the turn left it? False when that cannot be
+        told: the helper cannot run."""
+        try:
+            asked = [(int(g["expect"]), int(g["want"]), set(g["paths"])) for g in record]
+            asked += [(pre, post, None) for pre, post in cut]
+            return any(row["state"] == "restorable" and (paths_ is None or row["path"] in paths_)
+                       for pre, post, paths_ in asked for row in self._call("changes", pre, post, {}))
+        except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError):
+            return False
 
     def _all_of(self, pre: int, post: int) -> dict:
         """Everything that differs between two restore points, as "redo" asks for it, but what "undo" leaves

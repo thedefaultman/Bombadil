@@ -1648,16 +1648,11 @@ class Launcher:
                   "points": [snap.number], "files": out.redo_record() if out is not None else [], "aside": aside,
                   "t": time.time()}
         cut = [list(pair) for pair in [*(cut or []), *(out.cut if out is not None else [])]]
-        if cut and not system and prior is not None and prior.get("turns") != record["turns"]:
-            # A step back that did not finish may have moved nothing: the undo before it is then still the last.
-            record["before"] = {key: value for key, value in prior.items() if key != "before"}
         if prior is not None and prior.get("turns") == record["turns"]:
             # Another go at the same turn: "redo" still takes back all of it.
             record["files"] = _union(prior.get("files") or [], record["files"])
             cut += [pair for pair in prior.get("cut") or [] if pair not in cut]
             record["points"] = sorted(set(record["points"]) | set(prior.get("points") or []))
-            if "before" in prior:
-                record["before"] = prior["before"]
             if prior.get("system") and not system:
                 keys = ("snapshot", "system", "marker", "aside", "cancelled")
                 record.update({key: prior[key] for key in keys if key in prior})
@@ -1717,18 +1712,19 @@ class Launcher:
             else:
                 self._undo_marker().unlink(missing_ok=True)
         # The marker is told before a file moves, so that a "redo" that is cut off leaves it true.
+        told = None
         if (files or cut) and m is not None and not here:       # a way back wrote one that has the turn as put back
-            filed = set(m.get("filed") or [])
-            if filed & set(r.get("points") or []):
-                self._write_marker({**m, "filed": sorted(filed - set(r["points"]))})
-        if (files or cut) and r.get("system") and not stopped and here:
+            filed, points = set(m.get("filed") or []), set(r.get("points") or [])
+            if filed & points:
+                told = {**m, "filed": sorted(filed - points)}
+        elif (files or cut) and r.get("system") and not stopped and here:
             # The restart has applied that undo, so its system part stays; the next "undo" takes back the files.
-            self._write_marker({**m, "owed": snapshot, "filed": sorted(set(m.get("filed") or []) - {snapshot})})
+            told = {**m, "owed": snapshot, "filed": sorted(set(m.get("filed") or []) - {snapshot})}
+        if told is not None:
+            self._write_marker(told)
         out = self.files.redo(files, cut=cut) if files or cut else None
-        before = r.get("before")
-        if before and out is not None and not (out.files or out.left or out.failed or out.error):
-            self._write_redo(before)        # the step that was cut off had moved nothing
-            return self._redo(_a)
+        if told is not None and not (out.files or out.partly):
+            self._write_marker(m)       # nothing came back, so there is nothing to take back again
         broke = _failed(out) or _busy(out)
         if broke:
             self._write_redo({**r, "system": bool(r.get("system")) and not stopped})   # "redo" tries again

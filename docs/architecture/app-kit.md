@@ -278,7 +278,7 @@ Which `bombadil-app` runs: the tools start and check apps with `apps.runner()`, 
 | `src/bombadil/procs.py:460` (`_is_window`) | `bombadil-app` followed by `run` in an argument list: Stop spares an app a turn opened, and its children |
 | `src/bombadil/brain/actors.py:71` (`_app_from_chain`) | `bombadil-app run <name>` in the process chain of a writer names the app that wrote a file; only plain names pass (`APP_NAME`) |
 | `src/bombadil/brain/this.py:35` (`APP_CLASS`) | the window class `bombadil-app-<name>` makes "this" the ref `app:<name>`, except for `brain` itself |
-| `src/bombadil/launcher.py:2223` (`_app_running`), `open_brain` and `open_mail_window` | `pgrep -f "bombadil-app run <name>$"`; the Brain and Mail windows are opened with `placement.show("brain")` and `placement.show("mail")`. The fallback for a tree without `appkit.placement` (`_placement()` returns `None`) also runs `pkill -f "bombadil-app run <name>$"` (`:1123`) and focuses the class `bombadil-app-<name>` (`:1118`) |
+| `src/bombadil/launcher.py:2219` (`_app_running`), `open_brain` and `open_mail_window` | `pgrep -f "bombadil-app run <name>$"`; the Brain and Mail windows are opened with `placement.show("brain")` and `placement.show("mail")`. The fallback for a tree without `appkit.placement` (`_placement()` returns `None`) also runs `pkill -f "bombadil-app run <name>$"` (`:1123`) and focuses the class `bombadil-app-<name>` (`:1118`) |
 | `src/bombadil/narrate.py:850` | `bombadil-app` with `check`, `run`, `show`, `close` or `status` and a name becomes a line such as "Checking <name>" |
 | `src/bombadil/mcp_server.py:385-394` (`_is_running`, `_stop`) | the same `pgrep` and `pkill` patterns; only the first-milestone `create_app` and `open_app` call them (and `_app_state`, which only those two call), and `appkit.tools.register` removes those from the tool table |
 | `src/bombadil/hypr.py:206-238` (`place_app`) | windows whose class starts with `bombadil-app-`, and a rule named `bombadil-app-<name>`; only the two fallbacks above call it |
@@ -288,7 +288,7 @@ Which `bombadil-app` runs: the tools start and check apps with `apps.runner()`, 
 | Code | What it imports |
 |---|---|
 | `src/bombadil/mcp_server.py:319` | `appkit.tools`, whose `register` replaces the first-milestone app tools |
-| `src/bombadil/launcher.py:2214` (`_placement`) | `appkit.placement`, for the drawer calls; `None` when it cannot be imported |
+| `src/bombadil/launcher.py:2210` (`_placement`) | `appkit.placement`, for the drawer calls; `None` when it cannot be imported |
 | `src/bombadil/mail/engine.py:62` | `placement.lua_str`, to quote text in the Lua of its `hl.dsp.focus` and `toggle_special` calls (`:848-861`). Renaming it, or a module-level PySide6 import in `placement`, breaks the Mail engine too; `test_lua_strings_are_exact_and_escaped` in `tests/test_appkit_runtime.py` pins its output |
 | `src/bombadil/app_runtime.py:6` | `appkit.runtime`, inside `run` only (see [Known gaps](#known-gaps)) |
 
