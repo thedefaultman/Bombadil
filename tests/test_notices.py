@@ -40,8 +40,26 @@ def test_the_stack_holds_four_and_the_oldest_makes_room():
     sent.clear()
     fifth = n.post("mail", "line 5")
     # The oldest is ended before the newest is said, so a client never shows five.
-    assert sent[0] == {"type": "notice_end", "id": ids[0]} and sent[1]["id"] == fifth
+    assert sent[0] == {"type": "notice_end", "id": ids[0], "room": True} and sent[1]["id"] == fifth
     assert [x["id"] for x in n.live()] == [*ids[1:], fifth]
+
+
+def test_what_was_asked_for_makes_room_last_and_oldest_first():
+    n, sent, clock = make()
+    at = n.clock()
+    kept = [n.post("autopilot", f"kept {i}", keep=True, at=at - i) for i in range(3)]       # the last is the oldest
+    mail = n.post("mail", "mail")
+    n.post("mail", "more mail")
+    assert mail not in [x["id"] for x in n.live()] and n.full()
+    n.post("autopilot", "kept 4", keep=True)              # the mail goes first
+    assert [x["line"] for x in n.live()] == ["kept 0", "kept 1", "kept 2", "kept 4"]
+    sent.clear()
+    n.post("mail", "yet more")
+    assert sent[0] == {"type": "notice_end", "id": kept[2], "room": True}
+    assert [x.get("keep") for x in n.live()] == [True, True, True, None] and n.live()[1]["at"] == at - 1
+    sent.clear()
+    n.dismiss(kept[0])
+    assert sent == [{"type": "notice_end", "id": kept[0]}]        # put away: nobody has to post it again
 
 
 def test_an_error_is_not_pushed_off_by_news_but_a_stack_of_errors_still_makes_room():

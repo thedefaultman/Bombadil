@@ -15,6 +15,18 @@ Item {
     // Scrolled to the end when it first fills (a thread starts at its newest message).
     function toEnd() { flick.contentY = Math.max(0, flick.contentHeight - flick.height) }
 
+    // The keyboard walks through what is in it with Tab, further than what is in view: the scroll follows it.
+    readonly property Item focused: Window.activeFocusItem
+    onFocusedChanged: Qt.callLater(scroll._follow)
+    function _follow() {
+        let p = focused
+        while (p && p !== inner) p = p.parent
+        if (!p || focused.height > flick.height) return
+        const top = focused.mapToItem(inner, 0, 0).y, end = top + focused.height
+        if (top < flick.contentY) flick.contentY = top < flick.height / 2 ? 0 : top
+        else if (end > flick.contentY + flick.height) flick.contentY = end - flick.height
+    }
+
     implicitHeight: Math.min(inner.implicitHeight, maxHeight)
 
     Flickable {

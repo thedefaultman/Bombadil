@@ -1521,6 +1521,7 @@ def test_match_leaves_words_out_when_asked_and_means_says_what_is_taken(home):
     apps_ = _apps(home)
     assert launcher.match("show me my passwords", apps_, use_words=False) is None
     assert launcher.means("show me my passwords", apps_) == ""          # a word is not a name the machine has
+    assert launcher.means("my reminders", apps_) == "a command"         # Autopilot answers it
     assert [launcher.means(t, apps_) for t in ("passwords", "Chrome", "undo", "noticed", "wifi", "!ls", "")] == [
         "an app", "a panel", "a command", "a command", "a utility word", "", ""]
 

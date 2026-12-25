@@ -514,8 +514,9 @@ printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' \
               '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | bin/bombadil-os-mcp
 ```
 
-On 2026-11-09 it listed 31 tools (26 before the connection tools), on 2026-11-12 the same 31, and on 2026-12-25, with `asks`, 32: `show_panel`, `hide_panel`, `screenshot`,
-`snapshot`, `list_snapshots`, `rollback`, `notify`, `desk`, `job`, `asks`, `show_card`, `system_map`, `mail_search`,
+On 2026-11-09 it listed 31 tools (26 before the connection tools), on 2026-11-12 the same 31, and since 2026-12-25 it is 35, with `asks`, `promise`, `set_watcher` and `autopilot`: `show_panel`, `hide_panel`, `screenshot`,
+`snapshot`, `list_snapshots`, `rollback`, `notify`, `desk`, `job`, `asks`,
+`promise`, `set_watcher`, `autopilot`, `show_card`, `system_map`, `mail_search`,
 `mail_read`, `mail_mark`, `mail_draft`, `mail_show`, `messages_unread`, `message_thread`, `tasks_waiting`,
 `connections`, `propose`, `app_guide`, `create_app`, `check_app`, `open_app`, `show_app`, `hide_app`,
 `close_app`, `app_status`, `list_apps` and `app_template`. The tools themselves are described in

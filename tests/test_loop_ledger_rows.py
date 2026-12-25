@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from bombadil import agentd, paths, providers, snapshots
+from bombadil.loop import habits, ledger
 
 FIXTURE = Path(__file__).parent / "fixtures" / "loop" / "ledger_v2.jsonl"
 
@@ -199,6 +200,19 @@ async def test_an_unqueued_prompt_leaves_no_origin_behind(home):
     await _until(r, _kind("unqueued"))
     assert not d._origins
     await _until(r, _kind("turn_end"))   # let the running turn finish before the daemon goes
+    w.close()
+    server.cancel()
+
+
+@pytest.mark.asyncio
+async def test_a_turn_that_autopilot_asks_for_is_not_the_persons_words(home):
+    """`Fix` on a check that broke queues agentd's own sentence: it must not become an ask that repeats."""
+    d = agentd.AgentD(providers.Fake("x"), agentd._NoSnapshots())
+    server, r, w = await _start(d)
+    await d._ask_as("autopilot", "The check of “backups” in Autopilot does not work any more.")
+    await _until(r, _kind("turn_end"))
+    row = (await _ledger(1))[0]
+    assert row["origin"] == "session" and habits.counted(ledger.request_from_row(row)) == (False, "origin")
     w.close()
     server.cancel()
 

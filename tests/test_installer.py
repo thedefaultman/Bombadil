@@ -436,6 +436,25 @@ def test_the_installed_system_keeps_the_desks_places_and_what_tips_has_taught(tm
         ".config/bombadil/config.toml": 'provider = "claude"\n'}
 
 
+def test_promises_and_watchers_made_on_the_stick_come_along(tmp_path):
+    live, target = tmp_path / "live", tmp_path / "target"
+    units, kept = live / ".config/systemd/user", live / ".local/state/bombadil/standing/watch-new-pdfs"
+    (units / "timers.target.wants").mkdir(parents=True)
+    kept.mkdir(parents=True)
+    (units / "bombadil-watch-new-pdfs.timer").write_text("[Timer]\n")
+    (units / "timers.target.wants/bombadil-watch-new-pdfs.timer").symlink_to(
+        "/home/user/.config/systemd/user/bombadil-watch-new-pdfs.timer")
+    (kept / "check").write_text("#!/bin/bash\n")
+    (kept / "check").chmod(0o700)
+    (target / "home/user").mkdir(parents=True)
+    run_carry(tmp_path, live, target, "fresh")
+    home = target / "home/user"
+    assert (home / ".config/systemd/user/bombadil-watch-new-pdfs.timer").is_file()
+    # The link that has systemd start it at sign-in.
+    assert (home / ".config/systemd/user/timers.target.wants/bombadil-watch-new-pdfs.timer").is_symlink()
+    assert os.access(home / ".local/state/bombadil/standing/watch-new-pdfs/check", os.X_OK)
+
+
 def test_a_live_system_with_nothing_to_carry_over_installs_all_the_same(tmp_path):
     live, target = tmp_path / "live", tmp_path / "target"
     live.mkdir()

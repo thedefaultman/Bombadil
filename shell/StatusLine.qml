@@ -8,7 +8,8 @@ import Bombadil as Kit
 // red one; neither pauses anything. Clicking a finished line shows every command and its output.
 // When no turn or setup line has it, the newest notice (new mail, a draft that is ready) does, with
 // its chips on the right (under the words when the line is narrow, a window shares the stage). A warning
-// notice does not wait for a finished line or the setup line to go: only a turn that runs comes before it.
+// notice does not wait for a finished line or the setup line to go: only a turn that runs comes before it. Nor does
+// what the person asked to be told wait for a line that stays (PillState.noticeShown).
 // The line that says the AI rests (out of plan or paused) is a plain step line: it fades like a
 // finished one, and never turns red.
 Rectangle {
@@ -60,11 +61,13 @@ Rectangle {
         // The seconds counter, and fading a finished line nobody is looking at. A notice by itself has
         // nothing to count; one over a finished line leaves that line to fade under it. A finished line
         // kept by its picture has nothing for it to do, so it sleeps until the picture goes (and
-        // then fades the line, whose time is long past, on its next tick).
+        // then fades the line, whose time is long past, on its next tick), unless a line that was asked for waits
+        // for its place.
         objectName: "lineTimer"
         interval: 250; repeat: true
+        readonly property bool waits: bar.notice === null && !!bar.pill.notice && bar.pill.notice.keep && !bar.pill.lineRead
         running: bar.shown && (bar.notice === null || bar.pill.mode !== "idle")
-                 && !(bar.pill.pictureStays && bar.pill.mode !== "working" && bar.pill.flash === "")
+                 && !(bar.pill.pictureStays && bar.pill.mode !== "working" && bar.pill.flash === "" && !waits)
         onTriggered: {
             bar.now = Date.now()
             if (bar.pill.flash && bar.now - bar.pill.flashAt > bar.pill.flashFor) bar.pill.flash = ""
@@ -72,9 +75,11 @@ Rectangle {
             // the next prompt (a turn that changed something, with Undo) gives way when a notice waits:
             // that is the one place the news and the warnings can be seen, and typing "undo" still works.
             const done = bar.pill.mode === "closing" || bar.pill.mode === "local" || bar.pill.mode === "resting"
-            if (done && (!bar.pill.sticky || bar.pill.notices.length > 0) && !bar.pill.pictureStays && bar.pill.hovers === 0
-                    && bar.now - bar.pill.lineAt > bar.pill.fadeAfter)
-                bar.pill.fade()
+            const read = bar.pill.hovers === 0 && bar.now - bar.pill.lineAt > bar.pill.fadeAfter
+            if (done && read && (!bar.pill.sticky || bar.pill.notices.length > 0)) {
+                if (bar.pill.pictureStays) bar.pill.lineRead = true
+                else bar.pill.fade()
+            }
             if (bar.pill.welcomeDone(bar.now)) bar.pill.dismissWelcome()
         }
     }
