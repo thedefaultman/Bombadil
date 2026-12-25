@@ -94,7 +94,7 @@ async def test_a_bar_is_offered_the_key_and_the_key_reaches_nothing_else():
     agentd, keys = Agentd("bar"), Keys()
     c = card(agentd, keys)
     await bar_connects(c, agentd)
-    assert agentd.sent == [("bar", {"type": "recovery_key", "key": KEY, "qr": ["1"], "again": False})]
+    assert agentd.sent == [("bar", {"type": "recovery_key", "card": 1, "key": KEY, "qr": ["1"], "again": False})]
     assert agentd.events == [] and agentd.told == [] and agentd.notices.live() == []
     # A bar that reconnects gets the same card, without the key being read again.
     await bar_connects(c, agentd, "bar")
@@ -114,10 +114,10 @@ async def test_i_saved_it_deletes_the_copy_and_takes_the_card_away():
     agentd, keys = Agentd("bar"), Keys()
     c = card(agentd, keys)
     await bar_connects(c, agentd)
-    await c.handle("recovery_saved", "bar")
+    await c.handle("recovery_saved", "bar", 1)
     assert keys.key == "" and keys_sent(agentd) == [KEY, None]
     assert agentd.events[-1]["text"] == recovery_card.SAVED and agentd.events[-1]["ok"]
-    await c.handle("recovery_saved", "bar")   # a second press finds no card
+    await c.handle("recovery_saved", "bar", 1)   # a second press finds no card
     assert keys.ran.count("saved") == 1
 
 
@@ -127,7 +127,7 @@ async def test_a_copy_that_cannot_be_deleted_keeps_the_card_and_says_so():
     c = card(agentd, keys)
     await bar_connects(c, agentd)
     keys.fails.add("saved")
-    await c.handle("recovery_saved", "bar")
+    await c.handle("recovery_saved", "bar", 1)
     assert agentd.sent[-1][1]["problem"] and agentd.sent[-1][1]["key"] == KEY and keys.key == KEY
 
 
@@ -136,7 +136,7 @@ async def test_later_puts_it_away_until_the_next_start_and_keeps_the_key():
     agentd, keys = Agentd("bar"), Keys()
     c = card(agentd, keys)
     await bar_connects(c, agentd)
-    await c.handle("recovery_later", "bar")
+    await c.handle("recovery_later", "bar", 1)
     await bar_connects(c, agentd)
     assert keys_sent(agentd) == [KEY, None] and keys.key == KEY and "saved" not in keys.ran
 
@@ -148,7 +148,7 @@ async def test_only_the_persons_press_on_the_bar_counts(writer, person):
     c = card(agentd, keys)
     await bar_connects(c, agentd)
     agentd.person = person
-    await c.handle("recovery_saved", writer)
+    await c.handle("recovery_saved", writer, 1)
     assert keys.key == KEY and keys_sent(agentd) == [KEY]
 
 
@@ -157,7 +157,7 @@ async def test_new_recovery_key_makes_one_and_shows_it():
     agentd, keys = Agentd("bar"), Keys(pending=False)
     ok, text = await card(agentd, keys).word("newkey")
     assert ok and "old one no longer opens" in text and NEW not in text
-    assert agentd.sent[-1][1] == {"type": "recovery_key", "key": NEW, "qr": ["1"], "again": True}
+    assert agentd.sent[-1][1] == {"type": "recovery_key", "card": 1, "key": NEW, "qr": ["1"], "again": True}
 
 
 @pytest.mark.asyncio
@@ -201,7 +201,7 @@ def test_a_start_that_went_back_is_said_until_the_person_puts_it_away(tmp_path):
     r = Recovered(agentd, note(tmp_path), tmp_path / "seen")
     r.say()
     [notice] = agentd.notices.live()
-    assert notice["line"].startswith("Bombadil did not start twice, so it went back to before “install nvidia-open”.")
+    assert notice["line"].startswith("Bombadil did not start, so it went back to before “install nvidia-open”.")
     assert notice["tone"] == "ask"
     assert "bombadil-rollback undone" in agentd.told[0] and "“install nvidia-open”" in agentd.told[0]
 
@@ -220,3 +220,63 @@ def test_with_no_note_or_a_broken_one_nothing_is_said(tmp_path):
     (tmp_path / "bad").write_text("{")
     Recovered(agentd, tmp_path / "bad", tmp_path / "seen").say()
     assert agentd.notices.live() == [] and agentd.told == []
+
+
+@pytest.mark.asyncio
+async def test_a_press_on_the_old_card_does_not_delete_the_key_made_meanwhile():
+    agentd, keys = Agentd("bar"), Keys()
+    c = card(agentd, keys)
+    await bar_connects(c, agentd)
+    old = c.up["card"]
+    await c.word("newkey")
+    await c.handle("recovery_saved", "bar", old)   # pressed on the card the new one replaced
+    assert keys.key == NEW and "saved" not in keys.ran and c.up["key"] == NEW
+
+
+@pytest.mark.asyncio
+async def test_during_a_turn_the_line_says_the_card_comes_when_it_ends():
+    agentd, keys = Agentd("bar"), Keys()
+    agentd.current = 3
+    ok, text = await card(agentd, keys).word("showkey")
+    assert ok and text == "Your recovery key is on the card when this turn ends."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("who", ["agent", "person"])
+async def test_a_process_of_a_turn_gets_no_key_and_makes_none_over_the_socket(home, monkeypatch, who):
+    from pathlib import Path
+
+    from bombadil import agentd as daemon_module
+    from bombadil import procs, providers
+
+    scope = Path("/sys/fs/cgroup/user.slice/bombadil-turn-1-2-3.scope") if who == "agent" else None
+    monkeypatch.setattr(procs, "cgroup_of", lambda pid: scope)
+    d = daemon_module.AgentD(providers.Fake("x"), daemon_module._NoSnapshots())
+    keys = Keys()
+    d.keycard = KeyCard(d, runner=keys, delay=0)
+    server = asyncio.create_task(d.serve())
+    for _ in range(100):
+        if d.socket_path.exists():
+            break
+        await asyncio.sleep(0.05)
+    reader, writer = await asyncio.open_unix_connection(str(d.socket_path), limit=1 << 22)
+    seen = []
+
+    async def read():
+        while line := await reader.readline():
+            seen.append(json.loads(line))
+
+    reading = asyncio.create_task(read())
+    for msg in ({"type": "bar"}, {"type": "local", "action": "newkey"}, {"type": "local", "action": "showkey"}):
+        writer.write((json.dumps(msg) + "\n").encode())
+    await writer.drain()
+    for _ in range(40):
+        await asyncio.sleep(0.05)
+        if who == "person" and any(m.get("type") == "recovery_key" for m in seen):
+            break
+    got = [m["key"] for m in seen if m.get("type") == "recovery_key"]
+    assert "new" not in keys.ran   # no socket message makes a key, whoever sends it
+    assert got == ([] if who == "agent" else [KEY])
+    reading.cancel()
+    writer.close()
+    server.cancel()

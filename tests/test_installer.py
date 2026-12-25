@@ -7,6 +7,7 @@ file is given, what a refresh keeps and what it never replaces.
 
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -1835,7 +1836,8 @@ def test_the_safe_graphics_entry_is_the_normal_entry_without_a_graphics_driver(t
     differ = [(a, b) for a, b in zip(normal[1:], safe[1:], strict=True) if a != b]
     assert len(differ) == 1 and "\tcryptomount -u 3fd2b9ec88c24c23b9792aa13b001965" in safe
     # nvidia does not look at nomodeset: its modules are named.
-    assert differ[0][1] == differ[0][0] + " nomodeset module_blacklist=nvidia,nvidia_modeset,nvidia_drm,nvidia_uvm"
+    # ...and bombadil.safe=1, so that a start with it is not taken for the last one that worked (recovery.py).
+    assert differ[0][1] == differ[0][0] + " nomodeset module_blacklist=nvidia,nvidia_modeset,nvidia_drm,nvidia_uvm bombadil.safe=1"
     assert r.stdout.count("menuentry ") == 1 and r.stdout.endswith("}\n") and "submenu" not in r.stdout
 
 
@@ -1914,3 +1916,38 @@ def test_undone_is_refused_when_nothing_was_undone_or_the_kept_root_cannot_start
     kept_root(top, "20261001-100000", "no kernel", kernel=False)
     r, after = run_rollback(tmp_path, top, shims, "undone")
     assert r.returncode == 1 and "no kernel" in r.stderr and (after / "@/marker").read_text() == "current"
+
+
+def test_the_way_back_in_the_initramfs_needs_no_date_and_names_what_it_keeps_in_utc(tmp_path):
+    top, shims = rollback_fixture(tmp_path)
+    shim(shims, "date", f'touch "{tmp_path}/date-was-run"; exit 127')   # the initramfs has no date command
+    r, after = run_rollback(tmp_path, top, shims, "12")
+    assert r.returncode == 0, r.stderr
+    assert not (tmp_path / "date-was-run").exists() and (after / "@/marker").read_text() == "snapshot 12"
+    [kept] = [p.name for p in after.iterdir() if p.name.startswith("@.undone-")]
+    assert re.fullmatch(r"@\.undone-\d{8}-\d{6}", kept), kept
+
+
+def test_putting_back_the_system_from_before_a_refresh_stops_the_boot_menus_count(tmp_path):
+    top, shims = rollback_fixture(tmp_path)
+    old = old_system(top, "20261001-100000", "old")
+    (old / "var/lib/bombadil/recovery").mkdir(parents=True)
+    (old / "var/lib/bombadil/recovery/armed").write_text("x")
+    r, after = run_rollback(tmp_path, top, shims, "refresh")
+    assert r.returncode == 0, r.stderr
+    assert (after / "@/marker").read_text() == "old" and not (after / "@/var/lib/bombadil/recovery/armed").exists()
+
+
+@pytest.mark.parametrize("root, written", [("/@", True), ("/@.undone-20261001-100000", False)])
+def test_the_pacman_hook_does_not_write_a_menu_from_a_root_that_was_put_away(tmp_path, root, written):
+    shims = tmp_path / "shims"
+    cfg = tmp_path / "grub.cfg"
+    cfg.write_text("# the menu that is there\n")
+    shim(shims, "mountpoint", "exit 0")
+    shim(shims, "findmnt", f"echo {root}")
+    shim(shims, "grub-editenv", ':')
+    shim(shims, "grub-mkconfig", f'touch "{tmp_path}/ran"; echo "# new" >"$2"')
+    r = subprocess.run(["bash", str(GRUB_CONFIG), "--if-installed"], capture_output=True, text=True,
+                       env={"PATH": f"{shims}:/usr/bin:/bin", "BOMBADIL_GRUB_CFG": str(cfg)})
+    assert r.returncode == 0, r.stderr
+    assert (tmp_path / "ran").exists() == written

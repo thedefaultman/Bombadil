@@ -128,7 +128,7 @@ class Bar:
         return [dict(m) for m in (value.toVariant() if hasattr(value, "toVariant") else value)]
 
     def key(self, **over):
-        self.send(**{"type": "recovery_key", "key": KEY, "qr": real_rows(), "again": False, **over})
+        self.send(**{"type": "recovery_key", "card": 7, "key": KEY, "qr": real_rows(), "again": False, **over})
 
     def click(self, name):
         it = self.item(name)
@@ -160,7 +160,7 @@ def test_the_card_shows_the_key_in_four_lines_beside_its_code(bar):
     bar.key()
     assert bar.shown and bar.item("keyTitle").property("text") == "Your recovery key"
     lines = [it.property("text") for it in bar.items("keyLine")]
-    assert len(lines) == 4 and "-".join(part for line in lines for part in line.split(" - ")) == KEY
+    assert len(lines) == 4 and "".join(lines) == KEY   # as the password prompt takes it, hyphens and all
     assert bar.item("keyQr").isVisible() and bar.item("keyQr").width() >= 120
     bar.snap("recovery-key")
     assert bar.warnings == []
@@ -180,9 +180,9 @@ def test_without_a_code_the_key_is_still_shown(bar):
 def test_the_two_buttons_tell_agentd_and_the_card_waits_for_its_answer(bar):
     bar.key()
     bar.click("keySaved")
-    assert bar.sent[-1] == {"type": "recovery_saved"} and bar.shown   # agentd takes it away
+    assert bar.sent[-1] == {"type": "recovery_saved", "card": 7} and bar.shown   # agentd takes it away
     bar.click("keyLater")
-    assert bar.sent[-1] == {"type": "recovery_later"}
+    assert bar.sent[-1] == {"type": "recovery_later", "card": 7}
     bar.send(type="recovery_key", key=None)
     assert not bar.shown
 

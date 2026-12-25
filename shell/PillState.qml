@@ -154,7 +154,7 @@ QtObject {
     // agentd's persona_ask while the card is up, else null:
     // {line, name, voice, current, voices: [{id, name, card}]}
     property var personaAsk: null
-    // agentd's recovery_key while the card is up, else null: {key, qr: ["1011...", ...], again, problem}
+    // agentd's recovery_key while the card is up, else null: {card, key, qr: ["1011...", ...], again, problem}
     property var recoveryKey: null
     // The mark's face (Kit.Stone): what the machine is doing, in a word. The pill adds "listening" for
     // the screen that holds the keyboard.
@@ -622,6 +622,7 @@ QtObject {
     function _keyCard(ev) {
         if (!ev.key) { recoveryKey = null; return }
         recoveryKey = {
+            card: ev.card,   // which card this is, so a press names it
             key: String(ev.key),
             qr: ev.qr && typeof ev.qr.length === "number" ? Array.from(ev.qr, String) : [],
             again: !!ev.again,
@@ -631,11 +632,11 @@ QtObject {
 
     // The card's two buttons. agentd answers by taking the card away (or saying why it could not).
     function recoverySaved() {
-        if (recoveryKey !== null && connected) outgoing({ type: "recovery_saved" })
+        if (recoveryKey !== null && connected) outgoing({ type: "recovery_saved", card: recoveryKey.card })
     }
 
     function recoveryLater() {
-        if (recoveryKey !== null && connected) outgoing({ type: "recovery_later" })
+        if (recoveryKey !== null && connected) outgoing({ type: "recovery_later", card: recoveryKey.card })
     }
 
     // The bar's IdleMonitor: the user went away or came back.

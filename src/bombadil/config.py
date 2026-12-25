@@ -1,5 +1,6 @@
 """Bombadil settings: /etc/bombadil/config.toml, overridden by ~/.config/bombadil/config.toml."""
 
+import sys
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -44,7 +45,11 @@ def load() -> Config:
     merged: dict = {}
     for path in (SYSTEM_CONFIG, user_config_path()):
         if path.exists():
-            merged.update(tomllib.loads(path.read_text()))
+            try:
+                merged.update(tomllib.loads(path.read_text()))
+            except tomllib.TOMLDecodeError as e:
+                # A typo must not keep the desktop's daemon from starting.
+                print(f"bombadil: {path} is not valid TOML and is left out: {e}", file=sys.stderr)
     cfg = Config(
         provider=merged.get("provider", "claude"),
         model=merged.get("model"),
@@ -72,6 +77,9 @@ def save_user(provider: str, model: str | None = None) -> Path:
         lines.append(f'model = "{model}"')
     if before.get("explain") in EXPLAIN:   # a setting people made in words stays when the provider changes
         lines.append(f'explain = "{before["explain"]}"')
+    for key in ("snapshots", "recovery"):   # and the switches a person set by hand
+        if isinstance(before.get(key), bool):
+            lines.append(f"{key} = {str(before[key]).lower()}")
     if kept:
         lines += ["", "[models]"] + [f'{k} = "{v}"' for k, v in kept.items() if isinstance(v, str)]
     path.write_text("\n".join(lines) + "\n")

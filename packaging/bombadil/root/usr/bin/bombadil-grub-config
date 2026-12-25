@@ -29,6 +29,9 @@ if [[ "${1:-}" == --if-installed ]]; then
   # The live stick and a package build have no EFI partition of their own to write to.
   [[ -s "$cfg" && ! -e /run/archiso ]] || exit 0
   mountpoint -q "${BOMBADIL_ESP:-/efi}" || exit 0
+  # After an undo, until the restart, / is the root that was put away: a menu written from here would start it
+  # again. The menu that is there already names @, which is the right one.
+  [[ "$(findmnt -no FSROOT / 2>/dev/null)" == /@ ]] || exit 0
   # Nothing here can fail the transaction.
   if ! write; then
     echo "bombadil: the boot menu could not be written again; the computer starts as before" >&2

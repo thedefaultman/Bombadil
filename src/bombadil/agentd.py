@@ -843,7 +843,8 @@ class AgentD:
             self._background(self._open_found(msg.get("turn"), msg.get("id")))
         elif t == "local":
             action = _action(msg)
-            if action is not None:
+            # No button makes or shows a recovery key: only words the person typed do, checked above.
+            if action is not None and action.kind not in ("newkey", "showkey"):
                 self._background(self.local(action, str(msg.get("action")), via="button"))
         elif t == "details":
             self._background(self.details(msg.get("turn")))
@@ -870,7 +871,7 @@ class AgentD:
             await self._card_message(msg, writer)
         elif isinstance(t, str) and t in voice.TYPES:
             await self.voice.handle(t, msg, writer)
-            if t == "bar":
+            if t == "bar" and await self._persons(writer):
                 await self.keycard.on_bar(writer)
         elif t == "desk":
             await self._desk_op(msg, writer)
@@ -901,7 +902,7 @@ class AgentD:
         elif t == "card_action":
             self._background(self._card_action(msg, writer))
         elif t in ("recovery_saved", "recovery_later"):
-            self._background(self.keycard.handle(t, writer))
+            self._background(self.keycard.handle(t, writer, msg.get("card")))
         elif t == "notification":
             await self._notification(msg, writer)
         elif t == "notice_action":

@@ -16,11 +16,13 @@ Rectangle {
     readonly property var key: pill.recoveryKey
     readonly property bool shown: key !== null && key !== undefined && here && !suppressed
                                   && !pill.busy && pill.personaAsk === null && pill.setupState !== "signing_in"
-    // The key as agentd sends it, "abcdefgh-ijklmnop-...": four lines of two groups read and copy best.
+    // The key as agentd sends it, "abcdefgh-ijklmnop-...": four lines of two groups read and copy best. Every
+    // hyphen is drawn, with no spaces, so what is copied from the card is the key as the password prompt takes it.
     readonly property var groups: key ? key.key.split("-") : []
     readonly property var lines: {
         const out = []
-        for (let i = 0; i < groups.length; i += 2) out.push(groups.slice(i, i + 2).join(" - "))
+        for (let i = 0; i < groups.length; i += 2)
+            out.push(groups.slice(i, i + 2).join("-") + (i + 2 < groups.length ? "-" : ""))
         return out
     }
     readonly property var rows: key ? key.qr : []

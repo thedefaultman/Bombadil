@@ -245,7 +245,7 @@ NO_COMPLETE = {"restart", "shutdown", "lock", "sleep", "stop", "wifi_on", "bluet
                "why", "whyhere", "version"}
 # Words that change something about the computer, or put it away: with a question mark they ask, and the agent answers.
 NOT_ASKED = {"restart", "shutdown", "sleep", "lock", "desk", "widgets", "wifi_on", "bluetooth_on", "brightness_up",
-             "brightness_down", "power_saver", "power_balanced", "power_full", "password"}
+             "brightness_down", "power_saver", "power_balanced", "power_full", "password", "newkey"}
 # What switches a radio on: the part (hardware.KEYS), its name in rfkill, and the command, which whoever sits at the
 # computer may run without a password. (NetworkManager remembers that the Wi-Fi was off, so it is the one to ask.)
 RADIO_ON = {"wifi_on": ("wifi", "wlan", ["nmcli", "radio", "wifi", "on"]),

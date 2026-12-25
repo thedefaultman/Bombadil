@@ -23,7 +23,9 @@ n="${1:?usage: bombadil-rollback [--device DEV] SNAPSHOT_NUMBER|refresh|undone}"
 top="$(mktemp -d)"
 mount -o subvolid=5 "$dev" "$top"
 trap 'umount "$top"; rmdir "$top"' EXIT
-stamp="$(date +%Y%m%d-%H%M%S)"
+# In UTC everywhere (the initramfs has no time zone), so the names of what was kept sort by when it was kept; with
+# bash's own clock, because the initramfs has no date command.
+stamp="$(export TZ=UTC0; printf '%(%Y%m%d-%H%M%S)T' -1)"
 INCOMPLETE=var/lib/bombadil/install-incomplete
 
 # Put $top/NEW in as $top/NAME and keep what was there as $top/ASIDE. One exchange where the system has it,
@@ -51,6 +53,9 @@ if [[ "$n" == refresh ]]; then
   if [[ -d "$top/@snapshots.$name" ]]; then
     swap_in @snapshots "@snapshots.$name" "@snapshots.after-refresh-$stamp"
   fi
+  # The boot menu's ways back name restore points by number, and these are another set of them now: it stops
+  # counting starts until this system has marked one of its own again.
+  rm -f "$top/@/var/lib/bombadil/recovery/armed"
   echo "the system from before the refresh starts next time; the refreshed one is kept as @.after-refresh-$stamp"
   exit 0
 fi

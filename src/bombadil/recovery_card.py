@@ -40,6 +40,7 @@ class KeyCard:
         self.runner = runner
         self.delay = DELAY if delay is None else delay
         self.up: dict | None = None     # the message of the card while it is up
+        self._serial = 0                # which card: a press names the one the person saw
         self.later = False              # put away until the next start
         self._lock = asyncio.Lock()     # one look at, or change of, the key at a time
         self._offering: asyncio.Task | None = None
@@ -75,18 +76,24 @@ class KeyCard:
             print(f"agentd: recovery key: {why}", file=sys.stderr)
         if not ok or not data.get("key"):
             return False
-        self.up = {"type": "recovery_key", "key": str(data["key"]), "qr": list(data.get("qr") or []),
-                   "again": again}
-        await self._tell_bars(self.up)
+        await self._tell_bars(self._card(data, again))
         return True
+
+    def _card(self, data: dict, again: bool) -> dict:
+        self._serial += 1
+        self.up = {"type": "recovery_key", "card": self._serial, "key": str(data["key"]),
+                   "qr": list(data.get("qr") or []), "again": again}
+        return self.up
 
     async def _fold(self) -> None:
         self.up = None
         await self._tell_bars({"type": "recovery_key", "key": None})
 
     async def _tell_bars(self, msg: dict) -> None:
+        # Saying "bar" is not enough: a process inside a turn can write to the socket, and it must not get the key.
         for writer in list(self.agentd.voice.bars):
-            await self.agentd._send(writer, msg)
+            if await self.agentd._persons(writer):
+                await self.agentd._send(writer, msg)
 
     # -- the bar -----------------------------------------------------------------------------------------
 
@@ -108,13 +115,13 @@ class KeyCard:
             elif data.get("pending"):
                 await self._show(again=False)
 
-    async def handle(self, t: str, writer) -> None:
-        """The card's two buttons. Only a bar's press by the person counts."""
+    async def handle(self, t: str, writer, card=None) -> None:
+        """The card's two buttons, naming the card they are on. Only a bar's press by the person counts."""
         if writer not in self.agentd.voice.bars or not await self.agentd._persons(writer):
             return
         async with self._lock:
-            if self.up is None:
-                return
+            if self.up is None or card != self.up["card"]:
+                return   # a new key replaced that card: the new one has not been saved
             if t == "recovery_later":
                 self.later = True
                 await self._fold()
@@ -133,6 +140,10 @@ class KeyCard:
 
     # -- the words ----------------------------------------------------------------------------------------
 
+    def _after_turn(self) -> str:
+        # The card waits for a running turn to end, so no screenshot of the turn's catches the key.
+        return " when this turn ends" if getattr(self.agentd, "current", None) is not None else ""
+
     async def word(self, kind: str) -> tuple[bool, str]:
         """"new recovery key" (kind "newkey") and "recovery key" (kind "showkey"): the line to say."""
         if not self.available():
@@ -143,10 +154,9 @@ class KeyCard:
                 if not ok or not data.get("key"):
                     return False, why or "A new recovery key could not be made."
                 self.later = False
-                self.up = {"type": "recovery_key", "key": str(data["key"]), "qr": list(data.get("qr") or []),
-                           "again": True}
-                await self._tell_bars(self.up)
-                return True, "New recovery key on the card. The old one no longer opens the disk."
+                await self._tell_bars(self._card(data, again=True))
+                return True, (f"New recovery key on the card{self._after_turn()}. "
+                              "The old one no longer opens the disk.")
             ok, data, why = await self._key("status")
             if not ok:
                 return False, why or "The recovery key could not be read."
@@ -155,7 +165,7 @@ class KeyCard:
             if not data.get("pending") or not await self._show(again=False):
                 return True, ALREADY_SAVED
             self.later = False
-            return True, "Your recovery key is on the card."
+            return True, f"Your recovery key is on the card{self._after_turn()}."
 
 
 class Recovered:

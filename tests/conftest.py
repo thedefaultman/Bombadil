@@ -29,6 +29,9 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setenv("BOMBADIL_STATE", str(tmp_path / "state"))
     monkeypatch.setenv("BOMBADIL_CONFIG", str(tmp_path / "config"))
     monkeypatch.setenv("BOMBADIL_APPS", str(tmp_path / "Apps"))
+    # On an installed Bombadil, a test must not read the real disk's recovery key or the last way back.
+    monkeypatch.setenv("BOMBADIL_RECOVERY_CARD", "0")
+    monkeypatch.setenv("BOMBADIL_RECOVERY_ROOT", str(tmp_path / "recovery-root"))
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "share"))
     monkeypatch.delenv("HYPRLAND_INSTANCE_SIGNATURE", raising=False)
     return tmp_path

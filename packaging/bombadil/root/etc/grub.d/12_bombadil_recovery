@@ -4,8 +4,9 @@
 # This writes the part of grub.cfg that counts the starts and offers the way back. GRUB has no arithmetic,
 # so the count is a small state machine over `bombadil_try` in grubenv on the EFI partition, which no undo
 # changes. `bombadil-boot-ok.service` sets it back to 0 once the desktop is up (src/bombadil/recovery.py),
-# which also writes the restore points the entries name: the newest changes (bombadil_t1..t3 with labels
-# bombadil_l1..l3), the last start that worked (bombadil_good) and the one before it (bombadil_prev).
+# which also writes the restore points the entries name: the newest changes (bombadil_t1..t3), the last start
+# that worked (bombadil_good) and the one before it (bombadil_prev). The changes' words (bombadil_l1..l3) are what
+# the person asked for, so they are in /var/log/bombadil/boot-menu.env, inside the disk.
 #
 #   try ""/0  this start is counted 1; nothing shows
 #   try 1     the start before did not work: the menu shows for 10 seconds, the usual entry first
@@ -44,6 +45,10 @@ cat <<EOF
 # Opening the disk comes before the count, so a password that was never typed is not a failed start.
 set bombadil_root="\$root"
 ${access}
+# The words of the changes are kept inside the disk, which the password just opened, not on the EFI partition.
+if [ -s /@log/bombadil/boot-menu.env ]; then
+  load_env -f /@log/bombadil/boot-menu.env bombadil_l1 bombadil_l2 bombadil_l3
+fi
 set bombadil_auto=
 if [ -f /@/var/lib/bombadil/recovery/armed -a -s "\$prefix/grubenv" ]; then
   if [ "\$bombadil_try" = "" -o "\$bombadil_try" = "0" ]; then

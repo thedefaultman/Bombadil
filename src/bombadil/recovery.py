@@ -13,7 +13,7 @@ is the half that runs on the started system, as root, from three units:
   bombadil-restore-points.path    `bombadil-boot note`: the restore points the boot menu offers
 
 The menu and the count live on the EFI partition, which no undo changes. Recovery needs no model, no network, no
-desktop and no part of agentd. `bombadil-boot off` turns the automatic part off.
+desktop and no part of agentd. `bombadil-boot off` turns the automatic part off, until `bombadil-boot on`.
 """
 
 import json
@@ -24,15 +24,19 @@ import subprocess
 import sys
 import time
 import tomllib
+import unicodedata
 from datetime import datetime
 from pathlib import Path
 
-# The variables this puts in grubenv. The GRUB script reads exactly these.
+# The variables this puts in GRUB's blocks. The GRUB script reads exactly these. The changes' words are what the
+# person asked for, so they go in a block inside the disk (menu_env), not in grubenv on the EFI partition.
 TRY = "bombadil_try"
 GOOD, GOOD_AT = "bombadil_good", "bombadil_good_at"
 PREV, PREV_AT = "bombadil_prev", "bombadil_prev_at"
 STEPS = 3   # the newest changes the menu offers to take back, bombadil_t1..t3 with labels bombadil_l1..l3
 ALL_VARS = [GOOD, GOOD_AT, PREV, PREV_AT] + [f"bombadil_{k}{i}" for i in range(1, STEPS + 1) for k in "tl"]
+WORDS = tuple(f"bombadil_l{i}" for i in range(1, STEPS + 1))
+SAFE = "bombadil.safe=1"   # the safe graphics entry's (/etc/grub.d/11_bombadil_safe_graphics)
 
 PICTURE = "Bombadil started"          # the description of the restore point of a start
 LABEL_CHARS = 40                      # a label in grubenv and in the boot menu
@@ -53,8 +57,10 @@ class Paths:
         self.root = root
         self.esp = root / "efi"
         self.grubenv = self.esp / "grub" / "grubenv"
+        self.menu_env = root / "var/log/bombadil/boot-menu.env"   # in @log: no undo changes it
         self.state = root / "var/lib/bombadil/recovery"
         self.armed = self.state / "armed"         # this system can mark a start as good (GRUB reads it)
+        self.switched_off = self.state / "off"    # `bombadil-boot off`, until `bombadil-boot on`
         self.note = self.state / "note.json"      # what the last way back undid
         self.run = root / "run/bombadil-recovery"
         self.candidate = self.run / "candidate"
@@ -97,7 +103,9 @@ class Recovery:
         return (self.p.esp / "grub" / "grub.cfg").is_file() and self.p.snapshots.is_dir()
 
     def enabled(self) -> bool:
-        """`recovery = false` in either config file turns the automatic way back off."""
+        """`recovery = false` in either config file, or `bombadil-boot off`, turns the automatic way back off."""
+        if self.p.switched_off.exists():
+            return False
         value = True
         for path in self.p.config:
             try:
@@ -114,29 +122,38 @@ class Recovery:
         r = self.run(["systemctl", "get-default"])
         return r.returncode != 0 or r.stdout.strip() in ("", "graphical.target")
 
-    # -- grubenv -------------------------------------------------------------------------------------
+    # -- GRUB's blocks -------------------------------------------------------------------------------
 
     def ensure_env(self) -> None:
         if not self.p.grubenv.is_file():
             self.run(["grub-editenv", str(self.p.grubenv), "create"])
+        if not self.p.menu_env.is_file():
+            self.p.menu_env.parent.mkdir(parents=True, exist_ok=True)
+            self.run(["grub-editenv", str(self.p.menu_env), "create"])
 
     def read_env(self) -> dict[str, str] | None:
-        """GRUB's variables, or None when they cannot be read."""
+        """GRUB's variables, or None when the block on the EFI partition cannot be read."""
         r = self.run(["grub-editenv", str(self.p.grubenv), "list"])
         if r.returncode != 0:
             return None
-        return dict(line.split("=", 1) for line in r.stdout.splitlines() if "=" in line)
+        env = dict(line.split("=", 1) for line in r.stdout.splitlines() if "=" in line)
+        words = self.run(["grub-editenv", str(self.p.menu_env), "list"])
+        if words.returncode == 0:
+            env.update((line.split("=", 1) for line in words.stdout.splitlines() if "=" in line))
+        return env
 
     def write_env(self, values: dict[str, str | None]) -> bool:
-        """Set the given variables and unset the ones given as None. False when GRUB's block is full or
-        cannot be written."""
+        """Set the given variables and unset the ones given as None. False when a block is full or cannot be
+        written."""
         ok = True
-        gone = [k for k, v in values.items() if v in (None, "")]
-        here = [f"{k}={v}" for k, v in values.items() if v not in (None, "")]
-        if gone:
-            ok = self.run(["grub-editenv", str(self.p.grubenv), "unset", *gone]).returncode == 0
-        if here:
-            ok = self.run(["grub-editenv", str(self.p.grubenv), "set", *here]).returncode == 0 and ok
+        for path, mine in ((self.p.menu_env, {k: v for k, v in values.items() if k in WORDS}),
+                           (self.p.grubenv, {k: v for k, v in values.items() if k not in WORDS})):
+            gone = [k for k, v in mine.items() if v in (None, "")]
+            here = [f"{k}={v}" for k, v in mine.items() if v not in (None, "")]
+            if gone:
+                ok = self.run(["grub-editenv", str(path), "unset", *gone]).returncode == 0 and ok
+            if here:
+                ok = self.run(["grub-editenv", str(path), "set", *here]).returncode == 0 and ok
         return ok
 
     # -- restore points and turns --------------------------------------------------------------------
@@ -200,11 +217,14 @@ class Recovery:
                 if s["description"] == PICTURE and str(s["number"]) not in (env.get(GOOD), env.get(PREV)):
                     self.delete(s["number"])
         self.p.candidate.unlink(missing_ok=True)
+        # GRUB counts only where something will set the count back.
+        armable = self.enabled() and self.run(["systemctl", "is-enabled", "bombadil-boot-ok.service"]).returncode == 0
+        if not armable:
+            self.disarm()
         # Without the unit in the initramfs that just started there is nothing a way back could use.
         if self.enabled() and self.p.initrd_ready.is_file():
-            # GRUB counts only where something will set the count back. The marker goes in before the picture,
-            # so going back to even the first start of all keeps counting.
-            if self.run(["systemctl", "is-enabled", "bombadil-boot-ok.service"]).returncode == 0:
+            # The marker goes in before the picture, so going back to even the first start of all keeps counting.
+            if armable:
                 self.arm()
             r = self.run(["snapper", "--no-dbus", "-c", "root", "create", "--description", PICTURE, "--print-number"])
             if r.returncode == 0 and r.stdout.strip().isdigit():
@@ -220,9 +240,12 @@ class Recovery:
         values: dict[str, str | None] = {TRY: "0"}
         dropped: list[str] = []
         if picture.isdigit() and self.can_go_back_to(int(picture)):
-            old_good, old_prev = env.get(GOOD, ""), env.get(PREV, "")
-            new_prev, prev_at = old_prev, env.get(PREV_AT, "")
             points = self.restore_points()
+            # A number left from another set of restore points (a refresh put back) is not a picture of a start,
+            # and it is not ours to delete.
+            pictures = {str(s["number"]) for s in points if s["description"] == PICTURE}
+            old_good, old_prev = (n if n in pictures else "" for n in (env.get(GOOD, ""), env.get(PREV, "")))
+            new_prev, prev_at = old_prev, env.get(PREV_AT, "")
             # The last good start stays as the earlier one only when something changed since: two pictures of the
             # same system would offer the same way back twice.
             if old_good.isdigit() and old_good != picture and any(
@@ -244,6 +267,12 @@ class Recovery:
         """GRUB counts the starts that are not marked good while this file is in the system."""
         self.p.state.mkdir(parents=True, exist_ok=True)
         self.p.armed.write_text("GRUB counts the starts of this system that are not marked good.\n")
+
+    def disarm(self) -> None:
+        """No counting from the next start, and the count so far is forgotten."""
+        self.p.armed.unlink(missing_ok=True)
+        if self.p.grubenv.is_file() and (self.read_env() or {}).get(TRY, "") not in ("", "0"):
+            self.write_env({TRY: "0"})
 
     def note(self) -> None:
         """The changes the boot menu offers to take back: the newest ones since the last good start."""
@@ -331,10 +360,17 @@ class Recovery:
         """What launcher.py reads: the next undo starts below this restore point."""
         path = self.p.undo_marker
         try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps({"snapshot": number, "what": label, "boot": None, "t": self.now()}))
-            st = path.parent.stat()
-            os.chown(path, st.st_uid, st.st_gid)
+            # As the person, whose folder this is: a link planted there cannot make root write somewhere else.
+            owner = self.p.home.stat()
+            before = os.geteuid(), os.getegid()
+            os.setegid(owner.st_gid)
+            os.seteuid(owner.st_uid)
+            try:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(json.dumps({"snapshot": number, "what": label, "boot": None, "t": self.now()}))
+            finally:
+                os.seteuid(before[0])
+                os.setegid(before[1])
         except OSError:
             pass
 
@@ -423,6 +459,11 @@ class Recovery:
                 elif since is None or since[1] != pid or since[2] != state:
                     since = (self.clock(), pid, state)
                 elif self.clock() - since[0] >= (STABLE_SECONDS if state == "up" else NO_SCREEN_STABLE_SECONDS):
+                    if SAFE in _read(self.p.cmdline).split():
+                        # Not a failed start, and not one to go back to: the usual start may be what is broken.
+                        self.write_env({TRY: "0"})
+                        self.out("Bombadil started with safe graphics: the last start that worked stays as it was.")
+                        return False
                     self.mark_good()
                     self.out("Bombadil started: this start is marked good.")
                     return True
@@ -458,7 +499,7 @@ def menu_label(description: str) -> str:
     """A restore point's words for the boot menu: without "turn:", plain ASCII (the firmware's font), and
     nothing GRUB or the grubenv block treats specially."""
     text = re.sub(r"^turn(:\d+)?:\s*", "", str(description).strip())
-    text = text.encode("ascii", "ignore").decode()
+    text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()   # é is e, not nothing
     text = re.sub(r"[\\\"'$`{}#=\x00-\x1f]", "", text)
     text = " ".join(text.split())
     return text[:LABEL_CHARS].rstrip() or "the last change"
@@ -480,7 +521,7 @@ def day_and_time_of(seconds: float) -> str:
 
 def note_line(note: dict) -> str:
     """The sentence the person reads after a way back."""
-    start = "Bombadil did not start twice, so it" if note.get("auto") else "Bombadil"
+    start = "Bombadil did not start, so it" if note.get("auto") else "Bombadil"
     if not note.get("ok"):
         return (f"{'Bombadil did not start, and going' if note.get('auto') else 'Going'} back to an earlier state "
                 "did not work. Your files are as they were.")
@@ -493,7 +534,7 @@ def note_line(note: dict) -> str:
     return f"{start} {where}. Your files stayed as they are."
 
 
-COMMANDS = ("early", "watch", "note", "off", "status")
+COMMANDS = ("early", "watch", "note", "on", "off", "status")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -512,8 +553,15 @@ def main(argv: list[str] | None = None) -> int:
         time.sleep(2)   # snapper makes the folder before it writes what is in it
         if r.enabled():
             r.note()
-    else:
+    elif args[0] == "off":
+        r.p.state.mkdir(parents=True, exist_ok=True)
+        r.p.switched_off.write_text("bombadil-boot off: no automatic way back until bombadil-boot on.\n")
         r.off()
+        print("The automatic way back is off.")
+    else:
+        r.p.switched_off.unlink(missing_ok=True)
+        print("The automatic way back is on again from the next start." if r.enabled()
+              else "A config file still says recovery = false.")
     return 0
 
 

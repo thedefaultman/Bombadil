@@ -71,6 +71,9 @@ def test_the_disk_is_opened_before_a_start_is_counted(tmp_path):
     text = menu_text(tmp_path)
     head = text.split("set bombadil_auto=")[0]
     assert "cryptomount -u 0123abcd" in head
+    # The words of the changes are read from inside the disk, once it is open.
+    words = "load_env -f /@log/bombadil/boot-menu.env bombadil_l1 bombadil_l2 bombadil_l3"
+    assert head.index("cryptomount -u 0123abcd") < head.index(words)
     assert "set root=\"$bombadil_root\"" in text.split("save_env bombadil_try", 1)[1]
 
 
@@ -158,6 +161,7 @@ class Machine:
         self.paths = Paths(self.root, env={})
         self.paths.initrd_ready.write_text("")
         self.env: dict[str, str] | None = {}
+        self.written: dict[str, set] = {}   # which block each variable was written into
         self.points: list[dict] = []
         self.next = 1
         self.default_target = "graphical.target"
@@ -198,11 +202,12 @@ class Machine:
             if self.env is None:
                 return done(1)
             if cmd[2] == "create":
-                self.paths.grubenv.write_text("x")
+                Path(cmd[1]).write_text("x")
             elif cmd[2] == "list":
                 return done(0, "".join(f"{k}={v}\n" for k, v in self.env.items()))
             elif cmd[2] == "set":
                 self.env.update(a.split("=", 1) for a in cmd[3:])
+                self.written.setdefault(cmd[1], set()).update(a.split("=", 1)[0] for a in cmd[3:])
             else:
                 for name in cmd[3:]:
                     self.env.pop(name, None)
@@ -275,6 +280,54 @@ def test_nothing_is_armed_where_the_mark_of_a_good_start_could_never_run(machine
     machine.boot_ok_enabled = False
     machine.recovery().early()
     assert not machine.paths.armed.exists()
+
+
+def test_disabling_the_unit_that_marks_starts_stops_the_count_at_the_next_start(machine):
+    start(machine)
+    machine.boot_ok_enabled = False
+    machine.env[TRY] = "2"
+    machine.recovery().early()
+    assert not machine.paths.armed.exists() and machine.env[TRY] == "0"
+
+
+def test_off_stays_off_across_starts_until_it_is_turned_on_again(machine, monkeypatch, capsys):
+    start(machine)
+    monkeypatch.setattr(recovery, "Recovery", lambda: machine.recovery())
+    assert recovery.main(["off"]) == 0
+    machine.recovery().early()
+    assert not machine.paths.armed.exists() and not machine.recovery().enabled()
+    assert recovery.main(["on"]) == 0
+    machine.recovery().early()
+    assert machine.paths.armed.exists()
+
+
+def test_a_number_left_from_another_set_of_restore_points_is_not_deleted_or_kept(machine):
+    start(machine)
+    stale = machine.turn("a change")   # a refresh put back: the number names a turn's restore point, not a start
+    machine.env[GOOD] = str(stale)
+    start(machine)
+    assert stale in machine.numbers() and machine.env.get(PREV) != str(stale)
+
+
+def test_a_start_with_safe_graphics_counts_as_neither_failed_nor_the_last_that_worked(machine):
+    start(machine)
+    good = machine.env[GOOD]
+    machine.turn("a theme that leaves the screen black")
+    machine.paths.cmdline.write_text("root=UUID=1 nomodeset bombadil.safe=1\n")
+    machine.env[TRY] = "2"
+    machine.hyprland()
+    machine.recovery().early()
+    assert machine.recovery().watch() is False
+    assert machine.env[TRY] == "0" and machine.env[GOOD] == good
+
+
+def test_the_words_of_a_change_are_kept_inside_the_disk_and_not_on_the_efi_partition(machine):
+    start(machine)
+    machine.turn("delete the holiday photos")
+    machine.recovery().note()
+    efi, inside = str(machine.paths.grubenv), str(machine.paths.menu_env)
+    assert inside.endswith("var/log/bombadil/boot-menu.env")
+    assert machine.written[inside] == {"bombadil_l1"} and not machine.written[efi] & set(recovery.WORDS)
 
 
 def test_no_picture_without_the_unit_in_the_initramfs_that_just_started(machine):
@@ -358,7 +411,7 @@ def test_a_way_back_is_told_to_the_person_and_the_next_undo_goes_further(machine
     note = json.loads(machine.paths.note.read_text())
     assert note["ok"] and note["auto"] and note["kind"] == "change" and note["label"] == "install nvidia-open"
     assert note["snapshot"] == broke and note["id"] == "boot-1" and note["undone"] == ["install nvidia-open"]
-    assert recovery.note_line(note) == ("Bombadil did not start twice, so it went back to before “install nvidia-open”. "
+    assert recovery.note_line(note) == ("Bombadil did not start, so it went back to before “install nvidia-open”. "
                                         "Your files stayed as they are.")
     assert json.loads(machine.paths.undo_marker.read_text())["snapshot"] == broke
     assert not machine.paths.rolled_back.exists()
@@ -388,7 +441,7 @@ def test_a_way_back_that_failed_says_so_and_leaves_undo_alone(machine):
     ("turn:12: install docker", "install docker"),
     ("turn: remote: fix the build", "remote: fix the build"),
     ('turn:1: say "hi" to $USER `now` {x} # = y\n\t', "say hi to USER now x y"),
-    ("turn:1: instala o leitor de música", "instala o leitor de msica"),
+    ("turn:1: instala o leitor de música", "instala o leitor de musica"),
     ("turn:1: " + "a" * 60, "a" * 40),
     ("turn:1: ", "the last change"),
 ])
