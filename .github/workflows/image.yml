@@ -142,7 +142,8 @@ jobs:
       - name: Name, checksum, sign and split it
         id: name
         run: |
-          sudo chown -R "$(id -u):$(id -g)" out
+          # The container that built the image ran as root, and left the key's home and the image owned by root.
+          sudo chown -R "$(id -u):$(id -g)" out "$RUNNER_TEMP/gnupg"
           iso="$(ls out/bombadil-*.iso)"; [[ "$(wc -w <<<"$iso")" == 1 ]] || { echo "::error::more than one image in out/"; exit 1; }
           base="$(basename "$iso" .iso)"           # bombadil-YYYY.MM.DD-x86_64
           day="${base#bombadil-}"; day="${day%-x86_64}"
