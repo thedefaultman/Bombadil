@@ -1139,12 +1139,15 @@ if [[ "$mode" =~ ^(install|live|)$ ]]; then
     sleep 8
     keys s m o k e ret
     check lock-opens-with-the-password wait_for 90 session_open
-    # Hyprland itself can crash while the screen is locked. Its own starter brings it back without Bombadil's config, where
-    # a second lock screen is refused unless bombadil-lock allows it, and then no password would open the computer.
+    # Hyprland itself can crash while the screen is locked. Its starter brings it back asking for safe mode, which
+    # run-hyprland takes off, so Bombadil's own desktop is what comes back, still locked. A second lock screen is refused
+    # unless the config or bombadil-lock allows it, and then no password would open the computer.
     if [[ "$mode" != install ]]; then
       desktop_again() { local p; p=$(pgrep -x Hyprland); echo "$1 then $p"; [[ -n "$p" && "$p" != "$1" ]]; }
       check lock-locks-again as_user bombadil-lock
       desktop_pid=$(pgrep -x Hyprland)
+      daemon_pid() { as_user systemctl --user show -p MainPID --value bombadil-agentd; }
+      daemon_was=$(daemon_pid)
       kill -9 "$desktop_pid"
       check lock-desktop-comes-back wait_for 120 desktop_again "$desktop_pid"
       check lock-holds-after-a-desktop-crash wait_for 120 session_locked
@@ -1152,6 +1155,12 @@ if [[ "$mode" =~ ^(install|live|)$ ]]; then
       shot locked-after-a-crash
       keys s m o k e ret
       check lock-opens-after-a-desktop-crash wait_for 90 session_open
+      not_safe_mode() { local p; p=$(pgrep -x Hyprland) && tr '\0' ' ' <"/proc/$p/cmdline" | tee /dev/stderr | grep -qv -- --safe-mode; }
+      check desktop-after-a-crash-is-not-safe-mode not_safe_mode
+      check desktop-after-a-crash-has-the-keys wait_for 60 bombadil_binds
+      check desktop-after-a-crash-has-the-bar wait_for 60 has_layer bombadil-bar
+      # The daemon stayed through it, so an ask it works on is not cut off.
+      check desktop-after-a-crash-kept-the-daemon bash -c "echo $daemon_was then $(daemon_pid); [[ $daemon_was -gt 0 && $daemon_was == '$(daemon_pid)' ]]"
     fi
     passwd -d user >/dev/null
     shot unlocked

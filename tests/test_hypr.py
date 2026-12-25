@@ -1,4 +1,5 @@
 import json
+import os
 import re
 from pathlib import Path
 
@@ -344,3 +345,35 @@ def test_a_pages_floating_window_in_the_browser_panel_is_not_the_browser(started
 def test_a_window_of_the_browser_in_its_panel_is_enough(started, title):
     window = {"class": "bombadil-browser", "title": title, "workspace": {"name": "special:browser"}}
     assert Ipc(clients=[CALL, window]).panel("browser", wait=0) == "panel browser shown" and started == []
+
+
+def _instance(base, name, pid, display="wayland-1"):
+    folder = base / "hypr" / name
+    folder.mkdir(parents=True)
+    (folder / "hyprland.lock").write_text(f"{pid}\n{display}\n")
+    (folder / ".socket.sock").write_text("")
+    return folder
+
+
+def test_after_a_crash_the_hyprland_that_came_back_is_the_one_talked_to(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    monkeypatch.setenv("HYPRLAND_INSTANCE_SIGNATURE", "gone")
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-1")
+    _instance(tmp_path, "gone", 999999999)   # killed: its folder and socket are left behind
+    _instance(tmp_path, "older", 999999998)
+    # Nothing runs yet: the name this process was started with stands.
+    assert hypr._socket_path() == tmp_path / "hypr/gone/.socket.sock"
+    assert os.environ["HYPRLAND_INSTANCE_SIGNATURE"] == "gone"
+    _instance(tmp_path, "back", os.getpid(), "wayland-2")
+    assert hypr._socket_path() == tmp_path / "hypr/back/.socket.sock"
+    # What is started from here on gets the new names, the AI's turns among them.
+    assert os.environ["HYPRLAND_INSTANCE_SIGNATURE"] == "back" and os.environ["WAYLAND_DISPLAY"] == "wayland-2"
+    assert hypr.events_path() == tmp_path / "hypr/back/.socket2.sock"
+
+
+def test_a_hyprland_that_is_there_is_not_looked_past(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    monkeypatch.setenv("HYPRLAND_INSTANCE_SIGNATURE", "mine")
+    _instance(tmp_path, "mine", os.getpid())
+    _instance(tmp_path, "nested", os.getpid(), "wayland-5")
+    assert hypr._socket_path() == tmp_path / "hypr/mine/.socket.sock"

@@ -1045,9 +1045,9 @@ def test_the_stub_carries_the_same_last_resort_start_hook_as_bombadils_part():
     # Bombadil's part runs the same two commands, with the lock between them: a desktop that comes back after a crash is
     # locked before the bar is there. (The stub is for a system without Bombadil's part, so without its lock too.)
     [start] = [line for line in code_lines((HYPR / "bombadil.lua").read_text()) if "bombadil-agentd" in line]
-    assert re.search(r'hl\.exec_cmd\("systemctl --user --no-block stop bombadil-shell; '
+    assert re.search(r'hl\.exec_cmd\("[^"]*systemctl --user --no-block stop bombadil-shell; '
                      r'systemctl --user import-environment; timeout \d+ bombadil-lock --again; '
-                     r'systemctl --user restart bombadil-agentd bombadil-shell"\)$', start), start
+                     r'if \[ \$c \]; .*else systemctl --user restart bombadil-agentd bombadil-shell; fi"\)$', start), start
     assert homefix.LOAD_LINE in STUB
     # Only what is true: the person's lines run after Bombadil's. (Whether a monitor or a bind there overrides a
     # line of Bombadil's is Hyprland's to say, and the stub does not claim it.)

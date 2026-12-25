@@ -123,6 +123,7 @@ def test_greetd_keeps_hyprlands_start_up_text_off_the_console():
     for session in ("default_session", "initial_session"):
         command = cfg[session]["command"]
         assert "start-hyprland" in command and "systemd-cat" in command, (session, command)
+        assert "--path /usr/share/bombadil/greetd/run-hyprland'" in command, (session, command)
         assert cfg[session]["user"] == "user"
 
 
@@ -369,3 +370,63 @@ def test_the_parts_beside_the_nvidia_chip_may_turn_off_too_and_no_other_device_i
     assert (r.returncode, r.stdout, r.stderr) == (0, "", "")
     changed = [n for n in names if (devices / n / "power/control").read_text() == "auto\n"]
     assert changed == ["0000:01:00.1", "0000:01:00.2", "0000:01:00.3"]
+
+
+# -- after a crash of Hyprland ---------------------------------------------------------------------------------
+
+RUN_HYPRLAND = PAYLOAD / "usr/share/bombadil/greetd/run-hyprland"
+
+
+def hyprland_gets(tmp_path, *args, runtime=True):
+    """The arguments Hyprland is started with when start-hyprland starts run-hyprland with these."""
+    shims = tmp_path / "shims"
+    shims.mkdir(exist_ok=True)
+    (shims / "Hyprland").write_text('#!/bin/sh\n[ $# -eq 0 ] || printf "%s\\n" "$@"\n')
+    (shims / "Hyprland").chmod(0o755)
+    env = {"PATH": f"{shims}:/usr/bin:/bin"}
+    if runtime:
+        env["XDG_RUNTIME_DIR"] = str(tmp_path / "run")
+        if not (tmp_path / "run").exists():
+            (tmp_path / "run").mkdir()
+    r = subprocess.run([str(RUN_HYPRLAND), *args], env=env, capture_output=True, text=True, check=True, timeout=30)
+    return r.stdout.splitlines()
+
+
+def test_hyprland_is_started_as_start_hyprland_asks(tmp_path):
+    assert hyprland_gets(tmp_path, "--watchdog-fd", "4") == ["--watchdog-fd", "4"]
+    assert not (tmp_path / "run/bombadil/crashes").exists()
+
+
+def test_after_a_crash_bombadils_own_desktop_comes_back_until_it_keeps_crashing(tmp_path):
+    asked = ("--watchdog-fd", "4", "--safe-mode", "--locked")
+    own = ["--watchdog-fd", "4", "--locked"]
+    assert [hyprland_gets(tmp_path, *asked) for _ in range(4)] == [own, own, list(asked), list(asked)]
+    # Ten minutes later the crashes of then are forgotten.
+    crashes = tmp_path / "run/bombadil/crashes"
+    crashes.write_text("".join(f"{int(at) - 700}\n" for at in crashes.read_text().split()))
+    assert hyprland_gets(tmp_path, *asked) == own
+    assert len(crashes.read_text().split()) == 1
+
+
+def test_a_crash_that_cannot_be_counted_gets_the_safe_mode_that_was_asked_for(tmp_path):
+    assert hyprland_gets(tmp_path, "--safe-mode", runtime=False) == ["--safe-mode"]
+    (tmp_path / "run").write_text("a file, so no folder can be made in it")
+    assert hyprland_gets(tmp_path, "--safe-mode") == ["--safe-mode"]
+
+
+def test_a_config_that_never_comes_up_gets_safe_mode_the_fourth_time(tmp_path):
+    starts, plain = tmp_path / "run/bombadil/starts", ("--watchdog-fd", "4")
+    # greetd starts it again each time it ends before it is up; the fourth time it is safe mode, on a fresh boot too.
+    assert [hyprland_gets(tmp_path, *plain) for _ in range(4)] == [list(plain)] * 3 + [[*plain, "--safe-mode"]]
+    # And the count begins again, so a config that was put right is tried.
+    assert not starts.exists() and hyprland_gets(tmp_path, *plain) == list(plain)
+    # Starts of long ago say nothing about these.
+    starts.write_text("1000\n1001\n")
+    assert hyprland_gets(tmp_path, *plain) == list(plain) and len(starts.read_text().split()) == 1
+    # A restart after a crash is counted with the crashes, not with the starts.
+    assert hyprland_gets(tmp_path, *plain, "--safe-mode") == list(plain) and len(starts.read_text().split()) == 1
+
+
+def test_a_start_that_cannot_be_counted_is_started_as_asked(tmp_path):
+    for _ in range(4):
+        assert hyprland_gets(tmp_path, "--locked", runtime=False) == ["--locked"]

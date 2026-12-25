@@ -548,6 +548,7 @@ Every mode runs the common checks. The catalogue, with every check name, is in
   whether the session is locked, has the host type a wrong password, kills the program that draws the lock (the session
   has to stay locked, and another one has to draw it), and has the host type the right one. In
   `live` it then locks again and kills Hyprland: the one that comes back has to be locked, and the password has to open it. It
+  must not be Hyprland's safe mode either: the keys and the bar are there, and the daemon is the one from before. It
   takes the password away again at the end. `SHOT locked`, `SHOT locked-after-a-crash` and `SHOT unlocked` are for a person to
   look at. An account that has a password already
   is left alone (`SKIP lock`).
