@@ -562,8 +562,7 @@ is open and sends it, with its proposal as it stands then, to a bar that connect
 **Connected here** is the list card "Connected here": each mail account (from the mail service), the Slack app and
 each tool, one row each with what it reads (`reads`), its state, and "Disconnect" (mail's `remove_account` or
 `remove_connection`); a service not yet connected is a quiet row with "Connect". It opens by its words
-(`connections`, `connected`, ...), or by Show on the warning notice of a connection in trouble, as a list card. A holding card that would list it is designed, and no such card
-exists in the code.
+(`connections`, `connected`, ...), or by Show on the warning notice of a connection in trouble, as a list card. The [holding card](architecture/memory.md) does not list it yet.
 
 ## Notifications (replacing mako)
 

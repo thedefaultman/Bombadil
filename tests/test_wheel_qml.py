@@ -16,6 +16,8 @@ import pytest
 import test_pill_qml as base
 import test_rest_qml as rested
 
+from bombadil import cards, holding
+
 QtCore, QtTest = base.QtCore, base.QtTest
 SHELL = Path(__file__).resolve().parents[1] / "shell"
 
@@ -555,3 +557,25 @@ def test_whose_the_browser_is_cannot_be_forged_through_the_bars_ipc():
     inject = inject[:inject.index("\n        }\n")]
     gate = inject.index('if (agentdsOnly && Quickshell.env("BOMBADIL_BAR_INJECT") !== "1") return')
     assert 'ev.type === "wheel"' in inject[:gate] and gate < inject.index("root.handle(message)")
+
+
+def test_the_keyboard_goes_back_before_the_browser_comes(bar):
+    """The pill can have the keyboard (a tap on Super, a click on the dot): what is typed next is for the page."""
+    wheel(bar)
+    bar.click("wheelLine")
+    assert bar.win.property("handOffs") == 1 and bar.sent[-1] == {"type": "wheel", "op": "show"}
+
+
+@pytest.mark.parametrize("dot", [True, False])
+def test_the_holding_cards_browser_row_gives_the_keyboard_back_and_does_not_cover_the_page(bar, dot):
+    wheel(bar, YOURS)
+    if dot:
+        bar.call("toggleAi")
+    card = holding.card(holding.rows(browser={"line": YOURS, "host": "example.com"}))
+    feed(bar, type="card", card=cards.accept(card)[0])
+    bar.pump(0.4)
+    bar.click_item(min(bar.items("listRow"), key=lambda it: box(it).top()))
+    pressed = {"type": "card_action", "card": "holding", "action": "open", "row": "browser"}
+    assert pressed in bar.sent and bar.win.property("handOffs") == 1
+    assert prop(bar, "card") is None and prop(bar, "aiOpen") is False and row(bar) == (YOURS, BOTH)
+    assert bar.warnings == []

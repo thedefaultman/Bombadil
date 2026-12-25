@@ -254,3 +254,11 @@ def test_the_code_on_the_card_is_the_one_agentd_sent_square_for_square(bar):
             drawn[y][x + i] = "1"
     assert ["".join(r) for r in drawn] == rows
     assert cell >= 3 and box.width() == cell * (len(rows) + 8)   # the white border a camera needs
+
+
+def test_the_card_waits_while_the_browser_is_the_persons(bar):
+    bar.key()
+    bar.send(type="wheel", on=True, line="Yours: Send", host="example.com")
+    assert not bar.shown                 # it would lie over the button that waits for their press
+    bar.send(type="wheel", on=False, line="", host="")
+    assert bar.shown

@@ -124,6 +124,9 @@ FocusScope {
                     readonly property var modelData: group.modelData
                     readonly property bool openable: !!modelData.opens
                     readonly property string rowState: modelData.state || "ok"
+                    // A row about what is remembered is read whole: Keep and Forget are pressed on all of its words.
+                    readonly property bool whole: face.card.source === "holding" && face._list(modelData.actions)
+                        .some(a => a.id === "keep" || a.id === "forget")
                     objectName: "listRow"
                     Layout.fillWidth: true
                     implicitHeight: Math.max(Kit.Theme.rowHeight, line.implicitHeight + 2 * Kit.Theme.gapSmall)
@@ -188,6 +191,8 @@ FocusScope {
                                 font.pixelSize: Kit.Theme.textSize
                                 font.weight: row.rowState === "new" ? Font.DemiBold : Font.Medium
                                 textFormat: Text.PlainText
+                                wrapMode: row.whole ? Text.Wrap : Text.NoWrap
+                                maximumLineCount: row.whole ? 8 : 1
                                 elide: Text.ElideRight
                             }
                             Text {
@@ -200,8 +205,9 @@ FocusScope {
                                 font.pixelSize: Kit.Theme.smallSize
                                 textFormat: Text.PlainText
                                 wrapMode: Text.Wrap
-                                maximumLineCount: 2
-                                elide: Text.ElideRight
+                                // A held fact is never cut: Keep is pressed on all of its words.
+                                maximumLineCount: row.whole ? 1000 : 2
+                                elide: row.whole ? Text.ElideNone : Text.ElideRight
                             }
                         }
                         Text {

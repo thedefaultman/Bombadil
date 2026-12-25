@@ -677,6 +677,12 @@ class Broker:
         self._ledger._seen.add(turn)      # titles and names in it are a page's words
         return told
 
+    def untold(self, turn: int) -> None:
+        """The turn will not run again after all (a limit had stopped it, and its ask was taken out of the queue):
+        what it was told goes to their next one."""
+        if self._told is not None and self._told[0] == turn:
+            self._notes, self._told = [self._told[1], *self._notes][-NOTES_MAX:], None
+
     @property
     def taken_over(self) -> bool:
         """Has the person the browser, in this turn or since the last one?"""
