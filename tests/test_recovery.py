@@ -27,10 +27,16 @@ prepare_grub_to_access_device () { printf 'insmod btrfs\\ncryptomount -u 0123abc
 """
 
 
-def menu_text(tmp_path, **env):
+def menu_text(tmp_path, kernels=("linux",), **env):
     lib = tmp_path / "grublib"
     lib.mkdir(exist_ok=True)
-    (lib / "grub-mkconfig_lib").write_text(STUB_LIB)
+    boot = tmp_path / "boot"   # what /boot holds as the menu is written
+    shutil.rmtree(boot, ignore_errors=True)
+    boot.mkdir()
+    for name in kernels:
+        (boot / f"vmlinuz-{name}").write_text("x")
+        (boot / f"initramfs-{name}.img").write_text("x")
+    (lib / "grub-mkconfig_lib").write_text(STUB_LIB + f'\nbombadil_boot="{boot}"\n')
     values = {"pkgdatadir": str(lib), "GRUB_DEVICE": "/dev/mapper/root", "GRUB_DEVICE_UUID": "1111-2222",
               "GRUB_CMDLINE_LINUX": "rootflags=subvol=@",
               "GRUB_CMDLINE_LINUX_DEFAULT": "quiet loglevel=3 vt.default_red=0x10,0xd0", "PATH": "/usr/bin:/bin", **env}
@@ -80,7 +86,7 @@ def test_the_disk_is_opened_before_a_start_is_counted(tmp_path):
     assert "set root=\"$bombadil_root\"" in text.split("save_env bombadil_try", 1)[1]
 
 
-def count(tmp_path, text, env, armed=True, grubenv=True, kernel="x", initramfs="x"):
+def count(tmp_path, text, env, armed=True, grubenv=True, boot=None):
     """Run GRUB's counting part with bash, which is close enough to GRUB's script for this block."""
     block = text.split("set bombadil_auto=", 1)[1].split("\n# A menu entry")[0]
     root = tmp_path / "disk"
@@ -89,11 +95,10 @@ def count(tmp_path, text, env, armed=True, grubenv=True, kernel="x", initramfs="
     marker.unlink(missing_ok=True)
     if armed:
         marker.write_text("x")
-    (root / "@/boot").mkdir(parents=True, exist_ok=True)
-    for name, content in (("vmlinuz-linux", kernel), ("initramfs-linux.img", initramfs)):
-        (root / "@/boot" / name).unlink(missing_ok=True)
-        if content is not None:
-            (root / "@/boot" / name).write_text(content)
+    shutil.rmtree(root / "@/boot", ignore_errors=True)
+    (root / "@/boot").mkdir(parents=True)
+    for name, content in ({"vmlinuz-linux": "x", "initramfs-linux.img": "x"} if boot is None else boot).items():
+        (root / "@/boot" / name).write_text(content)
     prefix = tmp_path / "prefix"
     prefix.mkdir(exist_ok=True)
     (prefix / "grubenv").unlink(missing_ok=True)
@@ -138,17 +143,32 @@ def test_with_nothing_to_go_back_to_the_menu_waits_and_picks_nothing(tmp_path):
     assert third == {"try": "4", "default": "", "style": "menu", "timeout": "10", "auto": ""}
 
 
-@pytest.mark.parametrize("gone", [{"kernel": None}, {"kernel": ""}, {"initramfs": None}])
-def test_a_kernel_or_start_image_that_is_gone_goes_back_at_the_first_start(tmp_path, gone):
+@pytest.mark.parametrize("boot", [{}, {"initramfs-linux.img": "x"}, {"vmlinuz-linux": "", "initramfs-linux.img": "x"},
+                                  {"vmlinuz-linux": "x"}])
+def test_a_kernel_or_start_image_that_is_gone_goes_back_at_the_first_start(tmp_path, boot):
     text, env = menu_text(tmp_path), {"bombadil_t1": "41", "bombadil_good": "40"}
     back = {"try": "3", "default": "bombadil-step", "style": "menu", "timeout": "10", "auto": "bombadil.auto=1"}
     for tried in ({}, {"bombadil_try": "0"}, {"bombadil_try": "1"}, {"bombadil_try": "2"}):
-        assert count(tmp_path, text, {**env, **tried}, **gone) == back
+        assert count(tmp_path, text, {**env, **tried}, boot=boot) == back
     # Further on the count goes as it did.
-    assert count(tmp_path, text, {**env, "bombadil_try": "3"}, **gone)["default"] == "bombadil-good"
-    assert count(tmp_path, text, {**env, "bombadil_try": "4"}, **gone)["default"] == ""
+    assert count(tmp_path, text, {**env, "bombadil_try": "3"}, boot=boot)["default"] == "bombadil-good"
+    assert count(tmp_path, text, {**env, "bombadil_try": "4"}, boot=boot)["default"] == ""
     # And where nothing counts, nothing goes back.
-    assert count(tmp_path, text, env, armed=False, **gone)["default"] == ""
+    assert count(tmp_path, text, env, armed=False, boot=boot)["default"] == ""
+
+
+def test_only_the_kernels_the_menu_was_written_for_are_missed(tmp_path):
+    env = {"bombadil_t1": "41", "bombadil_good": "40"}
+    lts = {"vmlinuz-linux-lts": "x", "initramfs-linux-lts.img": "x"}
+    # Another kernel in place of Arch's, and the menu written for it: nothing is missing.
+    assert count(tmp_path, menu_text(tmp_path, kernels=("linux-lts",)), env, boot=lts)["try"] == "1"
+    # With two, one that is left is enough for a start to be tried.
+    both = menu_text(tmp_path, kernels=("linux", "linux-lts"))
+    assert count(tmp_path, both, env, boot=lts)["try"] == "1"
+    assert count(tmp_path, both, env, boot={})["try"] == "3"
+    # A menu written where no kernel could be seen says nothing of them.
+    none = menu_text(tmp_path, kernels=())
+    assert "bombadil_kernel" not in none and count(tmp_path, none, env, boot={})["try"] == "1"
 
 
 @pytest.mark.parametrize("missing", ["armed", "grubenv"])

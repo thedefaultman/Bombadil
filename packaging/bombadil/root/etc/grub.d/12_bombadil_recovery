@@ -14,8 +14,8 @@
 #   try 3     that did not start either: the last good start by itself
 #   try 4     nothing left to try by itself: the menu waits 30 seconds
 #
-# A kernel or start image that is gone or empty (the power went while an update installed, say) cannot start, so a
-# start counted 0, 1 or 2 goes back by itself at once, as the third would.
+# When none of the kernels this menu was written for is left with its start image (the power went while an update
+# installed, say), nothing can start, so a start counted 0, 1 or 2 goes back by itself at once, as the third would.
 #
 # Each entry starts the restore point's own kernel and initramfs with bombadil.rollback=N; the initramfs
 # swaps @ for it before the system is mounted (/usr/lib/initcpio/bombadil). The rest of its kernel line is
@@ -44,6 +44,15 @@ for word in ${GRUB_CMDLINE_LINUX:-} ${GRUB_CMDLINE_LINUX_DEFAULT:-}; do
   case "$word" in rootflags=*) ;; *) args="$args $word" ;; esac
 done
 
+# The kernels there are as this menu is written, each with its start image: what a start can be made of. Another
+# kernel than Arch's "linux" may be the one here, so none is named by heart.
+kernels=""
+for k in "${bombadil_boot:-/boot}"/vmlinuz-*; do
+  n=${k##*/vmlinuz-}
+  case "$n" in *[!A-Za-z0-9._+-]*) continue ;; esac
+  if [ -s "$k" ] && [ -s "${k%/*}/initramfs-$n.img" ]; then kernels="$kernels $n"; fi
+done
+
 cat <<EOF
 # A start that fails puts itself back (/etc/grub.d/12_bombadil_recovery, from the bombadil package).
 # Opening the disk comes before the count, so a password that was never typed is not a failed start.
@@ -60,11 +69,22 @@ if [ -s /@log/bombadil/boot-args.env ]; then
 fi
 set bombadil_auto=
 if [ -f /@/var/lib/bombadil/recovery/armed -a -s "\$prefix/grubenv" ]; then
-  if [ ! -s /@/boot/vmlinuz-linux -o ! -s /@/boot/initramfs-linux.img ]; then
-    if [ "\$bombadil_try" = "" -o "\$bombadil_try" = "0" -o "\$bombadil_try" = "1" ]; then
+EOF
+if [ -n "$kernels" ]; then
+  echo "  set bombadil_kernel=gone"
+  # shellcheck disable=SC2086  # names without spaces, one a word
+  for n in $kernels; do
+    echo "  if [ -s /@/boot/vmlinuz-$n -a -s /@/boot/initramfs-$n.img ]; then set bombadil_kernel=there; fi"
+  done
+  cat <<'EOF'
+  if [ "$bombadil_kernel" = gone ]; then
+    if [ "$bombadil_try" = "" -o "$bombadil_try" = "0" -o "$bombadil_try" = "1" ]; then
       set bombadil_try=2
     fi
   fi
+EOF
+fi
+cat <<EOF
   if [ "\$bombadil_try" = "" -o "\$bombadil_try" = "0" ]; then
     set bombadil_try=1
   elif [ "\$bombadil_try" = "1" ]; then
