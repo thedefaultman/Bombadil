@@ -111,6 +111,7 @@ QtObject {
     property string risk: ""         // "", "system" (amber) or "irreversible" (red)
     property string command: ""      // the exact command under a marked step
     property string because: ""      // why this step happens, in the agent's own words from just before it
+    property string why: ""          // the reason of the last step, kept over the agent's own words that follow it
     property string after: ""        // "after reading wireguard.com/quickstart", on a marked step after an outside read
     property double startedAt: 0     // for the seconds counter
     property var turn: null
@@ -586,7 +587,7 @@ QtObject {
             if (ev.busy && mode !== "working" && ev.turn !== undefined && ev.turn !== null) {
                 // The bar (re)connected in the middle of a turn.
                 mode = "working"; turn = ev.turn; line = "Working"; source = "step"
-                risk = ""; command = ""; because = ""; after = ""; startedAt = _now()
+                risk = ""; command = ""; because = ""; why = ""; after = ""; startedAt = _now()
             }
             // agentd cannot tell this bar from `bombadil ask`: say who we are, once per connection.
             // Not in the socket's connected handler: the shell's write() drops it there.
@@ -653,7 +654,7 @@ QtObject {
             if (!optimistic || mode !== "working") startedAt = _now()
             optimistic = false
             mode = "working"; turn = ev.turn; busy = true
-            line = "On it"; source = "step"; risk = ""; command = ""; because = ""; after = ""
+            line = "On it"; source = "step"; risk = ""; command = ""; because = ""; why = ""; after = ""
             changed = false; irreversible = false; stopped = false; sticky = false; undoMsg = null; kept = []; offers = []
             learned = []; forgot = []; held = []
             _result = ""; _resultOk = true; _error = ""
@@ -665,6 +666,9 @@ QtObject {
             risk = ev.risk || ""
             command = ev.command || ""
             because = ev.because || ""
+            // A step gives its own reason or none. The agent's words between steps leave the last one, so that it
+            // does not vanish while it is being read.
+            if (because !== "" || source !== "agent") why = because
             after = (ev.after && ev.after.text) || ""
             break
         case "error":
@@ -688,7 +692,7 @@ QtObject {
             stopped = !!ev.stopped
             changed = !!ev.changed
             irreversible = !!ev.irreversible
-            risk = ""; command = ""; because = ""; after = ""
+            risk = ""; command = ""; because = ""; why = ""; after = ""
             _cutOff = !stopped && !!ev.requeued
             if (_backLine !== "" && flash === _backLine) flash = ""   // the turn's own line is next
             // A note's receipt gives way too: the buttons under the turn's line are the turn's.

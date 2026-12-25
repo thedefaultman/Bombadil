@@ -35,19 +35,35 @@ Window {
         objectName: "dev"
         onOutgoing: msg => w.sent = w.sent.concat([msg])
     }
-    // A delegate, like the bar's PanelWindow in Variants.
+    // A delegate, like the bar's PanelWindow in Variants, with the parts placed as shell.qml places them: the
+    // chips in a row of the column, the peek over the column.
     Repeater {
         model: 1
-        ColumnLayout {
+        Item {
             parent: w.contentItem
-            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 12 }
-            spacing: 8
-            SessionPeek { dev: devState; Layout.alignment: Qt.AlignLeft }
-            RowLayout {
-                spacing: 10
-                SessionChips { objectName: "chips"; dev: devState }
+            anchors.fill: parent
+            ColumnLayout {
+                id: column
+                objectName: "column"
+                anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 12 }
+                spacing: 8
+                // Something that can be pressed, above the chips as the line's buttons are.
+                Rectangle {
+                    Layout.fillWidth: true
+                    implicitHeight: 80
+                    color: "#2a2f36"
+                    TapHandler { onTapped: w.sent = w.sent.concat([{ type: "under" }]) }
+                }
+                Item {
+                    id: sessionRow
+                    visible: devState.sessions.length > 0
+                    Layout.fillWidth: true
+                    implicitHeight: sessionChips.implicitHeight
+                    SessionChips { id: sessionChips; objectName: "chips"; dev: devState; x: 14; width: implicitWidth; height: implicitHeight }
+                }
                 Rectangle { Layout.fillWidth: true; implicitHeight: 52; radius: 26; color: "#f01a1d21" }
             }
+            SessionPeek { dev: devState; chips: sessionChips; row: sessionRow; stack: column }
         }
     }
 }
@@ -112,8 +128,25 @@ class Bar:
 
     def hover(self, item):
         centre = item.mapToScene(QtCore.QPointF(item.width() / 2, item.height() / 2)).toPoint()
+        # From somewhere else: an earlier test may have left the pointer on that very spot, and a move to where
+        # it already is enters nothing.
+        QtTest.QTest.mouseMove(self.win, QtCore.QPoint(centre.x(), 2))
         QtTest.QTest.mouseMove(self.win, centre)
         self.pump()
+
+    def move(self, x, y):
+        QtTest.QTest.mouseMove(self.win, QtCore.QPoint(int(x), int(y)))
+        self.pump()
+
+    def leave(self):
+        self.move(850, 20)
+
+    def box(self, item):
+        p = item.mapToScene(QtCore.QPointF(0, 0))
+        return p.x(), p.y(), p.x() + item.width(), p.y() + item.height()
+
+    def column_height(self):
+        return self.items("column")[0].height()
 
     def click(self, item):
         centre = item.mapToScene(QtCore.QPointF(item.width() / 2, item.height() / 2)).toPoint()
@@ -172,8 +205,9 @@ def test_hovering_a_dot_peeks_and_clicking_brings_it_back(bar):
     bar.snap("peek")
     bar.click(dot)
     assert bar.sent[-1] == {"type": "dev", "action": "open", "key": "bombadil/reviewer"}
-    QtTest.QTest.mouseMove(bar.win, QtCore.QPoint(850, 20))
-    bar.pump()
+    bar.leave()
+    assert bar.items("sessionPeek")             # a hand that slips off the edge comes back to it
+    bar.pump(0.4)
     assert not bar.items("sessionPeek")
 
 
@@ -208,3 +242,105 @@ def test_the_line_and_next(bar):
     QtCore.QMetaObject.invokeMethod(bar.dev, "lost")
     bar.pump()
     assert bar.dev.property("line") == "" and bar.items("sessionDot")   # the dots stay
+
+
+# -- the details stay put (shell.qml keeps the bar's window one height; nothing here may move under the pointer) --
+
+def test_showing_the_details_moves_nothing(bar):
+    bar.send([_s("remote/claude", "working", yours=True, lines=["› set up the build", "✓ Installed the toolchain"])])
+    before, chips = bar.column_height(), bar.box(bar.items("chips")[0])
+    bar.hover(bar.items("sessionDot")[0])
+    bar.pump(0.3)
+    assert bar.items("sessionPeek")
+    assert bar.column_height() == before and bar.box(bar.items("chips")[0]) == chips
+    peek, row = bar.box(bar.items("sessionPeek")[0]), bar.box(bar.items("projectChip")[0])
+    assert peek[3] <= row[1] and abs(peek[0] - row[0]) < 1   # over its own chip, left edge on left edge
+    bar.snap("peek-over-chip")
+
+
+def test_the_whole_chip_shows_the_session_that_most_wants_a_look(bar):
+    bar.send([_s("bombadil/builder", "working"), _s("bombadil/reviewer", "asked", unseen=True, last="Run it?")],
+             attention=["bombadil/reviewer"])
+    chip = bar.box(bar.items("projectChip")[0])
+    bar.move(chip[0] + 8, (chip[1] + chip[3]) / 2)          # the project's name
+    assert bar.items("peekTitle")[0].property("text") == "reviewer on Bombadil"
+    bar.hover(next(d for d in bar.items("sessionDot") if d.property("key") == "bombadil/builder"))
+    assert bar.items("peekTitle")[0].property("text") == "builder on Bombadil"
+    bar.move(chip[0] + 8, (chip[1] + chip[3]) / 2)          # back to the name: the one that was up stays
+    assert bar.items("peekTitle")[0].property("text") == "builder on Bombadil"
+    bar.move(chip[0] + 8, chip[1] + 1)                      # the chip's edge too, not only its 10 px dots
+    assert bar.items("sessionPeek")
+
+
+def test_the_pointer_can_go_up_onto_the_details(bar):
+    bar.send([_s("remote/claude", "idle", lines=["› one", "✓ two"])])
+    bar.hover(bar.items("sessionDot")[0])
+    peek = bar.box(bar.items("sessionPeek")[0])
+    chip = bar.box(bar.items("projectChip")[0])
+    bar.move(chip[0] + 30, (peek[3] + chip[1]) / 2)         # in the gap
+    bar.move(chip[0] + 30, peek[3] - 10)                    # on the details
+    bar.pump(0.6)
+    assert bar.items("sessionPeek")
+    bar.leave()
+    bar.pump(0.4)
+    assert not bar.items("sessionPeek")
+
+
+def test_a_session_that_reports_while_it_is_read_keeps_its_dot_and_its_details(bar):
+    bar.send([_s("remote/claude", "working", lines=["› one"])])
+    dot = bar.items("sessionDot")[0]
+    bar.hover(dot)
+    bar.send([_s("remote/claude", "working", lines=["› one", "✓ two", "› three"], since=5)])
+    bar.pump(0.3)
+    assert bar.items("sessionDot")[0] == dot               # not made again: it goes on pulsing where it was
+    assert bar.items("peekLines")[0].property("text") == "› one\n✓ two\n› three"
+    bar.leave()
+    bar.pump(0.4)
+    assert not bar.items("sessionPeek")                     # and nothing is left up with no pointer on it
+
+
+def test_the_room_the_bar_keeps_is_enough_for_the_longest_details(bar):
+    long = "a long line that wraps and wraps " * 20
+    bar.send([_s("remote/claude", "asked", lines=[long] * 6, last=long, toolTitle="Claude " * 6)])
+    bar.hover(bar.items("sessionDot")[0])
+    peek = bar.items("sessionPeek")[0]
+    assert peek.property("tallest") >= peek.height() > 0
+
+
+def test_a_press_on_the_details_does_not_reach_what_they_cover(bar):
+    bar.send([_s("remote/claude", "idle", lines=["› one", "✓ two"])])
+    bar.hover(bar.items("sessionDot")[0])
+    x0, _, _, y1 = bar.box(bar.items("sessionPeek")[0])
+    bar.move(x0 + 30, y1 - 6)
+    QtTest.QTest.mouseClick(bar.win, QtCore.Qt.LeftButton, QtCore.Qt.NoModifier, QtCore.QPoint(int(x0) + 30, int(y1) - 6))
+    bar.pump(0.1)
+    assert bar.items("sessionPeek") and not [m for m in bar.sent if m.get("type") == "under"]
+    bar.leave()
+    bar.pump(0.4)
+    QtTest.QTest.mouseClick(bar.win, QtCore.Qt.LeftButton, QtCore.Qt.NoModifier, QtCore.QPoint(int(x0) + 30, int(y1) - 6))
+    bar.pump(0.1)
+    assert [m for m in bar.sent if m.get("type") == "under"]     # (there was something there to press)
+
+
+def test_the_details_get_no_smaller_while_they_are_read(bar):
+    long = "a long line that wraps and wraps " * 4
+    bar.send([_s("remote/claude", "working", lines=[long, long, long])])
+    bar.hover(bar.items("sessionDot")[0])
+    peek = bar.items("sessionPeek")[0]
+    x0, y0, _, _ = bar.box(peek)
+    bar.move(x0 + 30, y0 + 6)                                    # near its top edge
+    bar.send([_s("remote/claude", "working", lines=["› short"], since=5)])
+    bar.pump(0.5)
+    assert bar.items("sessionPeek") and bar.box(peek)[1] == y0
+    bar.leave()
+    bar.pump(0.4)
+    bar.hover(bar.items("sessionDot")[0])
+    assert bar.box(bar.items("sessionPeek")[0])[1] > y0          # its own size again once left
+
+
+def test_a_dot_that_stops_working_takes_the_brightness_of_what_it_is_now(bar):
+    for states in (("working", "done", "asleep"), ("working", "asleep", "asked"), ("working", "failed")):
+        for state in states:
+            bar.send([_s("remote/claude", state, alive=state != "asleep")])
+        disc = bar.items("sessionDisc")[0]
+        assert abs(disc.property("opacity") - (0.7 if states[-1] == "asleep" else 1)) < 0.01, states
