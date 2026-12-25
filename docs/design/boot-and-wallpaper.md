@@ -170,7 +170,7 @@ text to the journal (`journalctl -t hyprland`) instead. Nothing is lost; it is n
   disk password. Status: Shipped, on `main`. `grub_theme` in `bombadil-install` puts the picture and the
   Inter font on the EFI partition and `/etc/grub.d/000_bombadil_screen` sets the picture as GRUB's
   background, and `theme.txt` stays unwired, because GRUB applies a theme only when its menu shows,
-  which is after the password.
+  which is never unless F4 is tapped at the start.
 - **GRUB's own two lines** on an installed system, `Loading Linux linux ...` and `Loading initial
   ramdisk ...`, would show for a moment after the firmware logo. They are `echo` lines that `grub-mkconfig`'s
   `10_linux` writes into `grub.cfg`, and Arch's grub (2.16) has no switch for them, so no kernel or

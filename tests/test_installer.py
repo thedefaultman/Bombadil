@@ -271,14 +271,14 @@ def test_grub_gets_the_mark_and_a_font_for_its_password_screen(tmp_path):
     assert terminal_after("GRUB_TERMINAL_OUTPUT=console") == "gfxterm"
     # A test install that asked for the serial line keeps it.
     assert terminal_after('GRUB_TERMINAL_OUTPUT="console serial"') == "console serial"
-    # No theme: GRUB applies one only once its menu shows, which is after the password, and this one has no
+    # No theme: GRUB applies one only once its menu shows, which it does not unless F4 is tapped, and this one has no
     # menu components, so the menu held open with Esc would be empty.
     assert "GRUB_THEME" not in dropin.read_text()
 
 
-def test_the_password_screen_is_set_before_the_header_asks_for_the_password():
+def test_the_password_screen_is_set_before_any_entry_asks_for_the_password():
     script = PAYLOAD / "etc/grub.d/000_bombadil_screen"
-    assert sorted(["00_header", script.name])[0] == script.name   # grub-mkconfig runs them in name order
+    assert sorted(["00_header", "10_linux", script.name])[0] == script.name   # grub-mkconfig runs them in name order
 
     def block(terminal: str | None) -> str:
         env = {"PATH": "/usr/bin:/bin", **({} if terminal is None else {"GRUB_TERMINAL_OUTPUT": terminal})}

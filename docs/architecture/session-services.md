@@ -71,13 +71,14 @@ The rest of the unit has the shape of the others: `Restart=on-failure`, `Restart
 
 ### Units of other packages, and logind
 
-Three more names in `enable.system` are not Bombadil's. Their packages leave them off on Arch, and Bombadil's scriptlet turns each on once, by the same rule and in the same ledger as its own units ([the package](installed-os.md#units-and-the-enable-once-ledger)).
+Four more names in `enable.system` are not Bombadil's. Their packages leave them off on Arch, and Bombadil's scriptlet turns each on once, by the same rule and in the same ledger as its own units ([the package](installed-os.md#units-and-the-enable-once-ledger)).
 
 | Unit | What it is for |
 |---|---|
 | `bluetooth.service` | Bluetooth. The word `bluetooth` opens `bluetui`, which needs it |
 | `power-profiles-daemon.service` | the words `power saver`, `balanced` and `full power` |
 | `cups.socket` | printing. It is the socket, so `cups` itself runs only while something prints |
+| `linux-modules-cleanup.service` | `kernel-modules-hook`'s: at the next start it clears the modules kept for the old kernel after an update ([updates](updates.md)) |
 
 Three drop-ins change units and settings that belong to other packages:
 
@@ -290,7 +291,7 @@ A machine installed before Bombadil was a package has no `bombadil` package and 
 | Name | Kind | What it is |
 |---|---|---|
 | `bombadil-agentd.service`, `bombadil-shell.service`, `bombadil-brain.service`, `bombadil-mail.service`, `bombadil-browserd.service`, `bombadil-lock.service`, `bombadil-idle.service`, `bombadil-probe.service` | user units | the eight units above, in `/usr/lib/systemd/user/` |
-| `bluetooth.service`, `power-profiles-daemon.service`, `cups.socket` | system units of other packages | turned on once by the scriptlet ([above](#units-of-other-packages-and-logind)) |
+| `bluetooth.service`, `power-profiles-daemon.service`, `cups.socket`, `linux-modules-cleanup.service` | system units of other packages | turned on once by the scriptlet ([above](#units-of-other-packages-and-logind)) |
 | `bombadil-lock --again`, `bombadil-lock --came-back`, `bombadil-lock --screen` | command options | what the hook, the idle unit and the lock's unit run. `bombadil-lock` with nothing after it is for everybody else ([hardware](hardware.md#interfaces-other-pieces-depend-on) has its exit codes) |
 | `bombadil-connect.service`, the account `bombadil-connect` | a system unit and a system user | [the connection service](#the-connection-service-a-system-unit); the unit is `/usr/lib/systemd/system/bombadil-connect.service` and the account comes from `/usr/lib/sysusers.d/bombadil-connect.conf`, both the package's |
 | `systemctl --user import-environment [NAMES]` | command | run by the hook: with no names for the first two commands, with `WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE XDG_CURRENT_DESKTOP` for Mail's and again for the browser service's |
@@ -387,7 +388,7 @@ Edit `share/hypr/bombadil.lua`, keep `import-environment` before the restart it 
 | The lock, the idle steps and sleep: when `bombadil-lock` locks and when it does not, `--again` and `--came-back`, a lock screen that crashes comes back and one that was opened does not, dim and back, who may sleep and when, the lid, the power button and that of a virtual machine. The scripts run against stand-ins for `systemctl`, `hyprctl`, `passwd` and the others; no `hyprlock` draws | `tests/test_lock.py` |
 | What `agentd` holds while something works, and that it lets go when it is killed | `tests/test_awake.py` |
 | greetd's wait: it ends when the driver has the screen, does not begin when there is nothing to wait for, and never lasts longer than the limit | `tests/test_boot_console.py` |
-| The lists of units to turn on name units that exist, with the three of other packages in the packages Bombadil depends on; the four units without `[Install]` are the ones the smoke calls static | `tests/test_packaging.py`: `test_the_enable_lists_name_units_that_exist_have_an_install_section_and_leave_out_the_ones_started_elsewhere`; `tests/test_vm_harness.py`: `test_the_smokes_unit_lists_are_the_packages_own` |
+| The lists of units to turn on name units that exist, with the four of other packages in the packages Bombadil depends on; the four units without `[Install]` are the ones the smoke calls static | `tests/test_packaging.py`: `test_the_enable_lists_name_units_that_exist_have_an_install_section_and_leave_out_the_ones_started_elsewhere`; `tests/test_vm_harness.py`: `test_the_smokes_unit_lists_are_the_packages_own` |
 | The pill keys are global shortcuts: the binds name `bombadil:pill-release` and `bombadil:pill-press` and start no process, the names are the ones the bar registers on the edge it listens to, and `shell.qml` loads `PillKeys` once, under Hyprland only | `tests/test_iso_profile.py`: `test_the_pill_opens_from_super_and_from_alt_space`, `test_the_pill_keys_start_no_process_the_first_letters_would_wait_for`, `test_the_shortcuts_the_keys_fire_are_the_ones_the_bar_registers_on_the_edge_it_listens_to` |
 | A tap summons the pill on release, Alt+Space on press and not again on release, each tap is one summon, and there are no shortcuts without Hyprland. Quickshell's `GlobalShortcut` is stood in for; the real `PillKeys` and `PillState` load | `tests/test_pill_keys_qml.py` |
 | Super+Return runs `bombadil terminal`, a terminal opens on the desktop, a drawer that shows is put away first, the terminal does not carry Hyprland's workspace token, and the terminal drawer is left showing for the terminal that opens in it | `tests/test_iso_profile.py`: `test_super_return_opens_a_terminal_that_does_not_belong_to_the_drawer_showing`; `tests/test_hypr.py`: `test_a_terminal_opens_on_the_desktop_when_no_drawer_shows`, `test_a_drawer_that_shows_is_put_away_before_the_terminal_opens`, `test_the_terminal_does_not_carry_hyprlands_workspace_token`, `test_the_terminal_drawer_is_left_showing_for_the_terminal_that_opens_in_it` |
