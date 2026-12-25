@@ -752,3 +752,175 @@ def test_a_test_build_given_a_key_uses_it_and_the_keyring_file_it_is_given(work,
     assert r.returncode == 0 and got["sign_home"] == str(key.home)
 
 
+# ==================================================================================================================
+# 3. verify-repo.sh against small repositories made by hand
+# ==================================================================================================================
+
+@needs_gpg
+def test_a_repository_whose_packages_and_databases_are_all_signed_by_the_key_verifies(work, keys, signed_repo):
+    repo = copy_repo(signed_repo, work / "r")
+    r = verify(repo, keys["a"].asc)
+    assert r.returncode == 0, r.stderr
+    assert r.stdout == f"verified: 4 files in {repo} are signed by a key in {keys['a'].asc}\n" and r.stderr == ""
+
+
+@needs_gpg
+def test_a_signature_made_by_the_signing_subkey_of_the_master_key_in_the_keyring_verifies(work, keys):
+    # What CI does: it holds the subkey (and a stub of the master key), and the keyring holds the master key.
+    key = keys["split"]
+    repo = sign_repo(make_repo(work / "r"), key)
+    assert verify(repo, key.asc).returncode == 0
+    # And the same repository is not good for a keyring that holds another key.
+    assert verify(repo, keys["a"].asc).returncode == 1
+
+
+@needs_gpg
+def test_a_keyring_with_two_keys_verifies_what_either_of_them_signed(work, keys):
+    both = work / "both.asc"
+    both.write_text(keys["a"].asc.read_text() + keys["b"].asc.read_text())
+    for who in ("a", "b"):
+        repo = sign_repo(make_repo(work / who), keys[who])
+        assert verify(repo, both).returncode == 0, who
+    # Each file has its own signer.
+    mixed = sign_repo(make_repo(work / "mixed"), keys["a"], REPO_FILES[:2])
+    sign_repo(mixed, keys["b"], REPO_FILES[2:])
+    r = verify(mixed, both)
+    assert r.returncode == 0, r.stderr
+
+
+@needs_gpg
+@pytest.mark.parametrize("name", REPO_FILES)
+def test_a_file_with_one_byte_changed_is_a_bad_signature_and_the_others_are_not_blamed(work, keys, signed_repo, name):
+    repo = copy_repo(signed_repo, work / "r")
+    flip(repo / name, 40)
+    r = verify(repo, keys["a"].asc)
+    assert r.returncode == 1
+    assert r.stderr == f"BAD SIGNATURE  {name} (BADSIG)\n" and "verified" not in r.stdout
+
+
+@needs_gpg
+def test_a_signature_with_one_byte_changed_is_a_bad_signature(work, keys, signed_repo):
+    repo = copy_repo(signed_repo, work / "r")
+    flip(repo / "bombadil.db.tar.zst.sig", -1)
+    r = verify(repo, keys["a"].asc)
+    assert r.returncode == 1 and r.stderr.startswith("BAD SIGNATURE  bombadil.db.tar.zst") and r.stderr.count("\n") == 1
+
+
+@needs_gpg
+@pytest.mark.parametrize("name", REPO_FILES)
+@pytest.mark.parametrize("how", ["missing", "empty"])
+def test_a_file_with_no_signature_is_named_as_not_signed(work, keys, signed_repo, name, how):
+    repo = copy_repo(signed_repo, work / "r")
+    if how == "missing":
+        (repo / f"{name}.sig").unlink()
+    else:
+        (repo / f"{name}.sig").write_bytes(b"")
+    r = verify(repo, keys["a"].asc)
+    assert r.returncode == 1 and r.stderr == f"NOT SIGNED  {name}\n"
+
+
+@needs_gpg
+def test_a_repository_with_no_signatures_at_all_names_every_file(work, keys):
+    repo = make_repo(work / "r")
+    r = verify(repo, keys["a"].asc)
+    assert r.returncode == 1
+    assert sorted(r.stderr.splitlines()) == sorted(f"NOT SIGNED  {n}" for n in REPO_FILES)
+
+
+@needs_gpg
+def test_a_repository_signed_by_a_key_that_is_not_in_the_keyring_is_a_bad_signature_for_every_file(work, keys):
+    repo = sign_repo(make_repo(work / "r"), keys["b"])
+    r = verify(repo, keys["a"].asc)
+    assert r.returncode == 1
+    lines = sorted(r.stderr.splitlines())
+    assert len(lines) == 4, lines
+    assert all(re.fullmatch(r"BAD SIGNATURE  \S+ \((ERRSIG|NO_PUBKEY)\)", ln) for ln in lines), lines
+    assert [ln.split()[2] for ln in lines] == sorted(REPO_FILES)
+
+
+@needs_gpg
+def test_a_signature_that_belongs_to_another_file_is_a_bad_signature(work, keys, signed_repo):
+    repo = copy_repo(signed_repo, work / "r")
+    shutil.copyfile(repo / f"{REPO_FILES[1]}.sig", repo / f"{REPO_FILES[0]}.sig")
+    r = verify(repo, keys["a"].asc)
+    assert r.returncode == 1 and r.stderr == f"BAD SIGNATURE  {REPO_FILES[0]} (BADSIG)\n"
+
+
+@needs_gpg
+def test_the_keys_of_the_caller_do_not_count_only_the_keyring_file_it_is_given(work, keys, signed_repo):
+    # The script reads the key file into a home of its own. A caller whose own home holds the signer's key gets no help.
+    repo = copy_repo(signed_repo, work / "r")
+    r = verify(repo, keys["b"].asc, env={"GNUPGHOME": str(keys["a"].home)})
+    assert r.returncode == 1 and "BAD SIGNATURE" in r.stderr
+
+
+@needs_gpg
+@pytest.mark.parametrize("which", ["expired", "subexpired"])
+def test_a_signature_by_a_key_that_has_expired_since_is_refused_even_though_it_was_good_when_made(work, keys, which):
+    key = keys[which]
+    repo = sign_repo(make_repo(work / "r"), key)
+    r = verify(repo, key.asc)
+    assert r.returncode == 1
+    assert sorted(r.stderr.splitlines()) == sorted(f"KEY EXPIRED OR REVOKED  {n}" for n in REPO_FILES)
+    # The only fault is the key's age: at the time they were made the very same signatures verify.
+    then = make_home(work, "then")
+    gpg(then, "--import", key.asc)
+    for name in REPO_FILES:
+        good = gpg(then, "--verify", repo / f"{name}.sig", repo / name, faked=key.sign_time, check=False)
+        assert good.returncode == 0, name
+    assert "verified" not in r.stdout
+
+
+@needs_gpg
+def test_a_signature_by_a_key_that_was_revoked_afterwards_is_refused(work):
+    key = new_key(work, "leaked", subkey="sign")
+    repo = sign_repo(make_repo(work / "r"), key)
+    assert verify(repo, key.asc).returncode == 0
+    revoke(key)
+    r = verify(repo, key.asc)
+    assert r.returncode == 1
+    assert sorted(r.stderr.splitlines()) == sorted(f"KEY EXPIRED OR REVOKED  {n}" for n in REPO_FILES)
+
+
+@needs_gpg
+@pytest.mark.parametrize("link", ["bombadil.db", "bombadil.files"])
+def test_a_repository_with_no_link_for_a_database_is_an_error_naming_it(work, keys, signed_repo, link):
+    repo = copy_repo(signed_repo, work / "r")
+    (repo / link).unlink()
+    r = verify(repo, keys["a"].asc)
+    assert r.returncode == 1 and r.stderr == f"Error: {repo} has no {link}\n"
+    # A link to a file that is not there is no database either.
+    repo = copy_repo(signed_repo, work / "dangling")
+    (repo / f"{link}.tar.zst").unlink()
+    (repo / f"{link}.tar.zst.sig").unlink()
+    r = verify(repo, keys["a"].asc)
+    assert r.returncode == 1 and f"Error: {repo} has no {link}\n" in r.stderr
+
+
+@needs_gpg
+def test_a_folder_with_nothing_of_bombadils_in_it_is_not_a_repository(work, keys):
+    (work / "empty").mkdir()
+    (work / "empty/notes.txt").write_text("not a package\n")
+    r = verify(work / "empty", keys["a"].asc)
+    assert r.returncode == 1 and r.stderr == f"Error: {work / 'empty'} holds no package or database\n"
+
+
+@needs_gpg
+def test_verify_repo_stops_with_status_2_for_a_wrong_call_and_a_keyring_it_cannot_use(work, keys, signed_repo):
+    assert run([VERIFY_REPO]).returncode == 2
+    r = verify(signed_repo, work / "no-such-key.asc")
+    assert r.returncode == 2 and f"Error: no key file {work / 'no-such-key.asc'}" in r.stderr
+    (work / "text.asc").write_text("not a key\n")
+    r = verify(signed_repo, work / "text.asc")
+    assert r.returncode != 0 and "verified" not in r.stdout
+
+
+@needs_gpg
+def test_verify_repo_leaves_no_scratch_folder_behind_whether_the_repository_verifies_or_not(work, keys, signed_repo):
+    tmp = work / "tmp"
+    tmp.mkdir()
+    assert verify(signed_repo, keys["a"].asc, env={"TMPDIR": str(tmp)}).returncode == 0
+    assert verify(signed_repo, keys["b"].asc, env={"TMPDIR": str(tmp)}).returncode == 1
+    assert list(tmp.iterdir()) == []
+
+
