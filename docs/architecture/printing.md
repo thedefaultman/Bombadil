@@ -101,6 +101,14 @@ it is. The pacman hook runs the step right after the transaction that installed 
 The queue is added with `lpadmin ... -m everywhere` (no driver), which the pill reads as "Setting up Office MFP", with
 the queue's underscores shown as spaces.
 
+### Undo
+
+A job is not part of the turn that started it, and `undo` treats what it writes like a file you saved yourself. A scan
+saved after the turn has ended is not in the pair of restore points `undo` compares, so it stays. One saved while the
+turn still runs is left where it is too, and named in the line, when the brain saw who wrote it; without the brain it goes
+to the Trash with what the turn made ([undo for your own files](home-undo.md)). Nothing brings paper back out of the
+printer.
+
 ## Interfaces other pieces depend on
 
 | Interface | What it is |
