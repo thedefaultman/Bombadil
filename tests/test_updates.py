@@ -526,6 +526,18 @@ def test_a_lock_that_nothing_holds_is_removed(world):
     assert update().returncode == 0 and not (world.root / "db.lck").exists()
 
 
+def test_a_lock_that_a_pacman_holds_stops_the_update(world):
+    world.write("db.lck")
+    d = world.root / "proc/1234"
+    d.mkdir()
+    (d / "stat").write_text("1234 (pacman) S 1 1234 " + "0 " * 16 + "7 0\n")
+    (d / "cmdline").write_bytes(b"pacman\0-Syu\0")
+    (d / "status").write_text("Uid:\t0\t0\t0\t0\n")
+    r = update()
+    assert r.returncode == 1 and "Something else is installing" in r.stdout
+    assert (world.root / "db.lck").exists() and world.ran() == []
+
+
 def test_news_that_asks_a_step_stops_it_before_anything_is_fetched(world):
     world.news(item("bash requires manual intervention", guid="https://example.com/news/bash"))
     r = update(records=True)
@@ -576,9 +588,9 @@ def test_a_look_that_cannot_reach_the_servers_keeps_the_last_answer(world):
 def test_only_a_pacman_on_the_systems_own_lists_counts_as_installing(monkeypatch):
     def pacman(cmdline):
         return {1: procs.Proc(1, 0, 0, 1, "pacman", cmdline)}
-    monkeypatch.setattr(procs, "all_procs", lambda: pacman("pacman\0-Sw\0--dbpath\0/x/checkup-db"))
+    monkeypatch.setattr(procs, "all_procs", lambda root=None: pacman("pacman\0-Sw\0--dbpath\0/x/checkup-db"))
     assert not run.pacman_running()          # the quiet look's download
-    monkeypatch.setattr(procs, "all_procs", lambda: pacman("pacman\0-Syu"))
+    monkeypatch.setattr(procs, "all_procs", lambda root=None: pacman("pacman\0-Syu"))
     assert run.pacman_running()
 
 

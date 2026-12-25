@@ -113,12 +113,18 @@ def pacman_lock() -> Path:
     return Path(os.environ.get("BOMBADIL_PACMAN_LOCK") or str(procs.PACMAN_LOCK))
 
 
+def proc_root() -> Path:
+    """Where the running programs are read from: /proc, or a folder a test made."""
+    return Path(os.environ.get("BOMBADIL_PROC") or "/proc")
+
+
 def pacman_running() -> bool:
     """Is a pacman at work on the system's own database? One that looks in a private copy of the lists (checkupdates,
     or the quiet look's download) is not."""
     def private(argv: list[str]) -> bool:
         return any(a in ("-b", "--dbpath") or a.startswith("--dbpath=") for a in argv)
-    return any(p.comm == "pacman" and not private(p.cmdline.split("\0")) for p in procs.all_procs().values())
+    running = procs.all_procs(proc_root()).values()
+    return any(p.comm == "pacman" and not private(p.cmdline.split("\0")) for p in running)
 
 
 def mark(changes: dict) -> None:
@@ -212,9 +218,9 @@ def app_names(files: dict[str, list[str]]) -> dict[str, str]:
     return names
 
 
-def to_reopen(files: dict[str, list[str]], names: dict[str, str], proc_root: Path | None = None) -> list[str]:
+def to_reopen(files: dict[str, list[str]], names: dict[str, str], root: Path | None = None) -> list[str]:
     """The apps still running their old files (their maps say "(deleted)" after pacman replaced them)."""
-    root = proc_root or Path(os.environ.get("BOMBADIL_PROC") or "/proc")
+    root = root or proc_root()
     owner = {f: package for package, paths_ in files.items() if package in names for f in paths_}
     found: set[str] = set()
     for entry in root.iterdir():

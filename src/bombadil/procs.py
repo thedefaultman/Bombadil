@@ -51,11 +51,12 @@ class Proc:
     pgrp: int = 0      # process group
 
 
-def read(pid: int) -> Proc | None:
+def read(pid: int, root: Path | None = None) -> Proc | None:
+    d = (root or PROC) / str(pid)
     try:
-        stat = (PROC / str(pid) / "stat").read_text()
-        cmd = (PROC / str(pid) / "cmdline").read_bytes().rstrip(b"\0").decode(errors="replace")
-        status = (PROC / str(pid) / "status").read_text()
+        stat = (d / "stat").read_text()
+        cmd = (d / "cmdline").read_bytes().rstrip(b"\0").decode(errors="replace")
+        status = (d / "status").read_text()
     except (OSError, ValueError):
         return None
     # comm is in parentheses and may itself contain spaces and parentheses.
@@ -65,11 +66,11 @@ def read(pid: int) -> Proc | None:
     return Proc(pid, int(fields[1]), uid, int(fields[19]), comm, cmd, int(fields[2]))
 
 
-def all_procs() -> dict[int, Proc]:
+def all_procs(root: Path | None = None) -> dict[int, Proc]:
     out = {}
-    for d in PROC.iterdir():
+    for d in (root or PROC).iterdir():
         if d.name.isdigit():
-            p = read(int(d.name))
+            p = read(int(d.name), root)
             if p is not None:
                 out[p.pid] = p
     return out
