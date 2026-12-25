@@ -199,7 +199,7 @@ Times read "15:00" for today, a weekday ("Thursday 09:00") within six days, and 
 
 ## What happens to
 
-**A turn cut off partway.** What it did stays: files, packages, a half-made app, jobs it started (which keep running). If it changed something, its closing line keeps Undo and Details, which say what they cover; this brief promises no more than that. The ask goes back to the front of the chips and, at the reset, carries on in the same conversation with a note: "[The last try stopped at a usage limit after: wrote tracker/main.qml, tracker/app.toml. Check what is done before redoing it.]" Whether the CLI kept the half-turn in the conversation is unverified, so the note covers either case.
+**A turn cut off partway.** What it did stays: files, packages, a half-made app, jobs it started (which keep running). If it changed something, its closing line keeps Undo and Details, which say what they cover; this brief promises no more than that. The ask goes back to the front of the chips and, at the reset, carries on in the same conversation with a note: "[The last try stopped at a usage limit after: wrote tracker/main.qml, tracker/app.toml. Check what is done before redoing it.]" Whether the CLI kept the half-turn in the conversation is unverified, so the note covers either case. (Since 2026-12-25 it begins "[The last try was cut off after:", because an ask that a lost sign-in cut off is told in the same words.)
 
 **Asks already waiting.** They stay as chips with the time and are not sent. At the reset they run in the order you typed them; × removes any of them before then. The chip showed the time the whole while, so running then is what it promised.
 

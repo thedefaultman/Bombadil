@@ -7,8 +7,8 @@ This page lists the decisions in Bombadil's design briefs, one row each, grouped
 | Area | Decisions | IDs |
 | --- | --- | --- |
 | [Foundation and stack](foundation-and-stack.md) | 90 | D-001 to D-090 |
-| [Experience and interaction](experience-and-interaction.md) | 190 | D-091 to D-275, D-1796 to D-1798, D-1806 to D-1807 |
-| [Agent, providers and sessions](agent-providers-and-sessions.md) | 230 | D-276 to D-501, D-1792 to D-1795 |
+| [Experience and interaction](experience-and-interaction.md) | 190 | D-091 to D-275, D-1806 to D-1807, D-1818 to D-1820 |
+| [Agent, providers and sessions](agent-providers-and-sessions.md) | 230 | D-276 to D-501, D-1814 to D-1817 |
 | [Shell, desk and widgets](shell-desk-and-widgets.md) | 190 | D-502 to D-691 |
 | [Apps and the kit](apps-and-the-kit.md) | 69 | D-692 to D-760 |
 | [Pictures, cards and explanations](pictures-cards-and-explanations.md) | 54 | D-761 to D-814 |
@@ -17,7 +17,7 @@ This page lists the decisions in Bombadil's design briefs, one row each, grouped
 | [Identity and design system](identity-and-design-system.md) | 86 | D-1033 to D-1111, D-1762 to D-1768 |
 | [Installed OS and updates](installed-os-and-updates.md) | 199 | D-1112 to D-1283, D-1769, D-1770, D-1780 to D-1800, D-1810 to D-1813 |
 | [Everyday work](everyday-work.md) | 137 | D-1284 to D-1418, D-1801, D-1808 |
-| [Limits and recovery](limits-and-recovery.md) | 184 | D-1419 to D-1596, D-1799 to D-1800, D-1802 to D-1805 |
+| [Limits and recovery](limits-and-recovery.md) | 188 | D-1419 to D-1596, D-1802 to D-1805, D-1821 to D-1826 |
 | [Self-improvement](self-improvement.md) | 173 | D-1597 to D-1760, D-1771 to D-1779 |
 
 A decision belongs to the area of the brief that owns it. IDs run across the whole log, so an area that gained rows later lists more than one range. The file for an ID is the one in this table, or the one the link from the row that mentions it points to.
@@ -54,7 +54,7 @@ The words in the Built column are the roadmap's, and each links to it.
 | [Designed](../roadmap.md) | Decided, with no code. |
 | n/a | Nothing to build on its own: a cut idea, an open question or a rule that applies to everything. |
 
-Built is the state of each decision on `main` at `7d37bc5` and on the unmerged branches on the remote, checked on 2026-11-12. The rows about the browser hands (D-1792 to D-1808, and the older ones they replace, extend or build) were checked on 2026-12-25 against the branch that adds them. Ten of them, D-1792 to D-1801, were called D-1780 to D-1789 on that branch until `main` was merged into it: `main` had given those numbers to signed updates meanwhile, and those rows keep them. The Built column was refreshed three times, for the work that has shipped since the log was first written: the brain, the Machine card and the vitals, dragging cards on the desk, resting when the AI runs out of plan and the finder, the first piece of mail, the session services, coding sessions, the Away card, reduced motion, Bombadil's voice, Tips (the data, the app, the scenes and the card on the desk), messages and connections, Your desk (keep and the Widgets card), idle cost, and the installed OS (the encrypted layout, the guided install, refresh and remote control; its install card, packages and updates as a turn are still designed). On 2026-12-25 it was refreshed for the self-improvement area alone, when the first two pieces of the loop came to `main`. A row whose decision asks for more than what shipped reads Partly shipped, and a row the refresh could not confirm kept its old word. A brief can lag the code, and the log is not re-checked on every change: the [roadmap](../roadmap.md) is the live record, and where the two differ it is the one to believe.
+Built is the state of each decision on `main` at `7d37bc5` and on the unmerged branches on the remote, checked on 2026-11-12. The rows about the browser hands (D-1801 to D-1808, D-1814 to D-1826, and the older ones they replace, extend or build) were checked on 2026-12-25 against the branch that adds them. Ten of them had other numbers on that branch until `main` was merged into it, because `main` had given those numbers to its own rows meanwhile, which keep them: D-1801 and D-1814 to D-1822 were D-1789 and D-1780 to D-1788 first (now signed updates), and D-1814 to D-1822 were D-1792 to D-1800 after that (now laptops and their drivers). The Built column was refreshed three times, for the work that has shipped since the log was first written: the brain, the Machine card and the vitals, dragging cards on the desk, resting when the AI runs out of plan and the finder, the first piece of mail, the session services, coding sessions, the Away card, reduced motion, Bombadil's voice, Tips (the data, the app, the scenes and the card on the desk), messages and connections, Your desk (keep and the Widgets card), idle cost, and the installed OS (the encrypted layout, the guided install, refresh and remote control; its install card, packages and updates as a turn are still designed). On 2026-12-25 it was refreshed for the self-improvement area alone, when the first two pieces of the loop came to `main`. A row whose decision asks for more than what shipped reads Partly shipped, and a row the refresh could not confirm kept its old word. A brief can lag the code, and the log is not re-checked on every change: the [roadmap](../roadmap.md) is the live record, and where the two differ it is the one to believe.
 
 ## How to add a decision
 
