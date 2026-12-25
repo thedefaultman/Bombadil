@@ -124,6 +124,45 @@ def test_a_name_someone_else_wrote_is_left(h):
     assert report["left"] == {"u/a.txt": "someone else wrote it during the turn"}
 
 
+def test_a_file_you_wrote_that_the_turn_renamed_stays_where_it_is(numbered):
+    # A note goes into the day's file while a turn that renames that file is running: the notes are not put in the
+    # Trash as something the turn made.
+    h = numbered
+    old(h.write("Notes/day.md", "- 09:00 before\n"))
+
+    def work():
+        h.write("Notes/day.md", "- 09:00 before\n- 09:05 during\n")
+        (h.user / "Notes/day.md").rename(h.user / "Notes/standup.md")
+
+    pre, post = h.turn(work)
+    report = h.put(pre, post, leave={"u/Notes/day.md"})
+    assert h.read("Notes/standup.md") == "- 09:00 before\n- 09:05 during\n" and not h.has("Notes/day.md")
+    assert report["left"] == {"u/Notes/standup.md": "someone else wrote it during the turn"}
+    assert report["removed"] == [] and report["written"] == []
+
+
+def test_a_note_taken_after_the_turn_renamed_the_days_file_keeps_both(numbered):
+    h = numbered
+    old(h.write("Notes/day.md", "- 09:00 before\n"))
+
+    def work():
+        (h.user / "Notes/day.md").rename(h.user / "Notes/standup.md")
+        h.write("Notes/day.md", "- 09:05 during\n")
+
+    pre, post = h.turn(work)
+    report = h.put(pre, post, leave={"u/Notes/day.md"})
+    assert h.read("Notes/day.md") == "- 09:05 during\n" and h.read("Notes/standup.md") == "- 09:00 before\n"
+    assert set(report["left"]) == {"u/Notes/day.md", "u/Notes/standup.md"} and report["removed"] == []
+
+
+def test_a_file_you_wrote_that_is_gone_is_said_to_be_gone(h):
+    h.write("a.txt", "before")
+    pre, post = h.turn(lambda: (h.user / "a.txt").unlink())
+    report = h.put(pre, post, leave={"u/a.txt"})
+    assert not h.has("a.txt")
+    assert report["left"] == {"u/a.txt": "someone else wrote it during the turn, and it is gone"}
+
+
 def test_a_folder_the_user_put_things_in_stays(h):
     pre, post = h.turn(lambda: h.write("project/readme.txt", "made"))
     h.write("project/mine.txt", "added by me")

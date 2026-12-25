@@ -285,6 +285,18 @@ def _folded(events: list[dict]) -> list[dict]:
     return kept
 
 
+def meetings_of(events, tz=None) -> list[dict]:
+    """What takes up the person's time among these, one of each: a meeting in two calendars is one. Not what they
+    declined, not a day-long thing, nothing due and nothing marked free. It is what a note can belong to."""
+    return _folded([e for e in events if _usable(e) and e.get("answer") != "no" and _blocks(e, tz)])
+
+
+def title_of(event: dict) -> str:
+    """The title a person reads, "" when the calendar gives none."""
+    title = _plain(event.get("title"), MAX_TITLE)
+    return "" if title == BUSY else title
+
+
 def _order(event: dict) -> tuple:
     return not _all_day(event), event["start"], event["end"], _title(event).lower(), event["ref"]
 

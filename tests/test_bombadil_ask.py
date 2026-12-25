@@ -269,6 +269,36 @@ def test_undo_in_a_terminal_goes_through_agentd_when_it_is_there(home, word, mon
     assert heard == [{"type": "prompt", "text": word, "origin": "cli"}]
 
 
+@pytest.mark.parametrize("word, verb", [("undo", "take"), ("redo", "add")])
+def test_undo_in_a_terminal_right_after_a_note_is_answered_by_the_note(home, word, verb, monkeypatch):
+    """agentd answers with the note's own event, taken back or written again, and the command must hear it."""
+    monkeypatch.delenv("BOMBADIL_TURN_SNAPSHOT", raising=False)
+    path = paths.socket_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    srv = socket.socket(socket.AF_UNIX)
+    srv.bind(str(path))
+    srv.listen(2)
+
+    def serve():
+        for _ in range(2):          # the CLI knocks, then asks
+            conn, _ = srv.accept()
+            with conn:
+                if not conn.makefile("r").readline():
+                    continue
+                for msg in [*READY, {"type": "local", "action": word},
+                            event("local", None, action="note", verb=verb, phase="done", ok=True, text="The note.")]:
+                    conn.sendall((json.dumps(msg) + "\n").encode())
+
+    threading.Thread(target=serve, daemon=True).start()
+    try:
+        done = subprocess.run([sys.executable, str(BOMBADIL), word], capture_output=True, text=True, timeout=10,
+                              check=False)
+    finally:
+        srv.close()
+        path.unlink(missing_ok=True)
+    assert done.returncode == 0 and done.stdout == "The note.\n"
+
+
 @pytest.mark.parametrize("sent", [[], [{"type": "local", "action": "undo"}]])
 def test_an_undo_agentd_never_answered_does_not_look_done(home, monkeypatch, sent):
     """agentd restarting mid-undo closes the line: the command says so and fails."""

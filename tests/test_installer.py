@@ -395,6 +395,8 @@ def carry_fixture(tmp_path):
     (live / "Documents/notes.txt").write_text("not on the list")
     (live / "Apps/demo").mkdir(parents=True)
     (live / "Apps/demo/main.qml").write_text("made before")
+    (live / "Notes").mkdir()
+    (live / "Notes/2026-10-05.md").write_text("- 09:00 call the bank\n")
     (target / "home/user").mkdir(parents=True)
     return live, target
 
@@ -415,6 +417,7 @@ def test_a_fresh_install_brings_what_the_carry_list_names_and_nothing_else(tmp_p
     assert (home / ".claude.json").read_text() == '{"stick": true}'
     assert (home / ".config/bombadil/config.toml").exists()
     assert (home / "Apps/demo/main.qml").read_text() == "made before"   # on the shipped list
+    assert (home / "Notes/2026-10-05.md").read_text() == "- 09:00 call the bank\n"
     assert not (home / "Documents").exists()                            # not on it
     # A restore-point number from another system means nothing on this one.
     assert not (home / ".local/state/bombadil/undo.json").exists()
@@ -495,6 +498,24 @@ def test_a_refresh_brings_the_sign_in_into_a_home_that_has_none(tmp_path):
     live, target = carry_fixture(tmp_path)
     run_carry(tmp_path, live, target, "refresh")
     assert (target / "home/user/.claude/credentials.json").read_text() == "stick-login"
+
+
+def test_a_refresh_adds_the_sticks_notes_to_this_computers_and_replaces_none(tmp_path):
+    live, target = carry_fixture(tmp_path)
+    notes = target / "home/user/Notes"
+    notes.mkdir(parents=True)
+    (notes / "2026-10-05.md").write_text("- 10:00 written on this computer\n")
+    (notes / "2026-10-04.md").write_text("same words\n")
+    (live / "Notes/2026-10-04.md").write_text("same words\n")
+    (live / "Notes/2026-10-06 Design review.md").write_text("new on the stick\n")
+    run_carry(tmp_path, live, target, "refresh")
+    assert {p.name: p.read_text() for p in notes.iterdir()} == {
+        "2026-10-05.md": "- 10:00 written on this computer\n",
+        "2026-10-05 (from the USB stick).md": "- 09:00 call the bank\n",
+        "2026-10-04.md": "same words\n",
+        "2026-10-06 Design review.md": "new on the stick\n"}
+    run_carry(tmp_path, live, target, "refresh")     # a second refresh adds nothing twice
+    assert len(list(notes.iterdir())) == 4
 
 
 # -- a refresh keeps what is this computer's -------------------------------------------------------------------

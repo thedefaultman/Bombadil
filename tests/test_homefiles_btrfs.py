@@ -147,3 +147,19 @@ def test_a_folder_the_turn_renamed_is_renamed_back_and_redo_renames_it_again(h):
     assert redone["left"] == {} and redone["failed"] == {}
     assert (u / "Apps" / "tasks").stat().st_ino == number and not (u / "Apps" / "todo").exists()
     assert (u / "Apps" / "tasks" / "main.qml").read_text() == "v2"
+
+
+def test_a_file_you_wrote_that_the_turn_renamed_stays_on_btrfs(h):
+    u = h.user
+    (u / "Notes").mkdir()
+    (u / "Notes" / "day.md").write_text("before\n")
+    pre = h.snap()
+    with (u / "Notes" / "day.md").open("a") as f:
+        f.write("during\n")
+    (u / "Notes" / "day.md").rename(u / "Notes" / "standup.md")
+    post = h.snap()
+
+    report = homefiles.put(pre, post, leave=["u/Notes/day.md"], home=h.home, snapshots=h.snapshots)
+    assert (u / "Notes" / "standup.md").read_text() == "before\nduring\n" and not (u / "Notes" / "day.md").exists()
+    assert report["left"] == {"u/Notes/standup.md": "someone else wrote it during the turn"}
+    assert report["removed"] == [] and report["failed"] == {}

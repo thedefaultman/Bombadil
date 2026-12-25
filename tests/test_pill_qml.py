@@ -744,6 +744,16 @@ def test_undo_while_disconnected_keeps_the_line_and_says_why(bar):
     assert len(bar.items("queuedChip")) == 1   # the chip stays: nothing was taken back
 
 
+def test_redo_while_disconnected_keeps_the_button_and_says_why(bar):
+    bar.send(kind="local", turn=None, action="undo", phase="done", ok=True, redo=True,
+             text="Undone: notes.md is as it was before “tidy”. System files follow when you restart.")
+    bar.call("lost")
+    before = len(bar.sent)
+    bar.click("redoButton")
+    assert len(bar.sent) == before
+    assert bar.text() == "Not connected to the agent yet."
+
+
 def test_exact_words_are_the_launchers_own(bar):
     assert bar.call("exact", "почему browser") == ""
     assert bar.call("exact", "!browser") == ""
@@ -1665,6 +1675,63 @@ def test_a_press_on_the_clock_asks_for_the_updates_card_and_a_second_puts_it_awa
     assert len(bar.sent) == sent or bar.sent[-1].get("type") != "updates"
     assert bar.pill.property("card") is None
 
+
+
+NOTE_UNDO = {"type": "note", "op": "undo", "id": "0a1b2c3d4e5f"}
+
+
+def test_a_note_line_and_the_word_note_show_where_they_go(bar):
+    assert bar.call("exact", "note: Leo owns the empty state") == "your notes"
+    assert bar.call("exact", "Note: what did we say?") == "your notes"
+    assert bar.call("exact", "note") == "your notes" and bar.call("exact", "open note.") == "your notes"
+    assert bar.call("exact", "note that down") == "" and bar.call("exact", "close note") == ""
+    assert bar.call("exact", "!note: x") == ""
+
+
+def test_a_notes_answer_has_its_own_undo(bar):
+    bar.call("submit", "note: x")
+    bar.send(kind="local", turn=None, action="note", phase="done", ok=True, text="Noted in Design review.",
+             undo_msg=NOTE_UNDO)
+    assert bar.text() == "Noted in Design review." and bar.shown("undoButton")
+    bar.snap("note-1-noted")
+    before = len(bar.sent)
+    bar.click("undoButton")
+    assert bar.sent[before:] == [NOTE_UNDO]
+
+
+def test_a_note_taken_while_a_turn_runs_keeps_its_undo_over_the_turns_line(bar):
+    bar.call("submit", "install ffmpeg")
+    bar.send(kind="turn_start", turn=1, prompt="install ffmpeg")
+    bar.send(kind="status", turn=1, text="Installing ffmpeg", source="step", risk="system")
+    bar.send(kind="local", turn=None, action="note", phase="done", ok=True, text="Noted in Design review.",
+             undo_msg=NOTE_UNDO)
+    assert bar.text() == "Noted in Design review." and bar.shown("undoButton")
+    bar.snap("note-2-over-a-turn")
+    before = len(bar.sent)
+    bar.click("undoButton")
+    assert bar.sent[before:] == [NOTE_UNDO]     # the note's own, never the machine's undo
+    assert not bar.shown("undoButton")
+
+
+def test_a_notes_undo_goes_with_its_words(bar):
+    bar.call("submit", "install ffmpeg")
+    bar.send(kind="turn_start", turn=1, prompt="install ffmpeg")
+    noted = {"kind": "local", "turn": None, "action": "note", "phase": "done", "ok": True,
+             "text": "Noted in today's notes.", "undo_msg": NOTE_UNDO}
+    bar.send(**noted)
+    bar.send(kind="local", turn=None, action="panel", phase="done", ok=True, text="Opened the browser.")
+    assert bar.text() == "Opened the browser." and not bar.shown("undoButton")
+    bar.send(**noted)
+    bar.pill.setProperty("flashAt", bar.pill.property("flashAt") - 9000)
+    bar.pump(0.6)
+    assert not bar.shown("undoButton")
+    bar.send(**noted)
+    bar.send(kind="result", turn=1, ok=True, text="Done.")
+    bar.send(kind="turn_end", turn=1, seconds=2, changed=True, summary="Done.", stopped=False)
+    assert bar.text() == "Done." and bar.shown("undoButton")
+    before = len(bar.sent)
+    bar.click("undoButton")
+    assert bar.sent[before:] == [{"type": "local", "action": "undo"}]   # the turn's, under the turn's line
 
 
 # -- what it learned about you: the chips under the closing line, and the dot's card --

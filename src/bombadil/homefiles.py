@@ -1034,6 +1034,8 @@ def put(want: int, expect: int, paths: list[str] | None = None, leave=(), home: 
             paths = sorted({run.there(p) for p in paths})
             leave = {run.there(p) for p in leave}
             trees_left = tuple(p for p in leave if p.endswith("/"))
+        renamed = _renamed(run, paths, leave) if leave else {}
+        leave |= set(renamed.values())      # someone's file stays also where the turn renamed it to
         busy = _being_written()
         plan: dict[str, bool] = {}      # path -> what is there now goes first (it is another kind, or nothing was)
         for rel in paths:
@@ -1043,8 +1045,11 @@ def put(want: int, expect: int, paths: list[str] | None = None, leave=(), home: 
             never = never or (not redo and was is None and _is_dir(after) and _shared_folder(rel))
             if never or not (_plain(was) and _plain(after)) or _same(now, was):
                 pass
+            elif rel in renamed and now is None:
+                pass                    # it is kept under its new name, and said so there
             elif rel in leave or (rel + "/").startswith(trees_left):
-                run.left[rel] = "someone else wrote it during the turn"
+                gone = now is None and after is None
+                run.left[rel] = "someone else wrote it during the turn" + (", and it is gone" if gone else "")
             elif not _same(now, after) and not (now is None and after is not None and _kind(after) != _kind(was)):
                 run.left[rel] = "changed since"
             elif now is not None and (now.st.st_dev, now.st.st_ino) in busy:
@@ -1062,6 +1067,26 @@ def put(want: int, expect: int, paths: list[str] | None = None, leave=(), home: 
             run.close()
         for tree in trees:
             tree.close()
+
+
+def _renamed(run: _Put, paths: list[str], leave: set[str]) -> dict[str, str]:
+    """{old path: new path} of the files of `leave` that the second restore point has under another name, whatever is
+    at the old one since. A file is the same one when btrfs gives it the same number."""
+    new: dict[int, str] = {}
+    for rel in paths:
+        after = run.after(rel)
+        if after is not None and stat.S_ISREG(after.st.st_mode) and run.want.entry(rel) is None:
+            new[_ino(after)] = rel
+        run.release()
+    out = {}
+    for rel in leave:
+        if not _valid(rel):
+            continue
+        was = run.want.entry(rel)
+        if was is not None and stat.S_ISREG(was.st.st_mode) and _ino(was) in new:
+            out[rel] = new[_ino(was)]
+        run.release()
+    return out
 
 
 def _keep(run: _Put, plan: dict[str, bool], folder: str, why: str) -> None:

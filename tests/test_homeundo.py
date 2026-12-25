@@ -4,6 +4,7 @@ line says. The copying itself is tests/test_homefiles.py."""
 import json
 import subprocess
 import time
+from pathlib import Path
 
 import pytest
 
@@ -219,6 +220,11 @@ def test_what_went_to_the_trash_is_said_apart_from_what_went_back(home):
     lx = launcher.Launcher(snaps=Root(2), files=Trashing({2: ["new.txt"]}))
     _, text = undo(lx)
     assert text.startswith("new.txt, which “prompt 2” made, is in the Trash. Its system changes go")
+
+
+def test_a_file_you_wrote_that_is_gone_is_told_as_gone():
+    out = homeundo.Outcome(left={"u/a.txt": "someone else wrote it during the turn, and it is gone"})
+    assert launcher._not_put_back(out) == " Left a.txt alone: you or an app wrote it meanwhile, and it is gone now."
 
 
 def test_each_reason_has_its_own_sentence_and_agrees_in_number(home):
@@ -578,6 +584,28 @@ def test_a_pair_from_before_a_reinstall_is_not_taken_for_this_restore_point():
     assert run.calls == []
 
 
+@pytest.mark.parametrize("rows, changed", [
+    (["u/Notes/day.md"], False),                        # a note taken while a refused turn was up
+    (["u/Notes", "u/Notes/day.md"], False),             # and the folder that the first note made
+    (["u/mine.txt"], False),                            # a save the Brain saw
+    (["u/Notes/day.md", "u/made.txt"], True),
+    (["u/Nope"], True),
+])
+def test_what_you_saved_meanwhile_does_not_make_a_turn_one_that_changed_files(tmp_path, rows, changed):
+    record = tmp_path / "state" / "bombadil" / "own-writes.json"
+    record.parent.mkdir(parents=True)
+    record.write_text(json.dumps([[1010.0, "/home/u/Notes/day.md"]]))
+
+    def run(cmd, **kw):
+        return subprocess.CompletedProcess(cmd, 0, json.dumps([{"path": p} for p in rows]), "")
+
+    def brain(op, **args):
+        return {"paths": ["/home/u/mine.txt"], "covered": True}
+
+    u = homeundo.HomeUndo(snaps=Home(pair(1, 41)), runner=run, brain=brain)
+    assert u.changed(snapshots.Snapshot(41, "turn:2: x", at=990.0)) is changed
+
+
 def test_what_you_and_your_apps_wrote_during_the_turn_is_left():
     asked = []
 
@@ -590,6 +618,43 @@ def test_what_you_and_your_apps_wrote_during_the_turn_is_left():
         snapshots.Snapshot(41, "turn:2: x", at=990.0))
     assert asked == [("written", 1000.0, 1035.0)]     # a few seconds past the second restore point
     assert run.calls[0][2] == {"leave": ["u/mine.txt", "u/dir/"], "since": 1000.0}
+
+
+@pytest.mark.parametrize("watching", [True, False])
+def test_a_note_written_during_the_turn_is_left_with_or_without_the_brain(tmp_path, watching):
+    # agentd writes a "note:" line itself, while a turn runs or not, so it falls between the turn's restore points.
+    record = tmp_path / "state" / "bombadil" / "own-writes.json"
+    record.parent.mkdir(parents=True)
+    record.write_text(json.dumps([[999.0, "/home/u/Notes/before.md"], [1010.0, "/home/u/Notes/today.md"],
+                                  [1012.0, "/srv/elsewhere.md"], [1020.0, "/home/u/mine.txt"],
+                                  [1036.0, "/home/u/Notes/after.md"]]))
+
+    def brain(op, **args):
+        if not watching:
+            raise brain_client.BrainUnavailable("no")
+        return {"paths": ["/home/u/mine.txt"], "covered": True}
+
+    run = Helper()
+    out = homeundo.HomeUndo(snaps=Home(pair(1, 41)), runner=run, brain=brain).put_back(
+        snapshots.Snapshot(41, "turn:2: x", at=990.0))
+    assert run.calls[0][2]["leave"] == ["u/Notes/today.md", "u/mine.txt"]
+    assert out.unsure is False     # nothing was put back that could be a save the Brain missed
+
+
+def test_what_bombadil_wrote_is_remembered_up_to_a_limit(tmp_path, monkeypatch):
+    monkeypatch.setattr(homeundo, "OWN_KEEP", 3)
+    for n in range(5):
+        homeundo.own_write(tmp_path / f"{n}.md")
+    assert [Path(p).name for _, p in homeundo.own_writes()] == ["2.md", "3.md", "4.md"]
+
+
+def test_a_record_that_cannot_be_read_names_nothing(tmp_path):
+    record = tmp_path / "state" / "bombadil" / "own-writes.json"
+    record.parent.mkdir(parents=True)
+    record.write_text("not json")
+    assert homeundo.own_writes() == []
+    homeundo.own_write(tmp_path / "a.md")
+    assert [Path(p).name for _, p in homeundo.own_writes()] == ["a.md"]
 
 
 def test_what_putting_back_wrote_is_not_taken_for_your_save(home, monkeypatch):

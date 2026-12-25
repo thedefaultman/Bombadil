@@ -1191,6 +1191,7 @@ Variables a developer sets. The paths come from `src/bombadil/paths.py`.
 | `BOMBADIL_STATE` | `paths.state_dir` | `turns.jsonl`, `turns/`, `desk.toml`, `jobs/`, `brain.db`, `rest.json`, `mail.db`, `presses.jsonl`, `proposals.json`, `loop/` and more (see Where state lives); default `$XDG_STATE_HOME/bombadil`, else `~/.local/state/bombadil` |
 | `BOMBADIL_CONFIG` | `paths.config_dir`, `shell/Wallpaper.qml` | `config.toml`, `words.toml` (the words the loop made), and the optional `wallpaper` file; default `$XDG_CONFIG_HOME/bombadil`, else `~/.config/bombadil`. The bar reads the same folder for `wallpaper`: one path (`~/`, `/` or `file://`) on the last line that is not a `#` comment names a picture, and a picture that fails to load falls back to `share/wallpaper/bombadil.png` (`tests/test_wallpaper.py`) |
 | `BOMBADIL_DATA`, `BOMBADIL_APPS` | `paths` | data (default `$XDG_DATA_HOME/bombadil`, else `~/.local/share/bombadil`; it holds `browser/`, the browser's profile, and `mail/`, Thunderbird's profile for Mail) and generated apps (default `~/Apps`) |
+| `BOMBADIL_NOTES` | `paths` | the folder `note:` lines are written to (default `~/Notes`) |
 | `BOMBADIL_PROJECTS` | `paths.projects_dir` | the folder whose subfolders are the projects that coding sessions start in; default `~/Projects`. A session's own copy of a repository goes in `<it>/.work/<project>/<role>` |
 | `BOMBADIL_UNITS` | `paths.user_units` | the folder the units of promises, watchers and routines are written in; default `$XDG_CONFIG_HOME/systemd/user`, else `~/.config/systemd/user` |
 | `BOMBADIL_LOOP`, `BOMBADIL_MACHINE` | `paths.loop_dir`, `loop/versions.py` | the loop's folder (default `<state>/loop`), and the person's own word for this kind of machine in a report, such as `laptop VM` |
@@ -1641,8 +1642,8 @@ Each of these was verified in the files named. Defects of the product are in
   `OLD_SECONDS` (120 s, `src/bombadil/connect/watch.py:58`), so the notice they wait for never comes. Seen on 2026-12-25,
   and repeated by making `M` 125 s older; run alone the file passes.
 - agentd's handling of a coding tool's hook line has no unit test. No test sends `dev-signal` to a running
-  `AgentD` (`src/bombadil/agentd.py:967`), and none reads the `kind: "dev"` row that `_dev_signals` writes to the
-  turn log when a session ends on its own (`agentd.py:1213`) or the line `bombadil history` prints for it
+  `AgentD` (`src/bombadil/agentd.py:1001`), and none reads the `kind: "dev"` row that `_dev_signals` writes to the
+  turn log when a session ends on its own (`agentd.py:1247`) or the line `bombadil history` prints for it
   (`src/bombadil/watch.py:278`). `Dev.signal` is tested on its own in `tests/test_dev.py`, and the desktop test
   sends real hooks through `bin/bombadil-signal`.
 - The repository has no pre-commit file. The Packages workflow (`.github/workflows/packages.yml`) runs the packaging

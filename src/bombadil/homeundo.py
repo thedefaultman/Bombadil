@@ -10,10 +10,14 @@ docs/architecture/home-undo.md has the whole design.
 """
 
 import json
+import os
 import subprocess
 import sys
+import tempfile
+import threading
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from . import paths, snapshots
 from .brain import client as brain_client
@@ -22,6 +26,37 @@ HELPER = "bombadil-home-files"
 HELPER_SECONDS = 900    # a home with a great many files takes a while to compare; nothing waits for it for ever
 WRITTEN_SLACK_S = 5     # the watcher stamps a save when it reads it, and a restore point's time is whole seconds
 RUNS_KEEP = 50          # when putting back last wrote files, remembered so its own writes are not taken for yours
+OWN_KEEP = 500          # what Bombadil itself wrote for the person (a note), remembered so undo leaves it
+_OWN_LOCK = threading.Lock()
+
+
+def _own_record() -> Path:
+    return paths.state_dir() / "own-writes.json"
+
+
+def own_writes() -> list[tuple[float, str]]:
+    """(when, path) of what Bombadil wrote for the person itself, oldest first."""
+    try:
+        return [(float(t), str(p)) for t, p in json.loads(_own_record().read_text())]
+    except (OSError, ValueError, TypeError):
+        return []
+
+
+def own_write(path: Path | str) -> None:
+    """Bombadil wrote `path` for the person just now, itself and not in a turn: a "note:" line, or taking one back.
+    Written while a turn runs it falls between that turn's restore points, and this is how undo knows that it is not
+    the turn's to take back, whether the Brain saw it or not. Never raises: the write is done."""
+    record = _own_record()
+    try:
+        record.parent.mkdir(parents=True, exist_ok=True)
+        with _OWN_LOCK:
+            kept = [*own_writes(), (time.time(), os.path.realpath(path))][-OWN_KEEP:]
+            fd, tmp = tempfile.mkstemp(prefix=".own-writes.", dir=record.parent)
+            with os.fdopen(fd, "w") as f:
+                json.dump(kept, f)
+            os.replace(tmp, record)
+    except (OSError, ValueError) as e:
+        print(f"undo: {record.name}: {type(e).__name__}: {e}", file=sys.stderr)
 
 
 @dataclass
@@ -126,7 +161,14 @@ class HomeUndo:
         if not self.available:
             return False
         try:
-            return any(self._call("changes", pre.number, post.number, {}) for pre, post in self.pairs(root))
+            for pre, post in self.pairs(root):
+                rows = self._call("changes", pre.number, post.number, {})
+                # What the user or Bombadil itself saved meanwhile (a note) is not the turn's doing.
+                saved = set(self._written(pre, post)[0]) if rows else set()
+                if any(row["path"] not in saved and not any(s.startswith(row["path"] + "/") for s in saved)
+                       for row in rows):
+                    return True
+            return False
         except (OSError, ValueError, TypeError, subprocess.SubprocessError) as e:
             print(f"undo: files: {type(e).__name__}: {e}", file=sys.stderr)
             return True
@@ -213,9 +255,9 @@ class HomeUndo:
         return report
 
     def _written(self, pre: snapshots.Snapshot, post: snapshots.Snapshot) -> tuple[list[str], bool]:
-        """What someone other than the turn wrote while it ran, as the Brain saw it, as paths from /home, and
-        whether it watched the whole while. Without the Brain nothing is named (a file changed since the turn still
-        stays) and it is not sure."""
+        """What someone other than the turn wrote while it ran, as paths from /home, and whether the Brain watched
+        the whole while. Bombadil's own writes for the person (own_write: a note) are named with or without it.
+        Without the Brain nothing else is (a file changed since the turn still stays) and it is not sure."""
         if pre.at is None or post.at is None:
             return [], False
         since, until = pre.at, post.at + WRITTEN_SLACK_S
@@ -226,11 +268,14 @@ class HomeUndo:
             pass
         # Not past a putting back that followed the turn: what that wrote is nobody's save.
         until = min([until, *(t - 0.001 for t in self._runs() if post.at <= t < until)])
+        written = [p for t, p in own_writes() if since <= t <= until]
+        covered = False
         try:
             # A little past the second restore point: a save just before it can be stamped just after.
             answer = self._brain("written", since=since, until=until, timeout=10.0)
-            paths, covered = answer.get("paths", []), answer.get("covered") is True
+            written += answer.get("paths", [])
+            covered = answer.get("covered") is True
         except (brain_client.BrainUnavailable, brain_client.BrainError, AttributeError) as e:
             print(f"undo: the brain did not say who wrote what: {type(e).__name__}: {e}", file=sys.stderr)
-            return [], False
-        return [p.removeprefix("/home/") for p in paths if isinstance(p, str) and p.startswith("/home/")], covered
+        named = [p.removeprefix("/home/") for p in written if isinstance(p, str) and p.startswith("/home/")]
+        return list(dict.fromkeys(named)), covered

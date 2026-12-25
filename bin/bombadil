@@ -116,7 +116,10 @@ def talk(msg: dict, until: str | None = "turn_end"):
                     mine, word = "local", ev.get("action")  # a launcher word: answered at once, no turn follows
                     continue
                 if mine == "local":
-                    if ev.get("kind") == "local" and ev.get("phase") == "done" and ev.get("action", word) == word:
+                    # "undo" and "redo" right after a note: line are answered by the note: taken back, written again.
+                    note = (ev.get("action"), ev.get("verb")) == ("note", {"undo": "take", "redo": "add"}.get(word))
+                    if ev.get("kind") == "local" and ev.get("phase") == "done" and (
+                            note or ev.get("action", word) == word):
                         print(ev.get("text", ""), file=sys.stdout if ev.get("ok") else sys.stderr)
                         return 0 if ev.get("ok") else 1
                     continue

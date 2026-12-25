@@ -129,6 +129,9 @@ QtObject {
     property string flash: ""        // a local answer shown over a running turn for a moment
     property double flashAt: 0
     property int flashFor: 3500      // how long it stays (ms); the reason for "why" stays longer
+    property var flashUndo: null     // the Undo of a flash that has one (a note taken while a turn runs)
+    property string _flashUndoFor: ""
+    onFlashChanged: if (flash !== _flashUndoFor) flashUndo = null
     property int hovers: 0           // lines being hovered, on any screen: none fades meanwhile
     // The picture above the line (a diagram card from show_card, system_map or a receipt), or null.
     // One at a time: a newer one replaces it; Esc and its × put it away; the next turn clears it.
@@ -661,6 +664,8 @@ QtObject {
             risk = ""; command = ""; because = ""; after = ""
             _cutOff = !stopped && !!ev.requeued
             if (_backLine !== "" && flash === _backLine) flash = ""   // the turn's own line is next
+            // A note's receipt gives way too: the buttons under the turn's line are the turn's.
+            if (flashUndo !== null) flash = ""
             if (stopped) {
                 line = ev.line || "Stopped."; source = "step"
                 // A queued prompt starts at once; still say what was stopped for a moment.
@@ -699,11 +704,18 @@ QtObject {
             // A window the launcher just opened (the Brain, an app, a panel) takes the stage: a picture
             // left over the middle of the screen would sit on top of it.
             if (ev.phase === "done" && ev.ok === true && ev.verb === "open" && !_keepsCard()
-                    && (ev.action === "brain" || ev.action === "app" || ev.action === "panel")) card = null
+                    && (ev.action === "brain" || ev.action === "app" || ev.action === "panel"
+                        || ev.action === "note")) card = null
             if (mode === "working" && !optimistic) {
                 // "why" answered from the reason the agent gave: long enough to read it. A question the word ends in
                 // shows over the turn's line already (_notice), and these words do not take its place.
-                if (!asks) { flash = ev.text || ""; flashAt = _now(); flashFor = ev.action === "why" ? 8000 : 3500 }
+                if (!asks) {
+                    flash = ev.text || ""; flashAt = _now(); flashFor = ev.action === "why" ? 8000 : 3500
+                    // A receipt that can take itself back keeps its button over the turn's line, for longer.
+                    _flashUndoFor = flash
+                    flashUndo = ev.undo_msg && typeof ev.undo_msg === "object" ? ev.undo_msg : null
+                    if (flashUndo !== null) flashFor = 8000
+                }
             } else {
                 optimistic = false
                 mode = "local"; line = ev.text || ""; source = ev.ok === false ? "error" : "step"
@@ -1191,6 +1203,11 @@ QtObject {
         outgoing({ type: "ai", op: on ? "resume" : "pause", provider: name })
     }
 
+    function undoFlash() {
+        if (_offline() || flashUndo === null) return
+        outgoing(flashUndo); flashUndo = null
+    }
+
     function undo() {
         if (_offline()) return
         // A receipt with its own Undo puts back only what it made; the machine's undo is for turns.
@@ -1201,6 +1218,7 @@ QtObject {
     }
 
     function redo() {
+        if (_offline()) return
         redoLine = ""
         outgoing({ type: "local", action: "redo" })
     }
@@ -1360,6 +1378,8 @@ QtObject {
     // What an exact launcher word would open ("Passwords"), or "" when it goes to the agent.
     function exact(text) {
         if (String(text || "").trim().startsWith("!")) return ""
+        // A "note:" line is written here, with no model, whatever it says.
+        if (/^\s*note\s*:\s*\S/i.test(String(text || ""))) return "your notes"
         const s = _split(text)
         let rest = s.rest.trim().replace(/[.!?,;:]+$/, "")
         if (s.verb === "keep ") {
@@ -1385,6 +1405,8 @@ QtObject {
                 if (_key(w) === k) return e.title || e.name
             }
         }
+        // "note" alone opens the notes, unless an app has the name (above). Not an entry: nothing to complete.
+        if (k === "note" && (s.verb === "" || s.verb === "open " || s.verb === "show ")) return "your notes"
         return ""
     }
 }

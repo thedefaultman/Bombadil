@@ -14,7 +14,7 @@ The request's mention of creating bugs is read as "file bug reports": the loop w
 
 The page with the drawn mock-ups is [pages/bombadil-tends-itself.html](pages/bombadil-tends-itself.html).
 
-Refs: `main` = the `main` branch at commit d9dde3b (30 Sep 2026, after the Super tap fix). `kit`, `dev`, `brain` and `login` are the unmerged work for the app kit, the coding sessions, the brain and native sign-in, as it stood then (all four have since merged to `main`: the kit, the brain and native sign-in by 2026-09-30, and the coding sessions on 2026-11-08). A citation such as `main:src/bombadil/agentd.py:552-557` is a file and line at that commit (read it with `git show d9dde3b:src/bombadil/agentd.py`), and "today" in this brief means 30 Sep 2026 at that commit. UB, DB, BB, WB and RB are the [ux](ux-brief.md), [dev](dev-brief.md), [brain](brain-brief.md), [widgets](widgets-brief.md) and [riding](passenger-brief.md) briefs; a citation such as UB:140 is a line of that brief as it was written then, so find it by the words quoted beside it. "Inferred" marks what I did not check myself.
+Refs: `main` = the `main` branch at commit d9dde3b (30 Sep 2026, after the Super tap fix). `kit`, `dev`, `brain` and `login` are the unmerged work for the app kit, the coding sessions, the brain and native sign-in, as it stood then (all four have since merged to `main`: the kit, the brain and native sign-in by 2026-09-30, and the coding sessions on 2026-11-08). A citation such as `main:src/bombadil/agentd.py:571-576` is a file and line at that commit (read it with `git show d9dde3b:src/bombadil/agentd.py`), and "today" in this brief means 30 Sep 2026 at that commit. UB, DB, BB, WB and RB are the [ux](ux-brief.md), [dev](dev-brief.md), [brain](brain-brief.md), [widgets](widgets-brief.md) and [riding](passenger-brief.md) briefs; a citation such as UB:140 is a line of that brief as it was written then, so find it by the words quoted beside it. "Inferred" marks what I did not check myself.
 
 Paths cited as `main:` are where the file was at that commit: the commands, units, skel and installer scripts under `iso/airootfs/` have since moved to `packaging/bombadil/root/`, and the Hyprland config to `share/hypr/bombadil.lua` (see [installed OS](../architecture/installed-os.md#packages-and-updates)).
 
@@ -49,21 +49,21 @@ In the whole week the person saw one Away row, one chip twice, and tapped twice.
 
 ## 1. Counting what the person asks
 
-**What counts.** A prompt the person typed at the pill that went to the model: the turns.jsonl rows with no `kind` (main:src/bombadil/agentd.py:552-557), not starting with "!", and not from an app, a coding session, a routine or the loop itself. A near-miss of a launcher word is a counted ask like any other. I ran `launcher.match` on main with an app called Passwords: "show me my passwords", "open my passwords", "passwords app", "password" and "can you open passwords please" all return None, so each is a model turn with a snapshot, while "passwords" and "open passwords" open it locally. Launcher words (`kind:"local"` rows) are not asks; their use only tells the loop which words it made are still used.
+**What counts.** A prompt the person typed at the pill that went to the model: the turns.jsonl rows with no `kind` (main:src/bombadil/agentd.py:571-576), not starting with "!", and not from an app, a coding session, a routine or the loop itself. A near-miss of a launcher word is a counted ask like any other. I ran `launcher.match` on main with an app called Passwords: "show me my passwords", "open my passwords", "passwords app", "password" and "can you open passwords please" all return None, so each is a model turn with a snapshot, while "passwords" and "open passwords" open it locally. Launcher words (`kind:"local"` rows) are not asks; their use only tells the loop which words it made are still used.
 
 **Never counted.**
-- "!" lines, and sign-in turns and the duplicate the login branch logs when it re-queues one (login:agentd.py:632-638).
+- "!" lines, and sign-in turns and the duplicate the login branch logs when it re-queues one (login:agentd.py:651-657).
 - Asks about private things: the brain's private flag, ~/.ssh, keyrings, a password app's contents. Asks carrying a selection or pasted text over 300 characters.
 - Asks from apps (they count as that app's friction), from coding sessions (not in the first version), and the loop's own turns and offer taps.
 - A turn the person stopped, that failed, or that they undid within 60 s, and its rephrase within 2 minutes. Those are friction signals for Check (section 4), not habits.
 - A request the person said "Never" to.
 
-**What the ledger needs first.** Today a row has no lasting id (the counters restart at 1 on every agentd start, main:agentd.py:67 and 71), no start time, no seconds, no origin, no tool list, no model or cost (Claude's parser drops them, main:providers.py:113-159), and no link to an undo. Local rows carry no verb, and stop is never logged (main:agentd.py:255-260 returns before `_local`). Ledger v2 adds, on model rows: `id` (the per-turn log's stem, `<ms>-<n>`, main:agentd.py:372), `started`, `seconds`, `origin` (typed, button, app, session, routine, loop, retry), `tools` (count and names), `model`, `cost`, `undone_by`; on local rows: `verb`, `via` (typed or button) and `of` for undo; and a row for stop. Old rows still count with what they have. This is the one piece whose delay loses data for good, which is why it is first.
+**What the ledger needs first.** Today a row has no lasting id (the counters restart at 1 on every agentd start, main:agentd.py:70 and 71), no start time, no seconds, no origin, no tool list, no model or cost (Claude's parser drops them, main:providers.py:113-159), and no link to an undo. Local rows carry no verb, and stop is never logged (main:agentd.py:258-263 returns before `_local`). Ledger v2 adds, on model rows: `id` (the per-turn log's stem, `<ms>-<n>`, main:agentd.py:380), `started`, `seconds`, `origin` (typed, button, app, session, routine, loop, retry), `tools` (count and names), `model`, `cost`, `undone_by`; on local rows: `verb`, `via` (typed or button) and `of` for undo; and a row for stop. Old rows still count with what they have. This is the one piece whose delay loses data for good, which is why it is first.
 
 **Same request, without a model.** Four signals, all local:
-1. *Text.* `launcher.normalize` and `_key` folding (main:launcher.py:66-78), the "[from app x]" and "About <path>:" prefixes stripped, numbers, paths and URLs turned into slots ("timer <n> minutes"), a fixed filler list dropped ("show me", "can you", "please", "my"), a 30-line suffix stripper and about 40 folded synonyms (eat, hog, use). Compared by trigram overlap.
+1. *Text.* `launcher.normalize` and `_key` folding (main:launcher.py:67-79), the "[from app x]" and "About <path>:" prefixes stripped, numbers, paths and URLs turned into slots ("timer <n> minutes"), a fixed filler list dropped ("show me", "can you", "please", "my"), a 30-line suffix stripper and about 40 folded synonyms (eat, hog, use). Compared by trigram overlap.
 2. *Verb.* A fixed table of about ten classes: open, ask, make, change, install, tidy, log, fix, find, tell-me-when.
-3. *Named things.* The apps, panels and utility words the launcher already knows (main:launcher.py:24-47, 112-129), and the brain's thing titles once it lands. Two asks naming different things never merge.
+3. *Named things.* The apps, panels and utility words the launcher already knows (main:launcher.py:24-48, 113-130), and the brain's thing titles once it lands. Two asks naming different things never merge.
 4. *Route.* What the turn actually did, read from the per-turn log each row names: programs and subcommands and os-mcp tools mapped to topics (memory, disk, network, packages, browser:<host>, app:<name>, files:<area>, docker). The narrator's labels are too coarse for this (`free -h` reads "Checking memory", `ps aux --sort=-%mem` reads "Checking what is running"), so the loop keeps its own topic table.
 
 Route is what joins paraphrases: "what's eating my ram" and "memory hog?" share no words but both ran `free` and `ps`. Two asks join when the verb class or a named thing matches and 0.4 × text overlap + 0.6 × route overlap reaches 0.5, or on text alone at 0.8. A drafting pass tried this on a 40-ask corpus it wrote itself: text alone found 3 of 7 groups, text plus route found all 7 and left the one-offs alone. That shows the design hangs together, not that it works on real use, so the build starts by replaying a real turns.jsonl from daily use.
@@ -117,7 +117,7 @@ Seven forms are offered; two more are done quietly. Each form shows only when it
 | **H** | A kit part | the machine drew the same piece in 3 of the person's apps | a ring meter hand-drawn in Tracker and Memory | a component in the kit overlay (section 6) | the trail row's Undo | quiet, never offered |
 | **I** | A fix in Bombadil | the repeats are workarounds of a bug | "close the details" ×3 after it would not close | a finding (section 4) | as a fix | quiet, never offered |
 
-**A word can only open or show.** A words.toml row maps the person's exact phrase to an app, panel, card or desk face; it can never run a shell command, sudo or the model. It is matched after projects, sessions, apps and aliases (the precedent is dev's `dev_names`, dev:launcher.py:218) and never shadows them. At most 30 words; a word unused for 28 days is put away with Bring back. When the thing already has a word ("memory" already opens the Memory app), the offer only says so and makes nothing: "Memory already opens with the word memory. [Got it]".
+**A word can only open or show.** A words.toml row maps the person's exact phrase to an app, panel, card or desk face; it can never run a shell command, sudo or the model. It is matched after projects, sessions, apps and aliases (the precedent is dev's `dev_names`, dev:launcher.py:219) and never shadows them. At most 30 words; a word unused for 28 days is put away with Bring back. When the thing already has a word ("memory" already opens the Memory app), the offer only says so and makes nothing: "Memory already opens with the word memory. [Got it]".
 
 **The rule that picks the recommended form.** The first test that matches wins:
 1. The asks were retries, or were undone or corrected about how Bombadil behaved: **I**, not offered; it becomes a finding.
@@ -136,7 +136,7 @@ Ties go to the smallest new surface and the cheapest undo: A, G, B, F, E, C, D. 
 
 **Signals, all local, none needing a model.**
 1. *Crashes.* `coredumpctl list --json=short` filtered to Bombadil's programs (agentd, quickshell, Hyprland, bombadil-app, os-mcp, the browser panel). systemd-coredump ships on Arch; whether its storage survives a reboot on the installed ISO is unchecked. Failed user units and restart counts, once agentd and Quickshell are units (UB:197 asks for that already).
-2. *Liveness.* A real connect to agentd's socket and a `ping` answer. The smoke test's `test -S` (main:iso/airootfs/usr/local/bin/bombadil-smoke:65) is fooled by a stale socket. The bar sends `hello` on connect and `alive` every 5 s; today agentd greets clients and only reads commands (main:agentd.py:101-135).
+2. *Liveness.* A real connect to agentd's socket and a `ping` answer. The smoke test's `test -S` (main:iso/airootfs/usr/local/bin/bombadil-smoke:65) is fooled by a stale socket. The bar sends `hello` on connect and `alive` every 5 s; today agentd greets clients and only reads commands (main:agentd.py:104-138).
 3. *Compositor invariants,* pure functions over hyprctl JSON, run on Hyprland's own events (openwindow, closewindow, activespecial) and once a minute while the person is away:
    - after the person's own Details, `bombadil-details` is the active window within 2 s (smoke:105, today only in the VM);
    - two floating `bombadil-app-*` windows with one position and size on one workspace;
@@ -220,7 +220,7 @@ Packages, /etc, the kernel and boot never change by generation. They are rung 4.
 **What reloads, and when.**
 - On the next call or spawn: os-mcp, `bombadil`, `bombadil-signal`, the skill and `app_guide`.
 - On an app's next start: the kit and overlay components; a Theme change needs the app restarted.
-- A restart at a calm moment: agentd (about 1 to 2 s, and the person's conversation survives only once `session_id` is saved, main:agentd.py:66, the five-line fix UB:186 already asks for) and Quickshell (through `systemctl --user`, which needs the units).
+- A restart at a calm moment: agentd (about 1 to 2 s, and the person's conversation survives only once `session_id` is saved, main:agentd.py:69, the five-line fix UB:186 already asks for) and Quickshell (through `systemctl --user`, which needs the units).
 - Never by the loop: packages, /etc, kernel, boot.
 
 **Undo.** The trail row's Undo flips `current` back to that generation's parent and restarts the same parts, live, with no model. "undo apps-stacked" does the same. The bare word "undo" still means the machine's last turn only; bare undo takes only `turn:` snapshots (main:src/bombadil/snapshots.py:88), and the loop's landings are not snapshots.
@@ -439,13 +439,13 @@ Kept unchanged: no popups; one turn, one restore point; bare "undo" means the ma
 
 Checked on main at d9dde3b:
 - `launcher.match` near-misses: "show me my passwords", "open my passwords", "passwords app", "password", "can you open passwords please" return None; "passwords" and "open passwords" open the app.
-- turns.jsonl model rows have no `kind` and no id, start time, seconds, origin or cost (agentd.py:549-554); local rows at 278-288; stop is not logged (255-260); counters restart at 67 and 71; per-turn logs are `<ms>-<n>.jsonl` (371); `session_id` is memory only (66).
+- turns.jsonl model rows have no `kind` and no id, start time, seconds, origin or cost (agentd.py:568-573); local rows at 278-288; stop is not logged (255-260); counters restart at 67 and 71; per-turn logs are `<ms>-<n>.jsonl` (371); `session_id` is memory only (66).
 - Claude runs with bypass flags (providers.py:99-101) and its parser keeps no model, cost or rate-limit event (113-159).
 - Bare undo takes only `turn:` snapshots (snapshots.py:88).
 - build-iso.sh copies bin, src, shell and share to /usr/share/bombadil with no commit stamp (line 14); hyprland.lua starts agentd and Quickshell with `hl.exec_cmd` (lines 8-9) and holds the Virtual-1 rule (line 5).
 - bombadil-smoke checks the socket with `test -S` (65), config errors (67), the bar layer (68) and the drawer's keyboard (105).
 - `.claude/settings.json` pre-approves `Bash(sudo *)` (27); sudoers gives the user NOPASSWD.
-- On the dev branch, `Dev.open(tool, project, role)` takes no task and `_show` always opens a window (dev.py:272, 481); `match` takes `dev_names` (launcher.py:218).
+- On the dev branch, `Dev.open(tool, project, role)` takes no task and `_show` always opens a window (dev.py:272, 481); `match` takes `dev_names` (launcher.py:219).
 - On the kit branch, `qml_dirs()` lists the checkout then the installed kit (engine.py:18-21); the skill asks for exactly four imports (SKILL.md:76); `check_app` runs Commands for real (runtime.md:111-113); a same-name overlay shadows the whole kit (checked in a scratch venv).
 - Nested Hyprland does not start in the cloud's docker desktop test (the desk build, 29 Sep).
 

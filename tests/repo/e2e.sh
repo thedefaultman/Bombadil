@@ -128,7 +128,8 @@ sign_with() {  # sign_with GNUPGHOME FPR FILE...: detached signatures of files, 
   for f in "$@"; do GNUPGHOME="$home/gnupg" gpg --batch --yes --quiet --detach-sign --local-user "$fpr" --output "$f.sig" "$f"; done
 }
 # shellcheck disable=SC2016  # the commands are run later, by eval, inside the copy
-attack "a package with one byte changed" "corrupt|checksum|signature" 'printf X | dd of=$(ls bombadil-2026*.pkg.tar.zst) bs=1 seek=300 conv=notrunc 2>/dev/null'
+# (the byte is flipped, not overwritten: a fixed letter is already there in one package in 256, and then nothing changed)
+attack "a package with one byte changed" "corrupt|checksum|signature" 'python3 -c "import sys; p = sys.argv[1]; d = bytearray(open(p, \"rb\").read()); d[300] ^= 0xff; open(p, \"wb\").write(d)" bombadil-2026*.pkg.tar.zst'
 attack "a package with no signature" "signature|missing|failed retrieving" 'rm bombadil-2026*.pkg.tar.zst.sig'
 attack "a database with no signature" "signature|missing|[.]sig" 'rm bombadil.db.tar.zst.sig'
 attack "a package signed by a key that is not trusted" "unknown|missing from keyring|trust|signature" "sign_with $T/key2 $K2 bombadil-2026*.pkg.tar.zst"

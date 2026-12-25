@@ -18,6 +18,7 @@ The rule that shapes all of it: **putting back never loses anything newer, and n
 | the same, with several files | `Undone: Documents/plan.txt, a.txt, b.txt and 4 more are as they were before “…”.` (three names, then a count) |
 | you edited one of them after the turn | `… Left draft.txt alone: changed since.` |
 | you were writing one of them while the turn ran | `… Left draft.txt alone: you or an app wrote it meanwhile.` |
+| the turn removed a file you wrote while it ran | `… Left draft.txt alone: you or an app wrote it meanwhile, and it is gone now.` |
 | a program still has one open for writing | `… Close the program and say undo again for the rest. Left books.db alone: a program has it open.` |
 | `undo` again while the program still has it, with nothing else to put back | `Nothing of “…” was put back; say undo again to go further back. Left books.db alone: a program has it open.` |
 | a program holds everything a turn since that undo changed, the first time | `Nothing of “…” was put back; close the program and say undo again.` |
@@ -40,6 +41,7 @@ The rule that shapes all of it: **putting back never loses anything newer, and n
 | `redo` after an undo stopped something on the Autopilot list | `… Still gone from Autopilot: <titles>. Ask again to set it up.` |
 | `redo` while a turn is running | `Redo waits until this turn ends (or say stop).` The turn is not stopped |
 | `redo` with nothing to take back | `Nothing to redo.` |
+| `undo` right after a `note:` line, or `redo` right after that note was taken back | the note and nothing else is taken back or written again: `Took it out of today's notes.`, `Noted in today's notes again.` ([notes](notes.md#undo)) |
 | undo asked of the agent, when no restore point can be taken after putting back | `… What this turn changes from here on cannot be undone: no restore point could be taken.` |
 | `bombadil undo` in a terminal, when `agentd` goes away before it answers | on stderr, with exit code 1: `agentd went away before it answered, so what was done is not known. Check before you ask again.` |
 
@@ -92,7 +94,7 @@ Around every turn that has a system restore point, `agentd` takes a snapper `pre
 2. A folder the turn moved is renamed back first. btrfs gives a folder the same inode number in every restore point and through a rename, so a folder that is gone from `post` at one path and new at another, with one number, is the same folder. It is renamed only when it still is the live one, nothing is at the old path now, and neither path was written by you during the turn. Folders moved inside moved folders are renamed outermost first. A second go finds a folder that was renamed back already and carries on. Everything in it goes along, what undo does not compare (an app's data, hidden databases) and what you added since included; the files the turn changed inside it are then put back one by one. A folder the turn had moved to the Trash comes back out, and the Trash's record of it goes.
 3. For each difference, it looks at the file as it is now:
    - already as `want` has it: nothing to do;
-   - named by the Brain as written by you or an app while the turn ran: left;
+   - named by the Brain or by `agentd` as written by you or an app while the turn ran, under its old name or the one the turn gave it: left;
    - not as `expect` has it: left, "changed since";
    - open for writing by some program (seen in `/proc`): left, "a program has it open", since what it writes next would go to the replaced copy;
    - otherwise planned.
@@ -131,6 +133,10 @@ The list is `homefiles.SKIP_TREES`, `SKIP_FILES`, `SKIP_NAMES`, `HIDDEN_DIRS` an
 
 The `post` holds whatever happened during the turn, yours included. The [Brain](brain.md) knows who wrote what (by the cgroup of the writer), so `homeundo` asks it (`written`, a time window from the moment of the `pre`, `bombadil_at`, to a few seconds after the `post`, but never past an `undo` or `redo` that ran since, which `undo-runs.json` notes) for what was not the turn's own work then, and leaves those: what `you`, a coding session or an app wrote, moved or removed; what was saved in a window or an app that a turn opened (the terminal, the browser, Files, an app of yours), which stays in that turn's cgroup; and what something an earlier turn left running wrote. What the helper itself writes back counts as nobody's save, and what a job or a timer the turn started writes (their units are outside the turn's scope) counts as the turn's. Without the Brain nothing is named, and a file is still only put back while it is as the turn left it.
 
+A file of yours that the turn renamed stays under its new name, with what you wrote in it: it is the same file (btrfs gives it the same number), so it is not taken for something the turn made and put in the Trash.
+
+What `agentd` itself writes for you outside any turn is one thing it does not need the Brain for: a `note:` line, and taking one back or writing it again, are each recorded (`homeundo.own_write`), and undo names them with the Brain or without it, so a note written while a turn ran stays.
+
 The Brain writes those down (the `written` table of `brain.db`) before it decides what is a thing, so settings, `.env`, git-ignored files and temporary names count too, and a save of a database's `-wal` or journal names the database as well. The record holds about 100,000 rows (`WRITTEN_KEEP`) and 30 days (`WRITTEN_KEEP_S`). The answer also says whether the time was `covered`: it was not when the Brain or the watcher was not watching for all of it (the Brain writes down the stretches it watched, so a restart in between does not lose them), events were lost, the Brain was still reading about it, or the record no longer goes back that far. An `undo` of a turn that was not covered still puts files back, and its line says so: `The Brain did not see everything written during that turn, so something you saved then may have gone back too; redo brings it back.`
 
 What can still be missed, and so put back over:
@@ -149,7 +155,7 @@ One level. `undo` writes `redo.json` as soon as the system part is done, and aga
 - after the restart, leaves the system alone, since going back again would discard whatever ran since; the next `undo` then takes back the files again, and only the files;
 - keeps the record when putting files back went wrong or a program held one open, so that saying `redo` again tries what is left. A second go at the same turn adds to the record, so `redo` still takes back all of it.
 
-A new turn ends `redo`, except while an `undo` still waits for its restart: every step is content-checked, so a late `redo` there cannot overwrite newer work. A `redo` while a turn runs waits for it rather than stopping it.
+A new turn ends `redo`, except while an `undo` still waits for its restart: every step is content-checked, so a late `redo` there cannot overwrite newer work. A `redo` while a turn runs waits for it rather than stopping it. A `redo` typed right after an `undo` took back a note writes the note again and does none of this ([notes](notes.md#undo)).
 
 ### An undo asked of the agent
 
@@ -165,7 +171,7 @@ When restored files include units under `~/.config/systemd/user`, `systemd --use
 
 ### A turn that changed nothing
 
-A turn the account's limit stopped at once leaves an empty restore point, which `undo` must step past. It is not empty when its pairs of home differ (`HomeUndo.changed`, `bombadil-home-files changes`): a script can write files that the narrator saw no step of.
+A turn the account's limit stopped at once leaves an empty restore point, which `undo` must step past. It is not empty when its pairs of home differ in something other than what you or `agentd` saved meanwhile, such as a note (`HomeUndo.changed`, `bombadil-home-files changes`): a script can write files that the narrator saw no step of.
 
 ## Interfaces other pieces depend on
 
@@ -179,6 +185,7 @@ A turn the account's limit stopped at once leaves an empty restore point, which 
 | `Launcher.undone_turns()`, `redone_turns()` | `[(turn number, when)]` of the last undo and redo |
 | `local` event of an undo | `redo: true` when it can be taken back |
 | brain `written` `{since, until}` | `{"paths": [...], "covered": bool}`; a moved or removed folder ends in `/`; `covered` is false when the Brain cannot vouch for the whole time |
+| `homeundo.own_write(path)` | `agentd` says it wrote `path` for the person, itself (a note): undo leaves it if that was while a turn ran |
 
 ## State
 
@@ -188,6 +195,7 @@ A turn the account's limit stopped at once leaves an empty restore point, which 
 | `~/.local/state/bombadil/redo.json` | `snapshot`, `system`, `marker`, `what`, `turns`, `files` (groups of `want`, `expect`, `paths`), `aside` (the root the rollback kept), `gone` (Autopilot items it stopped), `also` (later turns that the same restart takes back, so that `redo` brings back what they had learned), `t` |
 | `~/.local/state/bombadil/undo.json` | the undo marker, with `covered` (turns up to here the restart takes back), `filed` (turns since whose files went back), `asked` (turns that only undid something so far), `owed` (a turn whose system is taken back and whose files are not yet, or not all) and `held` (a turn whose files a program held, tried once more) |
 | `~/.local/state/bombadil/undo-runs.json` | when the last 50 `undo`s and `redo`s ran, so that what they wrote is not read as your own saves |
+| `~/.local/state/bombadil/own-writes.json` | when and where `agentd` last wrote 500 notes (or took one back), so that a note written while a turn ran is left |
 | `~/.local/share/Trash` | where what a turn made goes, as the freedesktop.org Trash specification says |
 
 ## Tests
@@ -196,7 +204,7 @@ A turn the account's limit stopped at once leaves an empty restore point, which 
 |---|---|
 | What goes back, what is left, type changes, folders and renames, links, permissions, attributes, redo, exclusions, what was moved out of a place undo leaves alone, symlink traps, databases as one step, app data, the Trash, git repositories, stashes and worktrees, files a program has open, a copy that cannot be made, a second go after a run that stopped, running out of file descriptors, the command line | `tests/test_homefiles.py` |
 | The same on a real btrfs home: snapshots, placeholders of subvolumes, reflinks, volumes made or swapped in, renames by inode number | `tests/test_homefiles_btrfs.py` (set `BOMBADIL_BTRFS_DIR`; see its header) |
-| The pairs and marks, the helper calls, the Brain's answer, the launcher's words and sentences, redo and its failures, turns since an undo, retries, going back by number, an undo asked of the agent | `tests/test_homeundo.py` |
+| The pairs and marks, the helper calls, the Brain's answer, the launcher's words and sentences, redo and its failures, turns since an undo, retries, going back by number, an undo asked of the agent, what `agentd` wrote itself during a turn | `tests/test_homeundo.py` |
 | Saves in a window or app a turn opened are not the turn's, a job's are, and the helper's are nobody's | `tests/test_brain_service.py`: `test_written_names_what_you_save_in_a_window_or_app_a_turn_opened`, `test_written_leaves_out_what_a_job_the_turn_started_writes`; `tests/test_brain_core.py`: `test_what_undo_puts_back_is_nobodys_save` |
 | `bombadil undo` in a terminal goes through `agentd`, and fails out loud when `agentd` goes away | `tests/test_bombadil_ask.py`: `test_undo_in_a_terminal_goes_through_agentd_when_it_is_there`, `test_an_undo_agentd_never_answered_does_not_look_done` |
 | The rollback script keeps what it replaced under a name, and puts that back | `tests/test_installer.py`: `test_redo_can_name_the_root_it_puts_back` |
