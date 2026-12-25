@@ -11,6 +11,7 @@ Implemented by hand rather than with the `mcp` package to keep the base image sm
 """
 
 import base64
+import contextlib
 import json
 import os
 import socket
@@ -35,6 +36,9 @@ JOB_TIMEOUT = 25.0    # and a job request: starting one waits for systemd
 ASKS_DEFAULT, ASKS_MOST = 10, 50   # how many of the person's most asked requests `asks` tells
 STANDING_TIMEOUT = 75.0   # and a promise or a watcher: its check is tried once first, for up to half a minute
 MEMORY_TIMEOUT = 20.0     # and the memory and the holding list: a file or two, and a few reads
+# The tools that put something of the machine's own in front of the browser panel (show_panel with another panel).
+# mail_show does too, and is not here: agentd opens that window itself.
+HIDES_BROWSER = ("show_panel", "create_app", "open_app", "show_app")
 
 
 class ToolError(Exception):
@@ -312,6 +316,14 @@ class OsTools:
 
     # MCP plumbing
 
+    @staticmethod
+    def _in_front(name: str, args: dict):
+        """While a tool puts a window over the browser, agentd knows that the person did not put the browser away."""
+        if name not in HIDES_BROWSER or (name == "show_panel" and args.get("name") == "browser"):
+            return contextlib.nullcontext()
+        from .browserd import tools as browser_tools
+        return browser_tools.in_front()
+
     def handle(self, msg: dict) -> dict | None:
         method = msg.get("method")
         mid = msg.get("id")
@@ -331,7 +343,8 @@ class OsTools:
             if name not in self.tools:
                 return _error(mid, -32602, f"unknown tool {name}")
             try:
-                out = self.tools[name][1](args)
+                with self._in_front(name, args):
+                    out = self.tools[name][1](args)
             except ToolError as e:
                 return _result(mid, {"content": [{"type": "text", "text": str(e)}], "isError": True})
             except Exception as e:  # noqa: BLE001 - the agent should see failures as text, not a dead server

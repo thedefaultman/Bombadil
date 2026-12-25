@@ -2,9 +2,10 @@
 
 os-mcp side (`register`): browser_open, browser_look, browser_click, browser_type, browser_key,
 browser_scroll, browser_read and browser_hand_over, each one line to agentd ({"type": "browser-tool", "id",
-"turn", "op", ...}) for the turn BOMBADIL_TURN names, answered with a "browser-result". `put_away` is the
-ninth op and no tool: hide_panel says it before the panel goes, so that the machine's own putting away is not
-taken for the person's, and so that a panel with the person in it stays where it is.
+"turn", "op", ...}) for the turn BOMBADIL_TURN names, answered with a "browser-result". Three more ops are no
+tools. hide_panel says `put_away` before the panel goes, so that the machine's own putting away is not taken for
+the person's, and so that a panel with the person in it stays where it is. A tool that puts a window in front of
+the browser says `hiding` right before it acts and `hid` right after (`in_front`), for the same reason.
 
 agentd side (`Broker`): asks the browser service's hands_* ops from the event loop, answers in text for the
 model, turns what the service says about the hand into the line above the pill and the row "You have the
@@ -71,7 +72,7 @@ from ..notices import one_line
 from . import LEFT_FOR_YOU
 from . import client as browserd_client
 
-OPS = ("open", "look", "click", "type", "key", "scroll", "read", "over", "put_away")
+OPS = ("open", "look", "click", "type", "key", "scroll", "read", "over", "put_away", "hiding", "hid")
 TOOLS = ("browser_open", "browser_look", "browser_click", "browser_type", "browser_key", "browser_scroll",
          "browser_read", "browser_hand_over")
 KEYS = ("Enter", "Tab", "Shift+Tab", "Escape", "Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
@@ -319,6 +320,30 @@ def put_away() -> None:
         return
     if reply.get("ok") is False:
         raise mcp_server.ToolError(str(reply.get("text") or OVER))
+
+
+@contextlib.contextmanager
+def in_front():
+    """What runs inside puts another panel or an app of the machine's own in front of the browser. agentd is told
+    right before and right after, because the service sees only that its panel has gone. It is said here, where the
+    tool runs, and not read from the CLI's stream: that announces a call before it is made, and a long one may come
+    first, with the person putting the browser away meanwhile. Best effort: the window opens all the same."""
+    from .. import mcp_server
+    turn = _turn()
+    if turn is None:
+        yield
+        return
+    call = uuid.uuid4().hex
+
+    def say(op: str) -> None:
+        with contextlib.suppress(mcp_server.ToolError, OSError):
+            mcp_server._ask_agentd({"type": "browser-tool", "id": call, "turn": turn, "op": op}, "browser-result",
+                                   PUT_AWAY_S)
+    say("hiding")
+    try:
+        yield
+    finally:
+        say("hid")
 
 
 # -- what the log keeps --
@@ -742,6 +767,9 @@ class Broker:
         if op == "put_away":
             theirs = await self.make_way()
             return (False, theirs) if theirs else (True, "The browser is free to be put away.")
+        if op in ("hiding", "hid"):
+            (self.hiding if op == "hiding" else self.hid)(str(call.args.get("id") or ""))
+            return True, "Noted."
         async with self._acting:
             try:
                 if not alive():

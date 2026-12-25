@@ -96,8 +96,9 @@ Client -> daemon:  {"type": "prompt", "text": "..."}   a turn, or a launcher wor
                    {"type": "proposal", "op": "open"|"edit"|"shown"|"discard", ...}
                                                         the box of a reply or a task on a card (proposals.py)
                    {"type": "browser-tool", "id": s, "turn": n, "op": "open"|"look"|"click"|"type"|"key"|
-                    "scroll"|"read"|"over"|"put_away", ...}   the os-mcp browser tools; answered with
-                                                        browser-result
+                    "scroll"|"read"|"over"|"put_away"|"hiding"|"hid", ...}   the os-mcp browser tools, and its
+                                                        word on what goes in front of the browser; answered
+                                                        with browser-result
                    {"type": "wheel", "op": "done"}      the row "You have the browser": the person is done
                                                         with it (its Continue is the prompt "continue")
                    {"type": "wheel", "op": "show"}      ... a press on its words: the browser panel, from behind
@@ -469,8 +470,6 @@ MAIL_TEXT_TOOLS = ("mail_read", "mail_search")
 NOT_KEPT = {**{tool: MAIL_NOT_KEPT for tool in MAIL_TEXT_TOOLS},
             **{tool: connect_tools.NOT_KEPT for tool in connect_tools.TEXT_TOOLS},
             **{tool: browser_tools.NOT_KEPT for tool in browser_tools.TOOLS}}
-# The os-mcp tools that put something of the machine's own in front of the browser panel.
-HIDES_BROWSER = ("show_panel", "create_app", "open_app", "show_app", "mail_show")
 # What a press is called, and what the agent is told it did (no word of the message or the place: other people's).
 CONNECT_BUTTONS = {"slack_reply": "Send", "task_create": "Create", "task_comment": "Comment"}
 CONNECT_PRESSED = {"slack_reply": "the person pressed Send on your reply",
@@ -2229,11 +2228,16 @@ class AgentD:
 
         def alive() -> bool:
             return self.current == turn and not self.stopping
+        op, call = str(msg.get("op", "")), str(msg.get("id") or "")
+        if op == "show":              # its window goes in front of the browser, and the person did not do that
+            self.hands.hiding(call)
         try:
-            ok, text = await self.mail.call(turn, str(msg.get("op", "")), msg, typed, alive, self.session_id)
+            ok, text = await self.mail.call(turn, op, msg, typed, alive, self.session_id)
         except Exception as e:  # noqa: BLE001 - a tool call is always answered
             print(f"agentd: mail-tool: {type(e).__name__}: {e}", file=sys.stderr)
             return result(False, f"Mail failed: {launcher._reason(e)}")
+        finally:
+            self.hands.hid(call)      # (of a call that is not under way this is nothing)
         return result(ok, text[:MAIL_ANSWER_CHARS])
 
     async def _press(self, msg: dict, writer: asyncio.StreamWriter):
@@ -4860,7 +4864,6 @@ class AgentD:
             return pending_session, reported_error
         ev = self._without_mail_text(ev)
         self._tips_tool(ev)
-        self._hides_browser(ev)
         try:
             line = self.narrator.on_event(ev) if self.narrator else None
         except Exception as e:  # noqa: BLE001 - odd input costs a line, never the turn
@@ -4989,20 +4992,6 @@ class AgentD:
             print(f"agentd: show the browser: {type(e).__name__}: {e}", file=sys.stderr)
         finally:
             self._showing = False
-
-    def _hides_browser(self, ev: dict):
-        """The agent puts another panel or an app of its own in front of the browser. The browser service sees
-        only that its panel has gone, which is how it knows that the person put it away: the hands are told
-        whose doing it is."""
-        call = str(ev.get("id") or "")
-        if ev["kind"] == "tool_result":
-            self.hands.hid(call)
-        elif ev["kind"] == "tool":
-            _, server, tool = (str(ev.get("name") or "").split("__", 2) + ["", ""])[:3]
-            given = ev.get("input") if isinstance(ev.get("input"), dict) else {}
-            its_own = tool == "show_panel" and given.get("name") == "browser"
-            if server == "bombadil-os" and tool in HIDES_BROWSER and not its_own:
-                self.hands.hiding(call)
 
     def _log(self, prompt, result, snap, cmd, stopped=False, summary="", read=None, n=None, unit=None,
              started=None, files=None, requeued=False):

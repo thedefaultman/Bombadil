@@ -1330,6 +1330,33 @@ def test_putting_the_panel_away_says_so_first_and_never_fails(os_tools, monkeypa
     tools.put_away()
 
 
+def test_a_window_in_front_of_the_browser_is_said_before_and_after_and_never_fails(os_tools, monkeypatch):
+    _, asked, _ = os_tools
+    with pytest.raises(ValueError), tools.in_front():
+        assert [m["op"] for m, *_ in asked] == ["hiding"]
+        raise ValueError("no such app")
+    (before, _, wait), (after, *_) = asked
+    assert after["op"] == "hid" and before["id"] == after["id"] and wait <= 3
+
+    def down(*a, **k):
+        raise mcp_server.ToolError("Bombadil's session daemon is not running.")
+    monkeypatch.setattr(mcp_server, "_ask_agentd", down)
+    with tools.in_front():
+        pass
+    asked.clear()
+    monkeypatch.delenv("BOMBADIL_TURN")
+    with tools.in_front():
+        assert asked == []
+
+
+@pytest.mark.asyncio
+async def test_what_goes_in_front_is_noted_also_when_the_hands_may_not_act(browserd, told):
+    await told("look")
+    assert await told("hiding", id="w1") == (True, "Noted.") and told.broker._hiding == {"w1"}
+    assert await told("hid", id="w1") == (True, "Noted.") and told.broker._hiding == set()
+    assert browserd.ops().count("hands_begin") == 1               # nothing was asked of the service for it
+
+
 def test_a_no_to_putting_the_panel_away_is_the_tools_answer(os_tools):
     _, _, ask = os_tools
     ask.reply = {"ok": False, "text": "The user has the browser at example.com."}

@@ -9,6 +9,7 @@ import contextlib
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -905,7 +906,11 @@ async def test_a_window_agentd_just_opened_is_not_opened_again_by_the_services_e
     d, lx, _ = make(Scripted(DESK_TURN))
     server, r, w, tool_r, tool_w, _ = await _in_a_turn(d, "reply to priya")
     await _subscribed(mail)
+    await tool(tool_r, tool_w, 1, "search", query="priya")
+    assert d.hands._hid_until < time.monotonic()         # no window came for that
     await tool(tool_r, tool_w, 1, "show", view="all")
+    # The Mail window went in front of the browser panel, and that was not the person's doing.
+    assert d.hands._hid_until > time.monotonic() and d.hands._hiding == set()
     mail.push({"push": "show", "view": "all", "id": None, "reply": None, "seq": 1})      # the echo
     await asyncio.sleep(0.3)
     assert lx.opened == [{"view": "all"}] and lx.windows == 0

@@ -1177,21 +1177,33 @@ async def test_undo_while_nothing_runs_does_not_take_the_row(browserd, monkeypat
 async def test_the_machines_own_app_in_front_of_the_browser_is_not_the_person_putting_it_away(browserd):
     async with Bar() as bar:
         await bar.ask("look at this page, then open notes")
-
-        async def calls(tool, **given):
-            name = {"kind": "tool", "name": f"mcp__bombadil-os__{tool}", "input": given, "id": tool}
-            await bar.d._on_event(name, None, {}, None, False)
-            await bar.d._on_event({"kind": "tool_result", "id": tool, "output": "ok", "error": False}, None, {}, None, False)
-        for tool, given in (("open_app", {"name": "notes"}), ("show_panel", {"name": "terminal"})):
+        for ops in (("hiding",), ("hiding", "hid")):                # while the window comes, and just after
             assert (await bar.tool("look"))[0]
-            await calls(tool, **given)
+            for op in ops:
+                assert (await bar.tool(op))[0]
             browserd.sets(holder="person", why="hidden")
             await until(lambda: browserd.hand is None)
+            bar.d.hands._hiding.clear()                             # (`Bar.tool` names each call by its op)
         assert bar.said(type="wheel") == [] and (await bar.tool("look"))[0]
         bar.d.hands._hid_until = 0.0                                # a while later
-        await calls("show_panel", name="browser")                   # its own panel in front is not in its way
         browserd.sets(holder="person", why="hidden")
         assert await bar.hears(lambda m: m.get("type") == "wheel") == ROW
+        await bar.end()
+
+
+@pytest.mark.asyncio
+async def test_a_browser_put_away_before_an_announced_panel_comes_is_the_persons_doing(browserd):
+    """Claude Code prints all calls of a message before it makes the first. With a long command in front of show_panel
+    the browser that goes meanwhile was put away by the person."""
+    async with Bar() as bar:
+        await bar.ask("look at this page, then build it and show the terminal")
+        assert (await bar.tool("look"))[0]
+        for step in ({"name": "Bash", "input": {"command": "make"}, "id": "b1"},
+                     {"name": "mcp__bombadil-os__show_panel", "input": {"name": "terminal"}, "id": "p1"}):
+            await bar.d._on_event({"kind": "tool", **step}, None, {}, None, False)
+        browserd.sets(holder="person", why="hidden")
+        assert await bar.hears(lambda m: m.get("type") == "wheel") == ROW
+        assert (await bar.tool("look"))[0] is False
         await bar.end()
 
 

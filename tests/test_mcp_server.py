@@ -703,6 +703,22 @@ def test_hiding_the_browser_panel_says_first_whose_doing_it_is(home, monkeypatch
     srv.close()
 
 
+def test_a_tool_that_covers_the_browser_says_so_while_it_runs(home, monkeypatch):
+    """The browser service sees only that its panel is gone. Said where the tool runs: the CLI's stream announces a
+    call before it is made."""
+    monkeypatch.setenv("BOMBADIL_TURN", "5")
+    s, order = make(), []
+    monkeypatch.setattr(mcp_server, "_ask_agentd", lambda m, *a, **k: order.append(m["op"]) or {"ok": True})
+    for name in mcp_server.HIDES_BROWSER:
+        assert name in s.tools, name
+        s.tools[name] = (s.tools[name][0], lambda a, name=name: order.append(name) or "done")
+        assert _said(call(s, name, name="terminal")) == "done"
+        assert order == ["hiding", name, "hid"], name
+        order.clear()
+    call(s, "show_panel", name="browser")
+    assert order == ["show_panel"]               # its own panel is not in its way
+
+
 def test_the_browser_panel_stays_while_the_person_has_the_browser(home, monkeypatch):
     monkeypatch.setenv("BOMBADIL_TURN", "5")
     s = make()
