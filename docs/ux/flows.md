@@ -1652,7 +1652,7 @@ From the USB stick, the first thing the computer does is copy the system into it
 4. The person types `this computer`. On the stick the line says which driver the install adds for a newer NVIDIA chip. In every other case it says that the graphics chip `runs in safe graphics, so it is slower`: the driver may be there and is only kept out, so it does not guess at one that is missing. On an installed computer the next ask is the agent's, for example `install the NVIDIA driver`, or `undo` when a change brought the black screen.
 5. A normal restart uses the normal line again. Nothing remembers the choice.
 
-So far the desktop was started without a graphics driver in a virtual machine, with `nomodeset` given by hand; neither menu entry has been started.
+The stick's entry was picked from the menu and started in a virtual machine: the image copied itself into memory and the desktop came up in the firmware's one resolution. The installed system's line has not been started.
 
 ### Where it breaks and what the person sees
 
