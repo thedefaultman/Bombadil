@@ -450,7 +450,7 @@ The fields of every op, the act answer, the state and the codes are in [CONNECT.
 | `BOMBADIL_DEVTOOLS_PORT` | environment, the service | the port of the panel's Chromium |
 | `BOMBADIL_BAR_INJECT` | environment, the bar | lets `desk inject` show a `wheel` message in a test. Without it an injected one is dropped, so that nothing but agentd says who has the browser |
 
-"send it" while the pointer waits on a button does not open the Mail window and does not press. It answers "Sending is yours. It's under the pointer." (`SEND_LINE`, `src/bombadil/launcher.py:178`).
+"send it" while the pointer waits on a button does not open the Mail window and does not press. It answers "Sending is yours. It's under the pointer." (`SEND_LINE`, `src/bombadil/launcher.py:193`).
 
 ## Where state lives
 

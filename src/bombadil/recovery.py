@@ -82,6 +82,20 @@ class Paths:
         self.boot_id = root / "proc/sys/kernel/random/boot_id"
 
 
+def put_back_already(old: dict | None, number: int) -> list[int]:
+    """The turns from restore point `number` on whose files the undo that wrote the marker `old` has put back: the
+    marker that replaces it keeps them as "filed", or the next "undo" would go over them again and call its own
+    work changes made since."""
+    try:
+        first = int(old["snapshot"])
+        done = {int(n) for n in old.get("filed") or []}
+        done |= set(range(first, max(first, int(old.get("covered") or 0)) + 1))
+        done -= {int(n) for n in old.get("asked") or []} | {int(old.get("owed") or 0)}
+    except (TypeError, KeyError, ValueError):
+        return []
+    return sorted(n for n in done if n >= number)
+
+
 def _read(path: Path, default: str = "") -> str:
     try:
         return path.read_text().strip()
@@ -421,8 +435,14 @@ class Recovery:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 # "owed": only the system went back, so "undo" can still put back the files of that turn and of
                 # those after it.
-                path.write_text(json.dumps({"snapshot": number, "what": label, "boot": None, "t": self.now(),
-                                            "owed": number}))
+                marker = {"snapshot": number, "what": label, "boot": None, "t": self.now(), "owed": number}
+                try:
+                    done = put_back_already(json.loads(path.read_text()), number)
+                except (OSError, ValueError):
+                    done = []
+                if done:
+                    marker["filed"] = done
+                path.write_text(json.dumps(marker))
             finally:
                 os.seteuid(before[0])
                 os.setegid(before[1])

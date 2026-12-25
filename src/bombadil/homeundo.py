@@ -72,6 +72,9 @@ class Outcome:
     written: list[str] = field(default_factory=list)    # put back
     trashed: list[str] = field(default_factory=list)    # taken away into the Trash
     moved: dict[str, list[int]] = field(default_factory=dict)   # path -> [restore point for "redo", what undo left]
+    cut: list[list[int]] = field(default_factory=list)  # [pre, post] whose putting back stopped part way
+    unended: bool = False                   # a turn on it has no restore point from after it: its files stay
+    turn: str = ""                          # what that turn was asked, for the line
 
     def add(self, report: dict, want: int, expect: int) -> None:
         self.files += [p for p in report.get("files", []) if p not in self.files]
@@ -140,21 +143,28 @@ class HomeUndo:
     def pairs(self, root: snapshots.Snapshot) -> list[tuple[snapshots.Snapshot, snapshots.Snapshot]]:
         """The pre and post of each turn that ran on system restore point `root`, newest first. A turn that undid
         something counts from that moment (mark), not from its beginning."""
+        return self._turns(root)[0]
+
+    def _turns(self, root: snapshots.Snapshot) -> tuple[list, bool]:
+        """pairs(root), and whether a turn on `root` has a first restore point and no second: it never ended."""
         rows = self.snaps.list(limit=100_000)
         posts = {s.pre: s for s in rows if s.kind == "post"}
         marks = [s.number for s in rows if str((s.data or {}).get("bombadil_mid")) == str(root.number)]
-        out = []
+        out, unended = [], False
         for pre in reversed(rows):
-            if not (pre.kind == "pre" and pre.number in posts
+            if not (pre.kind == "pre"
                     and str((pre.data or {}).get("bombadil_root")) == str(root.number)
                     # A home restore point older than the system one is from before a reinstall, which starts the
                     # numbers again.
                     and (root.at is None or pre.at is None or pre.at >= root.at - 60)):
                 continue
+            if pre.number not in posts:
+                unended = True
+                continue
             post = posts[pre.number]
             mid = max((n for n in marks if pre.number < n < post.number), default=None)
             out.append((pre if mid is None else next(s for s in rows if s.number == mid), post))
-        return out
+        return out, unended
 
     def changed(self, root: snapshots.Snapshot) -> bool:
         """Did the turns that ran on `root` change any of the user's files? True when that cannot be told."""
@@ -173,21 +183,29 @@ class HomeUndo:
             print(f"undo: files: {type(e).__name__}: {e}", file=sys.stderr)
             return True
 
-    def put_back(self, root: snapshots.Snapshot) -> Outcome:
+    def put_back(self, root: snapshots.Snapshot, starting=None) -> Outcome:
         """Put back the files of the turns that ran on `root`. Never raises: undoing the system does not depend
-        on it."""
+        on it. `starting` is told which restore points are about to be put back, before the first file is touched,
+        so that "redo" can reach them even if this is cut off."""
         out = Outcome()
         if not self.available:
             return out
         try:
-            pairs = self.pairs(root)
+            pairs, out.unended = self._turns(root)
             out.found = bool(pairs)
             # Asked for all of them first: what putting one back writes is not somebody else's save for the next.
             asked = [(pre, post, *self._written(pre, post)) for pre, post in pairs]
             if asked:
                 self._note_run()
+                if starting is not None:
+                    starting([[pre.number, post.number] for pre, post in pairs])
             for pre, post, leave, covered in asked:
-                report = self._helper("put", pre.number, post.number, {"leave": leave, "since": pre.at})
+                try:
+                    report = self._helper("put", pre.number, post.number, {"leave": leave, "since": pre.at})
+                except (OSError, ValueError, TypeError, subprocess.SubprocessError):
+                    if self._moved_some(pre.number, post.number):
+                        out.cut.append([pre.number, post.number])
+                    raise
                 out.add(report, want=pre.number, expect=post.number)
                 out.unsure = out.unsure or (not covered and bool(report.get("files")))
         except (OSError, ValueError, TypeError, subprocess.SubprocessError) as e:
@@ -196,22 +214,46 @@ class HomeUndo:
         self._reload_units(out)
         return out
 
-    def redo(self, record: list[dict]) -> Outcome:
-        """Put back what an undo moved, where it is still as the undo left it."""
-        out = Outcome(found=bool(record))
+    def _moved_some(self, pre: int, post: int) -> bool:
+        """After a putting back that went wrong: is anything as it was before the turn now? True when that cannot
+        be told."""
         try:
-            if record:
+            return any(row["state"] == "back" for row in self._call("changes", pre, post, {}))
+        except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError):
+            return True
+
+    def redo(self, record: list[dict], cut: list[list[int]] = ()) -> Outcome:
+        """Put back what an undo moved, where it is still as the undo left it. `cut` are the [pre, post] of an undo
+        that stopped part way and could not say what it had moved: everything that differs between the two is asked
+        for, and a file it had not reached is as "post" has it already."""
+        out = Outcome(found=bool(record or cut))
+        try:
+            groups = [*record, *(self._all_of(pre, post) for pre, post in cut)]
+            if groups:
                 self._note_run()
             # The oldest state first, so that the newest turn's version is what ends up there.
-            for group in sorted(record, key=lambda g: int(g["want"])):
+            for group in sorted(groups, key=lambda g: int(g["want"])):
                 want, expect = int(group["want"]), int(group["expect"])
                 report = self._helper("put", want, expect, {"paths": list(group["paths"]), "redo": True})
+                # A later turn's version is the one that counts: what an earlier one could not do, this one dealt with.
+                for path in group["paths"]:
+                    out.left.pop(path, None)
                 out.add(report, want=want, expect=expect)
         except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as e:
             print(f"redo: files: {type(e).__name__}: {e}", file=sys.stderr)
             out.error = _why(e)
         self._reload_units(out)
         return out
+
+    def _all_of(self, pre: int, post: int) -> dict:
+        """Everything that differs between two restore points, as "redo" asks for it, but what "undo" leaves
+        anyway: what you or an app wrote while the turn ran."""
+        known = {s.number: s for s in self.snaps.list(limit=100_000)}
+        leave = set(self._written(known[pre], known[post])[0]) if pre in known and post in known else set()
+        trees = tuple(path for path in leave if path.endswith("/"))
+        paths_ = [row["path"] for row in self._call("changes", pre, post, {})]
+        return {"want": post, "expect": pre,
+                "paths": [p for p in paths_ if p not in leave and not (p + "/").startswith(trees)]}
 
     def _reload_units(self, out: Outcome) -> None:
         """A turn can leave units of the user's own behind: systemd has to hear that their files moved, and one

@@ -704,14 +704,14 @@ class RecordingFiles:
     def after(self, pre, description):
         self.log.append(("post", pre))
 
-    def put_back(self, snap):
+    def put_back(self, snap, starting=None):
         from bombadil import homeundo
         self.log.append(("put_back", snap.number))
         out = homeundo.Outcome(found=True, files=["u/notes.md"])
         out.moved = {"u/notes.md": [102, 101]}
         return out
 
-    def redo(self, record):
+    def redo(self, record, cut=()):
         from bombadil import homeundo
         self.log.append(("redo", record[0]["want"], record[0]["expect"]))
         return homeundo.Outcome(found=True, files=["u/notes.md"])

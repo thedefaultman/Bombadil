@@ -177,7 +177,7 @@ Times read "15:00" for today, a weekday ("Thursday 09:00") within six days, and 
 | Feature | While the AI rests | Piece that owns it |
 |---|---|---|
 | Launcher words, picture words, "!" commands | Work at once; matched before anything is queued (agentd.py:318) | this design adds pause and resume |
-| Undo, history, Details, Stop | Work; undo still covers system files at the next restart, home and apps stay (launcher.py:476) | |
+| Undo, history, Details, Stop | Work; undo still covers system files at the next restart, home and apps stay (launcher.py:491) | |
 | Apps you made and their processes | Work; each is its own process | The app kit |
 | App buttons that ask the agent | Show "At 15:00"; a press waits as a chip; the answer arrives after the reset | The app kit (AskButton) |
 | Browser panel and its sign-ins | Work in Bombadil's own profile; pages need the network | |

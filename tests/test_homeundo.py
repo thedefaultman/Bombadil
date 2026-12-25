@@ -64,7 +64,7 @@ class Files:
     def changed(self, root):
         return root.number in self.changed_files
 
-    def put_back(self, snap):
+    def put_back(self, snap, starting=None):
         self.asked.append(snap.number)
         files = [f"u/{f}" for f in self.changed_by.get(snap.number, [])]
         out = homeundo.Outcome(found=snap.number in self.changed_by or snap.number in self.left, files=files,
@@ -73,7 +73,7 @@ class Files:
         out.moved = {f: [snap.number * 10 + 1, snap.number * 10] for f in files}
         return out
 
-    def redo(self, record):
+    def redo(self, record, cut=()):
         self.redone.append(record)
         return homeundo.Outcome(found=True, files=[p for g in record for p in g["paths"]])
 
@@ -208,8 +208,8 @@ def test_undo_said_to_the_agent_leaves_its_own_turn_alone(home, monkeypatch):
 
 def test_what_went_to_the_trash_is_said_apart_from_what_went_back(home):
     class Trashing(Files):
-        def put_back(self, snap):
-            out = super().put_back(snap)
+        def put_back(self, snap, starting=None):
+            out = super().put_back(snap, starting)
             out.trashed, out.written = ["u/new.txt"], ["u/a.txt"]
             return out
 
@@ -240,14 +240,14 @@ class Broken(Files):
 
     broken = True
 
-    def put_back(self, snap):
-        out = super().put_back(snap)
+    def put_back(self, snap, starting=None):
+        out = super().put_back(snap, starting)
         if self.broken:
             out.files, out.moved, out.error = [], {}, "it took too long"
         return out
 
-    def redo(self, record):
-        out = super().redo(record)
+    def redo(self, record, cut=()):
+        out = super().redo(record, cut)
         if self.broken:
             out.files, out.error = [], "it took too long"
         return out
@@ -412,8 +412,8 @@ class Held(Files):
 
     held = True
 
-    def put_back(self, snap):
-        out = super().put_back(snap)
+    def put_back(self, snap, starting=None):
+        out = super().put_back(snap, starting)
         if self.held and snap.number == 2:
             out.left["u/books.db"] = "a program has it open"
         return out
@@ -499,13 +499,18 @@ def pair(n, root, at=1000.0, post=True):
 
 
 class Helper:
-    """subprocess.run for `sudo -n bombadil-home-files put WANT EXPECT`."""
+    """subprocess.run for `sudo -n bombadil-home-files put WANT EXPECT`, and for `changes PRE POST`, which says
+    `differ`."""
 
-    def __init__(self, reports=None, fail=None):
-        self.calls, self.reports, self.fail = [], reports or {}, fail
+    def __init__(self, reports=None, fail=None, differ=()):
+        self.calls, self.reports, self.fail, self.differ = [], reports or {}, fail, list(differ)
 
     def __call__(self, cmd, **kw):
-        assert cmd[:3] == ["sudo", "-n", homeundo.HELPER] and cmd[3] == "put"
+        assert cmd[:3] == ["sudo", "-n", homeundo.HELPER] and cmd[3] in ("put", "changes")
+        if cmd[3] == "changes":
+            if self.fail:
+                raise self.fail
+            return subprocess.CompletedProcess(cmd, 0, json.dumps(self.differ), "")
         want, expect = int(cmd[4]), int(cmd[5])
         self.calls.append((want, expect, json.loads(kw["input"])))
         if self.fail:
@@ -692,8 +697,8 @@ def test_without_the_brain_the_files_still_go_back():
 
 def test_an_undo_the_brain_could_not_vouch_for_says_so(home):
     class Unsure(Files):
-        def put_back(self, snap):
-            out = super().put_back(snap)
+        def put_back(self, snap, starting=None):
+            out = super().put_back(snap, starting)
             out.unsure = True
             return out
 
@@ -785,7 +790,7 @@ def test_undo_asked_in_a_turn_says_when_the_rest_of_it_cannot_be_undone(home, mo
 
 def test_a_redo_that_leaves_everything_does_not_say_redone(home, monkeypatch):
     class Changed(Files):
-        def redo(self, record):
+        def redo(self, record, cut=()):
             return homeundo.Outcome(found=True, left={"u/a.txt": "changed since"})
 
     lx = launcher.Launcher(snaps=Root(1), files=Changed({1: ["a.txt"]}))

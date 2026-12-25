@@ -32,12 +32,16 @@ The rule that shapes all of it: **putting back never loses anything newer, and n
 | there are no restore points of home (a coding session's turn, or a turn before this was installed) | the older line: `… Your home folder and apps stay as they are.` |
 | putting back failed | `… Your files were not put back: <reason>. Say undo to try again.` The system undo still happens |
 | putting back one turn failed, while a restart is pending | `Nothing of “…” was put back; say undo to try again.` |
+| putting back stopped part way (the helper failed after it had moved some) | `… Not all of your files were put back: <reason>.` A later step back says `Putting back the files of “…” stopped part way; say undo to try again.` `redo` takes back what did go |
+| `undo` again after one that was cut off, when the helper had already finished | `The files of “…” are as they were before it: the undo that was cut off got that far.` It goes no further back, so that `redo` is still about that turn |
+| `undo` passes a turn that never ended (no restore point of home after it) | `… What “…” changed in your files stays: no restore point was taken when it ended.` |
 | the second restore point of home could not be taken | as an error on the line: `your files cannot be put back after this turn: snapper failed (…). Restore point <n> of your home folder still has them as they were before it.` |
 | `redo` before you restart | `Redone: notes.md is as “tidy my notes” left it. Nothing changes at restart now.` |
 | `redo` after you restarted | `Redone: notes.md is as “…” left it. The system stays as the undo left it.` |
 | `redo` failed | `Could not redo your files; say redo to try again.` The record stays |
 | `redo` after you restarted, when you changed every file since | `Nothing was redone. The system stays as the undo left it. Left a.txt alone: changed since.` |
 | `redo` of the second of two undos | `… The system still goes back to before “…” when you restart.` |
+| `redo` again after a `redo` that was cut off | what is left is put back, and the line still says `Nothing changes at restart now.` |
 | `redo` after an undo stopped something on the Autopilot list | `… Still gone from Autopilot: <titles>. Ask again to set it up.` |
 | `redo` while a turn is running | `Redo waits until this turn ends (or say stop).` The turn is not stopped |
 | `redo` with nothing to take back | `Nothing to redo.` |
@@ -45,7 +49,7 @@ The rule that shapes all of it: **putting back never loses anything newer, and n
 | undo asked of the agent, when no restore point can be taken after putting back | `… What this turn changes from here on cannot be undone: no restore point could be taken.` |
 | `bombadil undo` in a terminal, when `agentd` goes away before it answers | on stderr, with exit code 1: `agentd went away before it answered, so what was done is not known. Check before you ask again.` |
 
-While the restart that applies an undo has not happened, turns that run are already covered for the system. Their files are not, so `undo` puts those back, a turn at a time: `notes.md is as it was before “…”. Its system changes go when you restart, with the rest.` The same after the restart, without the second sentence, for the turns that ran in between. A turn whose files could not be put back is not skipped: `undo` tries it again, and never goes further back past it first. The marker of the last undo holds its number as `owed` until its files are back, so this also covers the turn whose own `undo` failed, was cut off half way, or left a file that a program held open. The same goes for going back to a restore point by number (the `rollback` tool, the update's `Restart and go back`) and for a [way back](recovery.md) after failed starts: they take back the system only, and a later `undo` still reaches the files.
+While the restart that applies an undo has not happened, turns that run are already covered for the system. Their files are not, so `undo` puts those back, a turn at a time: `notes.md is as it was before “…”. Its system changes go when you restart, with the rest.` The same after the restart, without the second sentence, for the turns that ran in between. A turn whose files could not be put back is not skipped: `undo` tries it again, and never goes further back past it first. The marker of the last undo holds its number as `owed` until its files are back, so this also covers the turn whose own `undo` failed, was cut off half way, or left a file that a program held open. The same goes for going back to a restore point by number (the `rollback` tool, the update's `Restart and go back`) and for a [way back](recovery.md) after failed starts: they take back the system only, and a later `undo` still reaches the files. Both write a new marker, and it keeps as `filed` the turns whose files an earlier `undo` had put back already (`recovery.put_back_already`), so the next `undo` does not go over them again and report its own work as `changed since`.
 
 The line of an `undo` or a `redo` is never cut short: it may run to many lines, since it names files and reasons.
 
@@ -82,7 +86,7 @@ Around every turn that has a system restore point, `agentd` takes a snapper `pre
 
 - The turns of an update share one system restore point, so there can be several pairs for one number. They are put back newest first.
 - A pair older than the system restore point it names is from before a reinstall, which starts the numbers again, and is not used.
-- A turn without a `post` (the computer lost power during it) has no "after" to compare with, and its files are not put back.
+- A turn without a `post` (the computer lost power during it) has no "after" to compare with, and its files are not put back. An `undo` that passes over such a turn says so.
 - The config is made by the installer (`snapper_setup`). It keeps 60 numbered restore points, two a turn, so 30 turns like the system's. An installed computer gets the change from the migrate step `004-home-restore-points.sh`, which leaves a limit you chose yourself.
 - A coding session's turn (`bombadil snapshot --hook`) has no pair. Sessions work in `~/Projects`, which restore points of home leave out.
 
@@ -100,6 +104,8 @@ Around every turn that has a system restore point, `agentd` takes a snapper `pre
    - otherwise planned.
 4. What the turn made goes first. A folder Bombadil itself puts things in stays, even when the turn made it: `~/.config` and `~/.bombadil`, and `~/.config/systemd` with its `user` and `*.wants` folders. The first promise, watcher or thing learned makes them, and what `agentd` put there during the turn is not the turn's. The turn's own files in them still go. Any other folder the turn made, still exactly as it left it, goes into the Trash in one piece, unless it holds an app's data or a database from before the turn (one moved in that could not be renamed back), or a key, a sign-in or other thing undo never takes back: then all of it stays. Those are told by their inode numbers, which a move keeps: what `want` has in the places undo never takes back, two folders down, is not taken away where it turns up. Other files and links go one by one, deepest first, and a folder is removed only once it is empty. The Trash is the usual one (`~/.local/share/Trash`, with a `.trashinfo` that records where the file was), so a file manager can put anything back. A name the Trash had before the turn is not used again, so what the turn emptied can come back under its own.
 5. Then databases, and then creations, parents first. Where one kind of thing replaces another (a folder where a file was), the copy is made before the other is taken away, so a full disk leaves what was there. A new copy is made beside the file (a btrfs reflink, so it costs no space), given the old owner and permissions and whatever extended attributes (tags, comments) the file got since the turn, checked once more against `expect`, and renamed into place. A file that did not exist is linked in, never over one made in the meantime.
+
+One `put` runs at a time (a lock on `/home`). The helper carries on if the `agentd` that asked for it dies, and a `redo` or `undo` asked of the new one waits for it.
 
 Every path is walked one folder at a time without following symlinks, in the live home and in both restore points. A folder that is a subvolume or a mount of its own is never entered or removed. An error that is not "it is not there" (too many open files, a failing disk) stops the run or is reported for that one path, never taken as a missing folder, and the report still says what was done.
 
@@ -157,6 +163,12 @@ One level. `undo` writes `redo.json` as soon as the system part is done, and aga
 
 A new turn ends `redo`, except while an `undo` still waits for its restart: every step is content-checked, so a late `redo` there cannot overwrite newer work. A `redo` while a turn runs waits for it rather than stopping it. A `redo` typed right after an `undo` took back a note writes the note again and does none of this ([notes](notes.md#undo)).
 
+**An undo that is cut off.** Putting back takes a while, and it can stop part way: `agentd` dies or is restarted, the power goes, or you press Stop while the agent is undoing. So before the helper touches a file, `redo.json` names the restore points it is about to put back (`cut`, one `[pre, post]` for each pair). The record from the finished run replaces that with what moved. If there is no finished run, `redo` asks for everything that differs between the two restore points of each pair, oldest first (`bombadil-home-files changes`), but what you or an app wrote while the turn ran. A file the `undo` never reached is as `post` has it and is passed over, one it put back is as `pre` has it and is copied back, and one you changed since is left and named. A run that failed but had moved nothing leaves the record of the `undo` before as it was.
+
+**A redo that is cut off** has often called off the rollback already, so it writes that down at once (`cancelled`), and the next `redo` puts back the rest and still says that nothing changes at restart.
+
+`redo.json` and `undo.json` are written beside and renamed into place, so a computer that stops meanwhile leaves the old one whole.
+
 ### An undo asked of the agent
 
 "Undo that and write it again" runs in a turn of its own. The turn's `rollback` leaves that turn's own restore point alone, and takes a restore point of home right after putting files back (userdata `bombadil_mid=<the turn's system restore point>`). `HomeUndo.pairs` then counts that turn from the mark, not from its start, so a later `undo` takes back only what the turn did after undoing, and never re-does the undo. The marker lists such turns in `asked`. If the turn did nothing more, the next `undo` simply goes a turn further back.
@@ -180,7 +192,8 @@ A turn the account's limit stopped at once leaves an empty restore point, which 
 | `bombadil-home-files changes PRE POST` | JSON: each path from `/home` that differs, with `state` `restorable`, `back` or `changed` |
 | `bombadil-home-files put WANT EXPECT` | standard input `{"paths": [...], "leave": [...], "since": <when the turn began>, "redo": true}` (all optional; a `leave` entry ending in `/` is a folder with all in it; `redo` says `paths` are what an undo moved, so what undo does not compare comes back with them); JSON report `written`, `removed`, `trashed` (those in `removed` that are in the Trash), `files` (what to tell of), `left` (path: why), `failed` (path: error) |
 | `bombadil-rollback [--device DEV] undone [NAME]` | puts back the root a rollback kept as `NAME` (`@.undone-…`), else the newest |
-| `HomeUndo.before/after/mark/put_back/redo/changed` | the restore points round a turn and putting back; `put_back` and `redo` never raise |
+| `HomeUndo.before/after/mark/put_back/redo/changed` | the restore points round a turn and putting back; `put_back` and `redo` never raise. `put_back(root, starting=…)` tells `starting` the pairs it is about to put back before it touches a file; `redo(record, cut=…)` also asks for everything that differs between each `[pre, post]` of `cut` |
+| `recovery.put_back_already(marker, number)` | the turns from restore point `number` on whose files the undo of `marker` has put back: what a marker that replaces it keeps as `filed` |
 | `Launcher(files=HomeUndo())` | without `files`, the launcher undoes the system only |
 | `Launcher.undone_turns()`, `redone_turns()` | `[(turn number, when)]` of the last undo and redo |
 | `local` event of an undo | `redo: true` when it can be taken back |
@@ -192,7 +205,7 @@ A turn the account's limit stopped at once leaves an empty restore point, which 
 | File | What |
 |---|---|
 | `/home/.snapshots/<n>/snapshot` | the restore points, `pre` and `post` |
-| `~/.local/state/bombadil/redo.json` | `snapshot`, `system`, `marker`, `what`, `turns`, `files` (groups of `want`, `expect`, `paths`), `aside` (the root the rollback kept), `gone` (Autopilot items it stopped), `also` (later turns that the same restart takes back, so that `redo` brings back what they had learned), `t` |
+| `~/.local/state/bombadil/redo.json` | `snapshot`, `system`, `marker`, `what`, `turns`, `files` (groups of `want`, `expect`, `paths`), `cut` (the `[pre, post]` of a putting back that did not finish), `cancelled` (a `redo` called off the rollback), `aside` (the root the rollback kept), `gone` (Autopilot items it stopped), `also` (later turns that the same restart takes back, so that `redo` brings back what they had learned), `t` |
 | `~/.local/state/bombadil/undo.json` | the undo marker, with `covered` (turns up to here the restart takes back), `filed` (turns since whose files went back), `asked` (turns that only undid something so far), `owed` (a turn whose system is taken back and whose files are not yet, or not all) and `held` (a turn whose files a program held, tried once more) |
 | `~/.local/state/bombadil/undo-runs.json` | when the last 50 `undo`s and `redo`s ran, so that what they wrote is not read as your own saves |
 | `~/.local/state/bombadil/own-writes.json` | when and where `agentd` last wrote 500 notes (or took one back), so that a note written while a turn ran is left |
@@ -205,6 +218,7 @@ A turn the account's limit stopped at once leaves an empty restore point, which 
 | What goes back, what is left, type changes, folders and renames, links, permissions, attributes, redo, exclusions, what was moved out of a place undo leaves alone, symlink traps, databases as one step, app data, the Trash, git repositories, stashes and worktrees, files a program has open, a copy that cannot be made, a second go after a run that stopped, running out of file descriptors, the command line | `tests/test_homefiles.py` |
 | The same on a real btrfs home: snapshots, placeholders of subvolumes, reflinks, volumes made or swapped in, renames by inode number | `tests/test_homefiles_btrfs.py` (set `BOMBADIL_BTRFS_DIR`; see its header) |
 | The pairs and marks, the helper calls, the Brain's answer, the launcher's words and sentences, redo and its failures, turns since an undo, retries, going back by number, an undo asked of the agent, what `agentd` wrote itself during a turn | `tests/test_homeundo.py` |
+| An `undo`, a later step back and a `redo` that are cut off or fail part way, then `redo`; `undo` again after one; the marker after a way back and after going back by number; a turn that never ended; one `put` at a time. The real launcher, `homeundo` and helper, over copies of a folder | `tests/test_undo_cut_off.py` |
 | Saves in a window or app a turn opened are not the turn's, a job's are, and the helper's are nobody's | `tests/test_brain_service.py`: `test_written_names_what_you_save_in_a_window_or_app_a_turn_opened`, `test_written_leaves_out_what_a_job_the_turn_started_writes`; `tests/test_brain_core.py`: `test_what_undo_puts_back_is_nobodys_save` |
 | `bombadil undo` in a terminal goes through `agentd`, and fails out loud when `agentd` goes away | `tests/test_bombadil_ask.py`: `test_undo_in_a_terminal_goes_through_agentd_when_it_is_there`, `test_an_undo_agentd_never_answered_does_not_look_done` |
 | The rollback script keeps what it replaced under a name, and puts that back | `tests/test_installer.py`: `test_redo_can_name_the_root_it_puts_back` |
@@ -231,7 +245,7 @@ A turn the account's limit stopped at once leaves an empty restore point, which 
 - A folder the turn moved is renamed back only when it kept its number (a move within the home's volume) and nothing took its old place. Otherwise its files are put back one by one, and a folder that holds older data stays.
 - A move out of `~/Projects`, or out of any other subvolume of the home, gives the files new numbers, so they count as made by the turn: `undo` puts them in the Trash, where they can be taken back out, and the subvolume they left does not get them back.
 - What was moved out of a place undo never takes back is told by its number two folders down there. Something moved from deeper still goes to the Trash, where it can be taken back out.
-- An `undo` cut off half way (a power cut) is completed by saying `undo` again, but `redo` may then miss what the first run had already taken away: it is in the Trash.
+- After an `undo` that was cut off, `redo` asks for every file that differs between the two restore points, so it may name as `changed since` a file that the `undo` never reached and you changed afterwards (it leaves it alone), and it may bring back a file the turn made that you deleted after the turn.
 - A subvolume or mount more than one step inside a deleted folder is not looked for when deciding whether to warn.
 - A change a turn makes through a program that was already running (a settings daemon) counts as that program's write and stays.
 - The warning before a destructive command reads the command, and misses some ([above](#deletions-and-cant-be-undone)).

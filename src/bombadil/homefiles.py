@@ -1017,7 +1017,19 @@ def put(want: int, expect: int, paths: list[str] | None = None, leave=(), home: 
     """Put back, as restore point `want` has them, the things that are still as `expect` has them: every
     difference between the two, or just `paths`. `leave` names paths to keep as they are anyway (one ending in "/"
     is a folder, with all in it). `since` is when the turn began. `redo`: `paths` are what an undo moved, so all of
-    them come back, what undo does not compare too (it went along in a folder that was moved whole)."""
+    them come back, what undo does not compare too (it went along in a folder that was moved whole).
+
+    One run at a time: a run goes on if what asked for it dies, and the next one waits for it."""
+    lock = _open_dir(str(home))
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return _put_back(want, expect, paths, leave, home, snapshots, since, redo)
+    finally:
+        os.close(lock)
+
+
+def _put_back(want: int, expect: int, paths, leave, home: Path, snapshots: Path, since: float | None,
+              redo: bool) -> dict:
     trees = [_snapshot_tree(snapshots, want)]
     run = None
     try:
