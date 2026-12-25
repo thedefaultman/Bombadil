@@ -387,6 +387,8 @@ def carry_fixture(tmp_path):
     (live / ".claude").mkdir(parents=True)
     (live / ".claude/credentials.json").write_text("stick-login")
     (live / ".claude.json").write_text('{"stick": true}')
+    (live / ".agents/skills/tidy").mkdir(parents=True)
+    (live / ".agents/skills/tidy/SKILL.md").write_text("a skill made on the stick")
     (live / ".config/bombadil").mkdir(parents=True)
     (live / ".config/bombadil/config.toml").write_text('provider = "claude"\n')
     (live / ".local/state/bombadil").mkdir(parents=True)
@@ -415,6 +417,7 @@ def test_a_fresh_install_brings_what_the_carry_list_names_and_nothing_else(tmp_p
     home = target / "home/user"
     assert (home / ".claude/credentials.json").read_text() == "stick-login"
     assert (home / ".claude.json").read_text() == '{"stick": true}'
+    assert (home / ".agents/skills/tidy/SKILL.md").read_text() == "a skill made on the stick"
     assert (home / ".config/bombadil/config.toml").exists()
     assert (home / "Apps/demo/main.qml").read_text() == "made before"   # on the shipped list
     assert (home / "Notes/2026-10-05.md").read_text() == "- 09:00 call the bank\n"

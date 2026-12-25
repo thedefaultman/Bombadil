@@ -71,6 +71,7 @@ def test_initialize_and_list():
     s = make()
     init = rpc(s, "initialize", {"protocolVersion": "2025-06-18"})
     assert init["result"]["serverInfo"]["name"] == "bombadil-os"
+    assert "Bombadil's own tools" in init["result"]["instructions"]
     assert s.handle({"jsonrpc": "2.0", "method": "notifications/initialized"}) is None
     names = {t["name"] for t in rpc(s, "tools/list")["result"]["tools"]}
     assert {"show_panel", "hide_panel", "create_app", "rollback", "screenshot"} <= names

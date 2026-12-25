@@ -725,7 +725,10 @@ def _command_step(argv: list[str], segment: str, description: str | None) -> Ste
         if a0 == "clone" and rest:
             repo = _name(rest[0]).removesuffix(".git")
             return Step(f"Downloading {repo}", f"Downloaded {repo}")
-        return {"pull": Step("Pulling changes", "Pulled changes"), "push": Step("Pushing changes"),
+        if a0 == "grep" and rest:
+            return Step(f"Searching for {_quote(rest[0])}")
+        return {"ls-files": Step("Looking through files"),
+                "pull": Step("Pulling changes", "Pulled changes"), "push": Step("Pushing changes"),
                 "commit": Step("Saving a version", "Saved a version"), "status": Step("Checking changes"),
                 "diff": Step("Looking at changes"), "log": Step("Reading the history"),
                 "checkout": Step("Switching versions", "Switched versions"),
@@ -764,8 +767,14 @@ def _command_step(argv: list[str], segment: str, description: str | None) -> Ste
         return Step(f"Writing {_name(args[-1])}", f"Wrote {_name(args[-1])}")
     if prog == "sed" and ("-i" in argv or any(a.startswith("-i") for a in argv)) and args:
         return Step(f"Editing {_name(args[-1])}", f"Edited {_name(args[-1])}")
-    if prog in ("cat", "head", "tail", "less", "more", "bat", "wc", "file", "stat", "xxd", "hexdump") and args:
+    if prog in _READ_PROGS:
+        # sed -n, nl and their like are how Codex reads a file: it has no Read tool.
+        files = _read_files(prog, argv)
+        return Step(f"Reading {_name(files[-1])}") if files else None
+    if prog in ("wc", "file", "stat") and args:
         return Step(f"Reading {_name(args[-1])}")
+    if prog == "rg" and "--files" in argv:
+        return Step("Looking through files")   # a listing of the files, not a search of them
     if prog in ("grep", "rg", "ag", "egrep", "fgrep", "ack") and args:
         return Step(f"Searching for {_quote(args[0])}")
     if prog in ("ls", "find", "fd", "tree", "locate", "exa", "eza"):
@@ -1075,7 +1084,7 @@ def shell_step(command: str, description: str | None = None, covered: bool = Fal
                 found = _touched_files(prog, argv)
                 if found:
                     step.touched = {**step.touched, "file": tuple(found)}
-        if files and (prog in ("cat", "echo", "printf") or step is None):
+        if files and (prog in ("cat", "echo", "printf") or step is None or (prog in _READ_PROGS and not step.changes)):
             # `cat > notes.txt <<EOF`: the command is writing that file.
             step = Step(f"Writing {_name(files[-1])}", f"Wrote {_name(files[-1])}",
                         touched={"file": tuple(files)})
@@ -1334,11 +1343,9 @@ def _is_persona(p, cwd: str | None = None, tmp: bool = False) -> bool:
         return False
 
 
-def _sed_files(argv: list[str]) -> list[str]:
-    """The files `sed -i` edits: its operands less the script, which is the first one unless -e or -f
-    gave it. A sed that only prints edits nothing."""
-    if not any(a == "--in-place" or a.startswith("--in-place=") or _short(a, "i") for a in argv[1:]):
-        return []
+def _sed_operands(argv: list[str]) -> list[str]:
+    """The files a sed works on: its operands less the script, which is the first one unless -e or -f
+    gave it."""
     operands, scripted, i = [], False, 1
     while i < len(argv):
         a = argv[i]
@@ -1347,6 +1354,8 @@ def _sed_files(argv: list[str]) -> list[str]:
             scripted, i = True, i + 1   # the next word is the script (or the file it is in)
         elif a.startswith(("--expression=", "--file=")):
             scripted = True
+        elif a == "-l":
+            i += 1                      # the line length that `l` wraps at
         elif a.startswith("--") or a == "-":
             continue
         elif a.startswith("-"):
@@ -1361,6 +1370,15 @@ def _sed_files(argv: list[str]) -> list[str]:
         else:
             operands.append(a)
     return operands if scripted else operands[1:]
+
+
+def _sed_in_place(argv: list[str]) -> bool:
+    return any(a == "--in-place" or a.startswith("--in-place=") or _short(a, "i") for a in argv[1:])
+
+
+def _sed_files(argv: list[str]) -> list[str]:
+    """The files `sed -i` edits. A sed that only prints edits nothing."""
+    return _sed_operands(argv) if _sed_in_place(argv) else []
 
 
 def _shell_targets(prog: str, argv: list[str], writes: list[str]) -> list[str]:
@@ -1428,6 +1446,11 @@ def tool_step(name: str, a: dict | None, covered: bool = False, shell: Cwd | Non
         return Step(f"Reading {host}" if host else "Reading a web page")
     if name == "WebSearch":
         return Step(f"Searching the web for {_quote(a['query'])}" if a.get("query") else "Searching the web")
+    # Codex's own picture tools: it draws one, or looks at one.
+    if name == "ImageGen":
+        return Step("Making a picture")
+    if name == "ViewImage":
+        return Step("Looking at a picture")
     if name == "TodoWrite":
         todos = a.get("todos") if isinstance(a.get("todos"), list) else []
         # The model can leave several under way; the last one listed is the current step.
@@ -1460,8 +1483,8 @@ def tool_step(name: str, a: dict | None, covered: bool = False, shell: Cwd | Non
     return Step("Working on it")
 
 
-def file_change_step(changes: list) -> Step:
-    """Codex's file_change item: [{path, kind: add|delete|update}]."""
+def file_change_step(changes: list, covered: bool = False) -> Step:
+    """Codex's file_change item: [{path, kind: add|delete|update}]. `covered`: undo can put your files back."""
     changes = [c for c in changes if isinstance(c, dict)] if isinstance(changes, list) else []
     if not changes:
         return Step("Editing files", "Edited files")
@@ -1482,6 +1505,11 @@ def file_change_step(changes: list) -> Step:
     sys_paths = [c.get("path", "") for c in changes if _is_system_path(str(c.get("path", "")))]
     if sys_paths:
         step.risk, step.command = SYSTEM, "edit " + " ".join(sys_paths)[:280]
+    # A patch can delete a file that undo never puts back (in Projects, a secret, a database): as `rm` of it.
+    lost = [str(c["path"]) for c in changes if c.get("kind") == "delete" and c.get("path")
+            and _gone_for_good(str(c["path"]), None, False, covered, False)]
+    if lost:
+        step.risk, step.command = IRREVERSIBLE, ("rm " + " ".join(lost))[:280]
     return step
 
 
@@ -1763,7 +1791,69 @@ BROWSER_READS = tuple(f"mcp__bombadil-os__browser_{verb}" for verb in ("look", "
 BROWSER_ANSWERS = tuple(f"mcp__bombadil-os__browser_{verb}" for verb in ("open", "type", "key", "scroll"))
 A_PAGE = "a page in the browser"
 _LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "[::1]", "0.0.0.0"}
-_READ_PROGS = {"cat", "less", "more", "head", "tail", "bat", "batcat", "zcat", "xxd", "hexdump"}
+# What prints a file. Codex reads with these (and `sed` without -i), having no Read tool of its own.
+_READ_PROGS = {"cat", "less", "more", "head", "tail", "bat", "batcat", "zcat", "xxd", "hexdump", "nl", "tac", "sed"}
+# Options that take the next word as their value, which is never a file.
+_READ_VALUE_OPTS = {"head": {"-n", "-c", "--lines", "--bytes"}, "tail": {"-n", "-c", "--lines", "--bytes"},
+                    "nl": {"-b", "-d", "-f", "-h", "-i", "-l", "-n", "-s", "-v", "-w"},
+                    "xxd": {"-c", "-g", "-l", "-o", "-s"}, "hexdump": {"-n", "-s", "-e", "-f"}}
+
+
+def _read_files(prog: str, argv: list[str]) -> list[str]:
+    """The files a command like `cat`, `sed -n` or `nl` prints, as written. [] when it reads its
+    input, or (sed -i) edits."""
+    if prog == "sed":
+        found = [] if _sed_in_place(argv) else _sed_operands(argv)
+    else:
+        values = _READ_VALUE_OPTS.get(prog, set())
+        found, i = [], 1
+        while i < len(argv):
+            a = argv[i]
+            i += 2 if a in values else 1
+            if not a.startswith("-") and a not in values:
+                found.append(a)
+    return [f for f in found if f != "-" and not re.fullmatch(r"\+.*|\d+", f)]
+
+
+def _command_files(command: str, cwd: str | None = None, lost: bool = False) -> list[str]:
+    """The files a shell command reads, in order, each as a path: relative ones are where the agent
+    runs, or where a `cd` in the command went. A file after a `cd` nobody can follow is left out."""
+    out: list[str] = []
+    for argv in _segments(_unwrap(command)):
+        words, _ = _strip_redirects(argv)
+        words = _strip_wrappers(words)[0]
+        if not words:
+            continue
+        prog = PurePosixPath(words[0]).name
+        if prog == "cd":
+            to = _expand_home(words[1]) if len(words) > 1 else str(paths.home())
+            if to.startswith("/"):
+                cwd, lost = os.path.normpath(to), False
+            elif not lost and not to.startswith(("$", "-", "~")):
+                cwd = os.path.normpath(os.path.join(cwd or ".", to))
+            else:
+                lost = True
+            continue
+        script = _shell_script(words)
+        if script is not None:
+            out += _command_files(script, cwd, lost)
+        elif prog in _READ_PROGS:
+            for f in _read_files(prog, words):
+                f = _expand_home(f)
+                if not f.startswith("/"):
+                    if lost:
+                        continue
+                    f = os.path.join(cwd, f) if cwd else f
+                out.append(f)
+    return out
+
+
+def read_paths(command: str) -> list[str]:
+    """The files a shell command reads, for the turn's record (agentd joins a relative one with the
+    folder the turn runs in). What cannot be named is left out: a glob, a variable, a device."""
+    found = [f for f in _command_files(command)
+             if not f.startswith(("/dev/", "~")) and not any(c in f for c in "*?[{$`")]
+    return list(dict.fromkeys(os.path.normpath(f) for f in found))[:MAX_READS]
 
 
 def _web_label(url: str) -> str:
@@ -1820,8 +1910,7 @@ def command_reads(command: str) -> list[Read]:
         if script is not None:
             out += command_reads(script)
         elif prog in _READ_PROGS:
-            files = [a for a in _args(words) if not re.fullmatch(r"[+-]?\d+", a)]
-            out += [file_read(f) for f in files[:3]]
+            out += [file_read(f) for f in _read_files(prog, words)[:3]]
         elif prog in ("curl", "wget", "aria2c", "xh", "http", "https"):
             r = web_read(_url_arg(words))
             if r:
@@ -1835,7 +1924,7 @@ def command_reads(command: str) -> list[Read]:
 
 
 def tool_reads(name: str, a: dict | None) -> list[Read]:
-    """What a tool call reads (Read, WebFetch, WebSearch, cat and curl in a command)."""
+    """What a tool call reads (Read, WebFetch, WebSearch; cat, sed -n, nl and curl in a command)."""
     a = a if isinstance(a, dict) else {}
     name = str(name or "")
     if name in ("Read", "NotebookRead"):
@@ -2070,6 +2159,9 @@ class Narrator:
         self.system = False
         self.files_undone = False   # this turn has restore points of /home, so undo can put your files back
         self.shell = Cwd()          # where the agent's shell is: a `cd` in one command holds for the next
+        # A CLI that starts each command in a folder its stream does not name (Codex's `workdir`): a relative
+        # path is then anywhere, so deleting one is not known to come back.
+        self.folder_unsaid = False
         self.touched: dict[str, set[str]] = {}   # what the turn has changed, by kind
         self.said = ""           # the agent's words in the current text block
         self._partial: dict[int, dict] = {}
@@ -2351,7 +2443,9 @@ class Narrator:
                     self.said = ""
                     return self._set(Step(row.active or row.subject))
             shell = None
-            if ev.get("name") == "Bash" and not ev.get("parent"):   # a subagent's shell is its own
+            if self.folder_unsaid:
+                shell = Cwd((None,))
+            elif ev.get("name") == "Bash" and not ev.get("parent"):   # a subagent's shell is its own
                 shell = self.shell
                 shell.new_call()
             step = (self._named(ev.get("name", ""))
@@ -2365,7 +2459,7 @@ class Narrator:
                 if t not in self.parts:
                     self.parts.append(t)
             self._reason()
-            return self._set(file_change_step(ev.get("changes") or []))
+            return self._set(file_change_step(ev.get("changes") or [], self.files_undone))
         if kind == "tool_start":
             self._reason()
             self._partial[ev.get("index", 0)] = {"name": ev.get("name", ""), "json": ""}

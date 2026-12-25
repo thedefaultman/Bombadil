@@ -378,7 +378,7 @@ def test_codex_rate_limit_exceeded_is_a_retried_throttle_and_stays_a_notice():
     notice = {"type": "error", "message": "rate limit exceeded: slow down, retrying 2/5"}
     got, events = _codex(notice, {"type": "turn.failed", "error": {"message": "rate limit exceeded: gave up"}})
     assert got is None
-    assert [e["kind"] for e in events] == ["text", "result"]
+    assert [e["kind"] for e in events] == ["retry", "result"]
 
 
 def test_a_codex_turn_that_completed_is_never_a_limit():

@@ -429,6 +429,11 @@ BRAIN_NOTES = {"brain": "opened the Brain", "whyhere": "the brain answered in th
 # for this long, the line says so instead of staying on its last words; the watchdog looks every tick.
 NO_PROGRESS_SECS = 30.0
 WATCHDOG_TICK = 5.0
+# A CLI that waits for the network says so again after each attempt and says nothing when it is back: a silence longer
+# than this between two notices means it got through in between. It has to outlast the longest wait between two real
+# notices, on a network that drops packets: Linux gives up a connection after about 127 s, and Codex waits up to about
+# a minute before the next one.
+OFFLINE_GAP = 240.0
 # How long what homefix says (a file moved aside, lines it could not keep) stays above the pill.
 HOMEFIX_NOTICE_SECS = 120.0
 # What a failed result says when the account, not the request, is the problem (then the provider's
@@ -460,6 +465,7 @@ CLOCK_MOVED = 60.0
 MAIL_WINDOW_DEBOUNCE = 2.0
 DRAFT_CHECK_SECONDS = 1.0   # how long "send it" waits to learn whether a draft is waiting
 MAIL_ANSWER_CHARS = 60_000  # the most text one mail tool answers with
+BROWSER_OPEN = "mcp__bombadil-os__browser_open"
 # The longest line a client may send. A mail draft is a few hundred kilobytes at most (100 000 characters,
 # up to six bytes each when a language is written as \u escapes), so a line over this is not one.
 LINE_LIMIT = 4 << 20
@@ -786,7 +792,7 @@ class AgentD:
         turn, if any, finishes on the one it started with."""
         title = launcher.MODEL_TITLES[choice]
         if self.provider.name != "claude":
-            return False, f"{title} is a Claude model; this machine is set to use {self.provider.name}."
+            return False, f"{title} is a Claude model; this machine is set to use {self._title()}."
         self._use_model(choice)
         self._save_state()
         back = ' Say "use sonnet" to go back.' if choice == "opus" else ""
@@ -2356,13 +2362,16 @@ class AgentD:
 
         def alive() -> bool:
             return self.current == turn and not self.stopping
+        op = str(msg.get("op", ""))
         try:
             # (What the conversation read in an earlier turn, or before agentd started again, is still in it.)
-            ok, text = await self.hands.call(turn, str(msg.get("op", "")), msg, typed, alive, self.session_id,
-                                             self._tainted(turn))
+            ok, text = await self.hands.call(turn, op, msg, typed, alive, self.session_id, self._tainted(turn))
         except Exception as e:  # noqa: BLE001 - a tool call is always answered
             print(f"agentd: browser-tool: {type(e).__name__}", file=sys.stderr)
             return result(False, "The browser did not do that.")
+        if op == "open" and self.current == turn and self.mail.seen_mail(turn):
+            # The page's words came with this answer. (The ledger knows: a call refused on the way there read nothing.)
+            self._glimpse = self._glimpse or narrate.A_PAGE
         return result(ok, text[:browser_tools.ANSWER_CHARS])
 
     async def _hands_say(self, text: str, plain: str, tool: str):
@@ -3822,7 +3831,10 @@ class AgentD:
             await self.broadcast({"type": "event", "kind": "queued", "turn": turn_id,
                                   "prompt": self._shown(turn_id, prompt)})
         await self._set_access("signed_out", f"{self._title()} signed you out.", "error")
-        await self.start_signin()
+        # A `codex login` signs the stored login out as it starts, and one refused request does not prove that login
+        # dead: with one still stored it waits for the person's press.
+        if not (self.provider.login_replaces and await self._still_signed_in()):
+            await self.start_signin()
 
     def _ran_again(self, turn_id: int) -> bool:
         """Is this turn the second try, after a sign-in?"""
@@ -4484,6 +4496,9 @@ class AgentD:
             stopped = False
             try:
                 await self.turn(prompt)
+            except providers.CannotStart as e:   # said as it is: the words are for the person
+                await self.event("error", text=str(e))
+                await self.event("turn_end", seconds=0, stopped=self.stopping)
             except Exception as e:  # noqa: BLE001 - keep the daemon alive whatever a turn does
                 await self.event("error", text=f"{type(e).__name__}: {e}")
                 await self.event("turn_end", seconds=0, stopped=self.stopping)
@@ -4576,6 +4591,7 @@ class AgentD:
         self.turn_prompt = None if asked_by or origin == "loop" else prompt
         started = time.time()
         self.narrator = narrator = narrate.Narrator()
+        narrator.folder_unsaid = not shell and self._turn_provider.name == "codex"
         if not shell and routine is None:
             narrator.note_prompt(prompt)   # a [Screen] block or a coding session's request came in with it
         log = paths.state_dir() / "turns" / f"{int(started * 1000)}-{self.current}.jsonl"
@@ -4617,7 +4633,7 @@ class AgentD:
         self.turns += 1
         n = self.turns
         _mark_begun(n)   # before snapper and the brain hear of it
-        self._files = files = TurnFiles(paths.home())
+        self._files = files = TurnFiles(paths.home(), shell_reads=self._turn_provider.name == "codex")
         # What this part of the machine looks like now, for the receipt; nobody waits for it.
         before = None
         self._card_stream, self._stream_ids = cards.CardStream(), []
@@ -4750,8 +4766,26 @@ class AgentD:
                                  turn, result, None, False)
         # "last": when the provider last sent an event; "tools": the tool calls still running (a long
         # install says nothing until it is done); "quiet": the line says the provider went quiet.
+        # "busy"/"retrying": the CLI said it is retrying (a busy API, or anything else); "offline": since when it
+        # has done nothing but wait for the network, "noticed": when it last said so; "gave_up": this turn was
+        # ended for that.
         state = {"session": None, "error": False, "last": time.monotonic(), "tools": set(), "quiet": False,
-                 "busy": False}
+                 "busy": False, "retrying": False, "offline": None, "noticed": 0.0, "gave_up": False}
+
+        def no_network():
+            """The CLI says once more that it is waiting for the network. A CLI that waits for ever would hold every
+            later ask behind this one, so past its limit the turn is ended: here, on its own word that it is still
+            offline, whatever command it has left running."""
+            now = time.monotonic()
+            if state["offline"] is None or now - state["noticed"] > OFFLINE_GAP:
+                state["offline"] = now
+            state["noticed"] = now
+            limit = self._turn_provider.offline_limit
+            if (limit is not None and now - state["offline"] > limit and not state["gave_up"] and not self.stopping
+                    and not self._installing()):
+                state["gave_up"] = True
+                # (As Stop does: the second restore point of /home waits for the processes to be gone.)
+                self._stop_task = self._background(self._stop_proc(proc, self._unit))
 
         async def pump():
             async for raw in proc.stdout:
@@ -4760,7 +4794,8 @@ class AgentD:
                 # is not a dead connection. Only the CLI's own notices about retrying do not.
                 if source.is_progress(line):
                     state["last"] = time.monotonic()
-                    state["busy"] = False
+                    state["busy"] = state["retrying"] = False
+                    state["offline"] = None
                     if state["quiet"]:
                         state["quiet"] = False
                         if not self.stopping:
@@ -4768,8 +4803,12 @@ class AgentD:
                 for ev in _safely(source.parse(line), source, line, self._browsed):
                     # Running from the tool call to its result; the turn's result ends all of it.
                     if ev["kind"] == "retry":
-                        state["busy"] = True   # the CLI is waiting out a busy API: connected, not stuck
-                    if ev["kind"] == "tool" and ev.get("id"):
+                        state["busy"] = ev.get("busy", True)   # waiting out a busy API: connected, not stuck
+                        state["retrying"] = True
+                        if ev.get("network"):
+                            no_network()
+                    # A plan is not something that runs, and Codex answers it only when the turn ends.
+                    if ev["kind"] == "tool" and ev.get("id") and ev.get("name") != "TodoWrite":
                         state["tools"].add(ev["id"])
                     elif ev["kind"] == "tool_result":
                         state["tools"].discard(ev.get("id"))
@@ -4781,8 +4820,11 @@ class AgentD:
         async def watchdog():
             while True:
                 await asyncio.sleep(WATCHDOG_TICK)
-                if (not state["quiet"] and not state["tools"] and not self.stopping
-                        and time.monotonic() - state["last"] > NO_PROGRESS_SECS * self.provider.quiet_factor):
+                if state["tools"] or self.stopping:
+                    continue
+                # A CLI that says it is retrying needs no longer wait to be believed.
+                factor = 1.0 if state["retrying"] else self.provider.quiet_factor
+                if not state["quiet"] and time.monotonic() - state["last"] > NO_PROGRESS_SECS * factor:
                     state["quiet"] = True
                     name = self.provider.name.capitalize()
                     await self._step_line(f"{name} is busy, trying again" if state["busy"]
@@ -4816,12 +4858,21 @@ class AgentD:
                 if proc.stderr is not None:
                     self._background(_drain(proc.stderr))
             err = err.decode(errors="replace").strip()[-2000:]
+            if state["gave_up"] and result["ok"] is not True:
+                went_wrong = f"{self._turn_provider.title} could not reach its server; check the connection"
+                reported_error = True
+                await self.event("error", text=went_wrong)
             if (not reported_error and result["ok"] is not True and not self.stopping
                     and (proc.returncode not in (0, None) or self._signed_out)):
                 # (Ended at the first sign the login is gone, npm's codex wrapper exits 0.)
                 if not shell and (self._signed_out or self._turn_provider.signed_out(err)):
                     self._signed_out = True
                     err = self._signed_out_text(err)
+                elif not shell:
+                    gone = bool(turn.session_id) and self._turn_provider.session_gone(err)
+                    err = self._turn_provider.plain_error(err)
+                    if gone:
+                        err = self._forget_session(err)
                 went_wrong = err or f"{source.name} exited with {proc.returncode}"
                 await self.event("error", text=went_wrong)
         finally:
@@ -4891,6 +4942,13 @@ class AgentD:
             if "requeued" not in ends:
                 self._background(self._receipt(self.current, narrator, before, self._befores))
 
+    def _forget_session(self, said: str) -> str:
+        """The conversation that was to be resumed is gone: the next prompt starts a new one, and the line says so."""
+        self.session_id = None
+        self._new_talk()
+        self._save_state()
+        return f"{said} (the previous conversation is gone; the next prompt starts a new one)"
+
     async def _home_before(self, n: int, snap, shown: str):
         """The restore point of /home before a turn, which "undo" compares with the one after it (homeundo.py)."""
         self._home_pre = None
@@ -4958,8 +5016,8 @@ class AgentD:
             return pending_session, reported_error
         if kind == "tool":
             self._note_tool(ev)
-        if kind == "file_change":   # Codex's edits
-            self._could_write = True
+        if kind == "file_change":   # Codex's edits: a step of the turn, counted like Claude Code's Edit
+            self._note_tool({"name": "Edit"})
         if kind == "signed_out":   # the CLI's own sign that the login is gone
             if not turn.prompt.startswith("!"):
                 self._signed_out = True
@@ -5030,11 +5088,8 @@ class AgentD:
                 text = "cancelled" if reason.startswith("aborted") else (ev.get("text") or "the turn failed")
                 if not turn.prompt.startswith("!"):   # a typed command's failure is its own, not the account's
                     text = _limit_text(text)
-                if turn.session_id and (ev.get("num_turns") == 0 or "no conversation found" in text.lower()):
-                    self.session_id = None
-                    self._new_talk()
-                    self._save_state()
-                    text += " (the previous conversation is gone; the next prompt starts a new one)"
+                if turn.session_id and (ev.get("num_turns") == 0 or (self._turn_provider or self.provider).session_gone(text)):
+                    text = self._forget_session(text)
                 if not turn.prompt.startswith("!") and (self._signed_out or self._turn_provider.signed_out(text)):
                     self._signed_out = True
                     text = self._signed_out_text(text)
@@ -5190,7 +5245,14 @@ class AgentD:
         if name not in CANNOT_WRITE:
             self._could_write = True
         try:
-            self._glimpse = narrate.glimpsed(name, ev.get("input"), self._shell_at) or self._glimpse
+            if name == BROWSER_OPEN:
+                # Both CLIs print a call before they make it, and all calls of one message before the first is made. So
+                # an open reads nothing here (`_browser_tool` counts it once answered), and an address asked for before
+                # anything was read carries nothing away: it stays open to the hands whatever is announced beside it.
+                if not self._tainted(self.current):
+                    self.hands.asked_for((ev.get("input") or {}).get("url"))
+            else:
+                self._glimpse = narrate.glimpsed(name, ev.get("input"), self._shell_at) or self._glimpse
             if name == "Bash":
                 self._shell_at = narrate.shell_cwd(ev.get("input"), self._shell_at)
         except Exception as e:  # noqa: BLE001 - odd input costs a line, never the turn
@@ -5282,11 +5344,13 @@ class AgentD:
 
 class TurnFiles:
     """The files a turn wrote and read, from its own tool calls: Claude's Write, Edit,
-    MultiEdit, NotebookEdit and Read, and Codex's file changes. A call that failed wrote
-    nothing, so it is taken back when its result says so."""
+    MultiEdit, NotebookEdit and Read, Codex's file changes, and (`shell_reads`, for a CLI with no
+    read tool) what its shell commands print. A call that failed wrote nothing, so it is taken
+    back when its result says so."""
 
-    def __init__(self, cwd):
+    def __init__(self, cwd, shell_reads: bool = False):
         self.cwd = str(cwd)
+        self.shell_reads = shell_reads
         # path -> calls that may have touched it; dicts keep the order they came in.
         self.wrote: dict[str, int] = {}
         self.read: dict[str, int] = {}
@@ -5301,6 +5365,12 @@ class TurnFiles:
                 self._add(self.wrote, args.get(WRITE_TOOLS[name]) or args.get("file_path"), ev.get("id"))
             elif name == "Read":
                 self._add(self.read, args.get("file_path"), ev.get("id"))
+            elif name == "Bash" and self.shell_reads:
+                # Each command starts in the turn's folder. A name that is not there ran somewhere the stream does not
+                # say (a command's own folder), and is left out.
+                for path in narrate.read_paths(str(args.get("command", ""))):
+                    if os.path.exists(os.path.join(self.cwd, path)):
+                        self._add(self.read, path, ev.get("id"))
         elif kind == "file_change":
             for change in ev.get("changes") if isinstance(ev.get("changes"), list) else []:
                 if isinstance(change, dict):

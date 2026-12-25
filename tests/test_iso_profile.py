@@ -2,6 +2,7 @@
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -893,3 +894,34 @@ def test_the_smoke_test_is_valid_bash_and_checks_the_loop_in_every_mode():
     assert "as_user timeout 60 bombadil loop status" in block
     assert re.search(r"as_user timeout \d+ bombadil doctor --live", block)    # up to a minute of looking
     assert "mcp_call asks '{}'" in block
+
+
+@pytest.mark.parametrize("refuses, expected", [
+    ("", "codex takes Bombadil's command lines"),
+    # A setting a later codex dropped: the adapter leaves it out and the turn runs, so the smoke names it.
+    ("tools.update_plan.enabled=true", "a setting it does not know: tools.update_plan.enabled"),
+    # Something Bombadil cannot leave out stops the command itself.
+    ("read-only", "a one-line description: Error: unknown configuration field `read-only` for -c/--config."),
+])
+def test_the_smoke_checks_that_the_shipped_codex_takes_bombadils_command_lines(tmp_path, refuses, expected):
+    """The smoke's own function, run against a codex that answers as the real one does when signed out: an unknown
+    setting or flag stops it before it gets as far as the sign-in."""
+    from bombadil import providers
+
+    text = SMOKE.read_text()
+    assert "\ncheck codex-takes-our-commands codex_takes_our_commands\n" in text
+    function = text[text.index("codex_takes_our_commands() {"):text.index("check codex-takes-our-commands ")]
+    function = function.replace("/usr/share/bombadil/src", str(ROOT / "src")).replace("python3 -", f"{sys.executable} -")
+    fake = tmp_path / "codex"
+    fake.write_text('#!/bin/sh\ncat >/dev/null\n'
+                    f'case "$*" in "exec --help") echo "{" ".join(providers.CODEX_FLAGS)}"; exit 0 ;; esac\n'
+                    f'case "$*" in *"{refuses or "a string no command has"}"*)\n'
+                    f"  echo 'Error: unknown configuration field `{refuses.partition('=')[0]}` for -c/--config.' >&2;"
+                    " exit 1 ;;\nesac\n"
+                    "echo 'Error: Not logged in. Run `codex login` or set CODEX_API_KEY.' >&2\nexit 1\n")
+    fake.chmod(0o755)
+    done = subprocess.run(["bash", "-c", 'as_user() { "$@"; }\n' + function + "codex_takes_our_commands"],
+                          capture_output=True, text=True, check=False,
+                          env={"PATH": f"{tmp_path}:/usr/bin:/bin", "HOME": str(tmp_path)})
+    assert done.returncode == (1 if refuses else 0), done.stdout + done.stderr
+    assert done.stdout.splitlines() == [expected]

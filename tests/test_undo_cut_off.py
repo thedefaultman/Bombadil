@@ -68,7 +68,7 @@ class Machine:
         (self.home / "u").mkdir(parents=True)
         self.boot = "boot-1"
         self.root, self.copies = Root(), HomeSnaps(self.home, self.kept)
-        self.files = homeundo.HomeUndo(snaps=self.copies, runner=self._run,
+        self.files = homeundo.HomeUndo(snaps=self.copies, runner=self._run, home=self.home,
                                        brain=lambda *a, **k: {"paths": [], "covered": True})
         self.after_put = None       # called when a putting back has run
         self.die_at_write = None    # the helper stops before writing its nth file
@@ -624,6 +624,84 @@ def test_a_redo_that_fails_part_way_after_the_restart_can_be_undone_again(pc, mo
     assert pc.marker()["owed"] == 1
     pc.say("undo")
     assert (pc.read("a.txt"), pc.read("b.txt")) == ("a before", "b before")
+
+
+def two_turns_undone_and_restarted(pc):
+    pc.write("a.txt", "a0")
+    pc.write("b.txt", "b0")
+    pc.turn(1, "first", lambda: pc.write("a.txt", "a1"))
+    pc.turn(2, "second", lambda: pc.write("b.txt", "b1"))
+    pc.say("undo")
+    pc.boot = "boot-2"
+
+
+@pytest.mark.parametrize("again", [False, True])
+def test_a_redo_the_helper_takes_too_long_over_can_still_be_undone(pc, again):
+    two_turns_undone_and_restarted(pc)
+    run, late = pc.files._run, []
+
+    def too_long(cmd, **kw):
+        if cmd[3:4] == ["put"] and not late:
+            late.append((cmd, kw))
+            raise subprocess.TimeoutExpired(cmd, 900)
+        return run(cmd, **kw)
+
+    pc.files._run = too_long
+    assert pc.say("redo").startswith("Could not redo your files")
+    run(late[0][0], **late[0][1])       # the helper went on
+    assert pc.read("b.txt") == "b1"
+    if again:
+        assert pc.say("redo").startswith("Redone: ")
+    text = pc.say("undo")
+    assert (pc.read("a.txt"), pc.read("b.txt")) == ("a1", "b0"), text
+    assert pc.root.rolled == [2]
+
+
+def test_a_redo_stopped_part_way_by_a_helper_that_then_answers_nothing_can_still_be_undone(pc, monkeypatch):
+    pc.write("a.txt", "a0")
+    pc.turn(1, "first", lambda: pc.write("a.txt", "a1"))
+    pc.turn(2, "second", lambda: (pc.write("b.txt", "b1"), pc.write("c.txt", "c1")))
+    pc.say("undo")
+    pc.boot = "boot-2"
+    run = pc.files._run
+    helper_stops_part_way(pc, monkeypatch, after=1)
+    stopped = pc.files._run
+    broken = []
+
+    def then_nothing(cmd, **kw):
+        if broken:
+            raise subprocess.CalledProcessError(1, cmd, stderr="not allowed\n")
+        try:
+            return stopped(cmd, **kw)
+        except subprocess.CalledProcessError:
+            broken.append(cmd)
+            raise
+
+    pc.files._run = then_nothing
+    assert pc.say("redo").startswith("Could not redo your files")
+    pc.files._run = run
+    pc.say("undo")
+    assert (pc.read("a.txt"), pc.read("b.txt"), pc.read("c.txt")) == ("a1", None, None)
+    assert pc.root.rolled == [2]
+
+
+def test_what_you_wrote_during_a_cut_off_turn_does_not_count_as_brought_back(pc):
+    pc.write("Documents/report.txt", "before")
+    pc.files._brain = lambda op, **args: {"paths": ["/home/u/mine.txt"], "covered": True}
+    pc.turn(1, "rewrite my report", lambda: (pc.write("Documents/report.txt", "rewritten"),
+                                             pc.write("mine.txt", "written by me meanwhile")))
+    pc.cut_off("undo")
+    pc.boot = "boot-2"
+    run, marker = pc.files._run, pc.marker()
+
+    def no_put(cmd, **kw):
+        if cmd[3:4] == ["put"]:
+            raise subprocess.CalledProcessError(1, cmd, stderr="not allowed\n")
+        return run(cmd, **kw)
+
+    pc.files._run = no_put
+    assert pc.say("redo").startswith("Could not redo your files")
+    assert pc.marker() == marker
 
 
 def test_an_undo_asked_of_the_agent_that_stops_part_way_is_not_undone_by_the_next(pc, monkeypatch):

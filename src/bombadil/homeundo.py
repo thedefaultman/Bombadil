@@ -108,10 +108,12 @@ def _why(e: Exception) -> str:
 
 
 class HomeUndo:
-    def __init__(self, snaps: snapshots.Snapshots | None = None, runner=subprocess.run, brain=None):
+    def __init__(self, snaps: snapshots.Snapshots | None = None, runner=subprocess.run, brain=None,
+                 home: Path = Path("/home")):
         self.snaps = snaps if snaps is not None else snapshots.Snapshots("home", runner=runner)
         self._run = runner
         self._brain = brain or brain_client.request
+        self.home = Path(home)      # what the paths of a report are under (the helper's own /home)
 
     @property
     def available(self) -> bool:
@@ -229,14 +231,19 @@ class HomeUndo:
         that stopped part way and could not say what it had moved: everything that differs between the two is asked
         for, and a file it had not reached is as "post" has it already."""
         out = Outcome(found=bool(record or cut))
+        asked, stood, putting = [], None, False
         try:
             groups = [*record, *(self._all_of(pre, post) for pre, post in cut)]
             if groups:
                 self._note_run()
+            asked = sorted({p for group in groups for p in group["paths"]})
+            stood = self._stamps(asked)
             # The oldest state first, so that the newest turn's version is what ends up there.
             for group in sorted(groups, key=lambda g: int(g["want"])):
                 want, expect = int(group["want"]), int(group["expect"])
+                putting = True
                 report = self._helper("put", want, expect, {"paths": list(group["paths"]), "redo": True})
+                putting = False
                 # A later turn's version is the one that counts: what an earlier one could not do, this one dealt with.
                 for path in group["paths"]:
                     out.left.pop(path, None)
@@ -244,20 +251,23 @@ class HomeUndo:
         except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as e:
             print(f"redo: files: {type(e).__name__}: {e}", file=sys.stderr)
             out.error = _why(e)
-            out.partly = self._brought_back(record, cut)
+            # Did any of it come back? A helper that took too long goes on without us, so that counts as yes.
+            # Otherwise the files say: asking the helper again could fail the way it just did.
+            out.partly = ((putting and isinstance(e, subprocess.TimeoutExpired))
+                          or (stood is not None and self._stamps(asked) != stood))
         self._reload_units(out)
         return out
 
-    def _brought_back(self, record: list[dict], cut) -> bool:
-        """After a "redo" that went wrong: is anything it asked for as the turn left it? False when that cannot be
-        told: the helper cannot run."""
-        try:
-            asked = [(int(g["expect"]), int(g["want"]), set(g["paths"])) for g in record]
-            asked += [(pre, post, None) for pre, post in cut]
-            return any(row["state"] == "restorable" and (paths_ is None or row["path"] in paths_)
-                       for pre, post, paths_ in asked for row in self._call("changes", pre, post, {}))
-        except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError):
-            return False
+    def _stamps(self, asked: list[str]) -> list:
+        """Which file is at each path now and when it last changed: another answer later and something moved."""
+        stamps = []
+        for path in asked:
+            try:
+                there = os.lstat(self.home / path)
+                stamps.append((there.st_ino, there.st_ctime_ns))
+            except (OSError, ValueError):
+                stamps.append(None)
+        return stamps
 
     def _all_of(self, pre: int, post: int) -> dict:
         """Everything that differs between two restore points, as "redo" asks for it, but what "undo" leaves

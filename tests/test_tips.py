@@ -19,6 +19,7 @@ from bombadil.tips import (
     Tips,
     backed,
     fill,
+    fill_beats,
     job_keys,
     listed,
     load_rows,
@@ -56,6 +57,8 @@ NOT_ON_MAIN = {"sessions", "mail", "noticed"}
 SAMPLE = Facts(ai="Claude", installed=True, app="Customer Dashboard", project="myapp", desk_seen=True, keep=True,
                bluetooth=True)
 THEIRS = SimpleNamespace(name="customer-dashboard", title="Customer Dashboard")
+# The rows as a person sees them: a scene's beats name the AI in use ({ai}), filled as tips.resolve fills them.
+SHOWN = [replace(r, beats=fill_beats(r.beats, SAMPLE)) for r in ROWS]
 
 
 # -- the rules, over the real table --
@@ -101,7 +104,7 @@ def test_every_row_has_beats_that_are_a_sound_scene_of_six_to_eight_seconds():
     scene in the table fails here and not on a person's screen. The brief says 6 to 8 s and never over 10."""
     from bombadil import tip_scene
 
-    for r in ROWS:
+    for r in SHOWN:
         assert r.beats, f"{r.id} has no beats"
         assert tip_scene.validate(_scene(r), strict=True) == [], r.id
         seconds = tip_scene.duration(_scene(r)["beats"]) / 1000
@@ -235,7 +238,7 @@ def _clipped(s):
     return out
 
 
-@pytest.mark.parametrize("row", [r for r in ROWS if r.card], ids=lambda r: r.id)
+@pytest.mark.parametrize("row", [r for r in SHOWN if r.card], ids=lambda r: r.id)
 def test_every_card_tip_renders_its_poster_and_nothing_on_it_is_under_12_px_or_off_it(row, drawn):
     s = drawn(row, "card")
     assert (round(s.scene.width()), round(s.scene.height())) == POSTER
@@ -253,7 +256,7 @@ def test_every_card_tip_renders_its_poster_and_nothing_on_it_is_under_12_px_or_o
         s.snap("poster")
 
 
-@pytest.mark.parametrize("row", ROWS, ids=lambda r: r.id)
+@pytest.mark.parametrize("row", SHOWN, ids=lambda r: r.id)
 def test_every_tip_renders_at_the_apps_density_at_its_end_and_nothing_on_the_stage_is_elided(row, drawn):
     s = drawn(row, "app")
     stage, captions = s.item("stage"), s.item("captions")
@@ -278,7 +281,7 @@ def test_every_tip_renders_at_the_apps_density_at_its_end_and_nothing_on_the_sta
         s.snap("stage")
 
 
-@pytest.mark.parametrize("row", ROWS, ids=lambda r: r.id)
+@pytest.mark.parametrize("row", SHOWN, ids=lambda r: r.id)
 def test_replaying_a_tip_raises_no_qml_error_at_either_density(row, drawn):
     """Replay seeks a scene that has reached its end back to the start: no binding may read what the frame no longer
     holds (QML errors are collected by the harness and the fixture fails on any)."""
@@ -294,7 +297,7 @@ def test_replaying_a_tip_raises_no_qml_error_at_either_density(row, drawn):
 def test_a_poster_shows_no_name_number_or_value_of_the_machine_and_no_label_on_a_button(drawn):
     """The card's rule (docs/TIP-SCENES.md, the two densities): a picture of the machine is generic shapes, and the
     line's buttons are unlabelled outlines."""
-    for row in (r for r in ROWS if r.card):
+    for row in (r for r in SHOWN if r.card):
         s = drawn(row, "card")
         shown = {t for t, _, _ in s.texts()}
         beats = [b for b in row.beats]
@@ -314,7 +317,7 @@ def test_a_poster_shows_no_name_number_or_value_of_the_machine_and_no_label_on_a
 def test_the_posters_of_the_desks_card_use_no_orange_but_the_state_colours_the_card_allows(drawn):
     """On the card the stone and the line are in ink: no accent colour (the app's orange is only where it acts)."""
     q = drawn.qt
-    for row in (r for r in ROWS if r.card):
+    for row in (r for r in SHOWN if r.card):
         s = drawn(row, "card")
         img = s.image().copy(12, 12, POSTER[0], POSTER[1])
         accent = q.THEME["accent"]
@@ -322,7 +325,7 @@ def test_the_posters_of_the_desks_card_use_no_orange_but_the_state_colours_the_c
         assert count < 30, f"{row.id}: {count} px of {accent} on the poster"
 
 
-@pytest.mark.parametrize("row", ROWS, ids=lambda r: r.id)
+@pytest.mark.parametrize("row", SHOWN, ids=lambda r: r.id)
 def test_the_stage_shows_the_words_the_button_puts_in_the_pill_whole_before_enter(row, drawn):
     """Every tip that types has its words whole in the stage's pill the moment before Enter (the long asks of the
     tests and the code picture are set smaller to fit, never cut), and never under 12 px."""
@@ -344,7 +347,7 @@ def tip_scene_times(beats):
     return tip_scene.beat_times(beats)
 
 
-@pytest.mark.parametrize("row", [r for r in ROWS if any("card" in b for b in r.beats)], ids=lambda r: r.id)
+@pytest.mark.parametrize("row", [r for r in SHOWN if any("card" in b for b in r.beats)], ids=lambda r: r.id)
 def test_a_card_never_reads_done_while_the_stone_works_nor_running_beside_a_line_that_says_done(row, drawn):
     """The scene is one machine: the desk's card goes done in the moment the turn ends and the line and the stone with
     it (the real shell does them together), and a finished job's line is never beside a row still counting."""
@@ -386,7 +389,7 @@ def QColorBytes(hex_colour):
 def test_three_stage_frames_of_each_start_here_tip_show_the_ask_the_work_and_the_result(drawn):
     """The six Start-here tips are the ones everyone sees: the stage at the end of each phase has its caption and
     a different picture, and the reduced-motion stills are three, one per phase."""
-    for row in (r for r in ROWS if r.section == "start"):
+    for row in (r for r in SHOWN if r.section == "start"):
         s = drawn(row, "app")
         from bombadil import tip_scene
         starts = tip_scene.phase_starts(row.beats)
@@ -411,11 +414,11 @@ def test_the_contact_sheets_of_the_posters_and_the_stage_payoffs_are_saved(drawn
     out = Path(SHEET) if SHEET else tmp_path
     out.mkdir(parents=True, exist_ok=True)
     for name, density, (w, h), cols in (("tip-posters", "card", POSTER, 5), ("tip-stage-payoffs", "app", STAGE, 4)):
-        rows = -(-len(ROWS) // cols)
+        rows = -(-len(SHOWN) // cols)
         sheet = q.QtGui.QImage(cols * (w + 8) + 8, rows * (h + 8) + 8, q.QtGui.QImage.Format_RGB32)
         sheet.fill(q.QtGui.QColor("#0b0c0e"))
         paint = q.QtGui.QPainter(sheet)
-        for i, row in enumerate(ROWS):
+        for i, row in enumerate(SHOWN):
             s = drawn(row, density)
             img = s.image().copy(12, 12, w, h)
             paint.drawImage(8 + (i % cols) * (w + 8), 8 + (i // cols) * (h + 8), img)
@@ -663,6 +666,31 @@ def test_placeholders_are_filled_from_the_machine():
     assert codex.line == "Out of Codex? Your apps still work." and codex.words == "pause Codex"
     assert fill("{ai} {ai}", facts) == "Claude Claude" and fill("no marks", Facts()) == "no marks"
     assert fill("In {app}", Facts()) is None and fill("{project}", Facts(app="x")) is None
+
+
+def test_no_scene_names_an_ai_it_fills_the_one_in_use():
+    """A scene that says "Claude" plays a Claude machine to a person who uses another AI."""
+    for row in ROWS:
+        said = json.dumps(list(row.beats))
+        assert not re.search(r"\b(claude|codex|anthropic|openai)\b", said, re.IGNORECASE), row.id
+    codex = tips.resolve(BY_ID["pause"], replace(SAMPLE, ai="Codex"))
+    assert [b["type"] for b in codex.beats if "type" in b] == ["pause Codex", "tidy my downloads", "resume Codex"]
+    assert [b["line"] for b in codex.beats if b.get("line")] == [
+        "Codex is paused. Your apps and files still work.",
+        "Kept until you resume Codex. Nothing on this computer matches.", "Codex is back. Running your waiting ask."]
+    assert "Claude" not in json.dumps(codex.as_dict())
+
+
+def test_the_placeholders_in_a_scene_are_filled_and_checked_like_the_lines():
+    beats = [{"type": "pause {ai}"}, {"rows": [["Open {app}", "done"]], "queue": ["{ai} {ai}"], "hold": 300}]
+    assert fill_beats(beats, Facts(ai="Codex", app="Tickets")) == (
+        {"type": "pause Codex"}, {"rows": [["Open Tickets", "done"]], "queue": ["Codex Codex"], "hold": 300})
+    assert fill_beats(beats, Facts(ai="Codex")) is None                  # an app that is not there
+    rows, problems = load_rows(_toml(_row()).replace("beats = []", 'beats = [ { line = "Hello {name}." } ]'))
+    assert rows == [] and "placeholder" in problems[0]
+    row = load_rows(_toml(_row()).replace("beats = []", 'beats = [ { type = "pause {ai}" } ]'))[0][0]
+    assert not backed(row, Facts()) and tips.resolve(row, Facts()) is None
+    assert tips.resolve(row, Facts(ai="Codex")).beats == ({"type": "pause Codex"},)
 
 
 def test_a_tip_whose_placeholder_cannot_be_filled_is_not_backed_whatever_its_gates():

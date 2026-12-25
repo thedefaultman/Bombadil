@@ -283,6 +283,32 @@ def test_network_names_the_provider_it_talks_to():
     assert r["card"]["nodes"][-1]["label"] == "Codex"
 
 
+@pytest.mark.parametrize("saved, host", [
+    ({"auth_mode": "apikey", "OPENAI_API_KEY": "sk-test"}, "api.openai.com"),
+    ({"auth_mode": "chatgpt", "OPENAI_API_KEY": None, "tokens": {"access_token": "a"}}, "chatgpt.com"),
+    ({"OPENAI_API_KEY": "sk-test", "tokens": {"access_token": "a"}}, "chatgpt.com"),
+    (None, "chatgpt.com"),            # signed out: the sign-in Bombadil starts is the account one
+    ("not json", "chatgpt.com"),
+    ("[1]", "chatgpt.com"),
+])
+def test_codex_is_reached_at_the_host_its_sign_in_uses(saved, host, tmp_path, monkeypatch):
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+    if saved is not None:
+        (tmp_path / "auth.json").write_text(saved if isinstance(saved, str) else json.dumps(saved))
+    asked = []
+    sysmap.capture_network(fake(net_outputs()), probe=lambda h: asked.append(h) or 20,
+                           wireless=lambda d: True, provider="codex")
+    assert asked == [host]
+
+
+def test_claude_is_always_reached_at_anthropic(tmp_path, monkeypatch):
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+    (tmp_path / "auth.json").write_text(json.dumps({"OPENAI_API_KEY": "sk-test"}))
+    asked = []
+    sysmap.capture_network(fake(net_outputs()), probe=lambda h: asked.append(h) or 20, wireless=lambda d: True)
+    assert asked == ["api.anthropic.com"]
+
+
 def test_network_first_broken_link_is_red_and_one_sentence_says_which():
     r = net(net_outputs(**{"nmcli -t -g CONNECTIVITY": "limited\n"}), latency=None)
     card = r["card"]

@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from bombadil import providers
+from bombadil import homeundo, providers
 
 
 def test_claude_command_and_events(tmp_path):
@@ -57,7 +57,7 @@ def test_codex_command_and_events(tmp_path):
     assert any("mcp_servers.bombadil-os.command=" in c for c in resumed)
     # A click can take 40 seconds: the CLI must not give up on it before os-mcp does.
     for one in (cmd, resumed):
-        assert one[one.index("mcp_servers.bombadil-os.tool_timeout_sec=120") - 1] == "-c"
+        assert one[one.index("mcp_servers.bombadil-os.tool_timeout_sec=1200") - 1] == "-c"
     env = next(c for c in resumed if "env_vars=" in c)
     assert "HYPRLAND_INSTANCE_SIGNATURE" in env and "WAYLAND_DISPLAY" in env
     lines = [
@@ -68,7 +68,7 @@ def test_codex_command_and_events(tmp_path):
         json.dumps({"type": "turn.completed"}),
     ]
     ev = list(p.events(lines))
-    assert [e["kind"] for e in ev] == ["session", "tool", "text", "text", "result"]   # no usage, no model: no meta
+    assert [e["kind"] for e in ev] == ["session", "tool", "text", "retry", "result"]   # no usage, no model: no meta
     assert ev[-1]["text"] == "Hello"
     failed = list(p.events([json.dumps({"type": "turn.failed", "error": {"message": "quota"}})]))
     assert failed == [{"kind": "result", "ok": False, "text": "quota"}]
@@ -226,7 +226,8 @@ def test_every_turn_says_where_the_kit_lives_and_how_to_import_it(tmp_path, monk
     claude = providers.Claude("/usr/bin/bombadil-os-mcp").command(providers.Turn("hi", session_id="s"), tmp_path)
     assert claude[claude.index("--append-system-prompt") + 1] == prompt        # resumed turns get it too
     codex = providers.Codex("/usr/bin/bombadil-os-mcp").command(providers.Turn("hi", session_id="s"), tmp_path)
-    assert f"developer_instructions={json.dumps(prompt)}" in codex
+    # The same prompt, with what is true of Codex alone ahead of the voice.
+    assert f"developer_instructions={json.dumps(providers.system_prompt('codex', providers.CODEX_PROMPT))}" in codex
 
 
 def test_kit_paths_on_this_checkout_exist():
@@ -449,9 +450,11 @@ def test_codex_sends_the_whole_plan_on_every_change():
     plan[2]["completed"] = True
     done = list(p.parse(_todo_list("item.updated", plan)))
     assert [t["status"] for t in done[0]["input"]["todos"]] == ["completed"] * 3
-    # The list Codex closes the turn with is the final one.
-    closed = list(p.parse(_todo_list("item.completed", plan)))
-    assert [t["status"] for t in closed[0]["input"]["todos"]] == ["completed"] * 3
+    # The list Codex closes the turn with is the one already sent: it is not sent again, or it would take the
+    # reply's place on the line. A closing list that differs is.
+    assert list(p.parse(_todo_list("item.completed", plan))) == []
+    plan[2]["completed"] = False
+    assert list(p.parse(_todo_list("item.completed", plan)))[0]["input"]["todos"][2]["status"] == "in_progress"
 
 
 @pytest.mark.parametrize("items", [[], None, "nope", [3, None]])
@@ -638,3 +641,8 @@ def test_the_shell_and_the_fake_provider_say_nothing_about_themselves():
     fake = providers.Fake("x")
     fake.command(providers.Turn("hi"), Path("/tmp"))
     assert not _metas(list(fake.events(["hi"])))
+
+
+def test_codex_waits_longer_for_a_tool_than_an_undo_may_take():
+    """A slow "undo" read as failed would be tried again, and take back one turn more."""
+    assert providers.TOOL_TIMEOUT_SEC > homeundo.HELPER_SECONDS

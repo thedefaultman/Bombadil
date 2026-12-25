@@ -695,6 +695,12 @@ class Broker:
         if self._told is not None and self._told[0] == turn:
             self._notes, self._told = [self._told[1], *self._notes][-NOTES_MAX:], None
 
+    def asked_for(self, url) -> None:
+        """The model asked for `url` when the conversation had read nothing of anybody else's: that address, letter for
+        letter, is as good as a typed one from then on."""
+        with contextlib.suppress(Refused):
+            self._talk.saw([str(_wanted_address(url))])
+
     @property
     def taken_over(self) -> bool:
         """Has the person the browser, in this turn or since the last one?"""
