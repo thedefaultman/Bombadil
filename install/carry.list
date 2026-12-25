@@ -6,6 +6,8 @@
 .claude
 .claude.json
 .codex
+# Skills the person had made for the AI. Codex reads them from here.
+.agents
 .config/bombadil
 # The desk's places, and what Tips has taught (the days of use, the tips tried), so the first week does not begin
 # again on the disk. The log of turns and the conversation stay with the live session.

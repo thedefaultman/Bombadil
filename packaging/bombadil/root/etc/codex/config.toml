@@ -1,10 +1,17 @@
 # Codex on Bombadil, the system layer: ~/.codex/config.toml sits above it, so a person's own
 # settings win, and a change here reaches installed machines with the package (a skel copy
 # never updates, and Codex writes project trust into the user's file).
-# `notify` tells the dots beside the pill when a turn is done, and the terminal notification
-# goes out as OSC 9 (zellij passes it on to foot).
+# `notify` tells the dots beside the pill that a `/review` is done (every other turn ends with the
+# Stop hook of requirements.toml), and the terminal notification goes out as OSC 9 (zellij passes it
+# on to foot).
 notify = ["bombadil-signal", "codex-notify"]
 check_for_update_on_startup = false
 
 [tui]
 notification_method = "osc9"
+
+[features]
+# A `codex` typed into a terminal would otherwise start a shared daemon (and an updater beside it)
+# that outlives the window, goes on working, and keeps the first terminal's environment for every
+# later one. With this off, closing the window ends its work and its hooks report as themselves.
+daemon_auto_start = false

@@ -36,8 +36,11 @@ ANSWER_WAIT_POLLS = 2     # polls to let the screen redraw after an answer, befo
 
 URL = re.compile(r"https://claude\.(?:ai|com)/code(?:/|\?)\S+")
 TRUST = re.compile(r"Trust\b.*\[y/N\]", re.I)
-SIGN_IN = ("Sign in to Claude first (say “sign in” in the pill, or run `bombadil signin claude`), then try again. "
-           "Remote control needs a claude.ai account; an API key does not work.")
+# Never `bombadil signin claude`: with another AI chosen it switches this computer to Claude. `claude auth login`
+# signs Claude Code in and changes nothing else.
+SIGN_IN = ("Sign in to Claude first: run `claude auth login` in a terminal, then try again. Remote control is "
+           "part of Claude Code, so it needs a claude.ai account (an API key does not work) whichever AI you use, "
+           "and your AI stays as it is.")
 # What the program says when it cannot start, and the plain thing to do about it. First match wins.
 PROBLEMS = [
     (re.compile(r"not signed in|must be logged in|requires? claude\.ai subscription|auth login|full-scope|/login", re.I), SIGN_IN),

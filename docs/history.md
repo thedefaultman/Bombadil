@@ -146,6 +146,7 @@ The current state is in [the roadmap](roadmap.md) and the plan is in the design 
   - `MODE=recover` of `scripts/test-vm.sh` installs, breaks the installed desktop and watches it go back.
   See [a start that fails](architecture/recovery.md).
 - Notes, piece 5 of Bombadil at work: a line that starts with `note:` is written to a plain file in `~/Notes`, the meeting's or today's, with no model and with its own Undo (`note` alone shows it). See [notes](architecture/notes.md).
+- Documents, piece 7: the metric twins of Calibri and Cambria and the Word, Excel and PDF libraries on the image, LibreOffice and pandoc on first need, and a skill that keeps the agent from writing over a file the person has. See [documents](architecture/documents.md).
 
 ## In flight
 

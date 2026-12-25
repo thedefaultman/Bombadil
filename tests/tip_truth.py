@@ -143,7 +143,7 @@ def launched(said, home, monkeypatch):
     """The launcher's words for what it does: its lines while it works, what it answers, and where words go."""
     routes = {}
     for words in ("How am I connected?", "Where did my disk go?", "How's the machine?", "pause Claude",
-                  "resume claude", "undo", "desk", "widgets", "brain", "where did this come from?", "today",
+                  "resume Claude", "undo", "desk", "widgets", "brain", "where did this come from?", "today",
                   "this computer", "lock", "set a password", "bluetooth"):
         routes[words] = launcher.match(words, [SimpleNamespace(name="tickets", title="Tickets")], busy=True)
     said.routes = routes

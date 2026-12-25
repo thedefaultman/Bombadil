@@ -105,3 +105,10 @@ kernel-modules-hook
 archinstall
 mkinitcpio
 mkinitcpio-archiso
+# documents: the metric twins of Calibri and Cambria, and the libraries the agent writes Word, Excel and PDF files
+# with; LibreOffice and pandoc come on first need (docs/architecture/documents.md)
+ttf-carlito
+ttf-caladea
+python-docx
+python-openpyxl
+python-pypdf
