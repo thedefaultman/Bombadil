@@ -1454,10 +1454,21 @@ async def test_a_link_of_the_turns_own_on_a_real_page_is_no_takeover_and_none_co
 
 DAEMON = """
 import sys
-sys.path[:0] = {paths!r}
+sys.path.insert(0, {src!r})
 from bombadil import agentd, providers
-from test_agentd import Scripted
-providers.get = lambda name, model=None: Scripted({script!r})
+
+
+class Scripted(providers.Claude):     # (not test_agentd's, which needs pytest: that may be in the real home)
+    installed = True
+
+    def command(self, turn, workdir):
+        return ["python3", "-c", {script!r}]
+
+    def signed_in(self):
+        return True
+
+
+providers.get = lambda name, model=None: Scripted("x")
 sys.exit(agentd.main([]))
 """
 
@@ -1467,14 +1478,14 @@ sys.exit(agentd.main([]))
 async def test_agentd_exits_on_sigterm_with_a_watch_open_and_lets_go_of_the_page(browserd, home, state):
     """The watch is a call that is open for twenty seconds at a time. An agentd that waited for it would be killed by
     systemd, and the page would keep its frame until the hand's lease ran out."""
-    here = Path(__file__).resolve().parent
-    code = DAEMON.format(paths=[str(here), str(here.parent / "src")], script=WAITS)
+    code = DAEMON.format(src=str(Path(__file__).resolve().parents[1] / "src"), script=WAITS)
     env = {**os.environ, "BOMBADIL_PROVIDER": "claude"}
     proc = subprocess.Popen(  # noqa: ASYNC220 - it only starts it
         [sys.executable, "-c", code], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     try:
         sock = home / "run" / "agentd.sock"
-        await until(sock.exists, 20)
+        await until(lambda: sock.exists() or proc.poll() is not None, 20)
+        assert proc.poll() is None, proc.stderr.read().decode()
         for left in range(100, -1, -1):
             try:
                 r, w = await _client(sock)

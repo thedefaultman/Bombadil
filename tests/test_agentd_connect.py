@@ -354,7 +354,7 @@ async def test_reply_edit_shown_and_press_make_exactly_one_perform_and_a_receipt
     server, r, w = await _start(d)
     other_r, other_w = await _another(d)
     await watching(connect)
-    connect.push({"push": "message", "message": M})
+    connect.push({"push": "message", "message": message()})     # (new: M is as old as this file's import)
     n = await notice(r, "Priya Shah in #launch: Legal just signed off")
     assert n["source"] == "connect" and [a["id"] for a in n["actions"]] == ["reply", "open"]
     await notice(other_r, "Priya Shah in #launch")                         # every bar hears it
@@ -579,7 +579,7 @@ async def test_a_bar_that_connects_while_a_card_is_open_is_given_it_as_it_is_now
     d, _ = make()
     server, r, w = await _start(d)
     await watching(connect)
-    connect.push({"push": "message", "message": M})
+    connect.push({"push": "message", "message": message()})     # (new: M is as old as this file's import)
     n = await notice(r, "Priya Shah")
     await _say(w, {"type": "notice_action", "id": n["id"], "action": "reply"})
     pid = (await card(r, lambda c: c["type"] == "message"))["reply"]["proposal"]
