@@ -28,7 +28,7 @@ Everything about how Bombadil is designed, how it is built and how to build on i
 | The browser panel and signing in | Partly shipped | [browser and sign-in](architecture/browser-and-signin.md) |
 | The machine's hands in the browser: it clicks and types while the person watches, moving the mouse takes over, and a button that reaches other people waits for the person | Partly shipped | [browser hands](architecture/browser-hands.md), contract [CONNECT.md](CONNECT.md#the-browser-hands) |
 | Diagrams and reasons above the pill | Partly shipped | [cards and pictures](architecture/cards-and-pictures.md) |
-| Undo | Partly shipped | [restore points](architecture/restore-points.md) |
+| Undo | Partly shipped | [restore points](architecture/restore-points.md), [undo for your own files](architecture/home-undo.md) |
 | A start that fails goes back by itself, and the disk's recovery key on a card | Shipped | [a start that fails](architecture/recovery.md) |
 | The image, the installer, boot | Shipped | [ISO and install](architecture/iso-and-install.md) |
 | How Bombadil's updates are signed and reach an installed computer: the key, the testing and stable channels, and the install image's release | Partly shipped | [releases](architecture/releases.md) |
@@ -46,6 +46,7 @@ Everything about how Bombadil is designed, how it is built and how to build on i
 | Slack and the work tools (Notion, Linear, Jira, Todoist, ClickUp) as one line and one card, a reply or a ticket that leaves only on the person's press, and a service of its own that keeps the keys | Shipped | [connect](architecture/connect.md), contract [CONNECT.md](CONNECT.md) |
 | The day, from the word `today`: the person's meetings and what is due as one card with a Join button, from calendars connected by their private link and kept as a copy on the machine, and one line before each meeting with Join and Brief me | Partly shipped | [today and the calendar](architecture/calendar.md), contract [CALENDAR.md](CALENDAR.md) |
 | A line that starts with `note:` kept in a plain file with no model: the meeting's, or today's | Shipped | [notes](architecture/notes.md) |
+| Letters, budgets and PDFs written and changed on the machine, a changed copy beside the original | Partly shipped | [documents](architecture/documents.md) |
 | When the AI's plan runs out | Partly shipped | [poor man switch](architecture/poor-man-switch.md) |
 | Bombadil installed on a disk, encrypted or plain: the guided, planned and whole-disk install, the refresh that keeps the home folder, the GRUB screen and remote control, and Bombadil as a pacman package that an installed machine updates with `pacman -Syu` (what it owns, the migrate and homefix steps, the config split, versions), and [updates as a turn](architecture/updates.md); the install card is designed | Partly shipped | [installed OS](architecture/installed-os.md) |
 | What the desktop costs when nothing is happening, and the watch that keeps it low | Shipped | [idle cost](architecture/idle-cost.md), contract [IDLE-COST.md](IDLE-COST.md) |

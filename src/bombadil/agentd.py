@@ -324,7 +324,8 @@ look at the state. It is kept per provider in rest.json (state directory), which
 The bar also says hello ("bar", "presence", "welcomed", "persona") for the welcome line and the name and
 voice card; voice.py holds those messages and what agentd answers.
 
-Every turn: say turn_start, snapshot the system (undo point), run one provider CLI turn with
+Every turn: say turn_start, snapshot the system and /home (undo points; /home again after the turn),
+run one provider CLI turn with
 the os-mcp server attached in its own scope, stream its events, log the turn. Launcher words
 (apps, panels, undo, stop) are handled here at once and never wait for the model.
 
@@ -354,9 +355,9 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 
-from . import (agenda, autopilot, browser, cards, config, dev, finder, greet, holding, homefix, hypr, launcher, narrate,
-               notes, notifications, outbox, paths, persona, procs, providers, recovery_card, rest, routines, signin,
-               snapshots, sysmap, version, voice, watch)
+from . import (agenda, autopilot, browser, cards, config, dev, finder, greet, holding, homefix, homeundo, hypr,
+               launcher, narrate, notes, notifications, outbox, paths, persona, procs, providers, recovery_card, rest,
+               routines, signin, snapshots, sysmap, version, voice, watch)
 from . import updates
 from .autopilot import Autopilot
 from .awake import Awake, jobs_work, sessions_work
@@ -518,7 +519,7 @@ class AgentD:
                  jobs: Jobs | None = None, chosen: bool = True, auto_signin: bool = False, panel=None,
                  vitals: Vitals | None = None, sessions: dev.Dev | None = None, away: Away | None = None,
                  tips: Tips | None = None, loop_service: bool = False, standing: Standing | None = None,
-                 memory: Memory | None = None,
+                 files: homeundo.HomeUndo | None = None, memory: Memory | None = None,
                  stay_awake: bool = False):
         self.provider = provider
         # What it knows about the person. Its links into the AIs' own files are made on an installed system only.
@@ -546,7 +547,10 @@ class AgentD:
         self._dev_dirty = False
         self._dev_last: dict | None = None
         self._signals: asyncio.Queue = asyncio.Queue()
-        self.launcher = launch or launcher.Launcher(snaps=self.snaps, desk=self.desk, sessions=self.dev)
+        self.launcher = launch or launcher.Launcher(snaps=self.snaps, desk=self.desk, sessions=self.dev, files=files)
+        # Undo for the user's own files (homeundo.py); None leaves them alone.
+        self.files = files if files is not None else getattr(self.launcher, "files", None)
+        self._home_pre: snapshots.Snapshot | None = None     # the /home restore point of the turn that runs now
         self.stopper = stopper or procs.Stopper()
         self.clients: dict[asyncio.StreamWriter, asyncio.Queue] = {}
         self.session_id: str | None = None
@@ -562,6 +566,7 @@ class AgentD:
         self.current: int | None = None
         self.workdir = paths.state_dir()
         self.stopping = False
+        self._stop_task: asyncio.Task | None = None  # ending what the stopped turn started
         self.narrator: narrate.Narrator | None = None
         self.plan_msg: dict | None = None           # the running turn's latest plan event
         self.asked_by: dict[int, str] = {}          # queued turn -> who asked, when not the person typing
@@ -572,6 +577,8 @@ class AgentD:
         # "undo" is about it (no restore point of /home is behind a note, and none of the machine's is about it). No
         # note is one that did not happen: its "undo" says so, and only the one after it is the machine's.
         self._last_note: tuple[notes.Note | None, tuple[int, int, float]] | None = None
+        # The note that was last taken back, and the moment of it: a typed "redo" right after writes it again.
+        self._note_taken: tuple[notes.Note, tuple[int, int, float]] | None = None
         self._acts = 0         # what the person has typed or pressed, as it came in (a typed "undo" and "note" aside)
         self._edges = 0        # turns that have started or ended, but for one that "undo" itself had to stop
         self._undoing = False  # True while it stops that one
@@ -2799,6 +2806,18 @@ class AgentD:
             out += f" What I had forgotten then is back ({back} thing{'s' if back > 1 else ''})."
         return out
 
+    async def _memory_redone(self, turns) -> str:
+        """Redo put these turns back: what they learned and forgot comes back with them. A sentence for the line."""
+        try:
+            back, forgot = await asyncio.to_thread(self.memory.redone, turns)
+        except OSError as e:
+            print(f"agentd: memory: {type(e).__name__}: {e}", file=sys.stderr)
+            return ""
+        out = f" What I learned then is back ({back} thing{'s' if back > 1 else ''})." if back else ""
+        if forgot:
+            out += f" I also forgot {forgot} thing{'s' if forgot > 1 else ''} again that I had forgotten then."
+        return out
+
     async def _holding_rows(self) -> list[dict]:
         """What the holding card says, from what the machine has recorded: no model, and nothing somebody else wrote
         except what waits for the person's Keep (holding.as_text leaves that out for the agent)."""
@@ -2953,6 +2972,10 @@ class AgentD:
             return
         if action.kind == "undo" and mark is not None and await self._note_undo(typed, mark):
             return
+        if action.kind == "undo":
+            self._note_taken = None     # a "redo" from here on is about this undo
+        if action.kind == "redo" and mark is not None and await self._note_redo(typed, mark):
+            return
         if action.kind in ("update", "updates"):
             if action.kind == "update":
                 await self._queue_update()
@@ -2990,12 +3013,18 @@ class AgentD:
         if action.kind == "voice":
             await self.voice.word(typed)
             return
-        if action.kind in ("undo", "restart", "shutdown") and self._installing():
+        if action.kind in ("undo", "redo", "restart", "shutdown") and self._installing():
             # Neither undo nor the power can wait behind an install that Stop cannot end: say so, and do nothing.
             await self.event("local", turn=None, action=action.kind, phase="done", ok=False,
                              text=update_turn.INSTALLING)
             return
-        if action.kind in ("undo", "restart", "shutdown"):
+        if action.kind == "redo" and self.current is not None:
+            # "redo" takes an undo back; it never ends the turn that is running to do it.
+            text = "Redo waits until this turn ends (or say stop)." \
+                if await asyncio.to_thread(self.launcher.can_redo) else "Nothing to redo."
+            await self.event("local", turn=None, action="redo", phase="done", ok=False, text=text)
+            return
+        if action.kind in ("undo", "redo", "restart", "shutdown"):
             # Undo takes back the turn that is running too, so end it first, and start no
             # queued turn until the undo is done: it would take that turn's snapshot instead.
             self._hold += 1
@@ -3038,19 +3067,27 @@ class AgentD:
         ok, text = await self._run_action(action)
         if action.kind == "restart" and not ok:
             self.voice.forget_restart()
+        extra = {}
         if ok and action.kind == "undo":
-            # What those turns had kept lives in the home folder, where no restore point reaches.
+            # What those turns had kept lives in Bombadil's own state, which putting files back leaves alone.
             turns = self.launcher.undone_turns()
             gone = await self.autopilot.undone(turns)
             if gone:
                 text += f" Gone from Autopilot: {', '.join(gone)}."
+                await asyncio.to_thread(self.launcher.note_gone, gone)
             text += await self._memory_undone(turns)
-            if self.away.up and self.away.undoes(await asyncio.to_thread(self.launcher.undoes)):
-                await self.broadcast(self.away.message())
+        if ok and action.kind == "redo":
+            text += await self._memory_redone(self.launcher.redone_turns())
+        if (action.kind in ("undo", "redo") and self.launcher.offer_redo
+                and await asyncio.to_thread(self.launcher.can_redo)):
+            extra["redo"] = True      # the pill puts a Redo button on the line (also after one that went wrong)
+        if (ok and action.kind in ("undo", "redo") and self.away.up
+                and self.away.undoes(await asyncio.to_thread(self.launcher.undoes))):
+            await self.broadcast(self.away.message())
         if ok and bye:
             text = bye
         await self.event("local", turn=None, action=action.kind, target=action.target, verb=action.verb,
-                         phase="done", ok=ok, text=text)
+                         phase="done", ok=ok, text=text, **extra)
         if ok:
             # The brain's answers quote page titles, which whoever made the page wrote: the
             # model hears that it was asked, not what it said.
@@ -3161,6 +3198,41 @@ class AgentD:
                             **_local_keys(launcher.Action("note", "", "take"), "take", "typed")})
         return True
 
+    async def _note_redo(self, typed: str, mark: tuple[int, int, float]) -> bool:
+        """A typed "redo" right after a note was taken back writes it again, and the machine is not touched. Right
+        after is what it is for "undo" (_note_undo), with this "redo" the only thing done since. True when it was
+        that."""
+        async with self._noting:     # one still being taken back is the one "redo" means
+            taken = self._note_taken
+        if taken is None:
+            return False
+        note, back = taken
+        if mark[:2] != (back[0] + 1, back[1]) or mark[2] - back[2] > notes.RIGHT_AFTER:
+            return False
+        self._note_taken = None
+        extra = {}
+        try:
+            async with self._noting:
+                again = await asyncio.to_thread(notes.put_back, note)
+        except OSError as e:
+            why = getattr(e, "strerror", None) or launcher._reason(e)
+            ok, text = False, f"Could not write that note again: {why}."
+            logged = "Could not write that note again."
+            self._last_note = (None, mark)      # one that did not happen: the next "undo" says so
+        else:
+            self._noted[again.id] = again
+            self._last_note = (again, mark)     # "undo" now takes it out again
+            ok, text, logged = True, f"Noted in {again.name} again.", "Noted again."
+            extra["undo_msg"] = {"type": "note", "op": "undo", "id": again.id}
+        await self.event("local", turn=None, action="note", verb="add", target="", phase="done", ok=ok, text=text,
+                         teaches=False, **extra)
+        if ok:
+            self.notes.append("they wrote that note in ~/Notes again")
+            self.notes = self.notes[-10:]
+        self._log_line({"t": time.time(), "kind": "local", "prompt": typed, "action": "note", "target": "",
+                        "result": logged, "ok": ok, **_local_keys(launcher.Action("note", "", "add"), "add", "typed")})
+        return True
+
     async def _note_back(self, note: notes.Note, typed: str, via: str, mark: tuple[int, int, float]):
         """Take one note out of its file, with the line's Undo or with "undo"."""
         try:
@@ -3175,6 +3247,7 @@ class AgentD:
             self._last_note = (None, mark)
         else:
             ok, text, logged = True, f"Took it out of {note.name}.", "Took the note back."
+            self._note_taken = (note, mark)
             if self._last_note is not None and self._last_note[0] is not None and self._last_note[0].id == note.id:
                 self._last_note = None
         await self.event("local", turn=None, action="note", verb="take", target="", phase="done", ok=ok, text=text,
@@ -3386,7 +3459,7 @@ class AgentD:
         self._stopped_kept = self.narrator.stopped_line(plain=True) if self.narrator else "Stopped."
         self.hands.stop()   # the pointer stops now, whatever the CLI does with its signal
         if self.proc is not None:
-            self._background(self._stop_proc(self.proc, self._unit))
+            self._stop_task = self._background(self._stop_proc(self.proc, self._unit))
         await self.event("status", text="Stopping", risk=None, command=None, source="step")
         return True
 
@@ -4384,6 +4457,7 @@ class AgentD:
                 await self._wake.wait()
             turn_id, prompt = item
             self.stopping = False
+            self._stop_task = None
             self._stopped_line = self._stopped_kept = ""
             self.proc = None
             self._unit = None
@@ -4438,6 +4512,7 @@ class AgentD:
                 await self.event("error", text=f"{type(e).__name__}: {e}")
                 await self.event("turn_end", seconds=0, stopped=self.stopping)
             finally:
+                await self._home_after()      # a turn that fell over still gets its second restore point
                 stopped = self.stopping
                 self.current = None
                 self.awake.look()
@@ -4525,6 +4600,7 @@ class AgentD:
         self.turn_prompt = None if asked_by or origin == "loop" else prompt
         started = time.time()
         self.narrator = narrator = narrate.Narrator()
+        narrator.folder_unsaid = not shell and self._turn_provider.name == "codex"
         if not shell and routine is None:
             narrator.note_prompt(prompt)   # a [Screen] block or a coding session's request came in with it
         log = paths.state_dir() / "turns" / f"{int(started * 1000)}-{self.current}.jsonl"
@@ -4593,6 +4669,8 @@ class AgentD:
                 await self.event("snapshot", number=snap.number)
                 if chain is not None:
                     chain.snapshot = snap      # one that waited for the AI takes it now, for those after it too
+        await self._home_before(n, snap, shown)
+        narrator.files_undone = self._home_pre is not None
         if chain is not None and chain.opening:
             await self.event("status", text=chain.opening, risk=None, command=None, source="step")
             chain.opening, self._quiet_until = "", time.monotonic() + 4
@@ -4602,6 +4680,7 @@ class AgentD:
             if update:
                 line = update_turn.STOPPED_EARLY
             await self._drop_after(self.current)
+            await self._home_after()
             await self.event("turn_end", seconds=round(time.time() - started, 1), summary="", changed=False,
                              irreversible=False, stopped=True, line=line, read=narrator.read_list())
             self._outcome = (None, "", str(log))
@@ -4672,7 +4751,7 @@ class AgentD:
         self._poke(kind="turn_start", n=n, unit=self._unit, prompt=shown, t=started)
         if self.stopping:
             # Stop came while the CLI was being started.
-            self._background(self._stop_proc(proc, self._unit))
+            self._stop_task = self._background(self._stop_proc(proc, self._unit))
         elif not shell:
             # Replace "Saving a restore point": the CLI is up and the next word is the provider's.
             await self._step_line(f"Waiting for {self.provider.name.capitalize()}")
@@ -4714,7 +4793,8 @@ class AgentD:
             if (limit is not None and now - state["offline"] > limit and not state["gave_up"] and not self.stopping
                     and not self._installing()):
                 state["gave_up"] = True
-                self._background(self._stop_proc(proc, self._unit))
+                # (As Stop does: the second restore point of /home waits for the processes to be gone.)
+                self._stop_task = self._background(self._stop_proc(proc, self._unit))
 
         async def pump():
             async for raw in proc.stdout:
@@ -4813,6 +4893,7 @@ class AgentD:
             stderr.cancel()
             if quiet_watch:
                 quiet_watch.cancel()
+            await self._home_after()      # before the line says it is over: "undo" may come at once
             stopped = self.stopping
             summary = narrator.summary()
             ends = {}
@@ -4877,6 +4958,39 @@ class AgentD:
         self._save_state()
         return f"{said} (the previous conversation is gone; the next prompt starts a new one)"
 
+    async def _home_before(self, n: int, snap, shown: str):
+        """The restore point of /home before a turn, which "undo" compares with the one after it (homeundo.py)."""
+        self._home_pre = None
+        if snap is None or self.files is None or not self.files.available:
+            return
+        description = f"turn:{n}: {shown[:60]}"
+        try:
+            number = await asyncio.to_thread(self.files.before, n, snap.number, description)
+        except (OSError, ValueError, subprocess.CalledProcessError) as e:
+            said = (getattr(e, "stderr", "") or str(e)).strip()[-200:]
+            await self.event("error", text=f"your files cannot be put back after this turn: snapper failed ({said})")
+            return
+        if number is not None:
+            self._home_pre = snapshots.Snapshot(number, description)
+
+    async def _home_after(self):
+        """The restore point of /home after the turn: once, whichever way the turn ended."""
+        pre, self._home_pre = self._home_pre, None
+        if pre is None:
+            return
+        if self._stop_task is not None:
+            # What Stop is still ending (a job the CLI left behind) would write past the second restore point, and
+            # "undo", which may come at once, would leave that. Not for ever: the point matters more.
+            await asyncio.wait({self._stop_task}, timeout=60)
+            self._stop_task = None
+        try:
+            await asyncio.to_thread(self.files.after, pre.number, pre.description)
+        except (OSError, ValueError, subprocess.CalledProcessError) as e:
+            said = (getattr(e, "stderr", "") or str(e)).strip()[-200:]
+            await self.event("error", text="your files cannot be put back after this turn: snapper failed "
+                                           f"({said}). Restore point {pre.number} of your home folder still has "
+                                           "them as they were before it.")
+
     async def _on_event(self, ev, turn, result, pending_session, reported_error):
         kind = ev["kind"]
         if self._limit is not None and kind in ("error", "result"):
@@ -4906,7 +5020,7 @@ class AgentD:
                 # The CLI is waiting out the account's limit instead of ending the turn: end it for it.
                 await self._refused(found)
                 if self.proc is not None and self.proc.returncode is None:
-                    self._background(self._stop_proc(self.proc, self._unit))
+                    self._stop_task = self._background(self._stop_proc(self.proc, self._unit))
                 return pending_session, True
             return pending_session, reported_error
         if kind == "tool":
@@ -5545,8 +5659,9 @@ def main(argv: list[str] | None = None) -> int:
     snaps = snapshots.Snapshots() if cfg.snapshots else _NoSnapshots()
     # Picked means the user chose (first boot asks in the pill) or the environment says so.
     chosen = cfg.configured or bool(os.environ.get("BOMBADIL_PROVIDER"))
+    files = homeundo.HomeUndo() if cfg.snapshots else None
     daemon = AgentD(provider, snaps, explain=cfg.explain, chosen=chosen, auto_signin=True, loop_service=True,
-                    stay_awake=True)
+                    files=files, stay_awake=True)
     print(f"agentd: {provider.name} on {daemon.socket_path}", file=sys.stderr)
 
     async def run():

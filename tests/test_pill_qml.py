@@ -433,6 +433,38 @@ def test_undo_on_the_line_does_not_also_open_details(bar):
     assert bar.sent[-1] == {"type": "details", "turn": 1}
 
 
+def test_an_undo_that_can_be_taken_back_has_a_redo_button(bar):
+    bar.send(kind="local", turn=None, action="undo", phase="done", ok=True, redo=True,
+             text="Undone: notes.md is as it was before “tidy”. System files follow when you restart.")
+    assert bar.shown("redoButton") and not bar.shown("undoButton") and not bar.shown("detailsButton")
+    bar.pump(0.3)                       # the line grows to two lines
+    bar.snap("undone-with-redo")
+    before = len(bar.sent)
+    bar.click("redoButton")
+    assert bar.sent[before:] == [{"type": "local", "action": "redo"}]
+    assert not bar.shown("redoButton")
+    bar.send(kind="local", turn=None, action="redo", phase="done", ok=True, text="Redone.")
+    assert bar.text() == "Redone." and not bar.shown("redoButton") and not bar.shown("closingRow")
+
+
+def test_what_undo_says_is_never_cut_short(bar):
+    text = ("Undone: Documents/plan.txt, notes.md, budget.ods and 4 more are as they were before “tidy the folders”. "
+            "System files follow when you restart. Left draft.txt alone: changed since. Left a.db and b.db alone: "
+            "a program has them open. Left todo.txt alone: you or an app wrote it meanwhile. "
+            "Could not put back photos.zip. Gone from Autopilot: Morning mail.") * 2
+    bar.send(kind="local", turn=None, action="undo", phase="done", ok=True, redo=True, text=text)
+    bar.pump(0.3)
+    bar.snap("undone-long")
+    line = bar.item("line")
+    assert line.property("lineCount") > 4 and not line.property("truncated")
+    assert bar.shown("redoButton")
+
+
+def test_an_undo_with_nothing_to_take_back_has_no_redo_button(bar):
+    bar.send(kind="local", turn=None, action="undo", phase="done", ok=True, text="Already undone.")
+    assert not bar.shown("redoButton") and not bar.shown("closingRow")
+
+
 def test_details_hands_the_keyboard_to_the_drawer_and_esc_closes_it(bar):
     bar.call("submit", "install ffmpeg")
     bar.send(kind="turn_start", turn=1, prompt="install ffmpeg")
@@ -714,6 +746,16 @@ def test_undo_while_disconnected_keeps_the_line_and_says_why(bar):
     bar.send(kind="queued", turn=5, prompt="later")
     bar.call("unqueue", 5)
     assert len(bar.items("queuedChip")) == 1   # the chip stays: nothing was taken back
+
+
+def test_redo_while_disconnected_keeps_the_button_and_says_why(bar):
+    bar.send(kind="local", turn=None, action="undo", phase="done", ok=True, redo=True,
+             text="Undone: notes.md is as it was before “tidy”. System files follow when you restart.")
+    bar.call("lost")
+    before = len(bar.sent)
+    bar.click("redoButton")
+    assert len(bar.sent) == before
+    assert bar.text() == "Not connected to the agent yet."
 
 
 def test_exact_words_are_the_launchers_own(bar):

@@ -60,6 +60,14 @@ def _argv(entry) -> list[str]:
     return str(cmd).split()
 
 
+def _is_undo(entry) -> bool:
+    """Is this entry Bombadil's helper that puts files back (homefiles.py), or the sudo that runs it?"""
+    argv = [a.rsplit("/", 1)[-1] for a in _argv(entry)]
+    while argv and (argv[0] == "sudo" or argv[0].startswith(("-", "python"))):
+        argv = argv[1:]
+    return bool(argv) and argv[0] == "bombadil-home-files"
+
+
 def _app_from_chain(chain: list) -> str | None:
     """`bombadil-app run <name>`, started directly or as `python3 …/bombadil-app run <name>`."""
     for entry in chain:
@@ -122,6 +130,8 @@ def from_event(ev: dict, sessions: Sessions | None = None) -> Actor:
         m = TURN_SCOPE.match(p)
         if m:
             return Actor("turn", f"unit:{p.removesuffix('.scope')}", comm)
+    if ev.get("uid") == 0 and any(_is_undo(entry) for entry in chain):
+        return Actor("system", "", comm)     # undo or redo putting files back: nobody's save
     # Slices are named by their whole path (bombadil-dev-latchkey.slice lives inside
     # bombadil-dev.slice), so the outermost bombadil-dev-* slice names the project.
     slice_part = next((p for p in parts if DEV_SLICE.match(p)), None)

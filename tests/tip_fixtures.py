@@ -192,7 +192,7 @@ FOLDS = {
     ],
 }
 
-# The reply to undo as the code says it: 112 characters, which the real line wraps to a few lines.
+# The reply to undo as the code says it: 153 characters, which the real line wraps to a few lines.
 UNDO = {
     "id": "fixture-undo", "line": "Say undo to go back a step.", "words": "undo", "marks": ["undo"],
     "captions": ["You say undo", "It goes back", "Files return"],
@@ -200,7 +200,8 @@ UNDO = {
         {"type": "undo"},
         {"key": "enter", "phase": 1},
         {"stone": "done", "line": "Undone. System files go back to before \u201cinstall htop\u201d when you restart. "
-                                  "Your home folder and apps stay as they are.", "tag": "template", "phase": 2},
+                                  "No file of yours needed putting back; projects and apps\u2019 data are never put back.",
+         "tag": "template", "phase": 2},
     ],
 }
 

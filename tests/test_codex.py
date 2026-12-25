@@ -6,7 +6,7 @@ import asyncio
 import json
 
 import pytest
-from test_agentd import ScriptedCodex, _ask, _read_until, _start
+from test_agentd import RecordingFiles, RecordingSnaps, ScriptedCodex, _ask, _read_until, _start
 
 from bombadil import agentd, providers
 from bombadil.loop import refine
@@ -435,3 +435,45 @@ def test_the_gap_that_means_it_got_through_outlasts_the_longest_wait_between_two
 
 def test_the_offline_wait_is_only_codexs(codex):
     assert codex.offline_limit == 180.0 and providers.Claude("x").offline_limit is None
+
+
+@pytest.mark.asyncio
+async def test_a_turn_ended_for_the_network_takes_the_second_restore_point_after_its_processes(home, monkeypatch):
+    """As after Stop: what is still being ended could write after it, and "undo" would leave that."""
+    snaps = RecordingSnaps()
+    end = agentd.AgentD._stop_proc
+
+    async def slow(self, proc, unit):
+        await end(self, proc, unit)
+        await asyncio.sleep(0.5)        # something it left behind is still being ended
+        snaps.log.append(("ended",))
+
+    monkeypatch.setattr(agentd.AgentD, "_stop_proc", slow)
+    monkeypatch.setattr(agentd, "WATCHDOG_TICK", 0.1)
+    monkeypatch.setattr(ScriptedCodex, "offline_limit", 1.0)
+    script = codex_script(WAITING, then=AGAIN)
+    d = agentd.AgentD(ScriptedCodex(script), snaps, files=RecordingFiles(snaps.log))
+    server, r, w = await _start(d)
+    await _ask(w, "hello")
+    await _read_until(r, "turn_end")
+    assert snaps.log == [("create", 1), ("pre", 101, 1), ("ended",), ("post", 101)]
+    w.close()
+    server.cancel()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("command, marked", [
+    ("rm -r build", True),                  # in a folder of its own, which the stream does not name
+    ("rm -r ~/Documents/old", False),       # restore points of /home hold it
+    ("cd ~/Documents && rm -r old", False),
+])
+async def test_what_codex_deletes_by_a_name_of_its_folder_is_not_taken_to_come_back(home, command, marked):
+    snaps = RecordingSnaps()
+    ran = [began("command_execution", command=command), {"type": "turn.completed"}]
+    d = agentd.AgentD(ScriptedCodex(codex_script(*ran)), snaps, files=RecordingFiles(snaps.log))
+    server, r, w = await _start(d)
+    await _ask(w, "tidy up")
+    msgs = await _read_until(r, "turn_end")
+    assert msgs[-1]["irreversible"] is marked
+    w.close()
+    server.cancel()

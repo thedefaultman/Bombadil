@@ -7,8 +7,10 @@
 #   bombadil-rollback --device DEV N          from another system (the USB stick): DEV is the btrfs
 #                                             device, already unlocked if the disk is encrypted
 #   bombadil-rollback --device DEV refresh    put back the system that a refresh moved aside
-#   bombadil-rollback [--device DEV] undone   put back what the last way back took away (@.undone-*), say
-#                                             after the computer went back by itself from a start that failed
+#   bombadil-rollback [--device DEV] undone [NAME]
+#                                             put back what the last way back took away (@.undone-*), say
+#                                             after the computer went back by itself from a start that failed.
+#                                             NAME: the one kept under that name instead ("redo", before the restart)
 #
 # --way-back is the early boot's (/usr/lib/initcpio/bombadil/recover): it marks the root it puts in as not yet
 # tried, and one that is put away still untried is kept as @.tried-<time>, which `undone` passes by.
@@ -24,7 +26,7 @@ while [[ "${1:-}" == --* ]]; do
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
-n="${1:?usage: bombadil-rollback [--device DEV] SNAPSHOT_NUMBER|refresh|undone}"
+n="${1:?usage: bombadil-rollback [--device DEV] SNAPSHOT_NUMBER|refresh|undone [NAME]}"
 [[ -n "$dev" ]] || dev="$(findmnt -no SOURCE / | sed 's/\[.*\]$//')"
 [[ -e "$dev" ]] || { echo "$dev is not a device" >&2; exit 1; }
 top="$(mktemp -d)"
@@ -89,16 +91,23 @@ if [[ "$n" == refresh ]]; then
 fi
 
 if [[ "$n" == undone ]]; then
-  # The newest root an undo or a way back kept (the names carry the time, so the last in order is it).
   old=""
-  for d in "$top"/@.undone-*; do
-    [[ -d "$d" ]] && old="${d##*/}"
-  done
+  if [[ -n "${2:-}" ]]; then
+    [[ "$2" == @.undone-* && "$2" != */* && -d "$top/$2" ]] || { echo "no root kept as $2 on $dev" >&2; exit 1; }
+    old="$2"
+  else
+    # The newest root an undo or a way back kept (the names carry the time, so the last in order is it).
+    for d in "$top"/@.undone-*; do
+      [[ -d "$d" ]] && old="${d##*/}"
+    done
+  fi
   [[ -n "$old" ]] || { echo "nothing was undone on $dev" >&2; exit 1; }
   [[ -f "$top/$old/boot/vmlinuz-linux" ]] || { echo "the root kept as $old has no kernel to start" >&2; exit 1; }
+  aside="@.undone-$stamp"
+  while [[ -e "$top/$aside" ]]; do aside="$aside-1"; done     # two in one second keep two
   prepare_root "$old"
-  swap_in @ "$old" "@.undone-$stamp"
-  echo "the root from before the last undo starts next time; this one is kept as @.undone-$stamp"
+  swap_in @ "$old" "$aside"
+  echo "the root from before the last undo starts next time; this one is kept as $aside"
   exit 0
 fi
 
@@ -120,6 +129,7 @@ if [[ -n "$way_back" ]]; then
   [[ ! -e "$top/@/$UNTRIED" ]] || aside="@.tried-$stamp"
   { mkdir -p "$top/$new/${UNTRIED%/*}" && : >"$top/$new/$UNTRIED"; } || echo "could not mark the root as not yet tried" >&2
 fi
+while [[ -e "$top/$aside" ]]; do aside="$aside-1"; done     # two in one second keep two
 prepare_root "$new" "$carry"
 swap_in @ "$new" "$aside"
 echo "root is snapshot $n from the next boot; the previous root is kept as $aside"

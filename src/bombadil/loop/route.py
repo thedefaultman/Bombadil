@@ -294,7 +294,7 @@ def _bash(command: str) -> list[str]:
     cwd: str | None = None
     for argv in narrate._segments(narrate._unwrap(command)):
         words, writes = narrate._strip_redirects(argv)
-        argv, _sudo = narrate._strip_wrappers(words)
+        argv, _sudo, _chdir = narrate._strip_wrappers(words)
         for target in writes:
             if not target.startswith("/dev/"):
                 out += _listed(_area(target))

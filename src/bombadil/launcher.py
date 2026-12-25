@@ -33,12 +33,27 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 
-from . import apps, browser, dev, hardware, hypr, notes, paths, remote, snapshots, sysmap, version
+from . import (
+    apps,
+    browser,
+    dev,
+    hardware,
+    homeundo,
+    hypr,
+    notes,
+    paths,
+    recovery,
+    remote,
+    snapshots,
+    sysmap,
+    version,
+)
 from .brain import client as brain_client
 from .brain import this
 from .connect.cardmake import SERVICE_TITLES
@@ -61,6 +76,7 @@ WIDGET_TITLES = {w.id: w.title for w in WIDGETS.values()}
 CORE_COMMANDS = {
     "stop": ["stop", "cancel", "stop it", "stop that"],
     "undo": ["undo", "undo that", "undo it", "undo the last change"],
+    "redo": ["redo", "redo that", "redo it", "redo the last change"],
     "history": ["history", "rewind"],
     "hide": ["hide", "hide it", "hide that", "hide everything", "put it away", "put that away"],
     "desk": ["desk"],
@@ -787,6 +803,156 @@ def _snapshot_prompt(desc: str) -> str:
     return desc
 
 
+def _turn_snapshot() -> int | None:
+    """The restore point of the turn this runs in, when the agent is the one asking."""
+    number = os.environ.get("BOMBADIL_TURN_SNAPSHOT", "")
+    return int(number) if number.isdigit() else None
+
+
+def _named(files: list[str], most: int = 3) -> str:
+    """Files to say by name, from "<user>/Documents/a.txt": "Documents/a.txt, b.txt and 4 more"."""
+    names = []
+    for path in sorted(files):
+        name = path.split("/", 1)[-1]
+        names.append(name if len(name) <= 48 else "…/" + name.rsplit("/", 1)[-1][-40:])
+    if len(names) > most:
+        return f"{', '.join(names[:most])} and {len(names) - most} more"
+    return " and ".join([", ".join(names[:-1]), names[-1]] if len(names) > 1 else names)
+
+
+def _are(files: list[str], one: str, many: str) -> str:
+    """"notes.md is as it was", "a.txt and b.txt are as they were"."""
+    return f"{_named(files)} {'is ' + one if len(files) == 1 else 'are ' + many}"
+
+
+_BUSY = "a program has it open"      # as homefiles says it: worth another try once the program lets go
+
+# Why something was left, for one file and for several.
+_WHY = {
+    "changed since": ("changed since", "changed since"),
+    "someone else wrote it during the turn": ("you or an app wrote it meanwhile", "you or an app wrote them meanwhile"),
+    "someone else wrote it during the turn, and it is gone": (
+        "you or an app wrote it meanwhile, and it is gone now",
+        "you or an app wrote them meanwhile, and they are gone now"),
+    "a program has it open": ("a program has it open", "a program has them open"),
+    "it holds other files now": ("it holds other files now", "they hold other files now"),
+    "its folder is not there any more": ("its folder is not there any more", "their folders are not there any more"),
+    "it is a volume of its own now": ("it is a disk of its own now", "they are disks of their own now"),
+    "it holds data undo does not move": ("it holds data undo does not move", "they hold data undo does not move"),
+    "it is a git repository with newer changes": ("it is a git repository with newer changes",
+                                                  "they are git repositories with newer changes"),
+    "it was moved from a place undo does not change": ("it was moved from a place undo does not change",
+                                                       "they were moved from a place undo does not change"),
+}
+
+
+def _not_put_back(*outs: "homeundo.Outcome") -> str:
+    """What stayed as it is, and why, as sentences to follow the others."""
+    left, failed, errors = {}, {}, []
+    unsure = any(out.unsure and out.files for out in outs)
+    unended = dict.fromkeys(out.turn for out in outs if out.unended)
+    partly = {out.turn for out in outs if out.unended and out.files}
+    some = any(out.cut or out.files for out in outs)        # some files did go back, or may have
+    for out in outs:
+        left.update(out.left)
+        failed.update(out.failed)
+        if out.error and out.error not in errors:
+            errors.append(out.error)
+    said = ""
+    for why in [*_WHY, *sorted(set(left.values()) - set(_WHY))]:
+        names = [path for path, reason in left.items() if reason == why]
+        if names:
+            one, many = _WHY.get(why, (why, why))
+            said += f" Left {_named(names)} alone: {one if len(names) == 1 else many}."
+    if failed:
+        said += f" Could not put back {_named(list(failed))}."
+    if errors:
+        lead = "Not all of your files were put back" if some else "Your files were not put back"
+        said += f" {lead}: {'; '.join(errors)}."
+    for turn in unended:
+        if turn in partly:
+            said += (f" Part of what “{turn}” changed in your files stays: no restore point was taken when that "
+                     "part ended.")
+        else:
+            said += f" What “{turn}” changed in your files stays: no restore point was taken when it ended."
+    if unsure:
+        said += (" The Brain did not see everything written during that turn, so something you saved then may have "
+                 "gone back too; redo brings it back.")
+    return said
+
+
+def _failed(out: "homeundo.Outcome | None") -> bool:
+    """Did putting back go wrong, so that it has to be tried again?"""
+    return out is not None and bool(out.error or out.failed)
+
+
+def _busy(out: "homeundo.Outcome | None") -> bool:
+    """Was something left only because a program had it open?"""
+    return out is not None and _BUSY in out.left.values()
+
+
+def _again(out: "homeundo.Outcome | None") -> str:
+    """What to do about files that did not go back."""
+    if _failed(out):
+        return " Say undo to try again."
+    return " Close the program and say undo again for the rest." if _busy(out) else ""
+
+
+def _write_whole(path: Path, data: dict) -> None:
+    """Written beside it and renamed into place, so a computer that stops meanwhile leaves the old one whole."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    with os.fdopen(fd, "w") as f:
+        json.dump(data, f)
+    os.replace(tmp, path)
+
+
+def _cut_off(record: dict | None, snap) -> bool:
+    """Is `record` that of an "undo" of this turn that did not finish?"""
+    return bool(record and record.get("cut") and record.get("turns") == [list(t) for t in _turns_of([snap])])
+
+
+def _union(*records: list[dict]) -> list[dict]:
+    """The files of several redo records, each path once for each pair of restore points."""
+    groups: dict[tuple[int, int], list[str]] = {}
+    for group in [g for record in records for g in record]:
+        paths_ = groups.setdefault((group["want"], group["expect"]), [])
+        paths_ += [p for p in group["paths"] if p not in paths_]
+    return [{"want": want, "expect": expect, "paths": paths_} for (want, expect), paths_ in groups.items()]
+
+
+def _back(out: "homeundo.Outcome", what: str) -> str:
+    """What putting back did to the files: "a.txt is as it was before “X”, and b.txt, which it made, is in the
+    Trash". Nothing it took away is deleted, so it says where that went. `what` is the turn as it is to be named."""
+    gone = [p for p in out.files if p in out.trashed and p not in out.written]
+    back = [p for p in out.files if p not in gone]
+    said = f"{_are(back, 'as it was', 'as they were')} before {what}" if back else ""
+    if gone:
+        where = "is in the Trash" if len(gone) == 1 else "are in the Trash"
+        said += (f", and {_named(gone)}, which it made, {where}" if back
+                 else f"{_named(gone)}, which {what} made, {where}")
+    return said
+
+
+def _undone(what: str, out: "homeundo.Outcome | None") -> str:
+    """The line after an undo: what goes back at the restart, and what of the files went back now."""
+    system = f"System files go back to before “{what}” when you restart."
+    if what == "Update":   # what an update moved to new versions, programs too, is in the restore point
+        said = "The update is undone when you restart, programs included."
+        if out is None or not (out.found or out.error or out.unended):
+            return f"{said} Your own files stay as they are."
+        files = f" {_back(out, 'the update')}." if out.files else ""
+        return said + files + _not_put_back(out)
+    if out is None or not (out.found or out.error or out.unended):
+        return f"Undone. {system} Your home folder and apps stay as they are."
+    if out.files:
+        quoted = f"“{what}”"
+        return f"Undone: {_back(out, quoted)}. System files follow when you restart." + _not_put_back(out)
+    if out.left or out.failed or out.error or out.unended:
+        return f"Undone. {system}" + _not_put_back(out)
+    return f"Undone. {system} No file of yours needed putting back; projects and apps’ data are never put back."
+
+
 def _read(path: Path) -> str:
     try:
         return path.read_text().strip()
@@ -799,9 +965,12 @@ class Launcher:
 
     def __init__(self, hyprland: hypr.Hyprland | None = None, snaps: snapshots.Snapshots | None = None,
                  runner=subprocess.run, spawn=subprocess.Popen, desk: Desk | None = None,
-                 sessions: "dev.Dev | None" = None):
+                 sessions: "dev.Dev | None" = None, files: homeundo.HomeUndo | None = None):
         self.hypr = hyprland or hypr.Hyprland()
         self.snaps = snaps or snapshots.Snapshots()
+        self.files = files      # undo for the user's own files; None leaves them as they are
+        self._redone: list[tuple[int, float | None]] = []
+        self.offer_redo = True      # whether the last "undo" or "redo" changed anything a Redo button could answer
         self.desk_state = desk if desk is not None else Desk().load()
         self.dev = sessions
         self._run = runner
@@ -838,7 +1007,8 @@ class Launcher:
             return "Hiding Noticed" if action.verb == "hide" else "Opening Noticed"
         if action.kind == "note":
             return "Noting it" if action.verb == "add" else "Opening your notes"
-        return {"undo": "Undoing the last change", "history": "Opening the history", "hide": "Putting things away",
+        return {"undo": "Undoing the last change", "redo": "Putting it back",
+                "history": "Opening the history", "hide": "Putting things away",
                 "lock": "Locking the screen", "sleep": "Going to sleep", "restart": "Restarting",
                 "shutdown": "Shutting down",
                 "wifi": "Opening Wi-Fi", "bluetooth": "Opening Bluetooth", "wifi_on": "Turning the Wi-Fi on",
@@ -885,7 +1055,8 @@ class Launcher:
             return "Could not hide Noticed" if action.verb == "hide" else "Could not open Noticed"
         if action.kind == "note":
             return "Could not write that note" if action.verb == "add" else "Could not open your notes"
-        return {"undo": "Could not undo", "history": "Could not open the history", "hide": "Could not put things away",
+        return {"undo": "Could not undo", "redo": "Could not redo", "history": "Could not open the history",
+                "hide": "Could not put things away",
                 "lock": "Could not lock the screen", "sleep": "Could not go to sleep", "restart": "Could not restart",
                 "shutdown": "Could not shut down", "wifi": "Could not open Wi-Fi",
                 "bluetooth": "Could not open Bluetooth", "wifi_on": "Could not turn the Wi-Fi on",
@@ -1170,9 +1341,7 @@ class Launcher:
             return None
 
     def _write_marker(self, m: dict) -> None:
-        path = self._undo_marker()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(m))
+        _write_whole(self._undo_marker(), m)
 
     def last_undo(self) -> int | None:
         m = self._marker()
@@ -1184,10 +1353,11 @@ class Launcher:
         return bool(m and m.get("boot") and m.get("boot") == _boot_id())
 
     def clear_undo(self) -> None:
-        """A new turn starts a new history: the next undo takes back that turn. Not while an
-        undo still waits for its restart, which takes back this turn's system changes too."""
+        """A new turn starts a new history: the next undo takes back that turn, and there is nothing to redo. Not
+        while an undo still waits for its restart, which takes back this turn's system changes too."""
         if self._pending(self._marker()):
             return
+        self._forget_redo()
         try:
             self._undo_marker().unlink()
         except OSError:
@@ -1206,8 +1376,12 @@ class Launcher:
         has taken back keeps its place: one that waits below this point for that undo to say so, and one above it that
         began meanwhile (a coding session has restore points of its own)."""
         try:
-            turns = [s.number for s in self.snaps.list(limit=200) if s.description.startswith("turn:")] \
-                if snapshot is not None else []
+            listed = self.snaps.list(limit=200) if snapshot is not None else []
+            turns = [s.number for s in listed if s.description.startswith("turn:")]
+            # A script the narrator saw no step of can still have changed files: such a turn is not empty.
+            point = next((s for s in listed if s.number == snapshot), None)
+            if point is not None and self.files is not None and self.files.available and self.files.changed(point):
+                return
         except Exception as e:  # noqa: BLE001 - it ends a turn, whatever snapper says
             print(f"undo: {type(e).__name__}: {e}", file=sys.stderr)
             turns = []
@@ -1239,12 +1413,16 @@ class Launcher:
         m = self._marker()
         if self._pending(m):
             return None
-        for snap in reversed(self.snaps.list(limit=200)):
+        snaps = self.snaps.list(limit=200)
+        if m is not None and any(s.number not in set(m.get("filed") or []) for s in self._since(m, snaps)):
+            return None     # "undo" would take those up first: no one turn to name
+        for snap in reversed(snaps):
             if snap.description.startswith("turn:") and (m is None or snap.number < int(m["snapshot"])):
                 return _snapshot_turn(snap.description)
         return None
 
     def _undo(self, _a: Action) -> tuple[bool, str]:
+        self.offer_redo = False     # until something is changed
         if not self.snaps.available:
             if Path("/run/archiso").exists():
                 return False, "Undo starts once Bombadil is installed. The live system keeps no restore points."
@@ -1252,16 +1430,26 @@ class Launcher:
         m = self._marker()
         before = int(m["snapshot"]) if m else None
         snaps = self.snaps.list(limit=200)
-        if m is not None and self._pending(m):
-            # Turns since that undo run on the old root, which the restart replaces: they are
-            # already covered. Say so once; the undo after that goes one turn further back.
-            since = [s for s in snaps if s.number > max(before, int(m.get("covered") or 0))
-                     and s.description.startswith("turn:")]
+        # "Undo that" said to the agent runs in a turn of its own, whose restore point is the newest: it is what is
+        # being undone from, not a turn to go back to.
+        current = _turn_snapshot()
+        if current is not None:
+            snaps = [s for s in snaps if s.number < current]
+        # Turns whose files are put back already (filed), and turns that only undid something (asked), whose
+        # other changes are still to be taken back.
+        filed = set(m.get("filed") or []) if m else set()
+        asked = set(m.get("asked") or []) if m else set()
+        covered = int(m.get("covered") or 0) if m else 0
+        notes: list = []
+        if m is not None:
+            # Turns since that undo. While it waits for a restart they run on the old root, which the restart
+            # replaces: the system part of them is covered already. Their files are not, so those are put back
+            # now, a turn at a time.
+            since = self._since(m, snaps)
             if since:
-                m.update(covered=max(s.number for s in since), turns=_turns_of(since))
-                self._write_marker(m)
-                return True, (f"Already undone: when you restart, system files go back to before “{m.get('what', '')}”, "
-                              "and that takes back everything since too.")
+                said = self._undo_since(m, since, filed, asked, current, notes)
+                if said is not None:
+                    return said
         # Each undo goes one turn further back until a new turn runs.
         target = None
         for snap in reversed(snaps):
@@ -1271,27 +1459,322 @@ class Launcher:
                 target = snap
                 break
         if target is None:
-            return False, "Nothing to undo yet."
+            if m is not None and filed != set(m.get("filed") or []):
+                m.update(filed=sorted(filed))
+                self._write_marker(m)
+            return False, "Nothing to undo yet." + _not_put_back(*notes)
         self.snaps.rollback(target.number)
+        aside = getattr(self.snaps, "kept", "")
         what = _snapshot_prompt(target.description)
-        self._write_marker({"snapshot": target.number, "what": what, "turns": _turns_of([target]),
-                            "boot": _boot_id(), "t": time.time()})
-        if what == "Update":      # what an update moved to new versions, programs too, is in the restore point
-            return True, "The update is undone when you restart, programs included. Your own files stay as they are."
-        return True, (f"Undone. System files go back to before “{what}” when you restart. "
-                      "Your home folder and apps stay as they are.")
+        # "owed": its system part is done, its files not yet. So if putting them back stops half way, or goes
+        # wrong, "undo" takes them up again before it goes further back.
+        marker = {"snapshot": target.number, "what": what, "turns": _turns_of([target]), "boot": _boot_id(),
+                  "t": time.time(), "owed": target.number}
+        filed.discard(target.number)
+        # Turns whose files are back already are not turns "since" this undo.
+        covered = max([covered, before or 0, current or 0, *filed])
+        if covered:
+            marker["covered"] = covered
+        if filed:
+            marker["filed"] = sorted(filed)
+        if asked:
+            marker["asked"] = sorted(asked)
+        # Written before the files are put back, which can take a while: the system part is done already.
+        self._write_marker(marker)
+        prior = self._read_redo()
+        self._remember_redo(target, m, marker, None, system=True, aside=aside, prior=prior)
+        out = self._files_of(target, lambda pairs: self._remember_redo(
+            target, m, marker, None, system=True, aside=aside, prior=prior, cut=pairs))
+        if not (_failed(out) or _busy(out)):
+            del marker["owed"]
+            self._write_marker(marker)
+        elif _busy(out):
+            marker["held"] = target.number      # tried once: the next undo gives it up if it is held still
+            self._write_marker(marker)
+        unsure = self._note_asked(marker, current)
+        self._remember_redo(target, m, marker, out, system=True, aside=aside, prior=prior)
+        self.offer_redo = True
+        return True, _undone(what, out) + _again(out) + _not_put_back(*notes) + unsure
 
-    def go_back(self, snapshot: int, what: str) -> tuple[bool, str]:
-        """Roll back to the restore point taken before one turn (the update's "Restart and go back"), whatever has run
-        since. The files change at the next restart, as with undo. Blocking."""
+    @staticmethod
+    def _since(m: dict, snaps: list) -> list:
+        """The turns whose files the marker of the last undo has yet to put back, oldest first: those that ran since
+        it, and the one it could not finish ("owed")."""
+        before, covered = int(m["snapshot"]), int(m.get("covered") or 0)
+        asked, owed = set(m.get("asked") or []), int(m.get("owed") or 0)
+        return [s for s in snaps if s.description.startswith("turn:")
+                and (s.number == owed or s.number > before and (s.number > covered or s.number in asked))]
+
+    def _undo_since(self, m: dict, since: list, filed: set, asked: set, current: int | None,
+                    notes: list) -> tuple[bool, str] | None:
+        """Put back the files of the newest turn since the last undo that changed any. None when there is nothing
+        of theirs to say, so undo goes a step further back; `notes` collects what was left on the way."""
+        waits = self._pending(m)
+        covered = int(m.get("covered") or 0)
+        owed, held = int(m.get("owed") or 0), int(m.get("held") or 0)
+        for snap in reversed(since):
+            if snap.number in filed:
+                continue
+            was = dict(m)       # as it is before this step, for "redo"
+            prior, begun = self._read_redo(), []
+
+            def starting(pairs, snap=snap, was=was, prior=prior, begun=begun):
+                begun.append(pairs)
+                self._remember_redo(snap, was, m, None, system=False, prior=prior, cut=pairs)
+
+            out = self._files_of(snap, starting)
+            if begun and out is not None and not (out.files or out.cut):
+                self._put_redo(prior)       # nothing moved: "redo" is still about the undo before
+            broke = _failed(out)
+            busy = out is not None and bool(_busy(out))
+            # The next undo tries it again when it went wrong, and when a program held some of it: while the rest
+            # moves, or the first time (not for ever: a program may hold a database open all day).
+            again = broke or (busy and (bool(out.files) or held != snap.number))
+            if again:
+                if busy:
+                    m["held"] = snap.number
+            else:
+                filed.add(snap.number)
+                if snap.number == owed:
+                    m.pop("owed", None)
+                if snap.number == held:
+                    m.pop("held", None)
+            if out is None:
+                continue
+            what = _snapshot_prompt(snap.description)
+            tail = " Its system changes go when you restart, with the rest." if waits else ""
+            if out.files:
+                m.update(filed=sorted(filed), turns=_turns_of([snap]))
+                self._write_marker(m)
+                unsure = self._note_asked(m, current)
+                self._remember_redo(snap, was, m, out, system=False, prior=prior)
+                self.offer_redo = True
+                quoted = f"“{what}”"
+                return True, f"{_back(out, quoted)}.{tail}" + _again(out) + _not_put_back(*notes, out) + unsure
+            if broke or busy:
+                m.update(filed=sorted(filed))
+                self._write_marker(m)
+                if out.cut:
+                    self._remember_redo(snap, was, m, out, system=False, prior=prior)
+                    unsure = self._note_asked(m, current)       # or "undo" again would re-apply what it undid
+                    self.offer_redo = True
+                    return True, (f"Putting back the files of “{what}” did not finish; say undo to try again."
+                                  + _not_put_back(*notes, out) + unsure)
+                then = ("say undo to try again" if broke
+                        else "close the program and say undo again" if again else "say undo again to go further back")
+                if _cut_off(prior, snap):       # part of it is back already: that undo was cut off
+                    self.offer_redo = True
+                    return True, (f"Putting back the files of “{what}” is not finished; {then}."
+                                  + _not_put_back(*notes, out))
+                return True, f"Nothing of “{what}” was put back; {then}." + _not_put_back(*notes, out)
+            if out.found and _cut_off(prior, snap):
+                # An undo that was cut off had got as far as it could. Saying so, and not going on to an older turn
+                # as if this one had nothing, leaves "redo" about this one.
+                m.update(filed=sorted(filed), turns=_turns_of([snap]))
+                self._write_marker(m)
+                self.offer_redo = True
+                said = (f"The undo of “{what}” that was cut off had got as far as it could." if out.left
+                        else f"The files of “{what}” are as they were before it: the undo that was cut off got "
+                        "that far.")
+                return True, said + tail + _not_put_back(*notes, out)
+            if out.left or out.unended:
+                notes.append(out)
+        m.update(filed=sorted(filed))
+        later = [s for s in since if s.number != owed]
+        if waits and any(s.number > covered and s.number not in asked for s in later):
+            m.update(covered=max(s.number for s in later), turns=_turns_of(later))
+            self._write_marker(m)
+            r = self._read_redo()
+            if r is not None and r.get("system"):
+                # "redo" cancels the rollback that would take these back too, so what they learned comes back then.
+                self._write_redo({**r, "also": [*(r.get("also") or []), *[list(t) for t in _turns_of(later)]]})
+            return True, (f"Already undone: when you restart, system files go back to before “{m.get('what', '')}”, "
+                          "and that takes back everything since too." + _not_put_back(*notes))
+        self._write_marker(m)
+        return None
+
+    def _note_asked(self, marker: dict, current: int | None) -> str:
+        """An undo asked for inside a turn: that turn's other changes are still to be taken back by a later undo,
+        and only those, so a restore point of /home is taken now. A sentence for the line when none can be."""
+        if current is None or self.files is None or not self.files.available:
+            return ""
+        if not self.files.mark(current):
+            return " What this turn changes from here on cannot be undone: no restore point could be taken."
+        marker["asked"] = sorted(set(marker.get("asked") or []) | {current})
+        marker["filed"] = sorted(set(marker.get("filed") or []) - {current})
+        self._write_marker(marker)
+        return ""
+
+    def _files_of(self, snap, starting=None) -> "homeundo.Outcome | None":
+        """Put back the files of the turns that ran on restore point `snap`; None when files are not undone here.
+        `starting` hears which restore points of home it is about to put back."""
+        if self.files is None or not self.files.available:
+            return None
+        out = self.files.put_back(snap, starting=starting)
+        out.turn = _snapshot_prompt(snap.description)
+        return out
+
+    # -- redo --
+
+    # One level: "redo" takes back the last undo. The files it moved are put back where they are still as the undo
+    # left them; the system only while the restart that would apply the undo has not happened.
+
+    def _redo_record(self) -> Path:
+        return paths.state_dir() / "redo.json"
+
+    def _write_redo(self, record: dict) -> None:
+        _write_whole(self._redo_record(), record)
+
+    def _put_redo(self, record: dict | None) -> None:
+        """The record as it was: nothing was done that it would have to know of."""
+        if record is None:
+            self._forget_redo()
+        else:
+            self._write_redo(record)
+
+    def _read_redo(self) -> dict | None:
+        try:
+            r = json.loads(self._redo_record().read_text())
+            int(r["snapshot"])
+            return r
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+
+    def _remember_redo(self, snap, was: dict | None, now: dict, out: "homeundo.Outcome | None", system: bool,
+                       aside: str = "", prior: dict | None = None, cut: list | None = None):
+        """What "redo" needs. `prior` is the record from before this undo began; `cut` the [pre, post] of restore
+        points that are about to be put back, so that "redo" can reach the files if nothing more is ever written."""
+        record = {"snapshot": int(now["snapshot"]), "system": system, "marker": was,
+                  "what": _snapshot_prompt(snap.description), "turns": [list(t) for t in _turns_of([snap])],
+                  "points": [snap.number], "files": out.redo_record() if out is not None else [], "aside": aside,
+                  "t": time.time()}
+        cut = [list(pair) for pair in [*(cut or []), *(out.cut if out is not None else [])]]
+        if prior is not None and prior.get("turns") == record["turns"]:
+            # Another go at the same turn: "redo" still takes back all of it.
+            record["files"] = _union(prior.get("files") or [], record["files"])
+            cut += [pair for pair in prior.get("cut") or [] if pair not in cut]
+            record["points"] = sorted(set(record["points"]) | set(prior.get("points") or []))
+            if prior.get("system") and not system:
+                keys = ("snapshot", "system", "marker", "aside", "cancelled")
+                record.update({key: prior[key] for key in keys if key in prior})
+            for key in ("gone", "also"):
+                if prior.get(key):
+                    record[key] = prior[key]
+        if cut:
+            record["cut"] = cut
+        self._write_redo(record)
+
+    def _forget_redo(self) -> None:
+        try:
+            self._redo_record().unlink()
+        except OSError:
+            pass
+
+    def can_redo(self) -> bool:
+        return self._redo_record().exists()
+
+    def note_gone(self, titles: list[str]) -> None:
+        """The Autopilot items an undo stopped: "redo" does not start them again, and says so."""
+        r = self._read_redo()
+        if r is not None and titles:
+            self._write_redo({**r, "gone": list(titles)})
+
+    def redone_turns(self) -> list[tuple[int, float | None]]:
+        """The turns that the last "redo" put back, and when each began."""
+        return list(self._redone)
+
+    def _redo(self, _a: Action) -> tuple[bool, str]:
+        self.offer_redo = True      # one that did not all happen can be tried again
+        r = self._read_redo()
+        if r is None:
+            return False, "Nothing to redo."
+        snapshot, was = int(r["snapshot"]), r.get("marker")
+        files, cut = list(r.get("files") or []), list(r.get("cut") or [])
+        if self.files is None or not self.files.available:
+            files, cut = [], []
+        m = self._marker()
+        here = m is not None and int(m["snapshot"]) == snapshot      # the marker is still this undo's
+        waits = here and self._pending(m)
+        cancel = bool(r.get("system") and not r.get("cancelled") and waits and self.snaps.available)
+        # The rollback is called off, now or by a "redo" that was cut off after doing that.
+        stopped = cancel or bool(r.get("system") and r.get("cancelled"))
+        if not (stopped or files or cut):
+            if not r.get("system"):
+                return False, "Nothing to redo."
+            self._forget_redo()
+            return False, "The restart has already applied that undo, so there is nothing to redo."
+        if cancel:
+            self.snaps.cancel_rollback(str(r.get("aside") or ""))
+            r = {**r, "cancelled": True}
+            self._write_redo(r)
+        if (stopped or not r.get("system")) and (here or m is None):
+            if was:
+                self._write_marker(was)
+            else:
+                self._undo_marker().unlink(missing_ok=True)
+        # The marker is told before a file moves, so that a "redo" that is cut off leaves it true.
+        told = None
+        if (files or cut) and m is not None and not here:       # a way back wrote one that has the turn as put back
+            filed, points = set(m.get("filed") or []), set(r.get("points") or [])
+            if filed & points:
+                told = {**m, "filed": sorted(filed - points)}
+        elif (files or cut) and r.get("system") and not stopped and here:
+            # The restart has applied that undo, so its system part stays; the next "undo" takes back the files.
+            told = {**m, "owed": snapshot, "filed": sorted(set(m.get("filed") or []) - {snapshot})}
+        if told is not None:
+            self._write_marker(told)
+        out = self.files.redo(files, cut=cut) if files or cut else None
+        if told is not None and not (out.files or out.partly):
+            self._write_marker(m)       # nothing came back, so there is nothing to take back again
+        broke = _failed(out) or _busy(out)
+        if broke:
+            self._write_redo({**r, "system": bool(r.get("system")) and not stopped})   # "redo" tries again
+        else:
+            self._forget_redo()
+        what = r.get("what", "")
+        system = ""
+        if r.get("system"):
+            if not stopped:
+                system = " The system stays as the undo left it."
+            elif was and self._pending(was):
+                system = f" The system still goes back to before “{was.get('what', '')}” when you restart."
+            else:
+                system = " Nothing changes at restart now."
+        gone = [t for t in r.get("gone") or [] if isinstance(t, str)]
+        if gone:
+            system += f" Still gone from Autopilot: {', '.join(gone)}. Ask again to set {'it' if len(gone) == 1 else 'them'} up."
+        if broke and not out.files:
+            return False, f"Could not redo your files; say redo to try again.{system}" + _not_put_back(out)
+        if out is not None and out.left and not out.files and not stopped:
+            return False, f"Nothing was redone.{system}" + _not_put_back(out)
+        turns = [*(r.get("turns") or []), *((r.get("also") or []) if stopped else [])]
+        self._redone = [(t[0], t[1]) for t in turns if isinstance(t, list) and len(t) == 2]
+        if out is not None and out.files:
+            text = f"Redone: {_are(out.files, 'as', 'as')} “{what}” left {'it' if len(out.files) == 1 else 'them'}."
+        else:
+            text = f"Redone: “{what}” stays."
+        again = " Say redo to try the rest again." if broke else ""
+        return True, text + system + (_not_put_back(out) if out else "") + again
+
+    def go_back(self, snapshot: int, what: str = "") -> tuple[bool, str]:
+        """Roll back to the restore point taken before one turn (the update's "Restart and go back", or the agent
+        naming one), whatever has run since. The system changes at the next restart, as with undo;
+        the files of the home folder are left (a later "undo" puts them back). Blocking."""
         if not self.snaps.available:
             return False, "Undo is off here: this system keeps no restore points."
         target = next((s for s in self.snaps.list(limit=200) if s.number == snapshot), None)
         if target is None:
             return False, "That restore point is gone, so there is nothing to go back to."
+        what = what or _snapshot_prompt(target.description)
+        done = recovery.put_back_already(self._marker(), target.number)
         self.snaps.rollback(target.number)
-        self._write_marker({"snapshot": target.number, "what": what, "turns": _turns_of([target]),
-                            "boot": _boot_id(), "t": time.time()})
+        # "owed": this goes back the system only, and a later "undo" still reaches that turn's files.
+        marker = {"snapshot": target.number, "what": what, "turns": _turns_of([target]), "boot": _boot_id(),
+                  "t": time.time(), "owed": target.number}
+        if done:
+            marker["filed"] = done
+        self._write_marker(marker)
+        self._forget_redo()     # it would put back the root before this, not the one before the last undo
         return True, f"Going back to before “{what}” when this computer restarts."
 
     # -- things that open in the details drawer --
