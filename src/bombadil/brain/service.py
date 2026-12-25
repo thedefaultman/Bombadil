@@ -29,6 +29,7 @@ Why it is shaped this way:
 """
 
 import asyncio
+import collections
 import concurrent.futures
 import fcntl
 import json
@@ -41,7 +42,9 @@ import time
 from pathlib import Path
 
 from .. import paths
+from ..homefiles import SIDECARS
 from . import actors
+from . import store as storemod
 from .ingest import Ingest, _app_title
 from .store import Store
 
@@ -67,7 +70,12 @@ HISTORY_NAMES = ("History", "History-journal", "History-wal")
 UNKNOWN = "The brain does not know this yet."
 ID_LIMIT = 1 << 63       # SQLite integers are signed 64 bits
 OPS = ("status", "thing", "focus", "children", "why", "search", "recent", "show", "requested", "describe",
-       "note", "subscribe", "rebuild")
+       "note", "subscribe", "rebuild", "written")
+WRITTEN_MAX = 20_000     # events looked at for "written": far more than any one turn's while
+SPANS_KEEP = 256         # stretches of watching remembered, to say whether a time was watched
+SETTLE_S = 0.3           # "written" waits until the watcher has said nothing for this long ...
+CATCH_UP_S = 5.0         # ... or for this long at most, and then says the time is not covered
+SPANS_SAVE_S = 5.0       # the watched stretches are written down this often, so a restart still knows them
 
 
 class Refusal(Exception):
@@ -196,6 +204,14 @@ class Brain:
         self.watcher = "away"                # "here" while connected to the watcher
         self.watching: bool | None = None    # what its hello said
         self.watch_reason = ""
+        # What "written" can vouch for: [from, to] while a watcher was watching, `to` None while it still is.
+        self._spans: collections.deque = collections.deque(maxlen=SPANS_KEEP)
+        self._event_t = 0.0                  # the watcher's time on the last event it sent
+        self._lost_to = 0.0                  # the record of saves may miss something up to this time
+        self._unsaved: list[tuple] = []      # worker: rows of that record the database would not take yet
+        self._flushing = 0                   # batches being applied
+        self._flushed_at = 0.0               # loop time the last one was done
+        self._spans_saved = 0.0              # loop time the stretches were last written down
         self.walking: str | None = None      # "first" or "reconcile" while a walk runs
         self.progress: float | None = None
         self.requested: dict | None = None
@@ -437,6 +453,7 @@ class Brain:
         self._make_describer()
         self._was = self.store.get_meta("brain.run")
         self.store.set_meta("brain.run", "running")
+        self._load_coverage()
 
     def _set_aside(self) -> None:
         for suffix in ("", "-wal", "-shm"):
@@ -458,10 +475,19 @@ class Brain:
                     pass
         self._describe_store = self.store = None
         self._set_aside()
+        self._lost_to = time.time()   # the record of saves went with it
         self._dirty, self._stamps = {}, {}
         self._open()
 
     def _shut(self) -> None:
+        if self._unsaved and self.store is not None:
+            self._record([])
+        if self.store is not None:
+            try:
+                # A stop right after a save may have lost what was on its way: vouch only up to the last one that came.
+                self.store.set_meta("written.watched", self._coverage(None if self._clean else self._event_t))
+            except sqlite3.Error:
+                pass
         if self.describer is not None:
             self.describer.close()
         if self.store is not None:
@@ -549,9 +575,29 @@ class Brain:
     def _saw_history(self, ev, who) -> None:
         self._dirty["history"] = True
 
+    def _record(self, events: list[dict]) -> None:
+        """Worker: keep what you, a coding session or an app wrote, before anything is filtered out and apart from
+        what the index makes of it. What the database would not take waits for the next batch."""
+        self._unsaved += self.ingest.written(events)
+        if not self._unsaved:
+            return
+        try:
+            dropped = self.store.add_written(self._unsaved, time.time())
+        except sqlite3.Error as e:
+            self._check(e)
+            log(f"could not record {len(self._unsaved)} saves yet: {e}")
+            over = len(self._unsaved) - storemod.WRITTEN_KEEP
+            if over > 0:
+                self._lost_to = max(self._lost_to, *(row[0] for row in self._unsaved[:over]))
+                del self._unsaved[:over]
+            return
+        self._unsaved = []
+        self._lost_to = max(self._lost_to, dropped)
+
     def _apply(self, events: list[dict]) -> tuple[list[str], bool]:
         """One batch from the watcher, then the witnesses it woke. Returns the control ops
         it carried and whether Chromium's History changed."""
+        self._record(events)
         self._prescan(events)
         control: list[str] = []
         for attempt in range(3):
@@ -709,6 +755,7 @@ class Brain:
             finally:
                 writer.close()
                 was = self.watched
+                self._end_span(time.time())
                 self.watcher, self.watching = "away", None
                 self._watch_ready.set()
                 if not self._stopping.is_set():
@@ -749,6 +796,8 @@ class Brain:
             for raw in lines:
                 ev = _event(raw)
                 if ev is None:
+                    if raw.strip():
+                        self._missed()
                     continue
                 op = ev.get("op")
                 if op == "hello":
@@ -756,10 +805,16 @@ class Brain:
                 elif op != "pong":
                     if not batch:
                         began = self.loop.time()
-                    batch.extend(_unbatch(ev))
+                    events = _unbatch(ev)
+                    batch.extend(events)
                     self._saw_at = self.loop.time()
+                    if op == "overflow":
+                        self._missed()
+                    elif events and events[-1].get("op") != "offline":   # that one's time is the file's own
+                        self._event_t = _float(events[-1].get("t")) or self._event_t
             if len(buf) > LINE_LIMIT:
                 log("the watcher sent a line too long to be one; skipping it")
+                self._missed()
                 buf = b""
         while batch and not self._stopping.is_set():
             now = batch[:BATCH_LINES]
@@ -770,21 +825,93 @@ class Brain:
         self.watching = bool(ev.get("watching"))
         self.watch_reason = str(ev.get("reason") or "")
         self._read_at = self.loop.time()
-        if not self.watching:
+        self._end_span(time.time())
+        if self.watching:
+            self._spans.append([time.time(), None])
+        else:
             log(f"the watcher is not watching here{': ' + self.watch_reason if self.watch_reason else ''}")
         self._watch_ready.set()
         self._status_soon(force=True)
 
     async def _flush(self, events: list[dict]) -> None:
+        self._flushing += 1
         try:
             control, history = await self.job(self._apply, events)
         except Exception as e:  # noqa: BLE001 - lost events are found again by walking
             log(f"could not apply {len(events)} events ({type(e).__name__}: {e}); walking to catch up")
             control, history = ["overflow"], False
+            self._missed(_float(events[0].get("t")) or 0.0)   # they may not be on record either
+        finally:
+            self._flushing -= 1
+            self._flushed_at = self.loop.time()
+        if self.store is not None and self.loop.time() - self._spans_saved >= SPANS_SAVE_S:
+            self._spans_saved = self.loop.time()
+            try:
+                await self.job(self.store.set_meta, "written.watched", self._coverage())
+            except sqlite3.Error as e:
+                log(f"could not write down what was watched: {e}")
         if history:
             self._history_soon()
         if self.walk and ("overflow" in control or "caught_up" in control):
             self.want_walk("reconcile")
+
+    # -- what was watched, for "written" --
+
+    def _coverage(self, up_to: float | None = None) -> str:
+        """The watched stretches, to be written down: one still open ends where the last event came (or at `up_to`
+        for all of them, when nothing after it can be vouched for)."""
+        spans = [[start, self._event_t if end is None else end] for start, end in self._spans]
+        if up_to is not None:
+            spans = [[start, min(end, up_to)] for start, end in spans]
+        return json.dumps({"lost_to": self._lost_to, "spans": [s for s in spans if s[1] >= s[0]]})
+
+    def _load_coverage(self) -> None:
+        """What an earlier run of the brain watched, so that a restart between a turn and its undo still knows it."""
+        try:
+            kept = json.loads(self.store.get_meta("written.watched") or "{}")
+            spans = [[float(start), float(end)] for start, end in kept.get("spans", [])]
+            self._lost_to = max(self._lost_to, float(kept.get("lost_to") or 0.0))
+        except (ValueError, TypeError, AttributeError):
+            return
+        if not self._spans:
+            self._spans.extend(spans)
+
+    def _end_span(self, at: float) -> None:
+        if self._spans and self._spans[-1][1] is None:
+            self._spans[-1][1] = at
+
+    def _missed(self, after: float | None = None) -> None:
+        """Events were lost somewhere after `after` (the last one that came): no time since then was watched in
+        full."""
+        after = self._event_t if after is None else after
+        for span in self._spans:
+            if span[1] is None or span[1] > after:
+                span[1] = after
+        if self.watched:
+            self._spans.append([time.time(), None])
+
+    def _covered(self, since: float, until: float) -> bool:
+        """Did one watcher watch all of [since, until] while this brain listened, and is what it said still kept?"""
+        if since <= self._lost_to or since < time.time() - storemod.WRITTEN_KEEP_S:
+            return False
+        return any(start <= since and (end is None or end >= until) for start, end in self._spans)
+
+    async def _catch_up(self, until: float) -> bool:
+        """Apply what the watcher has sent about the time up to `until`, before answering about it. False when it
+        was still coming after CATCH_UP_S."""
+        give_up = self.loop.time() + CATCH_UP_S
+        caught_up = True
+        while self.watched and self._event_t <= until and (
+                self._flushing or self.loop.time() - max(self._read_at, self._flushed_at) < SETTLE_S):
+            if self.loop.time() > give_up:
+                caught_up = False
+                break
+            await asyncio.sleep(0.05)
+        pending = self._batch[:]
+        del self._batch[:]   # in place: _follow holds the same list
+        if pending:
+            await self._flush(pending)
+        return caught_up
 
     # -- History, when it changed and it is time --
 
@@ -1045,6 +1172,15 @@ class Brain:
     async def _op_recent(self, req, conn):
         return await self.job(self._recent, _int(req.get("limit"), 20, 1, 200))
 
+    async def _op_written(self, req, conn):
+        since, until = req.get("since"), req.get("until")
+        if not all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in (since, until)):
+            raise Refusal("The brain needs two times for that.")
+        since, until = float(since), float(until)
+        caught_up = await self._catch_up(until)
+        found = await self.job(self._written, since, until)
+        return {"paths": found, "covered": caught_up and self._covered(since, until)}
+
     async def _op_show(self, req, conn):
         ref = _ref(req, self.home)
         title, tid = await self.job(self._title_for, ref)
@@ -1158,6 +1294,32 @@ class Brain:
             log(f"search {q[:80]!r}: {e}")
             raise Refusal("The brain could not search for that.") from None
         return {"items": [self._item(t) for t in rows]}
+
+    def _written(self, since: float, until: float) -> list[str]:
+        """The paths you, a coding session or an app wrote, moved or removed between two times. A folder that was moved
+        or removed ends in "/", for all that was in it; a database is named with its write-ahead log or journal. Undo
+        leaves these as they are (homeundo.py): a turn's two restore points also hold what was done beside it."""
+        rows = self.store.q(
+            "SELECT e.kind AS kind, e.detail AS detail, t.path AS path, t.kind AS thing FROM events e "
+            "JOIN things t ON t.id = e.thing WHERE e.t <= ? AND COALESCE(e.t_end, e.t) >= ? "
+            "AND e.actor IN ('you', 'session', 'app') AND e.kind IN ('change', 'create', 'move', 'trash', 'delete') "
+            "ORDER BY e.id DESC LIMIT ?", (until, since, WRITTEN_MAX))
+        paths = set()
+        for row in rows:
+            whole = row["thing"] in ("folder", "project", "app") and row["kind"] in ("move", "trash", "delete")
+            detail = row["detail"] or {}
+            for path in (row["path"], detail.get("from"), detail.get("to")):
+                if isinstance(path, str) and path.startswith("/"):
+                    paths.add(path.rstrip("/") + ("/" if whole else ""))
+        # What is not a thing (settings, .env, git-ignored and temporary names) has no event, only the record.
+        saves = [(r["path"], r["old"], r["whole"]) for r in self.store.written(since, until)]
+        saves += [(path, old, whole) for t, path, old, whole in self._unsaved if since <= t <= until]
+        for path, old, whole in saves:
+            for p in (path, old):
+                if p is not None and p.startswith(b"/"):
+                    paths.add(os.fsdecode(p).rstrip("/") + ("/" if whole else ""))
+        paths |= {p[:-len(s)] for p in paths for s in SIDECARS if p.endswith(s) and not p.endswith("/" + s)}
+        return sorted(paths)
 
     def _recent(self, limit: int) -> dict:
         rows = self.store.q("SELECT * FROM things WHERE deleted IS NULL AND forgotten = 0 "

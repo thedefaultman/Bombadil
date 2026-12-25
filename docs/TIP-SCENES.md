@@ -94,9 +94,11 @@ they flow: two across and one under on the app's 576 px, all three across from 8
 one card (272 px) shrinks them to its width. On a still the line buttons are unlabelled outlines, as on the card.
 
 **A line is as long as the real one.** While the stone works it is one line and what does not fit is elided;
-otherwise it is up to four lines, as `shell/StatusLine.qml` has it (`maximumLineCount`), so a reply is shown
-whole: the undo reply, "Undone. System files go back to before “install htop” when you restart. Your home
-folder and apps stay as they are.", is three lines on the card and two on the stage. The line grows upward from
+otherwise it is up to four lines, as `shell/StatusLine.qml` has it (`maximumLineCount`; the real bar lets what
+`undo` and `redo` say run to fourteen, which a scene does not), so a reply is shown
+whole: the undo reply, "Undone. System files go back to before “install htop” when you restart. No file of
+yours needed putting back; projects and apps’ data are never put back.", is four lines on the card and three
+on the stage. The line grows upward from
 the pill, and what stands above it (the rails' cards, the picture) rises to make room as it arrives. The words
 keep their room first, then the buttons, then the counter, and the command takes what is left or is left out.
 On the card, at 12 px, a line holds about 36 characters, or about 29 beside the two buttons. The tests fail on

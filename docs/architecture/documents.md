@@ -49,7 +49,7 @@ that is there already, and `office.beside` only gives a free name. It is a guard
 has full access to the home folder and writes files without this helper too. A person who says to change the file itself
 gets that.
 
-[Restore points](restore-points.md) do not reach the home folder, so the copy beside is what stands in for an undo.
+[`undo`](home-undo.md) puts a turn's changes to your files back, in the folders it reaches ([what is never put back](home-undo.md#what-is-never-put-back)). The rule stays with it: the original and the changed copy are there to compare without undoing anything.
 
 ### A document is somebody's words
 

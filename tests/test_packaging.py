@@ -172,7 +172,8 @@ def test_package_makes_a_link_in_usr_bin_for_every_command_and_sets_every_mode(t
     assert others_read == [], "a file the user's own programs cannot read"
     for name in own:
         assert modes[pkgdir / "usr/bin" / name] == 0o755, name
-    for step in ("run", "001-pacman-repo.sh", "002-os-release-logo.sh", "003-browser-env.sh"):
+    for step in ("run", "001-pacman-repo.sh", "002-os-release-logo.sh", "003-browser-env.sh",
+                 "004-home-restore-points.sh"):
         assert modes[pkgdir / "usr/share/bombadil/migrate" / step] == 0o755, step
     assert modes[pkgdir / "etc/grub.d/000_bombadil_screen"] == 0o755
     assert modes[pkgdir / "usr/share/bombadil/src/bombadil/paths.py"] == 0o644
@@ -725,6 +726,23 @@ def test_step_003_points_the_browser_variable_at_the_new_command_and_touches_no_
     assert step(root, "003-browser-env.sh").stdout.strip() == "already" and env.read_text() == own
     env.unlink()
     assert step(root, "003-browser-env.sh").stdout.strip() == "already"
+
+
+def test_step_004_keeps_twice_as_many_restore_points_of_home_and_leaves_a_chosen_limit(tmp_path):
+    root = fake_root(tmp_path)
+    config = root / "etc/snapper/configs/home"
+    assert step(root, "004-home-restore-points.sh").stdout.strip() == "already"      # none made
+    config.parent.mkdir(parents=True)
+    config.write_text('SUBVOLUME="/home"\nTIMELINE_CREATE="no"\nNUMBER_LIMIT="30"\n')
+    config.chmod(0o640)
+    first = step(root, "004-home-restore-points.sh")
+    assert (first.returncode, first.stdout.strip()) == (0, "changed")
+    assert config.read_text() == 'SUBVOLUME="/home"\nTIMELINE_CREATE="no"\nNUMBER_LIMIT="60"\n'
+    assert stat.S_IMODE(config.stat().st_mode) == 0o640
+    assert step(root, "004-home-restore-points.sh").stdout.strip() == "already"
+    for own in ('TIMELINE_CREATE="no"\nNUMBER_LIMIT="10"\n', 'TIMELINE_CREATE="yes"\nNUMBER_LIMIT="30"\n'):
+        config.write_text(own)
+        assert step(root, "004-home-restore-points.sh").stdout.strip() == "already" and config.read_text() == own
 
 
 def test_the_runner_runs_every_step_logs_each_and_always_exits_0(tmp_path):

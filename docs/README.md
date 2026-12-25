@@ -28,7 +28,7 @@ Everything about how Bombadil is designed, how it is built and how to build on i
 | The browser panel and signing in | Partly shipped | [browser and sign-in](architecture/browser-and-signin.md) |
 | The machine's hands in the browser: it clicks and types while the person watches, moving the mouse takes over, and a button that reaches other people waits for the person | Partly shipped | [browser hands](architecture/browser-hands.md), contract [CONNECT.md](CONNECT.md#the-browser-hands) |
 | Diagrams and reasons above the pill | Partly shipped | [cards and pictures](architecture/cards-and-pictures.md) |
-| Undo | Partly shipped | [restore points](architecture/restore-points.md) |
+| Undo | Partly shipped | [restore points](architecture/restore-points.md), [undo for your own files](architecture/home-undo.md) |
 | A start that fails goes back by itself, and the disk's recovery key on a card | Shipped | [a start that fails](architecture/recovery.md) |
 | The image, the installer, boot | Shipped | [ISO and install](architecture/iso-and-install.md) |
 | How Bombadil's updates are signed and reach an installed computer: the key, the testing and stable channels, and the install image's release | Partly shipped | [releases](architecture/releases.md) |

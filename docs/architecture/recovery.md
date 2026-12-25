@@ -23,7 +23,7 @@ The same page covers the disk's recovery key, which is the other half of getting
 | A start with safe graphics that reaches the desktop | Nothing new. It does not count as failed, and it does not become "the last start that worked" either, because the usual start may be what a change broke. |
 | First installed start of an encrypted disk | A card shows the recovery key as eight groups of letters, joined by hyphens as they are typed, and as a QR code, with "I saved it" (a photo counts) and "Later". |
 
-Only the system goes back. The home folder is on its own subvolume and keeps its files, and the system that was there before the way back is kept as `@.undone-<time>`, so `sudo bombadil-rollback undone` puts it back. When the first way back does not start either and a second one follows, the root the first one put in is kept as `@.tried-<time>` instead, so `undone` still gives back the system the person had.
+Only the system goes back. The home folder is on its own subvolume and keeps its files, and the system that was there before the way back is kept as `@.undone-<time>`, so `sudo bombadil-rollback undone` puts it back. The files those turns changed can still be put back afterwards: `undo` takes them one turn at a time ([undo for your own files](home-undo.md)). When the first way back does not start either and a second one follows, the root the first one put in is kept as `@.tried-<time>` instead, so `undone` still gives back the system the person had.
 
 ## How it works
 
@@ -120,7 +120,7 @@ The picture taken at the start becomes "the last start that worked" only if it c
 
 ### After a way back
 
-`note_way_back` writes `/var/lib/bombadil/recovery/note.json`: whether it worked, whether GRUB chose it by itself, the restore point, its label or its day and time, and the prompts of the turns it took back. It also writes the undo marker `launcher.py` reads, so the next `undo` goes further back instead of to what was just taken away. `agentd` turns the note into one `recovery` notice that stays until the person puts it away, and tells the model on the next turn what happened, which turns' changes are gone, and how to bring them back if asked. When other notices push the line off, it is posted again as soon as one of them ends.
+`note_way_back` writes `/var/lib/bombadil/recovery/note.json`: whether it worked, whether GRUB chose it by itself, the restore point, its label or its day and time, and the prompts of the turns it took back. It also writes the undo marker `launcher.py` reads, with the restore point marked `owed`: the next `undo` first puts back the files of the turns that were taken back, one turn at a time, and only then goes further back, instead of rolling the system to what was just taken away. It keeps as `filed` the turns whose files an earlier `undo` had already put back (`recovery.put_back_already`), so that the next one does not go over them again. `agentd` turns the note into one `recovery` notice that stays until the person puts it away, and tells the model on the next turn what happened, which turns' changes are gone, and how to bring them back if asked. When other notices push the line off, it is posted again as soon as one of them ends.
 
 **What runs on its own is paused.** [Autopilot](autopilot.md) keeps its promises, watchers and routines in the home folder, which a way back does not change, so a routine whose run broke the start would break it again the next night. Before `agentd` looks at any routine's time, it pauses:
 

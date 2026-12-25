@@ -2,6 +2,7 @@ import asyncio
 import json
 import re
 import socket
+import subprocess
 import time
 import types
 
@@ -663,6 +664,10 @@ class RecordingSnaps(agentd._NoSnapshots):
         self.log.append(("rollback", number))
         return True
 
+    def cancel_rollback(self, kept=""):
+        self.log.append(("cancel",))
+        return True
+
 
 @pytest.mark.asyncio
 async def test_undo_during_a_turn_takes_back_that_turn_even_with_one_queued(home):
@@ -679,6 +684,132 @@ async def test_undo_during_a_turn_takes_back_that_turn_even_with_one_queued(home
     assert msgs[-1]["ok"] is True and "“!python3" in msgs[-1]["text"]
     await _read_until(r, "turn_end")     # the queued turn runs after the undo, not before it
     assert snaps.log == [("create", 1), ("rollback", 1), ("create", 2)]
+    w.close()
+    server.cancel()
+
+
+class RecordingFiles:
+    """homeundo, saying which restore points of /home it was asked for."""
+
+    available = True
+
+    def __init__(self, snaps_log):
+        self.log, self.n = snaps_log, 100
+
+    def before(self, turn, root, description):
+        self.n += 1
+        self.log.append(("pre", self.n, root))
+        return self.n
+
+    def after(self, pre, description):
+        self.log.append(("post", pre))
+
+    def put_back(self, snap, starting=None):
+        from bombadil import homeundo
+        self.log.append(("put_back", snap.number))
+        out = homeundo.Outcome(found=True, files=["u/notes.md"])
+        out.moved = {"u/notes.md": [102, 101]}
+        return out
+
+    def redo(self, record, cut=()):
+        from bombadil import homeundo
+        self.log.append(("redo", record[0]["want"], record[0]["expect"]))
+        return homeundo.Outcome(found=True, files=["u/notes.md"])
+
+
+@pytest.mark.asyncio
+async def test_every_turn_gets_a_restore_point_of_home_before_and_after_and_undo_puts_the_files_back(home):
+    snaps = RecordingSnaps()
+    files = RecordingFiles(snaps.log)
+    d = agentd.AgentD(providers.Fake("x"), snaps, files=files)
+    assert d.launcher.files is files
+    server, r, w = await _start(d)
+    await _ask(w, "!echo one")
+    await _read_until(r, "turn_end")
+    assert snaps.log == [("create", 1), ("pre", 101, 1), ("post", 101)]     # before the line says it is over
+    await _ask(w, "undo")
+    msgs = await _events_until(r, lambda m: m.get("kind") == "local" and m.get("phase") == "done")
+    assert msgs[-1]["redo"] is True and "notes.md is as it was" in msgs[-1]["text"]
+    await _ask(w, "redo")
+    msgs = await _events_until(r, lambda m: m.get("kind") == "local" and m.get("phase") == "done")
+    assert msgs[-1]["ok"] is True and msgs[-1]["action"] == "redo" and "redo" not in msgs[-1]
+    assert snaps.log[3:] == [("rollback", 1), ("put_back", 1), ("cancel",), ("redo", 102, 101)]
+    w.close()
+    server.cancel()
+
+
+@pytest.mark.asyncio
+async def test_a_second_restore_point_of_home_that_fails_is_said_on_the_line(home):
+    class NoSecond(RecordingFiles):
+        def after(self, pre, description):
+            raise subprocess.CalledProcessError(1, "snapper", stderr="no space left\n")
+
+    snaps = RecordingSnaps()
+    d = agentd.AgentD(providers.Fake("x"), snaps, files=NoSecond(snaps.log))
+    server, r, w = await _start(d)
+    await _ask(w, "!echo one")
+    msgs = await _events_until(r, lambda m: m.get("kind") == "turn_end")
+    said = [m["text"] for m in msgs if m.get("kind") == "error"]
+    expected = ("your files cannot be put back after this turn: snapper failed (no space left). Restore point "
+                "101 of your home folder still has them as they were before it.")
+    assert said == [expected]
+    w.close()
+    server.cancel()
+
+
+@pytest.mark.asyncio
+async def test_the_second_restore_point_waits_for_what_stop_is_still_ending(home, monkeypatch):
+    """A job the CLI leaves behind could write after it: the restore point is taken once Stop is done with it."""
+    snaps = RecordingSnaps()
+    d = agentd.AgentD(providers.Fake("x"), snaps, files=RecordingFiles(snaps.log))
+    end = agentd.AgentD._stop_proc
+
+    async def slow(self, proc, unit):
+        await end(self, proc, unit)
+        await asyncio.sleep(0.5)        # something it left behind is still being ended
+        snaps.log.append(("ended",))
+
+    monkeypatch.setattr(agentd.AgentD, "_stop_proc", slow)
+    server, r, w = await _start(d)
+    await _ask(w, "!sleep 30")
+    await _events_until(r, lambda m: m.get("kind") == "tool")
+    await _ask(w, "stop")
+    await _read_until(r, "turn_end")
+    assert snaps.log == [("create", 1), ("pre", 101, 1), ("ended",), ("post", 101)]
+    w.close()
+    server.cancel()
+
+
+@pytest.mark.asyncio
+async def test_redo_waits_for_a_running_turn_and_never_stops_it(home):
+    d = agentd.AgentD(providers.Fake("x"), RecordingSnaps())
+    server, r, w = await _start(d)
+    await _ask(w, "!sleep 30")
+    await _events_until(r, lambda m: m.get("kind") == "tool")
+    await _ask(w, "redo")
+    msgs = await _events_until(r, lambda m: m.get("kind") == "local" and m.get("phase") == "done")
+    assert msgs[-1]["ok"] is False and msgs[-1]["text"] == "Nothing to redo."
+    assert d.current is not None and not d.stopping
+    d.launcher._write_redo({"snapshot": 1, "system": True, "files": []})
+    await _ask(w, "redo")
+    msgs = await _events_until(r, lambda m: m.get("kind") == "local" and m.get("phase") == "done")
+    assert msgs[-1]["text"] == "Redo waits until this turn ends (or say stop)." and d.current is not None
+    await _ask(w, "stop")
+    await _read_until(r, "turn_end")
+    w.close()
+    server.cancel()
+
+
+@pytest.mark.asyncio
+async def test_a_stopped_turn_still_gets_its_second_restore_point_of_home(home):
+    snaps = RecordingSnaps()
+    d = agentd.AgentD(providers.Fake("x"), snaps, files=RecordingFiles(snaps.log))
+    server, r, w = await _start(d)
+    await _ask(w, "!sleep 30")
+    await _events_until(r, lambda m: m.get("kind") == "tool")
+    await _ask(w, "stop")
+    await _read_until(r, "turn_end")
+    assert snaps.log == [("create", 1), ("pre", 101, 1), ("post", 101)]
     w.close()
     server.cancel()
 

@@ -27,6 +27,7 @@ from payload import PAYLOAD
 
 from bombadil import paths
 from bombadil.brain import client, service
+from bombadil.brain import store as storemod
 
 ROOT = Path(__file__).resolve().parents[1]
 TURN_UNIT = "bombadil-turn-99-3-1727429990"
@@ -262,6 +263,303 @@ def test_search_recent_thing_and_children(home, h):
         kids = ask("children", ref=str(h), limit=1)
         assert kids["total"] == 2 and [i["name"] for i in kids["items"]] == ["Documents"]
         assert isinstance(ask("recent", limit=5)["items"], list)
+
+
+def test_written_says_what_you_and_apps_wrote_in_a_while(home, h):
+    brain = make_brain(home, walk=False)
+    with running(brain):
+        store = brain.store
+        def thing(path, kind="file"):
+            return store.add(kind, path.rsplit("/", 1)[-1], path=path)
+        store.event(100.0, "change", thing(str(h / "mine.txt")), "you")
+        store.event(101.0, "change", thing(str(h / "turns.txt")), "turn")
+        store.event(102.0, "change", thing(str(h / "apps.txt")), "app")
+        store.event(50.0, "change", thing(str(h / "earlier.txt")), "you")
+        store.event(300.0, "change", thing(str(h / "later.txt")), "you")
+        store.event(103.0, "move", thing(str(h / "Documents/new"), "folder"), "you",
+                    detail={"from": str(h / "Documents/old")})
+        paths_ = ask("written", since=90.0, until=200.0)["paths"]
+        assert paths_ == sorted([str(h / "Documents/new") + "/", str(h / "Documents/old") + "/",
+                                 str(h / "apps.txt"), str(h / "mine.txt")])
+        with pytest.raises(client.BrainError, match="two times"):
+            ask("written", since="now", until=1.0)
+
+
+# -- what was saved beside a turn, for undo --
+
+DEV_CG = ("/user.slice/user-1000.slice/user@1000.service/bombadil.slice/bombadil-dev.slice/"
+          "bombadil-dev-shop.slice/builder.scope")
+APP_CHAIN = [[12, "python3", "python3 /usr/bin/bombadil-app run passwords"], [2, "Hyprland", "Hyprland"]]
+
+
+def written(since, until_=None):
+    return ask("written", since=since, until=time.time() + 1 if until_ is None else until_)
+
+
+@contextmanager
+def watched_brain(home, **kw):
+    """A brain with a watcher that is watching."""
+    watcher = FakeWatcher(home / "watch.sock")
+    try:
+        with running(make_brain(home, watch_path=watcher.path, walk=False, **kw)) as brain:
+            until(lambda: ask("status")["watching"])
+            yield brain, watcher
+    finally:
+        watcher.close()
+
+
+def named(path, since):
+    """The answer of `written` once it names `path`."""
+    def look():
+        answer = written(since)
+        return str(path) in answer["paths"] and answer
+    return until(look)
+
+
+def saved(watcher, path, since):
+    """You save `path`; returns the answer once the brain has it, and the event's time."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("x")
+    event = ev("write", path)
+    watcher.send(event)
+    return named(path, since), event["t"]
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+def test_written_reports_saves_the_brain_keeps_no_thing_for(home, h):
+    """Undo must leave a save of yours alone whether or not the file is something the brain indexes."""
+    repo = h / "Documents" / "site"
+    subprocess.run(["git", "init", "-q", str(repo)], check=True, capture_output=True)
+    (repo / ".gitignore").write_text("*.out\n")
+    yours = [h / ".config" / "tool" / "settings.ini", h / ".env", h / "Documents" / "notes.txt.bak",
+             repo / "build.out"]
+    others = {n: h / f".{n}" for n in ("session", "app", "turn", "late", "root", "offline")}
+    for f in [*yours, *others.values()]:
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text("x")
+    with watched_brain(home) as (_, watcher):
+        since = time.time()
+        ask("note", kind="turn_start", n=7, unit=TURN_UNIT, prompt="tidy up", t=since)
+        watcher.send(
+            *(ev("write", f) for f in yours),
+            ev("write", others["session"], DEV_CG, [[30, "node", "node x"], [2, "Hyprland", "Hyprland"]]),
+            ev("write", others["app"], YOU_CG, APP_CHAIN),
+            ev("write", others["turn"], TURN_CG, SH),
+            # A writer of the turn that left before the watcher looked: only agentd is above it.
+            ev("create", others["late"], "/user.slice/user-1000.slice/user@1000.service/app.slice/agentd.service",
+               [[8, "agentd", "agentd"]], gone=True),
+            ev("write", others["root"], "/system.slice/backup.service", [[40, "backup", "backup"]], uid=0),
+            {**ev("write", others["offline"]), "op": "offline"},
+            ev("write", h / "Documents" / "last.txt"))
+        answer = named(h / "Documents" / "last.txt", since)
+        assert answer["covered"] is True
+        assert set(answer["paths"]) == {str(f) for f in [*yours, others["session"], others["app"],
+                                                         h / "Documents" / "last.txt"]}
+        for f in (yours[0], yours[1], yours[2], yours[3]):
+            with pytest.raises(client.BrainError):
+                ask("thing", ref=str(f))   # not a thing: only the record of saves has it
+        assert written(since - 100, since - 50)["paths"] == []
+
+
+def test_written_names_what_you_save_in_a_window_or_app_a_turn_opened(home, h):
+    """A window a turn opened stays in that turn's scope; what you type into it is not that turn's work."""
+    earlier = TURN_CG.replace(TURN_UNIT, "bombadil-turn-99-2-1727420000")
+    window = [[21, "nvim", "nvim notes.md"], [20, "bash", "bash"],
+              [19, "foot", "foot --app-id=bombadil-terminal"], [8, "agentd", "agentd"]]
+    app = [[31, "python3", "python3 /usr/bin/bombadil-app run todo"], [8, "agentd", "agentd"]]
+    names = ("typed", "added", "left_running", "work")
+    typed, added, left_running, work = (h / "Documents" / f"{n}.txt" for n in names)
+    for f in (typed, added, left_running, work):
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text("x")
+    with watched_brain(home) as (_, watcher):
+        since = time.time()
+        ask("note", kind="turn_start", n=7, unit=TURN_UNIT, prompt="tidy up", t=since)
+        watcher.send(
+            ev("write", typed, TURN_CG, window),            # this turn's own window
+            ev("write", added, earlier, app),               # an app an earlier turn opened
+            ev("write", left_running, earlier, SH),         # something an earlier turn left running
+            ev("write", work, TURN_CG, SH),                 # the turn's own work
+            ev("write", h / "Documents" / "last.txt"))
+        answer = named(h / "Documents" / "last.txt", since)
+        assert set(answer["paths"]) == {str(f) for f in (typed, added, left_running, h / "Documents" / "last.txt")}
+
+
+def test_written_leaves_out_what_a_job_the_turn_started_writes(home, h):
+    """A job runs in its own unit, outside the turn's scope, yet what it writes is the turn's work; one an earlier turn
+    started is not this turn's."""
+    d = h / "Documents"
+    for f in ("fetched.iso", "older.log", "last.txt"):
+        (d / f).parent.mkdir(parents=True, exist_ok=True)
+        (d / f).write_text("x")
+    paths.jobs_dir().mkdir(parents=True, exist_ok=True)
+    with watched_brain(home) as (_, watcher):
+        since = time.time()
+        (paths.jobs_dir() / "aa11bb.json").write_text(json.dumps({"started": since + 0.5}))
+        (paths.jobs_dir() / "cc22dd.json").write_text(json.dumps({"started": since - 600}))
+        ask("note", kind="turn_start", n=7, unit=TURN_UNIT, prompt="fetch it", t=since)
+        unit = "/user.slice/user-1000.slice/user@1000.service/app.slice/bombadil-job-{}.service"
+        watcher.send(
+            ev("write", d / "fetched.iso", unit.format("aa11bb"), SH),
+            ev("write", d / "older.log", unit.format("cc22dd"), SH),
+            ev("write", d / "last.txt"))
+        answer = named(d / "last.txt", since)
+        assert set(answer["paths"]) == {str(d / "older.log"), str(d / "last.txt")}
+
+
+def test_written_marks_moved_and_removed_folders_and_names_a_database_with_its_sidecars(home, h):
+    d = h / "Documents"
+    with watched_brain(home) as (_, watcher):
+        since = time.time()
+        watcher.send(
+            ev("rename", d / "new", old=str(d / "old"), dir=True),
+            ev("delete", d / "gone", dir=True),
+            ev("create", d / "made", dir=True),
+            ev("rename", d / "b.txt", old=str(d / "a.txt")),
+            ev("delete", h / ".config" / "mail" / "index.db-wal"),
+            ev("create", h / ".config" / "tool" / "state.sqlite-journal"),
+            ev("write", d / "-wal"),
+            ev("write", d / "caf\udce9.txt"))
+        got = named(d / "caf\udce9.txt", since)["paths"]
+        assert got == sorted([
+            f"{d}/new/", f"{d}/old/", f"{d}/gone/", f"{d}/made", f"{d}/a.txt", f"{d}/b.txt", f"{d}/-wal",
+            f"{d}/new",   # the index's own event for it
+            f"{h}/.config/mail/index.db-wal", f"{h}/.config/mail/index.db",
+            f"{h}/.config/tool/state.sqlite-journal", f"{h}/.config/tool/state.sqlite",
+            f"{d}/caf\udce9.txt"])
+
+
+def test_written_is_not_covered_without_a_watcher_that_watches(home, h):
+    since = time.time() - 1
+    with running(make_brain(home, walk=False)):
+        assert written(time.time()) == {"paths": [], "covered": False}
+    watcher = FakeWatcher(home / "watch.sock", watching=False)
+    try:
+        with running(make_brain(home, watch_path=watcher.path, walk=False)):
+            until(lambda: ask("status")["watcher"] == "here" and ask("status")["reason"])
+            assert written(time.time())["covered"] is False
+            assert written(since)["covered"] is False
+    finally:
+        watcher.close()
+
+
+def test_written_is_covered_only_from_when_the_brain_heard_the_watcher(home, h, monkeypatch):
+    monkeypatch.setattr(service, "RECONNECT_S", 0.5)
+    before = time.time()
+    time.sleep(0.01)
+    with watched_brain(home) as (_, watcher):
+        since = time.time()
+        assert written(since)["covered"] is True
+        assert written(before)["covered"] is False   # the brain was not there yet
+        dropped_after = time.time()
+        watcher.drop()
+        until(lambda: not ask("status")["watching"])
+        assert written(since)["covered"] is False             # it went away during the time
+        assert written(since, dropped_after)["covered"] is True
+        until(lambda: ask("status")["watching"])   # it came back
+        back = time.time()
+        assert written(back)["covered"] is True
+        assert written(since)["covered"] is False             # there is a hole in it
+        assert written(since, dropped_after)["covered"] is True
+
+
+def test_written_is_not_covered_where_the_watcher_lost_events(home, h):
+    with watched_brain(home) as (_, watcher):
+        since = time.time()
+        _, last = saved(watcher, h / ".env", since)
+        time.sleep(0.02)
+        watcher.send({"op": "overflow", "t": time.time()})
+        until(lambda: written(since)["covered"] is False)
+        assert written(since, last)["covered"] is True        # up to the last one that came, nothing is lost
+        assert written(since, last + 0.01)["covered"] is False
+        after = time.time()
+        assert written(after)["covered"] is True
+        with watcher.lock:
+            watcher.conns[0].sendall(b"{ half a line\n")
+        until(lambda: written(after)["covered"] is False)
+        assert written(time.time())["covered"] is True
+
+
+def test_written_waits_for_what_it_has_read_and_not_applied(home, h, monkeypatch):
+    monkeypatch.setattr(service, "BATCH_S", 30.0)
+    with watched_brain(home) as (brain, watcher):
+        since = time.time()
+        (h / ".env").write_text("x")
+        watcher.send(ev("write", h / ".env"))
+        until(lambda: brain._batch)
+        assert written(since) == {"paths": [str(h / ".env")], "covered": True}
+        assert not brain._batch
+
+
+def test_written_is_not_covered_while_the_watcher_is_still_sending_about_the_time(home, h, monkeypatch):
+    monkeypatch.setattr(service, "SETTLE_S", 60.0)   # never quiet, as far as this brain can tell
+    monkeypatch.setattr(service, "CATCH_UP_S", 0.2)
+    with watched_brain(home) as (brain, watcher):
+        since = time.time()
+        (h / ".env").write_text("x")
+        watcher.send(ev("write", h / ".env"))
+        until(lambda: brain._event_t > since)
+        assert written(since)["covered"] is False
+        assert written(since, since)["covered"] is True   # an event after the time came: all of it is here
+
+
+def test_written_keeps_the_record_and_what_was_watched_over_a_restart(home, h):
+    with watched_brain(home) as (_, watcher):
+        since = time.time()
+        _, last = saved(watcher, h / ".env", since)
+    stopped = time.time()
+    (home / "watch.sock").unlink()
+    time.sleep(0.05)
+    with watched_brain(home):
+        assert written(since, last) == {"paths": [str(h / ".env")], "covered": True}
+        assert written(since) == {"paths": [str(h / ".env")], "covered": False}     # nobody watched in between
+        assert written(since, stopped + 0.04)["covered"] is False
+        assert written(time.time())["covered"] is True
+
+
+def test_written_keeps_what_a_busy_database_would_not_take(home, h, monkeypatch):
+    with watched_brain(home) as (brain, watcher):
+        since = time.time()
+        real, calls = brain.store.add_written, []
+
+        def busy(rows, now):
+            calls.append(len(rows))
+            if len(calls) == 1:
+                raise sqlite3.OperationalError("database is locked")
+            return real(rows, now)
+        monkeypatch.setattr(brain.store, "add_written", busy)
+        answer, _ = saved(watcher, h / ".env", since)
+        assert answer["covered"] is True and brain._unsaved
+        answer, _ = saved(watcher, h / ".netrc", since)
+        assert answer["paths"] == [str(h / ".env"), str(h / ".netrc")] and calls == [1, 2] and not brain._unsaved
+
+        def stuck(rows, now):
+            raise sqlite3.OperationalError("database or disk is full")
+        monkeypatch.setattr(brain.store, "add_written", stuck)   # and what waits for it is bounded too
+        monkeypatch.setattr(storemod, "WRITTEN_KEEP", 1)
+        saved(watcher, h / "one", since)
+        answer, _ = saved(watcher, h / "two", since)
+        assert len(brain._unsaved) == 1 and answer["covered"] is False
+
+
+def test_written_is_not_covered_once_the_record_was_cut_or_lost(home, h, monkeypatch):
+    monkeypatch.setattr(storemod, "WRITTEN_KEEP", 20)
+    with watched_brain(home) as (brain, watcher):
+        since = time.time()
+        assert written(since)["covered"] is True
+        watcher.send(*(ev("write", h / f".f{i}") for i in range(200)))
+        until(lambda: written(since)["covered"] is False)
+        assert len(written(since)["paths"]) <= 22   # a tenth over at most
+        later = time.time()
+        assert written(later)["covered"] is True
+        # The database goes bad and is made again: what it had of the saves went with it.
+        brain.loop.call_soon_threadsafe(brain._damaged, sqlite3.DatabaseError("test"))
+        until(lambda: written(later)["covered"] is False)
+        until(lambda: written(time.time())["covered"] is True)
+        monkeypatch.setattr(storemod, "WRITTEN_KEEP_S", 0.2)
+        old = time.time()
+        time.sleep(0.3)
+        assert written(old)["covered"] is False   # older than the record goes back
 
 
 # -- the launcher and the Brain app --
