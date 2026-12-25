@@ -72,7 +72,7 @@ Details that keep the count honest:
 
 - **GRUB counts only when this system can answer it.** The file `/var/lib/bombadil/recovery/armed` must exist in `@` and `grubenv` must be there. Without them nothing is counted, so a system from before this piece, or one that `bombadil-boot off` turned off, can never go back by mistake.
 - **Opening the disk comes first.** GRUB opens the encrypted disk before the count, so a password that was never typed is not a failed start.
-- **A restart on purpose does not count.** If the computer is shut down within 30 seconds of power-on, `bombadil-boot watch` gets SIGTERM and takes one step back.
+- **A restart on purpose does not count.** If the computer is shut down within 30 seconds of power-on, `bombadil-boot watch` gets SIGTERM and takes one step back. A start that went back to a restore point (`bombadil.rollback=` on its kernel line) is set to 0 instead: the system it put in has not failed yet, and one step back would leave the next start to go back again.
 - **A start that was never meant to reach a desktop does not count.** A rescue or text target on the kernel line resets the count.
 - **Turning it off stays off.** `bombadil-boot off`, `recovery = false`, or disabling `bombadil-boot-ok.service`: at that start `early` removes the armed marker and sets the count back, so nothing counts where nothing would set the count back. `off` is kept in `/var/log/bombadil/`, which no undo changes, until `bombadil-boot on`.
 - **Safe graphics is neither.** Its kernel line carries `bombadil.safe=1`: reaching the desktop sets the count back, and the last good start stays as it was.

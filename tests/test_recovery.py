@@ -555,10 +555,15 @@ def test_a_start_that_was_not_meant_to_reach_the_desktop_is_not_a_failed_one(mac
     assert machine.recovery().watch() is False and machine.env[TRY] == "0"
 
 
-@pytest.mark.parametrize("uptime, before, after", [("12.0", "2", "1"), ("12.0", "1", "0"), ("45.0", "2", "2")])
-def test_a_shutdown_on_purpose_soon_after_power_on_is_not_counted(machine, uptime, before, after):
+@pytest.mark.parametrize("uptime, before, after, cmdline", [
+    ("12.0", "2", "1", "root=x"), ("12.0", "1", "0", "root=x"), ("45.0", "2", "2", "root=x"),
+    # A start that went back begins the count again, or one quick restart would take another change back.
+    ("12.0", "3", "0", "root=x bombadil.rollback=41 bombadil.auto=1"), ("12.0", "2", "0", "root=x bombadil.rollback=41"),
+    ("45.0", "3", "3", "root=x bombadil.rollback=41")])
+def test_a_shutdown_on_purpose_soon_after_power_on_is_not_counted(machine, uptime, before, after, cmdline):
     machine.paths.grubenv.write_text("x")
     machine.paths.uptime.write_text(f"{uptime} 1.0")
+    machine.paths.cmdline.write_text(cmdline)
     machine.env[TRY] = before
     machine.recovery().forgive()
     assert machine.env[TRY] == after

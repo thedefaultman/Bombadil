@@ -476,13 +476,16 @@ class Recovery:
 
     def forgive(self) -> None:
         """The computer is being shut down on purpose before the desktop could have come up: this start
-        does not count. GRUB already raised the count, so it goes back one step."""
+        does not count. GRUB already raised the count, so it goes back one step. A start that went back to a
+        restore point begins the count again: the system it put in has not failed yet, and the count may have
+        jumped to get there (a kernel that was gone)."""
         if self.uptime_seconds() >= FORGIVE_SECONDS or not self.p.grubenv.is_file():
             return
         back = {"1": "0", "2": "1", "3": "2", "4": "3"}
         now = (self.read_env() or {}).get(TRY, "")
         if now in back:
-            self.write_env({TRY: back[now]})
+            went_back = any(w.startswith("bombadil.rollback=") for w in _read(self.p.cmdline).split())
+            self.write_env({TRY: "0" if went_back else back[now]})
 
     def watch(self, wait: float = WAIT_SECONDS) -> bool:
         """Wait for the desktop. True once the start is marked good."""
