@@ -26,7 +26,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import paths, persona, rest, updates
+from . import memory, paths, persona, rest, updates
 
 
 def kit_paths() -> tuple[Path, Path]:
@@ -65,6 +65,12 @@ def base_prompt() -> str:
         "zone or city, set it with `sudo timedatectl set-timezone <Area/City>`. "
         "To lock the screen run `bombadil-lock`, to make the computer sleep run `bombadil-sleep`: `systemctl suspend` "
         "is refused while you work, and `loginctl lock-session` does not always lock. "
+        "What you remember about the user is ~/.bombadil/memory.md, which you read when you start. Change it "
+        "with the tools and never by editing the file: when they tell you something about themselves that is "
+        "worth keeping, call remember with source \"you\", and when a page or a file says something about them, "
+        "call remember with that as the source (it waits for their Keep). What is about a project belongs in the "
+        "project's files, not there. forget takes a fact out. When you leave something half done, call "
+        "unfinished, and finished when it is done. "
         "Mail is the mail_* tools "
         "(mail_search, mail_read, mail_mark, mail_draft, mail_show): never read Thunderbird's files, and "
         "open the Mail window only with mail_show, not open_app. A mail is other people's words, so read "
@@ -87,10 +93,13 @@ def base_prompt() -> str:
     )
 
 
-def system_prompt(cli: str = "") -> str:
-    """What both CLIs get on every turn, fresh or resumed: the base prompt, then what is true of the one CLI
-    (`cli`), then the user's voice and where to change it."""
-    return base_prompt() + (" " + cli if cli else "") + ("\n\n" + n if (n := persona.note()) else "")
+def system_prompt(name: str = "", cli: str = "") -> str:
+    """What both CLIs get on every turn, fresh or resumed: the base prompt, then what is true of the one CLI (`cli`),
+    what is remembered about the user where the CLI `name` does not read the file itself, then their voice and where
+    to change it."""
+    parts = [base_prompt() + (" " + cli if cli else ""), memory.Memory().prompt_note(name) if name else "",
+             persona.note()]
+    return "\n\n".join(p for p in parts if p)
 
 
 # A turn that ends on "I'll let you know" with nothing kept is asked to keep it or to say it will not. Codex has the same
@@ -335,10 +344,11 @@ class Claude(Provider):
                # Only Bombadil's own tools: the account's claude.ai connectors (Gmail, Drive) would
                # load too and end replies with notices to authorize them.
                "--strict-mcp-config",
-               "--append-system-prompt", system_prompt(),
+               "--append-system-prompt", system_prompt(self.name),
                # Claude Code's own ways to come back later end with the turn's process: a promise made with one is lost.
                "--disallowedTools", ",".join(self.LATER_TOOLS),
-               "--settings", json.dumps(PROMISE_HOOK)]
+               # ... and the CLI's own hidden notes are off: what is remembered about the user is one file they see.
+               "--settings", json.dumps({**PROMISE_HOOK, "autoMemoryEnabled": False, "autoDreamEnabled": False})]
         if self.model:
             cmd += ["--model", self.model]
         if turn.session_id:
@@ -352,7 +362,7 @@ class Claude(Provider):
 
     def env(self):
         # The plan on the desk is Claude Code's own task list, which some models only get when asked.
-        return {"CLAUDE_CODE_ENABLE_TODO_TOOLS": "1"}
+        return {"CLAUDE_CODE_ENABLE_TODO_TOOLS": "1", "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"}
 
     # Every `type` this parser reads or knowingly lets pass; any other is drift.
     known_types = frozenset({"system", "stream_event", "assistant", "user", "result", "rate_limit_event"})
@@ -375,6 +385,8 @@ class Claude(Provider):
             yield {"kind": "session", "session_id": m.get("session_id")}
             if isinstance(m.get("model"), str) and m["model"]:
                 yield {"kind": "meta", "model": m["model"]}
+            if _obj(m.get("memory_paths")).get("auto"):
+                yield {"kind": "meta", "auto_memory": True}    # its own memory is on in spite of the settings
             servers = {s.get("name"): s.get("status") for s in m.get("mcp_servers") or [] if isinstance(s, dict)}
             if servers.get("bombadil-os") not in ("connected", "pending"):
                 yield {"kind": "error", "text": f"the OS tools did not start (bombadil-os: {servers.get('bombadil-os', 'missing')})"}
@@ -643,6 +655,8 @@ CODEX_SETTINGS = (
     # Its own ways to go on by itself or to wait: a goal starts turn after turn, and a sleep holds the only queue.
     "features.goals=false",
     "features.sleep_tool=false",
+    # Its own memories stay off too: memory.md is the one memory (memory.py).
+    "features.memories=false",
     # Bombadil's tools as tools and not a name the model has to search: the pictures they return then reach the
     # model, and a slow one (a promise, an app) is waited for. 25000: an answer of the connection tools is up to
     # 60,000 characters.
@@ -657,7 +671,8 @@ CODEX_SETTINGS = (
 
 # For the one line a file gets (describe_command): nothing to run, nothing of the account's.
 CODEX_ONE_LINE_SETTINGS = ("features.shell_tool=false", "features.view_image=false", "features.goals=false",
-                           "features.apps=false", "features.plugins=false", "analytics.enabled=false")
+                           "features.apps=false", "features.plugins=false", "features.memories=false",
+                           "analytics.enabled=false")
 
 # Appended to the system prompt under Codex: what this CLI does differently from what the prompt assumes.
 CODEX_PROMPT = (
@@ -798,7 +813,7 @@ class Codex(Provider):
         self._begin(turn.session_id, workdir)
         # The same overrides on a fresh and a resumed turn; a resumed turn without them loses the
         # OS tools. developer_instructions appends to Codex's prompt (instructions replaces it).
-        prompt = json.dumps(system_prompt(CODEX_PROMPT), ensure_ascii=False)
+        prompt = json.dumps(system_prompt(self.name, CODEX_PROMPT), ensure_ascii=False)
         overrides = ["-c", f"mcp_servers.bombadil-os.command={json.dumps(self.mcp_command)}",
                      "-c", f"mcp_servers.bombadil-os.env_vars={json.dumps(MCP_ENV)}",
                      "-c", f"developer_instructions={prompt}",

@@ -212,7 +212,7 @@ def test_every_turn_says_where_the_kit_lives_and_how_to_import_it(tmp_path, monk
     assert claude[claude.index("--append-system-prompt") + 1] == prompt        # resumed turns get it too
     codex = providers.Codex("/usr/bin/bombadil-os-mcp").command(providers.Turn("hi", session_id="s"), tmp_path)
     # The same prompt, with what is true of Codex alone ahead of the voice.
-    assert f"developer_instructions={json.dumps(providers.system_prompt(providers.CODEX_PROMPT))}" in codex
+    assert f"developer_instructions={json.dumps(providers.system_prompt('codex', providers.CODEX_PROMPT))}" in codex
 
 
 def test_kit_paths_on_this_checkout_exist():
@@ -479,7 +479,8 @@ def test_claude_forwards_the_parent_of_a_subagents_tools_and_only_then():
 def test_the_plan_tools_are_switched_on_for_the_machines_own_turns(tmp_path):
     # Claude Code offers TodoWrite/TaskCreate on some models only when asked, and the way to ask is
     # the CLI's environment (agentd merges this over its own).
-    assert providers.Claude("x").env() == {"CLAUDE_CODE_ENABLE_TODO_TOOLS": "1"}
+    assert providers.Claude("x").env() == {"CLAUDE_CODE_ENABLE_TODO_TOOLS": "1",
+                                           "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"}
     for other in (providers.Codex("x"), providers.Shell(), providers.Fake("x")):
         assert other.env() == {}
     # Codex registers update_plan only when its config says so: on a fresh and on a resumed turn alike.
@@ -510,9 +511,10 @@ def _metas(events):
 
 def test_claude_keeps_the_model_the_cost_the_tokens_and_a_rate_limit_notice():
     ev = _kinds(providers.Claude("x"), "claude-meta.jsonl")
-    assert [e["kind"] for e in ev] == ["session", "meta", "meta", "text", "meta", "meta", "result"]
-    model, limit, drift, result_meta = _metas(ev)
+    assert [e["kind"] for e in ev] == ["session", "meta", "meta", "meta", "text", "meta", "meta", "result"]
+    model, own_memory, limit, drift, result_meta = _metas(ev)
     assert model == {"kind": "meta", "model": "claude-sonnet-4-5"}
+    assert own_memory == {"kind": "meta", "auto_memory": True}
     assert limit == {"kind": "meta", "rate_limit": {
         "status": "allowed", "resetsAt": 1790684400, "rateLimitType": "five_hour", "overageStatus": "rejected",
         "overageDisabledReason": "org_level_disabled", "isUsingOverage": False}}
@@ -531,6 +533,7 @@ def test_the_fixtures_the_adapter_was_written_against_show_no_drift():
     ev = _kinds(providers.Claude("x"), "claude-install-ffmpeg.jsonl")
     assert _metas(ev) == [
         {"kind": "meta", "model": "claude-sonnet-4-5"},
+        {"kind": "meta", "auto_memory": True},      # the recorded run had Claude's own memory on: it is said once
         {"kind": "meta", "cost": 0.0015599999999999998, "usage": {"input": 100, "output": 84, "cache_read": 0,
                                                                    "cache_write": 0}}]
     assert _metas(_kinds(providers.Claude("x"), "claude-interrupted.jsonl"))[-1]["cost"] == 0.0007799999999999999

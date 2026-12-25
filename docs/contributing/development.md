@@ -537,9 +537,10 @@ printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' \
               '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | bin/bombadil-os-mcp
 ```
 
-On 2026-11-09 it listed 31 tools (26 before the connection tools), on 2026-11-12 the same 31, and since 2026-12-25 it is 35, with `asks`, `promise`, `set_watcher` and `autopilot`: `show_panel`, `hide_panel`, `screenshot`,
+On 2026-11-09 it listed 31 tools (26 before the connection tools), on 2026-11-12 the same 31, and since 2026-12-25 it is 41, with `asks`, `promise`, `set_watcher`, `set_routine`, `autopilot` and the five memory tools: `show_panel`, `hide_panel`, `screenshot`,
 `snapshot`, `list_snapshots`, `rollback`, `notify`, `desk`, `job`, `asks`,
-`promise`, `set_watcher`, `autopilot`, `show_card`, `system_map`, `mail_search`,
+`promise`, `set_watcher`, `set_routine`, `autopilot`, `remember`, `forget`, `unfinished`, `finished`,
+`holding`, `show_card`, `system_map`, `mail_search`,
 `mail_read`, `mail_mark`, `mail_draft`, `mail_show`, `messages_unread`, `message_thread`, `tasks_waiting`,
 `connections`, `propose`, `app_guide`, `create_app`, `check_app`, `open_app`, `show_app`, `hide_app`,
 `close_app`, `app_status`, `list_apps` and `app_template`. The tools themselves are described in
@@ -1333,7 +1334,10 @@ scripts share iso`, `scripts/dev-session.sh`, `tests/desktop/run.sh`, `scripts/b
 1. Pick the file from the table above and copy the nearest test. Add no module unless the surface is
    one of its own.
 2. Take the `home` fixture for anything that touches a path or a socket (`tests/conftest.py`). It does not
-   reset every `BOMBADIL_*` variable: see Isolation under Conventions.
+   reset every `BOMBADIL_*` variable: see Isolation under Conventions. Write it to pass for any account on any
+   machine: GitHub's `suite` job runs as an ordinary user rather than root, with its own time zone and newer
+   Python and Node. Take a uid from `os.getuid()`, give a stand-in for a tool that answers from the machine it
+   runs on (`timedatectl`), and open a file that a tool wrote closed (`chmod`) before reading it.
 3. For agentd, mark the test `@pytest.mark.asyncio`, build `agentd.AgentD(providers.Fake("x"),
    agentd._NoSnapshots())`, serve it with `_start(d)`, send with `_ask(w, "text")` and read with
    `_read_until(r, "turn_end")`; end with `w.close()` and `server.cancel()`. `_start` reads the four
@@ -1591,7 +1595,7 @@ Each of these was verified in the files named. Defects of the product are in
 - The repository has no pre-commit file. The Packages workflow (`.github/workflows/packages.yml`) runs the packaging
   and release tests, `tests/repo/run.sh` and `docs/tools/check_docs.py` on every pull request and every push to `main`,
   and the whole pytest suite beside them in a job that does not stop a build; the Image workflow, which is started by
-  hand from GitHub, boots a test image in the `live`, `install`, `install-encrypted` and `update` modes of `scripts/test-vm.sh`. Nothing
+  hand from GitHub, boots a test image in the `live`, `install`, `install-encrypted`, `update` and `recover` modes of `scripts/test-vm.sh`. Nothing
   runs ruff, the desktop test or the btrfs kernel VM except by hand, and a fork that wants more has to add it. Nothing
   pins the ruff version either, and the count of findings depends on it.
 - No test loads `shell/shell.qml`, `shell/DeskRails.qml`, `shell/HyprCover.qml` or `shell/Wallpaper.qml`

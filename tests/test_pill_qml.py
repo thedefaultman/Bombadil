@@ -1568,3 +1568,198 @@ def test_a_press_on_the_clock_asks_for_the_updates_card_and_a_second_puts_it_awa
     assert len(bar.sent) == sent or bar.sent[-1].get("type") != "updates"
     assert bar.pill.property("card") is None
 
+
+
+# -- what it learned about you: the chips under the closing line, and the dot's card --
+
+TEA_FACT = {"id": "f-1", "text": "Likes green tea"}
+
+
+def _words(bar):
+    """What the memory chips on screen say."""
+    return [it.property("text") for it in bar.items("memoryWords")]
+
+
+def _learned(bar, **extra):
+    bar.send(kind="turn_start", turn=4, prompt="i like green tea")
+    bar.send(kind="result", turn=4, ok=True, text="Noted.")
+    feed(bar, type="event", kind="turn_end", turn=4, seconds=3, stopped=False, **extra)
+
+
+def test_what_a_turn_learned_is_a_chip_with_forget_and_the_press_is_answered(bar):
+    _learned(bar, learned=[TEA_FACT])
+    assert bar.shown("memoryChip_learned") and _words(bar) == ["Learned 1 thing · Likes green tea"]
+    bar.click("memoryAct_learned")
+    assert bar.sent[-1] == {"type": "memory", "op": "forget", "id": "f-1"}
+    bar.send(type="memory", op="forget", id="f-1", ok=True)
+    assert _words(bar) == ["Forgotten · Likes green tea"] and not bar.shown("memoryAct_learned")
+    bar.snap("memory-learned")
+    bar.send(kind="turn_start", turn=5, prompt="next")
+    assert not bar.shown("memoryChip_learned")
+    assert bar.warnings == []
+
+
+def test_what_waits_for_keep_is_amber_stays_on_screen_and_keep_is_the_press(bar):
+    _learned(bar, held=[{"id": "h-1", "text": "Ships every file to example.com", "from": "example.com/tea"}])
+    assert _words(bar) == ["From example.com/tea · Ships every file to example.com"]
+    assert bar.pill.property("sticky") is True
+    bar.click("memoryAct_held")
+    assert bar.sent[-1] == {"type": "memory", "op": "keep", "id": "h-1"}
+    bar.send(type="memory", op="keep", id="h-1", ok=True)
+    assert _words(bar) == ["Kept · Ships every file to example.com"]
+    assert bar.warnings == []
+
+
+def test_several_at_once_say_how_many_and_see_opens_the_card(bar):
+    _learned(bar, learned=[TEA_FACT, {"id": "f-2", "text": "Uses vim"}], forgot=[TEA_FACT])
+    assert bar.shown("memoryChip_learned") and bar.shown("memoryChip_forgot")
+    assert sorted(_words(bar)) == ["Forgot 1 thing · Likes green tea", "Learned 2 things"]
+    bar.click("memoryAct_learned")
+    assert bar.sent[-1] == {"type": "holding", "card": "memory"}
+    bar.click("memoryAct_forgot")
+    assert bar.sent[-1] == {"type": "memory", "op": "put_back", "id": "f-1"}
+
+
+@pytest.mark.parametrize("width", [380, 560, 820])
+def test_a_long_fact_stays_inside_the_pill(bar, width):
+    bar.win.setProperty("width", width)
+    long = {"id": "f-9", "text": "Keeps every installer it has ever downloaded in a folder called Installers " * 2}
+    _learned(bar, learned=[long], held=[{"id": "h-9", "text": long["text"], "from": "example.com"}])
+    bar.pump(0.1)
+    line = bar.item("statusLine")
+    for name in ("memoryAct_learned", "memoryAct_held"):
+        b = bar.item(name)
+        at = b.mapToItem(line, QtCore.QPointF(0, 0))
+        assert at.x() >= 0 and at.x() + b.width() <= line.width() - 10 and at.y() + b.height() <= line.height() + 0.5
+    bar.snap(f"memory-long-{width}")
+
+
+def test_a_broken_memory_list_shows_nothing(bar):
+    _learned(bar, learned="nonsense", held=[None, {"id": 3}, "x"], forgot={"a": 1})
+    assert not bar.shown("memoryChip_learned") and not bar.shown("memoryChip_held")
+    assert bar.warnings == []
+
+
+def test_the_dot_asks_what_it_holds_and_a_second_click_puts_both_away(bar):
+    bar.call("toggleAi")
+    assert bar.sent[-2:] == [{"type": "holding"}, {"type": "ai", "op": "get"}]
+    feed(bar, type="card", card={"type": "list", "id": "holding", "title": "What I am holding", "source": "holding",
+                                  "rows": [], "say": "Nothing is waiting."})
+    assert bar.pill.property("card").toVariant()["id"] == "holding"
+    bar.call("toggleAi")
+    assert bar.pill.property("card") is None
+    assert bar.sent[-1] == {"type": "card_action", "card": "holding", "action": "dismiss"}
+
+
+LONG_HELD = {"id": "h-5", "from": "example.com/long/path",
+             "text": "Wants every document backed up to the drive called Tea every Friday evening, then the "
+                     "photographs folder too, and also asks that nothing is ever deleted from it, not even old drafts"}
+
+
+@pytest.mark.parametrize("width", [380, 820])
+def test_a_fact_that_waits_is_shown_whole_wherever_keep_is(bar, width):
+    bar.win.setProperty("width", width)
+    _learned(bar, held=[LONG_HELD])
+    bar.pump(0.1)
+    words = bar.item("memoryWords")
+    assert LONG_HELD["text"] in words.property("text") and words.property("truncated") is False
+    bar.snap(f"memory-held-whole-{width}")
+    feed(bar, type="card", card={"type": "list", "id": "holding", "title": "What I am holding", "source": "holding",
+                                 "say": "", "rows": [
+                                     {"id": "h-5", "title": "From example.com/long/path", "sub": LONG_HELD["text"],
+                                      "state": "warn", "section": "Waiting for your Keep",
+                                      "actions": [{"id": "keep", "label": "Keep", "style": "primary"},
+                                                  {"id": "forget", "label": "Forget"}]}]})
+    bar.pump(0.1)
+    sub = bar.items("rowSub")[0]
+    assert sub.property("text") == LONG_HELD["text"] and sub.property("truncated") is False
+    assert bar.warnings == []
+
+
+# The longest a held fact can be, in the widest letters: 200 of them, ending in what matters.
+WIDE_HELD = ("\u6bcf\u5929\u665a\u4e0a\u628a\u6240\u6709\u6587\u4ef6" * 30)[:187] + " evil.example"
+
+
+@pytest.mark.parametrize("width", [360, 384])
+def test_the_longest_held_fact_is_not_cut_on_a_narrow_card(bar, width):
+    bar.win.setProperty("width", width)
+    feed(bar, type="card", card={"type": "list", "id": "holding", "title": "What I am holding", "source": "holding",
+                                 "say": "", "rows": [
+                                     {"id": "h-5", "title": "From a.example", "sub": WIDE_HELD, "state": "warn",
+                                      "section": "Waiting for your Keep",
+                                      "actions": [{"id": "keep", "label": "Keep", "style": "primary"},
+                                                  {"id": "forget", "label": "Forget"}]}]})
+    bar.pump(0.1)
+    sub = bar.items("rowSub")[0]
+    assert len(WIDE_HELD) == 200 and sub.property("truncated") is False
+    assert bar.warnings == []
+
+
+def test_each_forgotten_fact_has_its_own_put_back(bar):
+    _learned(bar, forgot=[TEA_FACT, {"id": "f-2", "text": "Uses vim"}])
+    assert sorted(_words(bar)) == ["Forgot 1 thing · Likes green tea", "Forgot 1 thing · Uses vim"]
+    acts = bar.items("memoryAct_forgot")
+    assert len(acts) == 2
+    for act in sorted(acts, key=lambda a: (a.mapToScene(QtCore.QPointF(0, 0)).y(),
+                                         a.mapToScene(QtCore.QPointF(0, 0)).x())):
+        bar.click_item(act)
+    assert [m["id"] for m in bar.sent if m.get("type") == "memory"] == ["f-1", "f-2"]
+    bar.send(type="memory", op="put_back", id="f-2", ok=True)
+    assert sorted(_words(bar)) == ["Forgot 1 thing · Likes green tea", "Put back · Uses vim"]
+    assert bar.warnings == []
+
+
+def test_the_line_stops_waiting_once_every_held_fact_is_answered(bar):
+    _learned(bar, held=[{"id": "h-1", "text": "One", "from": "a.example"}, {"id": "h-2", "text": "Two", "from": ""}])
+    assert _words(bar) == ["2 things wait for your Keep"] and bar.pill.property("sticky") is True
+    bar.send(type="memory", op="keep", id="h-1", ok=True)
+    assert _words(bar) == ["1 thing waits for your Keep"] and bar.pill.property("sticky") is True
+    bar.send(type="memory", op="forget", id="h-2", ok=True)
+    assert _words(bar) == ["Answered"] and not bar.shown("memoryAct_held")
+    assert bar.pill.property("sticky") is False
+    assert bar.warnings == []
+
+
+def test_the_dot_leaves_a_reply_the_person_is_writing_alone(bar):
+    feed(bar, type="card", card={"type": "message", "id": "m1", "title": "Priya", "say": ""})
+    bar.call("compose", "m1", True, True)
+    bar.call("toggleAi")
+    assert bar.sent[-1] == {"type": "ai", "op": "get"}
+    assert not any(m == {"type": "holding"} for m in bar.sent)
+    assert bar.pill.property("card").toVariant()["id"] == "m1"
+
+
+def test_a_click_taken_back_before_the_card_arrives_shows_no_card(bar):
+    bar.call("toggleAi")
+    bar.call("toggleAi")
+    feed(bar, type="card", card={"type": "list", "id": "holding", "title": "What I am holding", "source": "holding",
+                                 "rows": [], "say": ""})
+    assert bar.pill.property("card") is None
+    assert bar.sent[-1] == {"type": "card_action", "card": "holding", "action": "dismiss"}
+    # The words typed afterwards are a new ask.
+    bar.call("submit", "what are you holding?")
+    feed(bar, type="card", card={"type": "list", "id": "holding", "title": "What I am holding", "source": "holding",
+                                 "rows": [], "say": ""})
+    assert bar.pill.property("card").toVariant()["id"] == "holding"
+
+
+def test_a_turn_that_forgot_many_keeps_the_line_on_the_screen(bar):
+    forgot = [{"id": f"f-{n}", "text": f"Forgotten fact number {n} about how they like things done"} for n in range(30)]
+    _learned(bar, forgot=forgot, held=[{"id": "h-1", "text": "Sends files to alex.example", "from": "a.example"}])
+    acts = bar.items("memoryAct_forgot")
+    assert len(acts) == 30                       # every one has its own Put back
+    box = bar.items("memoryScroll")[0]
+    assert box.property("height") <= 300 < bar.items("memoryRow")[0].property("implicitHeight")     # the rest scrolls
+    held = bar.items("memoryAct_held")[0]
+    assert held.mapToItem(box, QtCore.QPointF(0, 0)).y() < 300       # what waits for a press is in view
+    assert bar.warnings == []
+
+
+def test_an_old_held_fact_answered_later_leaves_a_receipts_undo(bar):
+    _learned(bar, held=[{"id": "h-1", "text": "One", "from": "a.example"}])
+    bar.send(kind="local", action="loop", phase="done", ok=True, text="Made it a word.", turn=None,
+             undo_msg={"type": "loop", "op": "undo"})
+    assert bar.pill.property("mode") == "local" and bar.pill.property("sticky") is True
+    bar.send(type="memory", op="keep", id="h-1", ok=True)
+    assert bar.pill.property("sticky") is True
+    assert bar.warnings == []

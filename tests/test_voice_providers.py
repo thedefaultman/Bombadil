@@ -27,7 +27,7 @@ def prompt(kind, turn, home) -> str:
 
 def expected(kind) -> str:
     """The same prompt for both, with Codex's few lines of its own ahead of the voice."""
-    return providers.system_prompt(providers.CODEX_PROMPT if kind == "codex" else "")
+    return providers.system_prompt(kind, providers.CODEX_PROMPT if kind == "codex" else "")
 
 
 def write_file(text) -> None:

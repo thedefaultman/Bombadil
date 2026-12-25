@@ -389,7 +389,8 @@ async def test_a_request_line_over_the_limit_is_refused_and_the_connection_ends_
 
 async def test_deeply_nested_json_is_a_sentence_and_not_a_crash(mail, person):
     reader, writer = await asyncio.open_unix_connection(str(mail.service.socket_path))
-    writer.write(b'{"op": "ping", "x": ' + b"[" * 50_000 + b"]" * 50_000 + b"}\n")
+    deep = 500_000   # past what json reads on every Python here (3.14 reads 50,000), and under the line's limit
+    writer.write(b'{"op": "ping", "x": ' + b"[" * deep + b"]" * deep + b"}\n")
     assert json.loads(await reader.readline())["code"] == "bad_request"
     writer.close()
     assert (await person.call("ping"))["pong"]

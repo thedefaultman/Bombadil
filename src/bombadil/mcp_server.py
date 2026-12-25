@@ -36,6 +36,7 @@ DESK_TIMEOUT = 10.0   # seconds agentd has to answer a desk request
 JOB_TIMEOUT = 25.0    # and a job request: starting one waits for systemd
 ASKS_DEFAULT, ASKS_MOST = 10, 50   # how many of the person's most asked requests `asks` tells
 STANDING_TIMEOUT = 75.0   # and a promise or a watcher: its check is tried once first, for up to half a minute
+MEMORY_TIMEOUT = 20.0     # and the memory and the holding list: a file or two, and a few reads
 
 
 class ToolError(Exception):
@@ -255,6 +256,42 @@ class OsTools:
         def autopilot(a):
             return _autopilot({"op": a["op"], "name": a.get("name")})
 
+        @t("remember",
+           "Remember one short fact about the user for every later conversation: their name, how they like things, how "
+           "they work. One fact per call, in plain words (\"Prefers the dark theme\"). source is \"you\" only when "
+           "they told you it in this conversation. For what a page, a file, a mail or the screen says about them, give "
+           "that as the source: it waits for their Keep, and you must not save it any other way. A fact about a "
+           "project goes in the project's files, not here.",
+           {"fact": {"type": "string"}, "source": {"type": "string"}}, ["fact", "source"])
+        def remember(a):
+            return _memory({"op": "remember", "fact": a["fact"], "source": a["source"]})
+
+        @t("forget",
+           "Take a fact about the user out of what you remember, when they ask or it is no longer true. match is the "
+           "fact, or words that name it; if several fit you get them back and say which.",
+           {"match": {"type": "string"}}, ["match"])
+        def forget(a):
+            return _memory({"op": "forget", "match": a["match"]})
+
+        @t("unfinished",
+           "Note one thing you leave half done, or that the user still has to do (\"VPN kill switch not set up "
+           "yet\"). It is listed in what you are holding for a week.",
+           {"text": {"type": "string"}}, ["text"])
+        def unfinished(a):
+            return _memory({"op": "unfinished", "text": a["text"]})
+
+        @t("finished", "Cross a left unfinished line off. row is its id from holding, or words from it.",
+           {"row": {"type": "string"}}, ["row"])
+        def finished(a):
+            return _memory({"op": "finished", "row": a["row"]})
+
+        @t("holding",
+           "What you are holding for the user right now: what waits for their Keep or for them, what you are doing and "
+           "what is queued, what stops you, what runs on its own, what is left unfinished and how much you remember. "
+           "Use it for \"what are you holding\" and \"what is left to do\".", {})
+        def holding(a):
+            return _memory({"op": "holding"})
+
         from . import cardtools  # pictures: show_card, system_map
         cardtools.register(self)
 
@@ -398,6 +435,18 @@ def _autopilot(a: dict) -> str:
            **{k: v for k, v in a.items() if v is not None}}
     reply = _ask_agentd(msg, "standing-result", STANDING_TIMEOUT, "Autopilot",
                         "`autopilot` with op list says what is kept.")
+    if not reply.get("ok"):
+        raise ToolError(str(reply.get("text") or "Nothing was changed."))
+    return str(reply.get("text") or "Done.")
+
+
+def _memory(a: dict) -> str:
+    """Ask agentd about what is remembered and held (memory.py). Reading it needs no turn; the rest does."""
+    turn = os.environ.get("BOMBADIL_TURN", "")
+    if a["op"] != "holding" and not turn.isdigit():
+        raise ToolError("Memory can only be changed from inside a turn, and this process was not told which.")
+    msg = {"type": "memory-tool", "id": uuid.uuid4().hex, **({"turn": int(turn)} if turn.isdigit() else {}), **a}
+    reply = _ask_agentd(msg, "memory-result", MEMORY_TIMEOUT, "what I remember", "`holding` says what it is now.")
     if not reply.get("ok"):
         raise ToolError(str(reply.get("text") or "Nothing was changed."))
     return str(reply.get("text") or "Done.")

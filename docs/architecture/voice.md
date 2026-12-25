@@ -27,7 +27,7 @@ What is on `main` is written in the present tense and has code, and tests or a s
 | Part (designed) | What it will do |
 |---|---|
 | The "Set my time zone" chip | The first hello will carry a chip that fills the pill with "set my time zone to ". The voice brief shows it on a machine still on UTC; the build will show it only while the installed-OS record has `timezone_source` unset ([D-924](../decisions/voice-and-words.md#d-924)). The installer's zone link, `systemd-timesyncd` and the record are on `main` ([installed OS](installed-os.md)), but the guided install asks for the zone, with the computer's own as the default, where the zone is to be detected and never asked ([D-1220](../decisions/installed-os-and-updates.md#d-1220)) |
-| The other empty places | An `ask` chip on the kit's `EmptyState`, one sentence in the apps skill, the shell's other empty places ("what's running?", "what are you watching?", "what do you know about me?") and the Brain's Focus, Map and Time will take their words from the table, with no name and no voice variants |
+| The other empty places | An `ask` chip on the kit's `EmptyState`, one sentence in the apps skill, the shell's other empty places ("what's running?", "what are you watching?") and the Brain's Focus, Map and Time will take their words from the table, with no name and no voice variants |
 | More facts | The jobs registry, promises that came true and the machine's put-back records will become sources, and the update count will have a writer (the passenger brief's update piece). Coding sessions will report `progress` so a goodbye can say "at 14 of 20" |
 | The Away card on a return | The brief's Away card will hold the list of what happened and the return line will shrink to an opener and a count beside it. The card is built and `show away` raises it ([desk](desk.md#the-away-card)); nothing raises it on a return |
 
@@ -166,7 +166,7 @@ The name reaches the system prompt and a TOML file, so it is checked and never e
 
 ### The words
 
-Only `bombadil history` calls `greet.empty`. The `[empty]` table holds one line for each empty place, with no name and no voice variant, and `[empty_chip]` its one doorway when the doorway is a chip. A `<key>_live` line replaces it on a live USB. The convention in a comment of the table, that a label ending in an ellipsis fills the pill and does not send a turn, belongs to the designed `EmptyState.ask` chip ([interfaces it adds](#interfaces-it-adds)): no code reads a label's ending, and the kit's `EmptyState` has no chip that sends a turn.
+`bombadil history` and the card of what is known call `greet.empty`. The `[empty]` table holds one line for each empty place, with no name and no voice variant, and `[empty_chip]` its one doorway when the doorway is a chip. A `<key>_live` line replaces it on a live USB. The convention in a comment of the table, that a label ending in an ellipsis fills the pill and does not send a turn, belongs to the designed `EmptyState.ask` chip ([interfaces it adds](#interfaces-it-adds)): no code reads a label's ending, and the kit's `EmptyState` has no chip that sends a turn.
 
 | Key | Place | Slots | Doorway chip | Wired |
 |---|---|---|---|---|
@@ -179,7 +179,7 @@ Only `bombadil history` calls `greet.empty`. The `[empty]` table holds one line 
 | `needs_you` | Tab on an empty pill, nothing waiting | none | none | no: `Dev.next` says the same words itself (`src/bombadil/dev.py:741`) |
 | `running` | "what's running?" | none | "claude {project}" | no: `Dev.listing` says other words itself (`src/bombadil/dev.py:778`) |
 | `watching` | "what are you watching?" | none | "Tell me if my disk gets nearly full" | no |
-| `know` | "what do you know about me?" | none | "Remember that…" | no |
+| `know` | "what do you know about me?" | none | "Remember that…" | the line, when a name is set (`AgentD._memory_card`, [memory](memory.md)); the chip is not drawn |
 | `app` | an app with no data | `things` | none | no |
 | `apps` | "what apps do I have?" | none | "Make me a password manager" | no |
 
