@@ -82,6 +82,9 @@ def test_a_claude_md_of_the_persons_own_is_an_ordinary_file(home):
     ("Bash", {"command": "sed -n 1,20p /home/alex/Downloads/terms.txt"}, "terms.txt"),
     ("Bash", {"command": "cd /tmp && rg -n secret /home/alex/Downloads/terms.txt | head"}, "terms.txt"),
     ("Bash", {"command": "ls -l"}, ""),
+    ("mcp__bombadil-os__browser_open", {"url": "https://example.com"}, "a page in the browser"),
+    ("mcp__bombadil-os__browser_type", {"ref": "e1", "text": "x"}, "a page in the browser"),
+    ("mcp__bombadil-os__browser_hand_over", {"why": "sign in"}, ""),
 ])
 def test_what_was_seen_outside_the_read_list(monkeypatch, name, args, seen):
     def getxattr(path, _name):
@@ -187,7 +190,8 @@ def test_the_facts_go_in_the_prompt_only_where_the_file_is_not_linked(home):
 
 def test_both_cards_are_accepted_as_they_are_drawn(home):
     held = [{"id": "h-1", "fact": "x" * 200, "from": "example.com/a", "n": 1, "t": 0}]
-    rows = holding.rows(held=held, proposals=1, asks=[{"turn": 3, "prompt": "do it", "wait": ""}],
+    rows = holding.rows(held=held, proposals=1, browser={"on": True, "line": "Yours: " + "z" * 80, "host": "example.com"},
+                        asks=[{"turn": 3, "prompt": "do it", "wait": ""}],
                         now={"title": "Installing", "sub": "Step 1 of 2", "when": "5 s"}, rest="Claude is at its limit",
                         offline=True, loose=[{"id": "u-abc123", "text": "VPN"}], facts=2,
                         sessions=[{"key": "acme/api", "title": "api on acme", "sub": "waiting"}])
@@ -197,7 +201,7 @@ def test_both_cards_are_accepted_as_they_are_drawn(home):
         assert errors == [] and shown["via"] == "This computer"
     # The agent's own reading of it never carries what waits for Keep: those are other people's words.
     text = holding.as_text(rows)
-    assert "xxx" not in text and "1 thing read elsewhere waits" in text
+    assert "xxx" not in text and "zzz" not in text and "1 thing read elsewhere waits" in text
 
 
 def test_a_long_holding_list_keeps_the_way_into_the_memory(home):

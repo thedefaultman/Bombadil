@@ -17,6 +17,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from . import greet, narrate, paths, rest
+from .browserd import LEFT_FOR_YOU
 
 AMBER, RED, DIM, BOLD, RESET = "\033[33m", "\033[31m", "\033[2m", "\033[1m", "\033[0m"
 CLAUDE_REJECTED = "The user doesn't want to proceed with this tool use"
@@ -80,6 +81,10 @@ class Renderer:
             if out.startswith(CLAUDE_REJECTED):
                 # What Claude Code tells the model about a tool call cut short by Stop.
                 yield c(RED, "  │ stopped")
+                return
+            if out == LEFT_FOR_YOU:
+                # A button that is the person's to press, or a browser they have: it is meant to end so.
+                yield c(DIM, "  │ left for you")
                 return
             if out:
                 shown = out.splitlines()

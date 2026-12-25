@@ -40,6 +40,8 @@ class Step:
     command: str | None = None  # the exact command, shown under a marked step
     # What a change touches, by kind (package, service, file, app), for the turn's running count.
     touched: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    # The same line without a web page's words, when `text` has some: what the turn's log keeps.
+    plain: str | None = None
 
     @property
     def changes(self) -> bool:
@@ -52,14 +54,14 @@ PANEL_WORDS = {"browser": "the browser", "terminal": "the terminal", "files": "F
 
 # Verbs Claude and Codex start step descriptions with ("Install ffmpeg package").
 _VERBS = {
-    "add", "apply", "back", "build", "capture", "change", "check", "clean", "clone", "close", "commit",
-    "compile", "compress", "configure", "connect", "convert", "copy", "count", "create", "delete",
-    "disable", "display", "download", "edit", "enable", "extract", "fetch", "find", "fix", "format",
+    "add", "apply", "back", "build", "capture", "change", "check", "clean", "click", "clone", "close",
+    "commit", "compile", "compress", "configure", "connect", "convert", "copy", "count", "create", "delete",
+    "disable", "display", "download", "edit", "enable", "extract", "fetch", "fill", "find", "fix", "format",
     "generate", "get", "grep", "inspect", "install", "kill", "launch", "lint", "list", "load", "look",
-    "make", "mount", "move", "open", "print", "pull", "push", "query", "read", "reload", "remove",
-    "rename", "restart", "run", "save", "scan", "search", "set", "show", "start", "stop", "sync",
+    "make", "mount", "move", "open", "press", "print", "pull", "push", "query", "read", "reload", "remove",
+    "rename", "restart", "run", "save", "scan", "scroll", "search", "set", "show", "start", "stop", "sync",
     "take", "test", "uninstall", "unmount", "unpack", "update", "upgrade", "verify", "view", "wait",
-    "write", "use", "prepare", "try", "reinstall", "refresh", "resize", "replace", "tail",
+    "type", "write", "use", "prepare", "try", "reinstall", "refresh", "resize", "replace", "tail",
 }
 _DOUBLE = {"run", "set", "get", "put", "stop", "cut", "begin", "plan", "ship", "drop", "grep", "commit",
            "submit", "wrap", "scan", "tap", "log", "pin", "zip", "unzip", "chat", "dig", "map", "swap", "strip"}
@@ -76,13 +78,18 @@ def gerund(verb: str) -> str:
     return v + "ing"
 
 
+def _starts_with_verb(first: str, rest: str) -> bool:
+    """("Type check the build" is not somebody typing.)"""
+    return first.lower() in _VERBS and not (first.lower() == "type" and rest.lower().startswith("check"))
+
+
 def from_description(desc: str) -> str | None:
     """'Install ffmpeg package.' -> 'Installing ffmpeg package'; None if it does not start with a verb."""
     desc = " ".join(str(desc).split()).rstrip(".")
     if not desc:
         return None
     first, _, rest = desc.partition(" ")
-    if first.lower() in _VERBS:
+    if _starts_with_verb(first, rest):
         return (gerund(first).capitalize() + (" " + rest if rest else ""))[:90]
     return None
 
@@ -925,6 +932,12 @@ _PROPOSE_WORDS = {"slack_reply": "Drafting a reply", "task_create": "Drafting a 
                   "task_comment": "Drafting a comment"}
 
 
+_BROWSER_WORDS = {"browser_look": "Looking at the page", "browser_click": "Clicking on the page",
+                  "browser_type": "Typing on the page", "browser_key": "Pressing a key",
+                  "browser_scroll": "Scrolling the page", "browser_read": "Reading the page",
+                  "browser_hand_over": "Handing you the browser"}
+
+
 def _and_runs(step: Step, a: dict) -> Step:
     """A promise or a watcher that starts a command says so, with that command's own mark: it runs when nobody is
     looking, so what it can do to the machine is said now."""
@@ -1073,6 +1086,14 @@ def _os_tool(tool: str, a: dict) -> Step | None:
         return Step("Looking at your calendar")
     if tool == "propose":
         return Step(_PROPOSE_WORDS.get(str(a.get("kind") or ""), "Drafting a reply"))
+    # The hands in the browser: lines only. A click on a page is not in a restore point, so nothing here
+    # claims a change and no Undo is offered. The call names no more than a ref: the browser service says
+    # which button it is while the pointer is on its way to it (Narrator.hands).
+    if tool == "browser_open":
+        host = _host(str(a.get("url") or ""))[:60]
+        return Step(f"Opening {host}" if host else "Opening the browser")
+    if tool in _BROWSER_WORDS:
+        return Step(_BROWSER_WORDS[tool])
     return None
 
 
@@ -1507,7 +1528,10 @@ def reason_from(text: str) -> str:
     if lead:
         rest = s[lead.end():].strip()
         first, _, more = rest.partition(" ")
-        s = (gerund(first).capitalize() + (" " + more if more else "")) if first.lower() in _VERBS else _cap(rest)
+        if _starts_with_verb(first, more):
+            s = gerund(first).capitalize() + (" " + more if more else "")
+        else:
+            s = _cap(rest)
     else:
         s = _cap(s)
     s = s.rstrip("!").strip()
@@ -1554,6 +1578,11 @@ CONNECT_READS = {"mcp__bombadil-os__messages_unread": ("your messages", "message
                  "mcp__bombadil-os__message_thread": ("a conversation", "messages", True),
                  "mcp__bombadil-os__tasks_waiting": ("what waits on you", "tasks", True),
                  "mcp__bombadil-os__calendar": ("your calendar", "calendar", True)}
+# The browser tools that put a page's words in front of the agent. (The rest answer with an address and a
+# title, and are not used without one of these.)
+BROWSER_READS = tuple(f"mcp__bombadil-os__browser_{verb}" for verb in ("look", "read", "click"))
+BROWSER_ANSWERS = tuple(f"mcp__bombadil-os__browser_{verb}" for verb in ("open", "type", "key", "scroll"))
+A_PAGE = "a page in the browser"
 _LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "[::1]", "0.0.0.0"}
 # What prints a file. Codex reads with these (and `sed` without -i), having no Read tool of its own.
 _READ_PROGS = {"cat", "less", "more", "head", "tail", "bat", "batcat", "zcat", "xxd", "hexdump", "nl", "tac", "sed"}
@@ -1707,6 +1736,8 @@ def tool_reads(name: str, a: dict | None) -> list[Read]:
     if name in CONNECT_READS:
         # So are messages and tasks: "after reading your messages".
         return [Read(*CONNECT_READS[name])]
+    if name in BROWSER_READS:
+        return [Read(A_PAGE, "web", True)]
     return []
 
 
@@ -1786,11 +1817,13 @@ def _searched(folder: str) -> str:
 
 def glimpsed(name: str, a: dict | None, cwd: str = "") -> str:
     """Outside words a tool may have put in front of the model that `tool_reads` does not list: the screen, a
-    downloaded file searched, cut up or printed after a `cd`, or a search of the folders downloads are in. `cwd` is
-    where the shell stood before this call. For what the memory may keep without asking; "" when there are none."""
+    downloaded file searched, cut up or printed after a `cd`, a search of the folders downloads are in, or the title
+    of a page the hands are on. `cwd` is where the shell stood before this call. For what the memory may keep without asking; "" when there are none."""
     a = a if isinstance(a, dict) else {}
     if name == "mcp__bombadil-os__screenshot":
         return "the screen"
+    if name in BROWSER_ANSWERS:
+        return A_PAGE
     home = str(paths.home())
     files: list[str] = []
     folders: list[str] = []
@@ -1930,6 +1963,7 @@ class Narrator:
         self.last_notes: dict = {}    # because and after of the step the last tool event started
         self.parts: list[tuple[str, str]] = []   # parts of the machine the turn changed, in order
         self.drew = False        # the agent drew a picture itself (show_card, system_map)
+        self._hands: tuple[Step, str] | None = None   # the step the hands in the browser named, and its tool
 
     # Each method returns the new line (a dict for a "status" event) or None when it did not change.
 
@@ -1948,8 +1982,21 @@ class Narrator:
             self.system = True
         self.step = step
         line = {"text": step.text, "risk": step.risk, "command": step.command, "source": "step"}
+        if step.plain is not None:
+            line["plain"] = step.plain   # for agentd, which logs it in place of `text`
         line.update(self.step_notes(step))
         return line
+
+    def hands(self, text: str, plain: str, tool: str) -> dict | None:
+        """The hands in the browser say what they are on ("Clicking “Generate token” on example.com"), which
+        the call that moved them did not: the line to show, or None when it shows already. It is a step like
+        any other, so "why" and Stop know it. `plain` is the line without the page's words, and `tool` the
+        browser tool it is of. The provider's own event for that call comes another way and can be read later:
+        it does not put its general words back over this (see `_named`)."""
+        line = self._set(Step(text, plain=plain if plain != text else None))
+        self._hands = (self.step, tool)
+        self.said = ""
+        return self._once(line)
 
     # -- why, and after reading what --
 
@@ -1999,12 +2046,21 @@ class Narrator:
         line = self._line(ev)
         if line is not None and ev.get("kind") in ("tool", "file_change"):
             self.last_notes = {k: line[k] for k in ("because", "after") if k in line}
-        # The complete message repeats what its stream already showed; say each line once, unless
-        # what it has touched so far moved on with it.
+        return self._once(line)
+
+    def _once(self, line: dict | None) -> dict | None:
+        """`line`, or None when it shows already: the complete message repeats what its stream already
+        showed. Said again when what the turn has touched so far moved on with it."""
         if line is None or (line, self.touched_counts()) == self._shown:
             return None
         self._shown = (line, self.touched_counts())
         return line
+
+    def _named(self, name: str) -> Step | None:
+        """The step the hands named, when a tool event is about that very call: it is the fresher one."""
+        if self._hands is None or self._hands[0] is not self.step:
+            return None
+        return self._hands[0] if str(name).rsplit("__", 1)[-1] == self._hands[1] else None
 
     def _note_made(self, ev: dict) -> None:
         """Remember an app this turn creates for the first time ("Since last time you built ...")."""
@@ -2152,6 +2208,8 @@ class Narrator:
 
     def _line(self, ev: dict) -> dict | None:
         kind = ev.get("kind")
+        if kind in ("message_start", "tool_result"):
+            self._hands = None   # that call is answered: the next one's general words are news again
         if kind == "message_start":
             # A new model message: what it said before its steps is its own reason, not the last one's.
             self._said_msg = self._block = self.because = ""
@@ -2171,7 +2229,7 @@ class Narrator:
                 if row is not None:
                     self.said = ""
                     return self._set(Step(row.active or row.subject))
-            step = tool_step(ev.get("name", ""), ev.get("input"))
+            step = self._named(ev.get("name", "")) or tool_step(ev.get("name", ""), ev.get("input"))
             if step is None:
                 return None
             self.said = ""
@@ -2185,7 +2243,8 @@ class Narrator:
         if kind == "tool_start":
             self._reason()
             self._partial[ev.get("index", 0)] = {"name": ev.get("name", ""), "json": ""}
-            step = partial_step(ev.get("name", ""), "") or tool_step(ev.get("name", ""), {})
+            step = partial_step(ev.get("name", ""), "") or self._named(ev.get("name", "")) \
+                or tool_step(ev.get("name", ""), {})
             if step is not None and step.changes:
                 # Not recorded as a change until the call is complete.
                 step = Step(step.text, None, step.risk, step.command)
@@ -2246,7 +2305,9 @@ class Narrator:
             s = parts[0]
         return s + "."
 
-    def stopped_line(self) -> str:
+    def stopped_line(self, plain: bool = False) -> str:
+        """`plain`: without a web page's words, as the log keeps it."""
         if self.step is None:
             return "Stopped."
-        return f"Stopped while {_lower_first(self.step.text.split(',')[0])}."
+        text = self.step.plain if plain and self.step.plain is not None else self.step.text
+        return f"Stopped while {_lower_first(text.split(',')[0])}."

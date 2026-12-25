@@ -66,6 +66,10 @@ PRIVATE_TEXT = re.compile(
     r"\b(?=[A-Za-z0-9]*\d)(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{32,}\b|"
     r"\b\d{3}-\d{2}-\d{4}\b|\b(?:\d[ -]?){13,19}\b", re.IGNORECASE)
 
+# What is said to a turn that waits, and what Continue on the browser's row says for them: it goes on with an ask
+# and is none, however often it is said.
+_GO_ON = re.compile(r"(?:please\s+)?(?:continue|go on|go ahead|carry on|keep going)(?:\s+please)?[.!]*", re.IGNORECASE)
+
 
 def clean_text(text: str) -> str:
     """Their words without the prefixes the pill and the apps add ("[from app x]", "About <path>:")."""
@@ -97,7 +101,7 @@ def counted(req: Request, prev: Request | None = None, route: Sequence[str] = ()
             nevers: Iterable["Profile"] = (), things: dict | None = None) -> tuple[bool, str]:
     """(does this ask count, why not). `prev` is the turn before it, `route` the topics this turn
     touched, `nevers` the signatures of groups they said Never to. Reasons: `origin`, `empty`, `shell`,
-    `sign-in`, `private`, `long`, the friction ones (`stopped`, `failed`, `undone`, `rephrase`),
+    `sign-in`, `answer`, `private`, `long`, the friction ones (`stopped`, `failed`, `undone`, `rephrase`),
     `never`; "" when it counts."""
     if req.origin != "typed":          # buttons, apps, sessions, routines, the loop, `bombadil ask`
         return False, "origin"
@@ -108,6 +112,8 @@ def counted(req: Request, prev: Request | None = None, route: Sequence[str] = ()
         return False, "shell"
     if req.signin:
         return False, "sign-in"
+    if _GO_ON.fullmatch(text):
+        return False, "answer"
     if is_private_text(text) or routes.is_private(route):
         return False, "private"
     if len(text) > MAX_TEXT:

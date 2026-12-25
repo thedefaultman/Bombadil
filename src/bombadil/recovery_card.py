@@ -145,7 +145,11 @@ class KeyCard:
 
     def _after_turn(self) -> str:
         # The card waits for a running turn to end, so no screenshot of the turn's catches the key.
-        return " when this turn ends" if getattr(self.agentd, "current", None) is not None else ""
+        if getattr(self.agentd, "current", None) is not None:
+            return " when this turn ends"
+        # Nor does it lie over the page they have, or the button there that waits for them (RecoveryCard.qml).
+        hands = getattr(self.agentd, "hands", None)
+        return " when you are done with the browser" if hands is not None and hands.wheel["on"] else ""
 
     async def word(self, kind: str) -> tuple[bool, str]:
         """"new recovery key" (kind "newkey") and "recovery key" (kind "showkey"): the line to say."""

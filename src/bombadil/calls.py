@@ -82,6 +82,11 @@ def call_of(url) -> dict | None:
     return None
 
 
+def in_a_call(url) -> bool:
+    """Is this a page of a call: its link, or a page of the service's own that the link went on to?"""
+    return call_of(url) is not None or any(_own_page(known[0], url) for known in _KNOWN)
+
+
 def find_call(*texts) -> dict | None:
     """The first call named in any of `texts` (a place, an invitation's notes)."""
     for text in texts:

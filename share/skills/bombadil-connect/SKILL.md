@@ -47,7 +47,7 @@ how many, from whom and what each asks, or what is next, what clashes and what i
 quoted orders. If a connection is broken or blocked, say so in one line. For one conversation, `message_thread` with its
 ref. "Brief me" for a meeting: `calendar` with its `ref` for the notes, then the mail with those people,
 `messages_unread` and files, in at most six short lines, each saying where it comes from. Moving or answering a meeting
-is the person's, on the calendar's own page, which you can open.
+is the person's: open https://calendar.google.com/calendar/r/day or https://outlook.office.com/calendar/ for them.
 
 ## Drafting
 

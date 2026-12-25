@@ -155,6 +155,15 @@ def test_gerunds():
      "Building Passwords, 5 lines", "Made Passwords"),
     ("mcp__bombadil-os__screenshot", {}, "Looking at the screen", None),
     ("mcp__bombadil-os__rollback", {}, "Undoing the last change", "Undid the last change"),
+    ("mcp__bombadil-os__browser_open", {"url": "https://example.com/settings?t=1"}, "Opening example.com", None),
+    ("mcp__bombadil-os__browser_open", {}, "Opening the browser", None),
+    ("mcp__bombadil-os__browser_look", {"find": "token"}, "Looking at the page", None),
+    ("mcp__bombadil-os__browser_click", {"ref": "e1"}, "Clicking on the page", None),
+    ("mcp__bombadil-os__browser_type", {"ref": "e2", "text": "[typed text not kept]"}, "Typing on the page", None),
+    ("mcp__bombadil-os__browser_key", {"key": "Enter"}, "Pressing a key", None),
+    ("mcp__bombadil-os__browser_scroll", {"to": "down"}, "Scrolling the page", None),
+    ("mcp__bombadil-os__browser_read", {}, "Reading the page", None),
+    ("mcp__bombadil-os__browser_hand_over", {"why": "signin"}, "Handing you the browser", None),
     ("mcp__github__create_issue", {}, "Using github", None),
     ("Read", {"file_path": "/etc/fstab"}, "Reading fstab", None),
     ("Write", {"file_path": "/home/u/notes.md", "content": "a\nb\n"}, "Writing notes.md, 2 lines", "Wrote notes.md"),
@@ -375,6 +384,8 @@ def test_a_tool_that_has_not_said_its_argument_yet_gets_plain_words():
     {"kind": "tool", "name": "mcp__bombadil-os__show_panel", "input": {"name": ["browser"]}},
     {"kind": "tool", "name": "mcp__bombadil-os__create_app", "input": {"title": 5}},
     {"kind": "tool", "name": "mcp__bombadil-os__create_app", "input": {"title": {"a": 1}}},
+    {"kind": "tool", "name": "mcp__bombadil-os__browser_open", "input": {"url": ["https://example.com"]}},
+    {"kind": "tool", "name": "mcp__bombadil-os__browser_click", "input": "e1"},
     {"kind": "text", "text": None},
     {"kind": "text_delta", "text": None},
     {"kind": "output", "text": None},
@@ -1146,6 +1157,68 @@ def test_the_mail_tools_have_words_and_reading_mail_is_an_outside_read():
     quiet.on_event({"kind": "tool", "name": "mcp__bombadil-os__mail_mark", "input": {"id": "a1/x"}, "id": "m"})
     assert "after" not in quiet.on_event({"kind": "tool", "name": "Write",
                                           "input": {"file_path": "/etc/hosts", "content": "x"}})
+
+
+def test_looking_at_a_page_in_the_browser_is_an_outside_read_and_claims_no_change():
+    for tool in ("look", "read", "click"):
+        n = narrate.Narrator()
+        line = n.on_event({"kind": "tool", "name": f"mcp__bombadil-os__browser_{tool}", "input": {"ref": "e1"}, "id": "b"})
+        assert line["risk"] is None and n.done == [] and n.summary() == ""
+        marked = n.on_event({"kind": "tool", "name": "Write", "input": {"file_path": "/etc/hosts", "content": "x"}})
+        assert marked["after"] == {"label": "a page in the browser", "kind": "web",
+                                   "text": "after reading a page in the browser"}, tool
+    for tool in ("open", "type", "key", "scroll", "hand_over"):
+        assert narrate.tool_reads(f"mcp__bombadil-os__browser_{tool}", {}) == [], tool
+    assert narrate.tool_reads("mcp__other__browser_look", {}) == []
+
+
+NAMED, PLAIN = "Clicking “Generate token” on example.com", "Clicking on example.com"
+CLICK = {"kind": "tool", "name": "mcp__bombadil-os__browser_click", "input": {"ref": "e1"}, "id": "b1"}
+
+
+def test_the_hands_name_the_step_and_stop_and_why_know_it():
+    n = narrate.Narrator()
+    n.on_event({"kind": "text", "text": "I'll make the token now."})
+    assert n.on_event(CLICK)["text"] == "Clicking on the page"
+    line = n.hands(NAMED, PLAIN, "browser_click")
+    assert line == {"text": NAMED, "plain": PLAIN, "risk": None, "command": None, "source": "step",
+                    "because": "Making the token now."}
+    assert n.hands(NAMED, PLAIN, "browser_click") is None          # it shows already
+    assert n.stopped_line() == f"Stopped while c{NAMED[1:]}."
+    assert n.stopped_line(plain=True) == "Stopped while clicking on example.com."
+    assert n.why_text() == "Making the token now."
+    n.because = ""
+    assert "clicking “Generate token” on example.com" in n.why_text()
+    assert "plain" not in n.hands("Opening example.com", "Opening example.com", "browser_open")
+    assert n.stopped_line(plain=True) == "Stopped while opening example.com."
+
+
+def test_a_general_line_never_goes_over_the_named_one_of_the_same_call():
+    n = narrate.Narrator()
+    n.hands(NAMED, PLAIN, "browser_click")
+    assert n.on_event({"kind": "tool_start", "index": 1, "name": CLICK["name"], "id": "b1"}) is None
+    assert n.on_event(CLICK) is None and n.step.text == NAMED
+    other = {"kind": "tool", "name": "mcp__bombadil-os__browser_look", "input": {}, "id": "b2"}
+    assert n.on_event(other)["text"] == "Looking at the page"       # another tool's line is news
+    assert n.on_event(CLICK)["text"] == "Clicking on the page"      # ... and the named one is not the step any more
+
+
+@pytest.mark.parametrize("ends", [{"kind": "message_start"},
+                                  {"kind": "tool_result", "id": "b1", "output": "", "error": False}])
+def test_once_a_call_is_answered_the_next_ones_general_line_shows(ends):
+    n = narrate.Narrator()
+    n.on_event(CLICK)
+    n.hands(NAMED, PLAIN, "browser_click")
+    n.on_event(ends)
+    assert n.on_event({**CLICK, "id": "b2"})["text"] == "Clicking on the page"
+
+
+@pytest.mark.parametrize("said, line", [
+    ("Click the save button", "Clicking the save button"), ("Scroll to the end", "Scrolling to the end"),
+    ("Press Enter", "Pressing Enter"), ("Fill in the form", "Filling in the form"),
+    ("Type the address", "Typing the address"), ("Type check the build", None), ("Type-check the build", None)])
+def test_what_hands_do_are_verbs_and_a_type_check_is_not_typing(said, line):
+    assert narrate.from_description(said) == line
 
 
 def test_the_connection_tools_have_words_and_reading_messages_or_tasks_is_an_outside_read():

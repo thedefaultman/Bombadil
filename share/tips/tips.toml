@@ -11,8 +11,8 @@
 #   needs       what the machine must be able to do before the tip shows anywhere
 #   card        false for a tip only the Tips app shows (its button does not fit the card's row)
 #   tried_when  what agentd sees that makes the tip tried, with no model
-#   captions    three phase captions, at most three words each; "You ask", "It works", "You have it" unless the
-#               brief words a tip's own (only the first tip does). They are proposals for the voice thread.
+#   captions    three phase captions, at most three words each; "You ask", "It works", "You have it" unless a
+#               tip has a reason for its own (the first tip and `browser` do). They are proposals for the voice thread.
 #   beats       the scene, a list of beats: docs/TIP-SCENES.md has the vocabulary and the truth rule
 #
 # A tip whose gate is not met, or whose placeholder cannot be filled, is shown nowhere.
@@ -277,9 +277,33 @@ beats = [
 ]
 
 [[tip]]
-id = "today"
+id = "browser"
 section = "work"
 order = 7
+line = "Watch it click. Move the mouse to take over."
+words = "Renew my library books"
+marks = []
+needs = ["model"]
+card = true
+tried_when = ["words", "tool:browser_click"]
+captions = ["You ask", "Watch, take over", "Say continue"]
+beats = [
+  { type = "Renew my library books" },
+  { key = "enter", phase = 1 },
+  { stone = "working", line = "Opening example.com", tag = "template", counter = true },
+  { window = "My loans", tag = "model", from = "right", rows = [["Bread at home", "Due Oct 3"], ["Learn to sail", "Due Oct 3"]] },
+  { line = "Clicking “Renew all” on example.com", tag = "template" },
+  { stone = "rest", line = "You have the browser", tag = "template", buttons = ["Continue", "Done"] },
+  { type = "continue", phase = 2 },
+  { key = "enter" },
+  { stone = "working", line = "Clicking “Renew all” on example.com", tag = "template", counter = true },
+  { window = "My loans", tag = "model", reload = true, from = "right", rows = [["Bread at home", "Due Oct 24"], ["Learn to sail", "Due Oct 24"]], stone = "done", line = "Renewed both. They are due Oct 24." },
+]
+
+[[tip]]
+id = "today"
+section = "work"
+order = 8
 line = "Say today to see your day and join a call."
 words = "today"
 marks = []
@@ -299,7 +323,7 @@ beats = [
 [[tip]]
 id = "note"
 section = "work"
-order = 8
+order = 9
 line = "Start with note: to keep a thought at once."
 words = "note: …"
 marks = []

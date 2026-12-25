@@ -5,7 +5,8 @@
 // asked agentd to say (new mail). The pill is also the launcher: an app or panel name
 // ("passwords", "browser") opens at once, and undo and stop never wait for the model.
 // Above the pill's left end, a chip per project holds a dot per coding session; when one waits
-// for you the pill's empty line says so, and Tab goes there.
+// for you the pill's empty line says so, and Tab goes there. While the browser is yours and not the machine's, a row
+// over the pill says so, with Continue and Done (WheelRow.qml).
 // Everything else on screen is a panel or an app the agent opened. The bar also owns the desktop's notification
 // name (Notifications.qml), and sends what arrives to agentd, which decides what the person sees.
 // Beside the pill a small "noticed" chip appears while the loop has something waiting; hovering
@@ -189,15 +190,16 @@ ShellRoot {
             const v = JSON.parse(windows)
             deskState.setWindows(Array.isArray(v) ? v : (Array.isArray(v.windows) ? v.windows : [v]))
         }
-        // A message as agentd would send it, for demos and the desktop test. A notice, or its end, only on a
-        // bar started for a test (BOMBADIL_BAR_INJECT=1, which no session of the image sets): the line above the
-        // pill is where agentd's warnings about mail show, and any process of the person's, an agent's shell
-        // included, that could say what it likes there could take one down. The other kinds are as open as
-        // they were (docs/MAIL.md says so).
+        // A message as agentd would send it, for demos and the desktop test. A notice, or its end, and whose the
+        // browser is, only on a bar started for a test (BOMBADIL_BAR_INJECT=1, which no session of the image sets):
+        // the line above the pill is where agentd's warnings about mail show, and any process of the person's, an
+        // agent's shell included, that could say what it likes there could take one down, or say "You have the
+        // browser" when they do not. The other kinds are as open as they were (docs/MAIL.md says so).
         function inject(message: string): void {
             let ev
             try { ev = JSON.parse(message) } catch (e) { return }
-            if (ev && String(ev.type).startsWith("notice") && Quickshell.env("BOMBADIL_BAR_INJECT") !== "1") return
+            const agentdsOnly = ev && (String(ev.type).startsWith("notice") || ev.type === "wheel")
+            if (agentdsOnly && Quickshell.env("BOMBADIL_BAR_INJECT") !== "1") return
             root.handle(message)
         }
     }
@@ -460,6 +462,7 @@ ShellRoot {
                 Region { item: noticedCard }
                 Region { item: setupChips.visible ? setupChips : null }   // (a hidden item keeps its last place)
                 Region { item: chips }
+                Region { item: wheelRow.visible ? wheelRow : null }   // (it covers the foot of a page while it is up)
                 Region { item: sessionChips.visible ? sessionChips : null }   // (a hidden item keeps its last place)
                 Region { item: appChips }
                 Region { item: aiCard.visible ? aiCard : null }
@@ -713,6 +716,20 @@ ShellRoot {
                     Layout.fillWidth: false
                     Layout.alignment: Qt.AlignHCenter
                     Layout.maximumWidth: Math.max(360, win.pillMax)
+                }
+
+                // While the browser is the person's: the words that say so, Continue and Done. Under the queue's
+                // chips, so that what comes and goes above it (the line, a notice, the "continue" that waits) never
+                // moves it from under the pointer. It is not in the exclusive zone: that would resize the browser,
+                // and move the page, at the moment the person takes it.
+                WheelRow {
+                    id: wheelRow
+                    pill: pillState
+                    // As wide as its words and chips (the input mask lets clicks beside it through); in a narrow bar
+                    // its words are cut.
+                    Layout.fillWidth: false
+                    Layout.alignment: Qt.AlignHCenter
+                    Layout.maximumWidth: Math.min(Math.max(360, win.pillMax), column.width)
                 }
 
                 // A hovered dot's last few lines, over its chip. It takes no clicks.
