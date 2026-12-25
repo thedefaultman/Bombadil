@@ -183,6 +183,7 @@ def cursor(hyprland: hypr.Hyprland) -> tuple[int, int] | None:
 
 class Hand:
     """The hands of one turn. Made by `Hands.begin`; `end()` takes them off the browser for good."""
+    _before: tuple[str, ...] = ()           # the boxes of this page where hands before these wrote words to somebody
 
     def __init__(self, name: str, still: bool, hands: "Hands", guard):
         self.name, self.still, self.hands, self.guard = name, still, hands, guard
@@ -197,7 +198,6 @@ class Hand:
         self.tab: HandTab | None = None
         self.refs = look.Refs()
         self.typed = False                  # wrote words in a box of this page that is no search
-        self._before: tuple[str, ...] = ()  # the boxes of this page where hands before these wrote such words
         self._back: list[tuple[str, bool]] = []     # the tabs a page of ours came from, the last one last
         self.went: dict | None = None       # what the act that runs has already done, for when it is stopped
         self._wanted: dict | None = None    # the button that waits: its element, and what had been done by then
