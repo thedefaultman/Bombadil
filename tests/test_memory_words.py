@@ -122,9 +122,30 @@ def downloaded(home, monkeypatch):
     ("ps aux | grep remember", ""),
     ("grep -rn remember /etc", ""),
     ("ls ~/Downloads", ""),
+    ("(cd ~/Downloads && cat page.txt)", "page.txt"),
+    ("pushd ~/Downloads && cat page.txt", "page.txt"),
+    ("(cd /etc && ls); rg remember Downloads", "a download"),
+    ("pushd /etc; popd; rg remember", "a search of your files"),
+    ("cd /nowhere-at-all && rg remember", "a search of your files"),
+    ("grep -r Downloads /etc", ""),
+    ("rg --version", ""),
+    ("rg -h", ""),
+    ("command -v rg", ""),
+    ("cd ~\x00 && ls", ""),
+    ("cd \ud800 && cat *.html", ""),
+    ("cat " + "*/" * 1500 + "x", ""),
 ])
 def test_a_download_read_by_way_of_its_folder(downloaded, command, seen):
     assert narrate.glimpsed("Bash", {"command": command}) == seen
+
+
+def test_the_shell_stays_where_an_earlier_call_left_it(downloaded, home):
+    at = narrate.shell_cwd({"command": "cd ~/Downloads"})
+    assert at == str(home / "Downloads") and narrate.glimpsed("Bash", {"command": "cat page.txt"}, at) == "page.txt"
+    (home / "work").mkdir()
+    at = narrate.shell_cwd({"command": "cd ~/work"}, at)
+    assert narrate.glimpsed("Bash", {"command": "grep -rn TODO ."}, at) == ""
+    assert narrate.glimpsed("Bash", {"command": "rg TODO"}, at) == ""
 
 
 def test_a_grep_of_the_downloads_counts_when_it_prints_lines(downloaded):
@@ -217,3 +238,11 @@ def test_a_long_pasted_run_is_read_once_and_not_once_for_each_letter():
     for paste in ("a" * 100_000, "a." * 50_000, "1." * 50_000):
         assert not memory.covered("Likes a.example", [paste])
     assert time.monotonic() - start < 5
+
+
+@pytest.mark.parametrize("typed", ["my dotfiles are at `github.com/sam/dotfiles`", "see **github.com/sam/dotfiles**",
+                                   "_github.com/sam/dotfiles_ is where my dotfiles are",
+                                   "my dotfiles: \u201chttps://github.com/sam/dotfiles\u201d",
+                                   "github.com/sam/dotfiles\u2014my dotfiles"])
+def test_a_link_keeps_its_name_whatever_marks_are_around_it(typed):
+    assert memory.covered("Dotfiles are at github.com/sam/dotfiles", [f"dotfiles {typed}"])

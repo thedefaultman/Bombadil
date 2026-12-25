@@ -1630,9 +1630,55 @@ _RECURSIVE_RE = re.compile(r"-[A-Za-z]*[rR][A-Za-z]*|--(?:dereference-)?recursiv
 _PIPED_RG_RE = re.compile(r"(?<!\|)\|(?!\|)\s*(?:\S*/)?rg\b")    # `ps | rg x` searches what comes down the pipe
 
 
+_RG_SEARCHES_NOTHING = {"-h", "--help", "-V", "--version", "--type-list", "--pcre2-version"}
+
+
 def _resolve(path: str, cwd: str) -> str:
-    p = _expand_home(str(path))
+    """The path a word names, from `cwd`. "" for one that cannot be a path."""
+    try:
+        p = _expand_home(str(path))
+    except ValueError:          # a NUL after a ~
+        return ""
     return os.path.normpath(p if p.startswith("/") else os.path.join(cwd, p))
+
+
+def _walk(command: str, cwd: str) -> tuple[list[tuple[list[str], str]], str]:
+    """The simple commands of a line, each with the folder it runs in, and where the shell is left. `cd` and `pushd`
+    move it, to a folder that is there; a move inside ( … ) ends at the bracket."""
+    home = str(paths.home())
+    at, outer, pushed, out = cwd or home, [], [], []
+    for argv in _segments(_unwrap(command)):
+        while argv and argv[0].startswith(("(", "{")):
+            if argv[0].startswith("("):
+                outer.append(at)
+            argv = [argv[0][1:], *argv[1:]] if argv[0][1:] else argv[1:]
+        closing = 0
+        while argv and closing < len(outer) and argv[-1].endswith(")"):
+            argv = [*argv[:-1], argv[-1][:-1]] if argv[-1][:-1] else argv[:-1]
+            closing += 1
+        words, _ = _strip_redirects(argv)
+        words, _sudo = _strip_wrappers(words)
+        prog = PurePosixPath(words[0]).name if words else ""
+        if prog in ("cd", "pushd"):
+            to = _args(words)
+            target = _resolve(to[0], at) if to else home
+            if target and os.path.isdir(target):
+                if prog == "pushd":
+                    pushed.append(at)
+                at = target
+        elif prog == "popd":
+            at = pushed.pop() if pushed else at
+        elif words:
+            out.append((words, at))
+        for _ in range(closing):
+            at = outer.pop()
+    return out, at
+
+
+def shell_cwd(a: dict | None, cwd: str = "") -> str:
+    """Where the agent's shell is after this Bash call: Claude's keeps its folder from one call to the next."""
+    a = a if isinstance(a, dict) else {}
+    return _walk(str(a.get("command", "")), cwd)[1]
 
 
 def _searched(folder: str) -> str:
@@ -1651,10 +1697,10 @@ def _searched(folder: str) -> str:
     return "a download" if inside else "a search of your files"
 
 
-def glimpsed(name: str, a: dict | None) -> str:
+def glimpsed(name: str, a: dict | None, cwd: str = "") -> str:
     """Outside words a tool may have put in front of the model that `tool_reads` does not list: the screen, a
-    downloaded file searched, cut up or printed after a `cd`, or a search of the folders downloads are in. For what
-    the memory may keep without asking; "" when there are none."""
+    downloaded file searched, cut up or printed after a `cd`, or a search of the folders downloads are in. `cwd` is
+    where the shell stood before this call. For what the memory may keep without asking; "" when there are none."""
     a = a if isinstance(a, dict) else {}
     if name == "mcp__bombadil-os__screenshot":
         return "the screen"
@@ -1662,37 +1708,38 @@ def glimpsed(name: str, a: dict | None) -> str:
     files: list[str] = []
     folders: list[str] = []
     if name == "Grep":
-        target = _resolve(a.get("path") or home, home)
-        if not os.path.isdir(target):
+        target = _resolve(a.get("path") or cwd or home, cwd or home)
+        if target and not os.path.isdir(target):
             files.append(target)
-        elif a.get("output_mode") == "content":       # else it prints names, not lines
+        elif target and a.get("output_mode") == "content":       # else it prints names, not lines
             folders.append(target)
     elif name == "Bash":
-        command, cwd = _unwrap(str(a.get("command", ""))), home
-        for argv in _segments(command):
-            words, _ = _strip_redirects(argv)
-            words, _sudo = _strip_wrappers(words)
-            if not words:
-                continue
+        command = _unwrap(str(a.get("command", "")))
+        for words, at in _walk(command, cwd)[0]:
             prog = PurePosixPath(words[0]).name
-            if prog == "cd":
-                to = _args(words)
-                cwd = _resolve(to[0], cwd) if to else home
-                continue
             if prog not in _PEEK_PROGS and prog not in _READ_PROGS:
                 continue
+            if prog == "rg" and (len(words) == 1 or _RG_SEARCHES_NOTHING & set(words)):
+                continue
+            named = _args(words)
+            if prog in _SEARCH_PROGS and not {"-e", "-f", "--regexp", "--file", "--files"} & set(words):
+                named = named[1:]           # the first is what is searched for, not where
             here: list[str] = []
-            for word in _args(words)[:6]:
-                path = _resolve(word, cwd)
-                here += list(islice(glob.iglob(path), 40)) if glob.has_magic(word) and "\0" not in path else [path]
+            for word in named[:6]:
+                if not (path := _resolve(word, at)):
+                    continue
+                try:
+                    here += list(islice(glob.iglob(path), 40)) if glob.has_magic(word) else [path]
+                except (OSError, ValueError, RecursionError):    # no name a file can have
+                    continue
             files += [p for p in here if not os.path.isdir(p)]
             if prog not in _SEARCH_PROGS:
                 continue
             if prog == "rg" or any(_RECURSIVE_RE.fullmatch(w) for w in words[1:]):
-                named = [p for p in here if os.path.exists(p)]
-                if not named and not (prog == "rg" and _PIPED_RG_RE.search(command)):
-                    named = [cwd]
-                folders += [p for p in named if os.path.isdir(p)]
+                there = [p for p in here if os.path.exists(p)]
+                if not there and not (prog == "rg" and _PIPED_RG_RE.search(command)):
+                    there = [at]
+                folders += [p for p in there if os.path.isdir(p)]
     for p in files:
         if (read := file_read(p)).outside:
             return read.label

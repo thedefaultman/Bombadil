@@ -474,6 +474,7 @@ class AgentD:
         self._memory_before: list[str] | None = None
         self._notes_before: list[str] = []          # ... and the lines of memory.md that are no fact
         self._glimpse = ""                          # outside words the turn saw that its read list does not count
+        self._shell_at = ""                          # where the agent's shell is in the running turn, "" for home
         self._could_write = False                   # the turn ran something that can write a file
         self._forgot_by_tool: set[str] = set()      # what `forget` took out in this turn
         self._memory_warned = False
@@ -3936,6 +3937,7 @@ class AgentD:
             self._outcome, self._overran, self._kept, self._followed = (None, "", ""), False, [], False
             self._learned, self._held_now, self._memory_before = [], [], None
             self._notes_before, self._glimpse, self._could_write, self._forgot_by_tool = [], "", False, set()
+            self._shell_at = ""
             alone = self._alone(turn_id)
             talk = None if alone else self.session_id      # a routine starts a conversation of its own
             self._quiet_until = 0.0
@@ -4529,7 +4531,12 @@ class AgentD:
             f.names.append(name)
         if name not in CANNOT_WRITE:
             self._could_write = True
-        self._glimpse = narrate.glimpsed(name, ev.get("input")) or self._glimpse
+        try:
+            self._glimpse = narrate.glimpsed(name, ev.get("input"), self._shell_at) or self._glimpse
+            if name == "Bash":
+                self._shell_at = narrate.shell_cwd(ev.get("input"), self._shell_at)
+        except Exception as e:  # noqa: BLE001 - odd input costs a line, never the turn
+            print(f"agentd: memory: {type(e).__name__}: {e}", file=sys.stderr)
 
     def _note_meta(self, ev: dict):
         f = self._facts

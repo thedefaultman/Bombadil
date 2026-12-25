@@ -106,7 +106,7 @@ _NOT = re.compile(r"\b(?:can['\u2019]?t|cannot|won['\u2019]?t|(?:ai|do|does|did|
 # An address, a link or a host name is one thing, compared whole: "me" for "com" is not a small difference.
 # It starts where a word starts, so that a long pasted run is gone through once and not once for each letter.
 _ADDRESS = re.compile(r"(?<![\w.+-])(?:[a-z][a-z0-9+.-]*://)?(?:[\w.+-]+@)?(?:(?:[\w-]+\.)+[^\W\d_]{2,}"
-                      r"|\d{1,3}(?:\.\d{1,3}){3})(?::\d+)?(?:/[^\s,;\"'<>()\[\]]*)?")
+                      r"|\d{1,3}(?:\.\d{1,3}){3})(?::\d+)?(?:/[^\s,;\"'<>()\[\]`\u2018\u2019\u201c\u201d\u2013\u2014]*)?")
 
 
 def _stem(word: str) -> str:
@@ -125,7 +125,8 @@ def _tokens(text: str, stop=frozenset()) -> set[str]:
 
 
 def _addresses(text: str) -> set[str]:
-    return {re.sub(r"^[a-z][a-z0-9+.-]*://", "", m.group(0)).rstrip("./:!?")
+    # Without the marks around it: **bold**, _italics_, the full stop after it.
+    return {re.sub(r"^[a-z][a-z0-9+.-]*://", "", m.group(0).strip("_*~")).rstrip("./:!?_*~")
             for m in _ADDRESS.finditer(str(text).casefold())}
 
 
