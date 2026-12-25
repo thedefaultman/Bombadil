@@ -118,6 +118,18 @@ Share my profile with everyone</label></form>""",
 <button onclick="document.title = 'route'">Get directions</button></section></main>""",
     "/helpful": """<title>Helpful</title><main><section><h2>Was this page helpful?</h2><div role=group>
 <button onclick="document.title = 'thanks'">Yes</button> <button>No</button></div></section></main>""",
+    # -- a form that asks one thing at a time --
+    "/permit": """<title>Permit</title><main><form onsubmit="document.title = 'next'; return false">
+<fieldset><legend>Do you want to apply for a new permit?</legend>
+<label><input type=radio name=a style="opacity:0">Yes</label> <label><input type=radio name=a>No</label></fieldset>
+<button>Continue</button></form></main>""",
+    "/howmuch": """<title>How much</title><main><form onsubmit="document.title = 'next'; return false">
+<h1>How much do you want to transfer?</h1><input id=i aria-label=Amount><button>Continue</button></form></main>""",
+    "/sure": f"""<title>Sure</title><main><form onsubmit="{SENT}; return false"><h1>Do you want to transfer it?</h1>
+<label><input type=checkbox>Remember alex</label><button>Continue</button></form></main>""",
+    "/letter": f"""<title>Letter</title><main><form onsubmit="{SENT}; return false"><h1>Do you want to send alex a
+note?</h1><label><input type=radio>Now</label><textarea></textarea><button>Continue</button></form></main>""",
+
     "/really": f"""<title>Really</title><main><section><h2>Post this to everybody?</h2>
 <form onsubmit="return false"><button onclick="{SENT}">Yes</button> <button>No</button></form></section></main>""",
 
@@ -429,6 +441,24 @@ def test_the_answer_to_an_invitation_is_the_persons_and_other_answers_are_not(st
     assert click(stage, 'button "Yes"')["done"] is True and title(stage) == "thanks"
     stage.open("/really")                   # the question stands outside the form with its two buttons
     yours(stage, click(stage, 'button "Yes"'), "Yes")
+
+
+@pytest.mark.parametrize("path, first", [("/permit", 'radio "Yes"'), ("/howmuch", "")])
+def test_continue_under_a_question_that_the_form_asks_only_goes_on(stage, path, first):
+    stage.open(path)
+    if first:
+        click(stage, first)
+    else:
+        got = write(stage, "50", enter=True)
+        assert got["done"] is True and title(stage) == "next", got
+        stage.open(path)
+    assert click(stage, '"Continue"')["done"] is True and title(stage) == "next"
+
+
+@pytest.mark.parametrize("path", ["/sure", "/letter"])
+def test_continue_under_a_question_that_nothing_else_answers_is_the_persons(stage, path):
+    stage.open(path)
+    yours(stage, click(stage, '"Continue"'), "Continue")
 
 
 # -- links --

@@ -848,7 +848,7 @@ ON["about"] = "function () {\n  " + _ROUND + r"""
     for (var i = 0; i < all.length && i < 60; i++) left -= plain(all[i].innerText, 600).length + 1;
     return left > 3;
   }
-  var mine = plain(el.innerText || el.value, 600).length, first = '';
+  var mine = plain(el.innerText || el.value, 600).length, first = '', round = null;
   for (n = up(el); n && !near; n = up(n)) {
     if (n.nodeType !== 1 || n === document.body || n === document.documentElement) continue;
     var words = plain(n.innerText, 600), fixed = /^(fixed|sticky)$/.test(getComputedStyle(n).position);
@@ -857,6 +857,7 @@ ON["about"] = "function () {\n  " + _ROUND + r"""
           '[role~=dialog], [role~=alertdialog], [role~=banner], [role~=group]')) {
       if (talks(n, words)) near = words;
       first = first || words;
+      round = round || n;
     }
   }
   near = near || first;
@@ -918,6 +919,18 @@ ON["about"] = "function () {\n  " + _ROUND + r"""
   }
   var mates = form ? Array.prototype.filter.call(form.elements, writable).concat(
     Array.prototype.filter.call(form.querySelectorAll('[contenteditable]'), writable)) : [];
+  // Whether what is round it asks for something: a line to fill in, one of a few to choose, but no room for a letter.
+  function asks(at) {
+    var all = at ? at.querySelectorAll('input, select, textarea, [contenteditable], [role~=radio], [role~=combobox]') : [];
+    for (var i = 0, picks = 0, ticks = 0; i < all.length && i < 300; i++) {
+      var n = all[i], by = n.labels && n.labels[0];
+      if (!(n.getClientRects().length && seen(n) || by && by.getClientRects().length && seen(by))) continue;
+      if (n.localName === 'textarea' || n.isContentEditable) return false;
+      if (n.type === 'checkbox') ticks++;
+      else if (n.localName !== 'input' || n.type === 'radio' || BOXES.test(n.type)) picks++;
+    }
+    return picks > 0 || ticks > 1;
+  }
   // A line of a list: the box the list belongs to, by its own word or because that box has the keyboard.
   var list = el.closest('[role~=option]') && el.closest('[role~=listbox]'), owner = null;
   if (list) {
@@ -958,7 +971,7 @@ ON["about"] = "function () {\n  " + _ROUND + r"""
     multiline: el.isContentEditable || tag === 'textarea' || el.getAttribute('aria-multiline') === 'true',
     form_writes: mates.length > 0 || (!!form && String(form.method).toLowerCase() === 'post'),
     only_box: mates.length === 1 ? box(mates[0]) : null, list_box: owner && owner !== el ? box(owner) : null,
-    beside: (pushes[0] || []).map(called), beyond: (pushes[1] || []).map(called),
+    beside: (pushes[0] || []).map(called), beyond: (pushes[1] || []).map(called), asks: asks(form || round),
     deed: deed(link), written: boxes.full, blank: boxes.blank, box: editable ? known(el) : '',
     item: !!el.getAttribute('aria-activedescendant'),
     shown: editable || tag === 'select' ? '' : read(el), text: editable ? '' : called(el)};

@@ -408,6 +408,25 @@ CLICKS = [
     (button("Yes", near="Was this page helpful? Yes No. Share this article."), NOTHING),
     (button("Confirm", near="Transfer £50.00 to alex. Confirm Back"), LEAVING),
     (button("Continue", near="Are you sure you want to submit your work for grading? Continue Cancel"), LEAVING),
+    # A question over something to choose from or to fill in is answered there, and the button only goes on.
+    *[(button(n, near=near, asks=True, form=True, submit=True, lang=lang), NOTHING) for n, lang, near in (
+        ("Continue", "en", "Do you want to apply for a new permit? Yes No"),
+        ("Continue", "en", "Do you want us to send you a text? Yes No"),
+        ("Continue", "en", "How much do you want to transfer? Amount"),
+        ("OK", "en", "Did you sell anything in 2025? Yes No"),
+        ("Weiter", "de", "Möchten Sie einen Parkausweis für sich oder jemand anderen bestellen? Ja Nein"),
+        ("Continuer", "fr", "Souhaitez-vous commander une carte ? Oui Non"),
+        ("Continuar", "es", "¿Quiere solicitar un permiso? Sí No"))],
+    *[(button(n, near=near, asks=asks, form=True, submit=True), LEAVING) for n, near, asks in (
+        ("Continue", "Do you want to submit your application now? Yes No", True),
+        ("Continue", "Are you sure you want to apply? Yes No", True),
+        ("Continue", "Do you want to send it now or later? Now Later", True),
+        ("Continue", "Transfer £50 to alex? Save as a favourite Yes No", True),
+        ("Continue", "Invite alex@example.com to the team? As a member As a guest", True),
+        ("Continue", "Place your order? Yes No", True),
+        ("Yes", "Do you want to apply for a new permit? Yes No", True),
+        ("Confirm", "Do you want to apply for a new permit? Yes No", True),
+        ("Continue", "Do you want to apply for a new permit? Continue Cancel", False))],
     # A dot in a sum or an address ends no question, and the act is before it.
     (button("Yes", near="Send £12.50 to alex? Yes No"), LEAVING),
     (button("Yes", near="Forward or send this to alex@example.com? Yes No"), LEAVING),

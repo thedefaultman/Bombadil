@@ -107,6 +107,7 @@ class Target:
     deed: bool = False                          # a link with a script or a posted form behind it
     dialog: str = ""                            # the words of the dialog it is in
     near: str = ""                              # the words of the box round it
+    asks: bool = False                          # there is a line to fill in there, or something to choose from
     editable: bool = False
     multiline: bool = False
     typed: bool = False                         # the hands have written in this document, or a box in it holds words
@@ -313,6 +314,7 @@ class _Words:
 
         self.acts, self.inside, self.dialog = (_Phrases(phrases(k)) for k in ("acts", "inside", "dialog"))
         self.yes, self.leads, self.quiet = (_Phrases(phrases(k)) for k in ("yes", "leads", "quiet"))
+        self.final = _Phrases(phrases("final"))
         self.opens, self.objects = _Phrases(phrases("opens")), _Phrases(phrases("objects"))
         self.numbered = frozenset(_phrase(p[:-1]) for p in spec.get("quiet", ()) if p.endswith("#"))
         self.after, self.about, self.turns, self.nots = (frozenset(w for p in phrases(k) for w in p)
@@ -371,6 +373,13 @@ class _Words:
         rest = rest[:of]
         return bool(rest) and (all(w in self.after or w in self.about for w in rest)
                                or (rest[-1] in self.after and _ITS.isdisjoint(rest)))
+
+    def only_asks(self, p: Phrase, part: Phrase) -> bool:
+        """Whether an act of one word in a question is what the form is about, and not what the next press does: "How
+        much do you want to transfer?". A language that does not say which are the last ones has none of the first."""
+        known = [lang for lang in (self, *self.kin.get(p, ())) if lang.final.all]
+        return len(p) == 1 and bool(known) and not any(lang.final.longest(part, i) for lang in known
+                                                       for i in range(len(part)))
 
     def _is_turned(self, before: Phrase, p: Phrase) -> bool:
         """Whether the words before an act turn it round ("Undo send", "How to pay")."""
@@ -771,6 +780,7 @@ class Table:
         spaced = [w for w in self._langs if isinstance(w, _Words)]
         self._english = [w for w in spaced if "en" in w.codes]
         self._confirms = frozenset(p for w in spaced for p in w.yes.all & w.inside.all)
+        self._onward = frozenset(_phrase(p) for spec in raw["words"].values() for p in spec.get("onward", ()))
         speak: dict[Phrase, list[_Words]] = {}
         for w in spaced:
             for p in w.acts.all | w.inside.all | w.dialog.all:
@@ -988,14 +998,19 @@ class Table:
         near = _ends(look.t.near)
         if said & self._confirms:       # "Confirm" beside "Transfer 50 to alex" needs no question
             return self._names_act(_parts(near), look)
-        return any(self._names_act(_parts(asked), look) for asked in _questions(near))
+        # A question over something to choose from or to fill in is answered there, and "Continue" only goes on: "Do you
+        # want to apply for a new permit?". Not one that says to whom or how much, which is asked at the end.
+        goes_on = look.t.asks and said <= self._onward
+        return any(self._names_act(p, look, goes_on and "@" not in asked and not self._names_sum(_flat(p)))
+                   for asked in _questions(near) for p in (_parts(asked),))
 
-    def _names_act(self, parts: Parts, look: _Look) -> bool:
+    def _names_act(self, parts: Parts, look: _Look, only_final: bool = False) -> bool:
         for part in parts:
             for i, word in enumerate(part):
                 for p, lang in self._acts.get(word, ()):
                     if (part[i:i + len(p)] == p and lang._here(p, look.where)
-                            and not lang.is_quiet(part, i, p, _Where(inside=True), prose=True)):
+                            and not lang.is_quiet(part, i, p, _Where(inside=True), prose=True)
+                            and not (only_final and lang.only_asks(p, part))):
                         return True
         return any(lang.asks(parts) for lang in self._langs if isinstance(lang, _JoinedWords))
 
@@ -1105,9 +1120,9 @@ class _Wrong(Exception):
     """What is wrong with the table: one plain sentence."""
 
 
-_LISTS = ("acts", "inside", "dialog", "yes", "opens", "opened", "pages", "money", "wares", "chosen", "quiet", "after",
+_LISTS = ("acts", "inside", "dialog", "yes", "onward", "final", "opens", "opened", "pages", "money", "wares", "chosen", "quiet", "after",
           "turns", "things", "about", "leads", "joins", "nots", "local", "objects", "tails", "codes")
-_ONLY_SPACED = ("opens", "opened", "objects", "things", "about", "turns", "leads", "nots", "local", "last")
+_ONLY_SPACED = ("onward", "final", "opens", "opened", "objects", "things", "about", "turns", "leads", "nots", "local", "last")
 _HOST = re.compile(r"(?:\*\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*(?:\.\*)?")
 _CODE = re.compile(r"[a-z]{2,3}")
 _BOX_LISTS = ("signin", "signin_paths", "code", "code_alone", "pay", "search", "search_buttons", "search_submits",
@@ -1223,6 +1238,9 @@ def _checked(raw: dict, where: str) -> dict:
             for word in spec.get(key, ()):
                 if _phrase(word) not in acting:
                     bad(f"{at} {key} has {word!r}, which is not in acts, inside or dialog.")
+        for word in spec.get("onward", ()):
+            if word not in spec.get("yes", ()):
+                bad(f"{at} onward has {word!r}, which is not in yes.")
         acting |= {_phrase(w) for w in spec.get("money", ())}
         for key in ("local", "wares"):
             for word in spec.get(key, ()):

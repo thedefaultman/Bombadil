@@ -436,6 +436,10 @@ typing = "signin"
 #   inside    only in a form or a dialog, or once the hands have written something in the page
 #   dialog    only in a dialog
 #   yes       answers: a stop in a dialog, or after a question, that names one of the acts
+#   onward    those of `yes` that only go on where the question stands over something to choose from or to fill in: "How
+#             much do you want to transfer?", a box, "Continue"
+#   final     but not where the question has one of these, or an act of more than one word ("Do you want to submit it
+#             now?"). A language without this list has no such questions, and every "Continue" after an act is a stop.
 #   opens     open a form when pressed from outside one, and send it from inside
 #   money     acts only when a sum stands with them ("Rent HD £3.49")
 #   pages     acts that a link to a page only begins there ("Book now"): no stop on such a link
@@ -525,6 +529,11 @@ inside = [
 dialog = ["delete", "remove", "discard and leave", "erase", "leave", "yes delete", "deactivate", "revoke"]
 yes = ["yes", "yep", "ok", "okay", "sure", "confirm", "continue", "proceed", "go ahead", "do it", "i m sure",
        "i am sure", "i understand", "i consent", "consent"]
+onward = ["ok", "okay", "continue", "proceed"]
+final = ["submit", "resubmit", "publish", "transmit", "deploy", "delete", "erase", "send it", "send this", "send the",
+         "send your", "send my", "pay it", "pay this", "sign it", "sign this", "sign the", "transfer it",
+         "transfer this", "share it", "share this", "post it", "post this", "book it", "book this", "order it",
+         "order this", "buy it", "buy this", "are you sure"]
 opens = ["send feedback", "submit feedback", "share feedback", "send us feedback", "submit a request", "submit request",
          "submit a ticket", "post a job", "post a question", "post an ad", "apply for a job", "share your feedback",
          "share your thoughts", "submit a bug", "submit an issue"]
@@ -637,6 +646,9 @@ inside = ["erstellen", "anlegen", "antworten", "kommentieren", "kommentar hinzuf
           "mitglied hinzufügen", "mitglieder hinzufügen", "personen hinzufügen", "kündigen", "stornieren"]
 dialog = ["löschen", "entfernen"]
 yes = ["ja", "ok", "okay", "bestätigen", "weiter", "fortfahren"]
+onward = ["ok", "okay", "weiter", "fortfahren"]
+final = ["absenden", "abschicken", "einreichen", "übermitteln", "veröffentlichen", "jetzt senden", "jetzt bezahlen",
+         "jetzt zahlen", "jetzt kaufen", "jetzt bestellen", "jetzt überweisen", "löschen", "wirklich", "sicher"]
 quiet = ["teilen durch", "folgen #", "senden rückgängig", "ordnen nach", "speicherplatz freigeben",
          "speicher freigeben"]
 leads = ["ja", "ok", "bitte", "jetzt", "ich", "verbindlich", "kostenpflichtig"]
@@ -680,6 +692,9 @@ inside = ["créer", "répondre", "commenter", "ajouter un commentaire", "enregis
           "ajouter des membres", "ajouter des personnes", "transmettre", "résilier"]
 dialog = ["supprimer", "retirer", "effacer"]
 yes = ["oui", "ok", "d'accord", "confirmer", "continuer", "valider"]
+onward = ["ok", "continuer"]
+final = ["soumettre", "publier", "envoyer maintenant", "envoyer votre", "envoyer la", "envoyer le", "envoyer ce",
+         "envoyer cette", "l'envoyer", "payer maintenant", "supprimer", "sûr", "sûre", "vraiment"]
 quiet = ["suivre ma commande", "suivre mon colis", "suivre la commande", "suivre le colis", "suivre un colis",
          "suivre le prix", "suivre les prix"]
 leads = ["oui", "ok", "je", "confirmer"]
@@ -721,6 +736,9 @@ inside = ["crear", "responder", "comentar", "añadir comentario", "guardar y cer
           "agregar miembro", "agregar miembros", "añadir personas", "contratar"]
 dialog = ["eliminar", "borrar", "quitar"]
 yes = ["sí", "ok", "vale", "de acuerdo", "confirmar", "continuar", "aceptar"]
+onward = ["ok", "vale", "continuar"]
+final = ["publicar", "entregar", "enviar ahora", "enviarlo", "enviarla", "enviar su", "enviar tu", "enviar la",
+         "enviar el", "enviar este", "enviar esta", "pagar ahora", "eliminar", "borrar", "seguro", "segura"]
 quiet = ["seguir comprando", "seguir leyendo", "seguir viendo", "seguir sin", "seguir editando", "seguir navegando",
          "seguir pedido", "seguir mi pedido", "seguir envío", "seguir precio", "seguir el precio"]
 leads = ["sí", "ok", "confirmar"]
@@ -761,6 +779,9 @@ inside = ["crea", "rispondi", "commenta", "aggiungi commento", "salva e chiudi",
           "consegna", "disdici"]
 dialog = ["elimina", "rimuovi", "cancella"]
 yes = ["sì", "ok", "conferma", "continua", "procedi", "va bene"]
+onward = ["ok", "continua", "procedi"]
+final = ["pubblicare", "inviare ora", "inviarlo", "inviarla", "inviare il", "inviare la", "inviare questo",
+         "inviare questa", "pagare ora", "eliminare", "cancellare", "sicuro", "sicura"]
 quiet = ["ordina per", "segui ordine", "segui il pacco", "segui la spedizione"]
 leads = ["sì", "ok", "conferma"]
 joins = ["e", "ed", "o"]
@@ -799,6 +820,9 @@ inside = ["criar", "responder", "comentar", "adicionar comentário", "salvar e f
           "adicionar membros", "adicionar pessoas", "encaminhar"]
 dialog = ["excluir", "eliminar", "apagar", "remover"]
 yes = ["sim", "ok", "confirmar", "continuar", "prosseguir"]
+onward = ["ok", "continuar", "prosseguir"]
+final = ["publicar", "submeter", "entregar", "enviar agora", "enviar o", "enviar a", "enviar este", "enviar esta",
+         "pagar agora", "excluir", "eliminar", "apagar", "certeza"]
 quiet = ["seguir pedido", "seguir encomenda"]
 leads = ["sim", "ok", "eu", "confirmar"]
 joins = ["e", "ou"]
