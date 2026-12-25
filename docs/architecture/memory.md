@@ -3,7 +3,7 @@
 > **Status:** Shipped. One memory file that both AIs read, `remember` and `forget`, the held state for what a page or a file says, the chips under the closing line, undo of what a turn learned, the loose ends, the holding card and the card of what is known. What is missing is under [Known gaps](#known-gaps)
 > **Code:** `src/bombadil/memory.py`, `src/bombadil/holding.py`, `src/bombadil/agentd.py` (`_memory_*`, `_holding_*`, `_remember`, `_forget`), `src/bombadil/mcp_server.py` (`remember`, `forget`, `unfinished`, `finished`, `holding`), `src/bombadil/providers.py` (`system_prompt`, `--settings`, `env`), `src/bombadil/narrate.py` (`MEMORY_STEP`), `src/bombadil/launcher.py` (`HOLDING_COMMANDS`, `MEMORY_COMMANDS`), `src/bombadil/autopilot.py` (`running`), `src/bombadil/cards.py`, `src/bombadil/paths.py` (`memory_file`, `claude_dir`, `codex_dir`), `shell/MemoryChip.qml`, `shell/StatusLine.qml`, `shell/PillState.qml`, `install/carry.list`
 > **Design:** [Passenger brief, piece 5](../design/passenger-brief.md#5-what-it-knows-and-what-it-is-holding). The fuel ring of that piece was replaced by a later decision ([D-1094](../decisions/identity-and-design-system.md#d-1094)) and is not built here
-> **Verified:** 2026-12-25 by the tests named under [Tests](#tests). With Claude Code 2.1.358 against a stand-in for the API: a `~/.claude/CLAUDE.md` that is a link to `memory.md` is read, and `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` or `autoMemoryEnabled: false` removes its own memory. The Codex switch was taken from Codex's documentation and not tried with a real Codex. Not yet tried on an installed machine
+> **Verified:** 2026-12-25 by the tests named under [Tests](#tests). With Claude Code 2.1.358 against a stand-in for the API: a `~/.claude/CLAUDE.md` that is a link to `memory.md` is read, and `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` or `autoMemoryEnabled: false` removes its own memory. With Codex 0.180.0 against a stand-in for its API: `~/.codex/AGENTS.md` that is a link to `memory.md` is read on every turn, `features.memories=false` is accepted, and an `AGENTS.override.md` with text in it is read in its place (the facts then go into the prompt). Not yet tried on an installed machine
 
 A passenger should see the moment something is learned about them, and be able to take it back. Both AIs keep notes of their own if they are let: Claude Code writes an automatic memory under `~/.claude` that Codex never sees and the person never reads. So Bombadil turns that off and keeps one plain file, `~/.bombadil/memory.md`, one fact per line, which the person can read and edit.
 
@@ -32,7 +32,7 @@ flowchart LR
     LOG -->|"undo"| FILE
 ```
 
-**One file, two readers.** `agentd` makes `memory.md` and links both CLIs' own files to it (relative links) when it starts and before each turn, on an installed system only (`homefix.should_run`), never in a checkout. A file the person already has under one of those names is theirs and is left alone; that AI then gets the facts in its system prompt instead (`Memory.prompt_note`, newest first, at most 6000 characters). A copy of ours that a program saved over its link is read back in and linked again.
+**One file, two readers.** `agentd` makes `memory.md` and links both CLIs' own files to it (relative links) when it starts and before each turn, on an installed system only (`homefix.should_run`), never in a checkout. A file the person already has under one of those names is theirs and is left alone; that AI then gets the facts in its system prompt instead (`Memory.prompt_note`, newest first, at most 6000 characters). So does Codex when the person has an `AGENTS.override.md`, which it reads in place of `AGENTS.md`. A copy of ours that a program saved over its link is read back in and linked again.
 
 **The rule for keeping without asking** (`memory.keeps`): the source the agent names is the person, the person typed something in this turn, and either nothing from outside has been read in this conversation or one of the messages they typed lately holds the fact (`memory.covered`): every word that carries it (names and numbers too), every address, link and host name exactly as written, and "not" when the fact says it and only then, however it was typed ("dont", "cannot"). The sentences of the message that hold all of the words are the ones judged, so "I like Python. I don't like Java." gives "Likes Python" and not "Likes Java". A routine, an app's ask, a coding session's request and a turn the [loop](loop.md) wrote type nothing, so everything they say waits for Keep.
 
@@ -78,7 +78,9 @@ All are private files (mode 0600) written whole and renamed into place. A missin
 - A fresh conversation is not yet seeded with a bundle that says what came along (the loose ends and the last asks): [D-877](../decisions/memory-and-the-brain.md#d-877).
 - The holding card does not list what is connected ([D-643](../decisions/shell-desk-and-widgets.md#d-643)); the card "Connected here" still opens by its own words.
 - No fuel ring ([D-1094](../decisions/identity-and-design-system.md#d-1094)); the warning line and the number on the AI card are in the [poor man switch brief](../design/poor-man-switch-brief.md), not built.
-- Not tried with a real Codex, nor on an installed machine.
+- Under Codex a command can name the folder it runs in without the stream saying so, so a downloaded file read that way by a relative name is not counted as outside.
+- Codex's one-line description of a file (the Brain's) reads `memory.md` too: it has no switch for leaving the file out.
+- Not tried with a signed-in Codex, nor on an installed machine.
 
 ## Tests
 

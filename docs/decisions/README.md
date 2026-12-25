@@ -8,7 +8,7 @@ This page lists the decisions in Bombadil's design briefs, one row each, grouped
 | --- | --- | --- |
 | [Foundation and stack](foundation-and-stack.md) | 90 | D-001 to D-090 |
 | [Experience and interaction](experience-and-interaction.md) | 185 | D-091 to D-275 |
-| [Agent, providers and sessions](agent-providers-and-sessions.md) | 226 | D-276 to D-501 |
+| [Agent, providers and sessions](agent-providers-and-sessions.md) | 230 | D-276 to D-501, D-1814 to D-1817 |
 | [Shell, desk and widgets](shell-desk-and-widgets.md) | 190 | D-502 to D-691 |
 | [Apps and the kit](apps-and-the-kit.md) | 69 | D-692 to D-760 |
 | [Pictures, cards and explanations](pictures-cards-and-explanations.md) | 54 | D-761 to D-814 |
