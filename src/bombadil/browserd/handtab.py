@@ -356,6 +356,8 @@ class HandTab:
             frame = (context.get("auxData") or {}).get("frameId")
             if context.get("name") == handpage.WORLD:
                 self.worlds[sid, frame] = context.get("id")
+            elif sid is None and self.nav == "going" and frame != self.main:
+                self._spawn(self._swapped())
             return
         gone = p.get("executionContextId")      # (None: every one of the session's)
         for key in [k for k, n in self.worlds.items() if k[0] == sid and gone in (None, n)]:
@@ -447,7 +449,7 @@ class HandTab:
         self.failed = bool(frame.get("unreachableUrl"))
         self.title = ""
         restored = p.get("type") == "BackForwardCacheRestore"
-        # (one that the browser had kept is there: nothing says that it has loaded)
+        # (one that the browser had kept, or had drawn ahead of time, is there: nothing says that it has loaded)
         self.nav, self.moved = "loaded" if restored else "arrived", True
         self._since = time.monotonic()
         self.flying.clear()
@@ -457,6 +459,13 @@ class HandTab:
         self.tell(self, "left", None)
         self._spawn(self._arrive(restored))
         self.tell(self, "navigated", {**how, "within": False})
+
+    async def _swapped(self) -> None:
+        """A page that the browser drew ahead of time, before the hands came (the page asked for that), takes the
+        place of this one with a frame of its own, and nothing but a script world in a strange frame tells of it."""
+        tree = (await self.ask("Page.getFrameTree"))["frameTree"]
+        if tree["frame"]["id"] != self.main and not self.gone:
+            self._navigated(None, {"frame": tree["frame"], "type": "BackForwardCacheRestore"})
 
     async def _arrive(self, restored: bool) -> None:
         """A new page: the listener came with it (`addScriptToEvaluateOnNewDocument`), the frame has to be

@@ -44,6 +44,10 @@ PAGES = {
     # pages that go back by themselves long after anybody touched them, as one does when a slow save is done
     "/late": """<title>Late</title><button onclick="setTimeout(function () { history.back(); }, 1500)">Save</button>
 <button onclick="history.pushState({}, '', '/late?in'); setTimeout(function () { history.back(); }, 1500)">Shut</button>""",
+    # a page that has the next one drawn ahead of time
+    "/ahead": """<title>Ahead</title><a href="/drawn">On to the next</a><script type=speculationrules>
+{"prerender": [{"source": "list", "urls": ["/drawn"], "eagerness": "immediate"}]}</script>""",
+    "/drawn": "<title>Drawn</title><button onclick=\"document.title = 'PRESSED'\">Show all</button>",
     "/two": "<title>Two</title><h1>Two</h1><button onclick=\"document.title = 'PRESSED'\">Show all</button>",
     # a letter that can be sent with a key, thrown away, put out of sight or drawn anew
     "/letter": """<title>Letter</title><div id=place></div><script>
@@ -327,6 +331,32 @@ def test_a_page_the_browser_had_kept_is_there_at_once(stage):
     assert time.monotonic() - began < 3.0
     assert "PRESSED" in stage.hand("click", ref=stage.ref("Show all"))["page"]["title"]
     assert stage.state()["holder"] == "machine"
+
+
+@pytest.mark.parametrize("who", ["machine", "person"])
+def test_a_page_that_was_drawn_ahead_of_time_is_one_the_hands_are_on(stage, who):
+    tab = stage.proc.devtools.new_tab(stage.site.base + "/ahead")
+    stage.proc.devtools.activate(tab["id"])
+    until(lambda: "/drawn" in stage.site.requests, 5, "the next page to be drawn")
+    time.sleep(0.5)
+    stage.begin()
+    ref, p = stage.ref("On to the next"), stage.person(tab["id"])
+    if who == "machine":
+        got = stage.hand("click", ref=ref)
+        assert (got["happened"], got["page"]["title"]) == (["navigated"], "Drawn")
+        until(lambda: stage.js(HOSTS) == 1, 3, "the frame on it")
+        assert stage.hand("click", ref=stage.ref("Show all"))["page"]["title"] == "PRESSED"
+        assert stage.state()["holder"] == "machine"
+        p.press("button")
+        until(lambda: stage.state()["holder"] == "person", 1.5, "the person to be heard there")
+    else:
+        p.press("a")
+        until(lambda: [d.get("url") for d in stage.state()["did"]] == [None, stage.site.base + "/drawn"], 3,
+              "the page they went to")
+        p.press("button")
+        until(lambda: stage.state()["did"][-1].get("name") == "Show all", 2, "what they pressed there")
+    stage.hand("end")
+    assert stage.js(HOSTS, tab["id"]) == 0
 
 
 # -- the button that waited --
