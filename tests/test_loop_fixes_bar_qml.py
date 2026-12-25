@@ -2,6 +2,7 @@
 status line, what a second Super tap says, and what the window does when agentd comes back or a report
 is asked for. One test per defect, each of which failed before its fix."""
 
+import re
 import sys
 from pathlib import Path
 
@@ -224,3 +225,112 @@ def test_a_report_asked_for_while_another_card_is_open_takes_the_card(home):
     assert out["first"][0] == "f-1" and out["first"][1].startswith("Title: Details drawer")
     assert out["second"] == ["f-2", "Title: Two apps opened on top "]
     assert out["stays"] == "f-2" and out["lists"] is True
+
+
+# -- the keyboard the pill holds for the card --
+
+def went(bar) -> list:  # noqa: F811
+    screens: list = []
+    bar.loop.wentAway.connect(screens.append)
+    return screens
+
+
+def test_a_card_that_goes_by_itself_says_so_and_one_they_closed_does_not(bar):  # noqa: F811
+    screens = went(bar)
+    bar.noticed(OFFER)
+    bar.click(bar.item("noticedChip"))
+    bar.noticed(count=0, rows=[])                     # the last thing that waited is done
+    assert screens == ["Virtual-1"]
+    bar.noticed(OFFER)
+    bar.click(bar.item("noticedChip"))
+    bar.noticed(OFFER, hidden=True)
+    assert screens == ["Virtual-1"] * 2
+    bar.noticed(OFFER)
+    bar.click(bar.item("noticedChip"))
+    bar.pill_send(kind="turn_start", turn=1, prompt="install docker")
+    assert screens == ["Virtual-1"] * 3
+    bar.pill_send(kind="turn_end", turn=1, seconds=1, summary="", changed=False)
+    bar.pump(0.2)
+    bar.loop.setProperty("kept", True)
+    bar.call("closeCard")
+    bar.loop.setProperty("kept", True)
+    bar.call("esc")
+    assert screens == ["Virtual-1"] * 3               # Esc, a click: whoever closes it sees to the keyboard
+
+
+def test_a_peek_that_ends_holds_no_keyboard_to_give_back(bar):  # noqa: F811
+    screens = went(bar)
+    bar.noticed(OFFER)
+    bar.peek()
+    bar.noticed(count=0, rows=[])
+    assert bar.prop("cardOpen") is False and screens == []
+
+
+def test_the_card_they_asked_for_during_a_turn_stays_while_they_read_it(bar):  # noqa: F811
+    bar.pill_send(kind="turn_start", turn=1, prompt="install docker")
+    bar.loop_send(type="noticed_open")
+    bar.loop.setProperty("cardScreen", "Virtual-1")
+    bar.set(typing=True)                              # the pill takes the keyboard for its Esc
+    bar.noticed(OFFER, MORE)                          # and agentd sends the list again
+    assert bar.prop("kept") is True and bar.shown("noticedCard") and not bar.shown("noticedChip")
+    assert bar.call("esc") is True and not bar.shown("noticedCard")
+
+
+def shell_code() -> str:
+    return re.sub(r"//[^\n]*", "", (SHELL / "shell.qml").read_text())
+
+
+def body(code: str, start: str, end: str) -> str:
+    return code.split(start, 1)[1].split(end, 1)[0]
+
+
+def test_shell_gives_the_keyboard_back_when_the_card_goes_by_itself():
+    gone = body(shell_code(), "function onWentAway(screen)", "\n                }")
+    assert "screen === win.modelData.name && win.summoned" in gone and "root.release()" in gone
+    assert 'input.text === ""' in gone                # half-typed words keep their keyboard
+    assert "!widgetsCard.shown && !personaCard.shown" in gone
+
+
+def test_a_summon_over_a_full_screen_window_is_called_off_and_not_left_open():
+    """The pill is a dot and a clock there: its field is off, so no keyboard comes and no focus_ack either."""
+    code = shell_code()
+    assert "enabled: !win.capsule" in code
+    summoned = body(code, "onSummonedChanged:", "grab.active = summoned")
+    assert summoned.index("input.forceActiveFocus()") < summoned.index("if (win.capsule) loopState.summonCancelled()") \
+        < summoned.index("else if (input.activeFocus) loopState.inputFocused()")
+    opened = body(code, "function noticedOpened()", "\n    }")
+    assert opened.index("deskState.capsule && screen === root.deskScreen") < opened.index("loopState.closeCard(); return") \
+        < opened.index("root.takeKeyboard()")
+
+
+def test_a_click_on_the_chip_puts_the_other_cards_away():
+    clicked = body(shell_code(), "taken: stripsRight.shown", "NoticedCard {")
+    assert clicked.index("if (loopState.kept)") < clicked.index("pillState.closeAi()") \
+        < clicked.index("deskState.closeWidgets()") < clicked.index("win.summonHere()")
+
+
+def test_a_kept_card_puts_the_picture_away_and_a_peek_does_not():
+    binding = body(shell_code(), 'property: "suppressed"', "\n")
+    assert "value: win.capsule || widgetsCard.shown || (noticedCard.shown && loopState.kept)" in binding
+
+
+def test_a_card_on_a_screen_that_is_gone_is_closed_and_holds_nobodys_keyboard():
+    code = shell_code()
+    screens = body(code, "function onScreensChanged()", "\n        }")
+    assert "loopState.kept && !root.hasScreen(loopState.cardScreen)" in screens and "loopState.closeCard()" in screens
+    assert "!root.hasScreen(root.summonedOn)" in screens and "root.release()" in screens
+    idle = body(code, "id: idle", "onTriggered")      # the card that is drawn here, not one kept elsewhere
+    assert "&& !noticedCard.shown" in idle and "loopState.kept" not in idle
+
+
+def test_a_press_through_the_shells_ipc_is_only_for_a_bar_started_for_a_test():
+    """What the bar sends is taken for the person's own press, and any process of theirs can call its IPC."""
+    code = shell_code()
+    assert 'readonly property bool forTest: Quickshell.env("BOMBADIL_BAR_INJECT") === "1"' in code
+    ipc = body(code, 'target: "loop"', "\n    }")
+    assert [line.strip() for line in ipc.splitlines() if "function" in line] == [
+        "function state(): string { return JSON.stringify(loopState.snapshot()) }",
+        "function chip(screen: string): void { if (root.forTest) loopState.chipClicked(screen) }",
+        "function press(id: string): void { if (root.forTest) loopState.press(loopState.rowById(id)) }",
+        "function notNow(id: string): void { if (root.forTest) loopState.notNow(loopState.rowById(id)) }"]
+    assert 'BOMBADIL_BAR_INJECT="1"' in (Path(__file__).parent / "desktop/driver.py").read_text()

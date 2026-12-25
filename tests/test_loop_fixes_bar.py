@@ -35,7 +35,7 @@ from test_loop_service import (  # noqa: F401  (their machine, and a service on 
 from test_signin import FakePanel
 
 from bombadil import agentd, paths, providers
-from bombadil.loop import probes, runner, signals, words
+from bombadil.loop import ledger, probes, runner, signals, words
 from bombadil.loop.probes import Observation, Result
 from bombadil.loop.signals import Signals
 
@@ -74,6 +74,9 @@ async def test_a_turn_run_again_after_a_sign_in_keeps_who_asked(signed_out, sent
     await _until(r, _setup("ready"))
     await _until(r, lambda m: m.get("kind") == "turn_end")
     assert [row["origin"] for row in _rows()] == [origin, origin]
+    # The first row says it is not how the ask ended, so nothing counts it, blames it or gives the ask up.
+    assert [row.get("requeued") for row in _rows()] == [True, None]
+    assert [ledger.request_from_row(row) is not None for row in _rows()] == [False, True]
     assert not d._origins
     w.close()
     server.cancel()

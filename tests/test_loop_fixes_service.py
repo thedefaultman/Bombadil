@@ -31,11 +31,12 @@ from test_loop_service import (
     plant,
     run_asks,
     the_offer,
+    until,
     words_file,
 )
 
 from bombadil import apps, paths
-from bombadil.loop import db, findings, forms, probes, report, words
+from bombadil.loop import db, findings, forms, probes, report, service, words
 from bombadil.loop.findings import FindingsStore
 from bombadil.loop.habits import Group
 from bombadil.loop.store import LoopStore
@@ -490,3 +491,42 @@ async def test_clearing_what_it_found_forgets_which_issue_it_was(rig_of, monkeyp
         return rig.store().conn.execute("SELECT COUNT(*) FROM service_state WHERE key LIKE 'issue:%'").fetchone()[0]
     assert noted() == 1
     assert (await rig.do("clear_found"))["ok"] and noted() == 0
+
+
+@pytest.mark.asyncio
+async def test_a_forgetting_that_did_not_happen_is_not_said_to_have(rig_of, monkeypatch):
+    found = plant()
+    rig = rig_of(passwords_asks())
+    await rig.start()
+    await rig.ask_state()
+
+    def locked(*args, **kwargs):
+        raise sqlite3.OperationalError("database is locked")
+    with monkeypatch.context() as m:
+        m.setattr(rig.service._store, "forget_asks", locked)
+        m.setattr(findings.db, "transaction", locked)
+        for op in ("forget_asks", "clear_found"):
+            got = await rig.do(op)
+            assert got["ok"] is False and got["text"] == service.NOT_SAVED, op
+    assert rig.store().asks_report(20, NOW) and finding_state(found.fp) != []
+    assert (await rig.do("forget_asks"))["ok"] and rig.store().asks_report(20, NOW) == []
+    assert (await rig.do("clear_found"))["ok"] and finding_state(found.fp) == []
+
+
+@pytest.mark.asyncio
+async def test_an_app_asked_for_as_the_login_dies_still_gets_its_trail(rig_of):
+    """The turn finds the login gone, and runs again after the sign-in: its first row is not how it ended."""
+    rig = rig_of(run_asks(), clock=Clock(gc.epoch(2, "12:00")))
+    await rig.start()
+    row = the_offer(await rig.ask_state())
+    await rig.do("accept", row["id"], "app")
+    [sent] = rig.agent.prompts
+    rig.agent._log_line({"t": rig.clock(), "id": "t1-1", "prompt": sent["text"], "ok": None, "requeued": True,
+                         "origin": "loop", "v": 2})
+    await rig.settle()
+    assert rig.store().group(row["id"]).state == "made"
+    apps.create("Run log", "import QtQuick\nItem {}\n")
+    rig.agent._log_line({"t": rig.clock(), "started": time.time() - 60, "id": "t2-1", "prompt": sent["text"],
+                         "ok": True, "origin": "loop", "v": 2})
+    await until(lambda: rig.turns("improve"))
+    assert [r["undo"] for r in rig.turns("improve")] == [{"op": "trash_app", "name": "run-log"}]

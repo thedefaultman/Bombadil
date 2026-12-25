@@ -30,8 +30,8 @@ posted until you press Submit there.
    an agent's turn, as it does for the press on a reply or a mail ([the principle](principles.md#the-persons-press-reaches-people)).
 8. A machine at rest stays at rest. With nothing going on the bar says it is alive every 30 s, the prober wakes
    once a minute and the service looks at its clock every 15 s ([IDLE-COST.md](IDLE-COST.md)).
-9. The AI resting is not a fault. Counting and checking need no model and go on; a turn the plan's limit stopped
-   (`requeued`) is neither an ask nor a failure; an app accepted meanwhile is kept and made when the AI is back.
+9. The AI resting is not a fault. Counting and checking need no model and go on; a turn the plan's limit stopped, or
+   one that found the login gone (`requeued`), is neither an ask nor a failure; an app accepted meanwhile is kept and made when the AI is back.
 
 ## How the pieces fit
 
@@ -159,7 +159,7 @@ A model turn (no `kind`):
 | `model`, `cost`, `usage` | the provider's model name, dollars, `{input, output, cache_read, cache_write}`; null when the provider does not say |
 | `rate_limit` | the provider's rate-limit event when it sent one, else null |
 | `changed`, `made`, `n`, `unit`, `read`, `files` | whether the turn changed the system, the app it made, its number, its systemd unit, what it read from outside, and `{wrote, read}` files: for the brain's index and the Away card; the loop does not use them |
-| `requeued` | `true` when the account's limit stopped the turn: it goes first in line again and its second row says how it ended. The loop skips this one |
+| `requeued` | `true` when the turn runs again: the account's limit stopped it, or it found the login gone and waits for the sign-in. It goes first in line and its second row says how it ended. The loop skips this one |
 | `drift` | only when non-empty: `{"<type>": n}`, how many stream lines were valid JSON of a `type` the adapter does not know (the tripwire for a vendor CLI changing) |
 | `v` | 2 |
 
@@ -204,8 +204,8 @@ Existing messages are unchanged. New (client → agentd):
   `{"type":"focus_ack","id":n,"ms":120}` after a summon once the input has the keyboard (`id` is the
   `id` of the summon message agentd broadcast, which now carries one: `{"type":"summon","id":n}`),
   `{"type":"focus_cancel","id":n}` when the bar answers a summon by giving the keyboard back (a second tap
-  on Super toggles the pill off, so no ack will come; agentd writes a `focus_cancel` row and the summon is
-  not written up as one that got no keyboard),
+  on Super toggles the pill off) or has no field to give it to (a full-screen window), so no ack will come;
+  agentd writes a `focus_cancel` row and the summon is not written up as one that got no keyboard),
   `{"type":"summoned","id":-n}` when the bar answered Super or Alt+Space itself (`shell/PillKeys.qml`), with no
   round trip through agentd: an id of the bar's own, below zero, so it never meets one agentd gave. The
   `focus_ack` or `focus_cancel` that follows carries it,
@@ -270,7 +270,8 @@ sessions and aliases, so a word never shadows anything. It can only open or show
 unused for 28 days is put away (`away = true`) with Bring back. The word "noticed" (and "show
 noticed", "open noticed") opens the card and the Noticed window (which ships in `share/apps/noticed`, so it
 is there without being copied; the pill says "Opened Noticed." only when it opened); "hide noticed" hides the widget
-and holds offers; "show noticed" brings it back.
+and holds offers; "show noticed" brings it back. Hiding and bringing back are the person's: from a process of an
+agent's turn "hide noticed" is refused, and the other words only open the window.
 
 ## What a repeat can become (day one)
 

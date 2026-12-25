@@ -744,6 +744,15 @@ class AgentD:
                                           "text": "Connecting a service is yours to do. It cannot be done from an "
                                                   "agent's turn."})
                 return
+            if action is not None and action.kind == "noticed" and not await self._persons(writer):
+                # Hiding what Bombadil noticed is the person's to say, as every press on the card is. A turn may
+                # open the window, as it may open any app; what the person hid stays hidden.
+                if action.verb == "hide":
+                    await self._send(writer, {"type": "event", "kind": "error",
+                                              "text": "Hiding Noticed is yours to do. It cannot be done from an "
+                                                      "agent's turn."})
+                    return
+                action = launcher.Action("app", launcher.NOTICED, "open", "Noticed")
             if action is None and self.access == "choose":
                 # First boot asks which AI: typing its name answers too.
                 name = launcher._lookup(launcher.normalize(text), launcher.PROVIDER_WORDS)
@@ -3159,12 +3168,16 @@ class AgentD:
                     self._cut = list(narrator.done)
                 if not narrator.done and snap is not None:
                     await asyncio.to_thread(self.launcher.skip_restore_point, snap.number, undo_before)
+            # The login was gone and the ask runs again after the sign-in (_signed_out_turn): its row is not how it
+            # ended either, though the turn itself closes as one that failed.
+            rerun = (self._signed_out and not stopped and self._turn_provider is self.provider
+                     and self.current not in self._retried)
             await self._clear_streams()
             await self.event("turn_end", seconds=round(time.time() - started, 1), summary=summary,
                              changed=bool(narrator.done), irreversible=narrator.irreversible,
                              stopped=stopped, line=line, read=narrator.read_list(), **ends)
             self._log(prompt, result, snap, cmd, stopped, line if ends else summary, narrator.read_list(), n=n,
-                      unit=self._unit, started=started, files=files, requeued=bool(ends))
+                      unit=self._unit, started=started, files=files, requeued=bool(ends) or rerun)
             self._poke(kind="turn_end", n=n)   # after the row: the brain reads it from the log
             self._closed_turn = self.current
             if not ends:
@@ -3313,7 +3326,7 @@ class AgentD:
                         "n": n, "unit": unit, "started": started,
                         "files": (files.row(settled=result["ok"] is True and not stopped) if files is not None
                                   else {"wrote": [], "read": []}),
-                        # The limit stopped it: it runs again later, so this is not how it ended.
+                        # The limit stopped it, or the login was gone: it runs again, so this is not how it ended.
                         **({"requeued": True} if requeued else {})})
 
     def _cut_off_line(self, narrator: narrate.Narrator) -> str:

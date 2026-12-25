@@ -82,6 +82,7 @@ WAIT_MIN = 0.1           # the shortest wait for an event, so that nothing here 
 DOCTOR_EVERY = 86400.0   # the idle doctor, once a day while they are away
 AWAY_AFTER = 600.0       # no prompt for this long is away
 SETTLE = 1.0             # a window has this long to be placed before the layout checks look at it
+CLOCK_JUMP = 5.0         # the wall clock moved this much more than the machine ran: it slept, or was put right
 DRAWER_CHECK = DRAWER_GRACE + 0.1    # the drawer is judged when its two seconds of grace are over
 
 WINDOW_PROBES = ("drawer-focus", "apps-stacked", "window-oversize", "window-under-bar")
@@ -562,7 +563,8 @@ class Collectors:
 
     @_safe
     def apps(self):
-        """Each app that wrote a status file in the last few days: {"name", "ok", "running", "log"}."""
+        """Each app that wrote a status file in the last few days: {"name", "ok", "loaded", "closed",
+        "running", "log"}."""
         root = paths.state_dir() / "apps"
         if not root.exists():
             return []
@@ -578,7 +580,9 @@ class Collectors:
             if data is None:
                 continue
             out.append({"name": name, "ok": data["ok"] if isinstance(data.get("ok"), bool) else None,
-                        "running": _alive(data.get("pid")), "log": tail_lines(root / f"{name}.log")})
+                        "loaded": data["loaded"] if isinstance(data.get("loaded"), bool) else None,
+                        "closed": data.get("closed") is True, "running": _alive(data.get("pid")),
+                        "log": tail_lines(root / f"{name}.log")})
         return out
 
 
@@ -878,6 +882,11 @@ def _unique(found: Iterable[Finding]) -> list[Finding]:
     return list(seen.values())
 
 
+def _clock_offset() -> float:
+    """How far the wall clock is ahead of the time programs have been running: a sleep moves it on."""
+    return time.time() - time.monotonic()
+
+
 class Runner:
     """Looks, and keeps what counts. `collectors` is a `Collectors` or a dict {field: callable}; `store`
     a `FindingsStore` (opened on first use when none); `versions` a dict, or a callable giving one
@@ -885,13 +894,16 @@ class Runner:
 
     def __init__(self, collectors=None, store: FindingsStore | None = None, versions=None, *,
                  clock: Callable[[], float] = time.time, sleep: Callable[[float], None] = time.sleep,
-                 presence: Presence | None = None):
+                 presence: Presence | None = None, offset: Callable[[], float] | None = None):
         self.collectors = collectors if collectors is not None else Collectors(clock=clock)
         self._store_arg, self._own_store = store, store is None
         self._versions_arg = versions
         self._clock, self._sleep = clock, sleep
         self.presence = presence if presence is not None else _PRESENCE
         self.details_at: float | None = None        # when the drawer last opened, from Hyprland's events
+        self._offset = offset if offset is not None else _clock_offset
+        self._offset_was = self._offset()
+        self.woke_at: float | None = None           # when the clock was last seen to have jumped
         self._due: list[tuple[float, tuple]] = []
         self._last_run = 0.0
         self._asked, self._away = float("-inf"), False    # when presence was last asked, and what it said
@@ -948,12 +960,21 @@ class Runner:
     def observe(self, fields: Iterable[str] | None = None, now: float | None = None) -> Observation:
         """One look at the machine: the collectors of `fields` (all of them when None), each bounded."""
         now = self._now(now)
+        self._note_jump(now)
         begin = getattr(self.collectors, "begin", None)
         if callable(begin):
             begin()
         values = {f: self._collect(f) for f in (COLLECTED if fields is None else fields) if f in COLLECTED}
-        return Observation(**values, now=now, details_at=self.details_at,
+        return Observation(**values, now=now, details_at=self.details_at, woke_at=self.woke_at,
                            agentd_started=_num(self._collect("agentd_started")))
+
+    def _note_jump(self, now: float) -> None:
+        """The wall clock went on while no program ran (a sleep), or was put right: what others last said by it
+        looks older than it is, and the probes that go by age are told since when."""
+        offset = self._offset()
+        if abs(offset - self._offset_was) > CLOCK_JUMP:
+            self.woke_at = now
+        self._offset_was = offset
 
     @staticmethod
     def _fields(chosen: Iterable[str]) -> list[str]:

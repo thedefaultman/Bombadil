@@ -11,10 +11,11 @@ Three modules in `src/bombadil/loop/`. The runner looks at the machine and keeps
 ## `runner`
 
 ```
-Runner(collectors=None, store=None, versions=None, *, clock=time.time, sleep=time.sleep, presence=None)
+Runner(collectors=None, store=None, versions=None, *, clock=time.time, sleep=time.sleep, presence=None, offset=None)
     collectors   a Collectors, or a dict {field: callable}; a field left out is "not checked"
     store        a FindingsStore (opened on first use, closed by close(), when none is given)
     versions     a dict, or a callable giving one (versions.collect when none)
+    offset       how far the wall clock is ahead of the running time, a callable: it jumps over a sleep
   .run_once(ids=None, now=None, *, fresh=None) -> [Finding]   look, look again, record; never raises
   .check(ids=None, now=None) -> [Result]                      what `bombadil probe` prints; records nothing
   .run_event(name, data="", now=None) -> [Finding]            openwindow / closewindow / activespecial
@@ -25,6 +26,7 @@ Runner(collectors=None, store=None, versions=None, *, clock=time.time, sleep=tim
   .observe(fields=None, now=None) -> Observation              one bounded look
   .close()
   .details_at                                                 when the drawer last opened (set by events)
+  .woke_at                                                    when that offset was last seen to jump (set by observe)
 Collectors(hyprland=None, hypr_timeout=3.0, clock=time.time, agentd_timeout=2.0)
   .clients() .monitors() .layers() .activewindow() .configerrors()   hyprctl -j, bounded
   .bar() .events() .agentd_started()        bar.json, signals.jsonl (3 days), agentd.json
@@ -72,11 +74,11 @@ open_issue_page(url, hyprland=None) -> "panel" | "xdg-open" | ""
 copy_text(text) -> bool                              wl-copy, when there is one
 ```
 
-The report reads only typed fields: the finding's counts and sentences, the build and versions, window rectangles and class kinds, and at most three log lines. The picture is 64 columns of scaled boxes with no titles; Bombadil's own window classes are named and everything else is "other window". The few free-text fields are cut to one line, then every path becomes `~` or `<path>` (system paths stay), any title or prompt the evidence holds is taken out, links, query strings, email and IP addresses, `Bearer` and `password=` style values and long token-like runs become `<url>`, `<email>`, `<ip>`, `<token>` and so on, and their login and machine names are removed. That second lock is a belt: the tests plant their words in every key the evidence could hold and assert that none of it reaches `render()`, `preview()`, `to_dict()`, the held file or the link.
+The report reads only typed fields: the finding's counts and sentences, the build and versions, window rectangles and class kinds, and at most three log lines. The picture is 64 columns of scaled boxes with no titles; Bombadil's own windows are named by kind (an app is "app" and a coding session "session", never by name) and everything else is "other window". The few free-text fields are cut to one line, then every path becomes `~` or `<path>` (system paths stay), any title or prompt the evidence holds is taken out, links, query strings, email and IP addresses, `Bearer` and `password=` style values and long token-like runs become `<url>`, `<email>`, `<ip>`, `<token>` and so on, and their login and machine names are removed. That second lock is a belt: the tests plant their words in every key the evidence could hold and assert that none of it reaches `render()`, `preview()`, `to_dict()`, the held file or the link.
 
 **An app's own log is never in a report.** It is whatever the app printed, or they typed, and no pattern can tell a document title or a name in it from a word. The log lines of the compositor, agentd and the bar are Hyprland's and Bombadil's own text, and up to three are kept (scrubbed as above); for a finding about an app (component `apps`) the report has no Log block and its Observed sentence names no word of the log (`app-health` says only that a log has a fatal line; what tells one fatal line from another goes to the fingerprint, never to the text). The app's log stays in the evidence on this machine.
 
-**A path goes whole, spaces and all.** A file name can hold a space, so a path (under home, or any other that is not a system one) goes on past spaces to the next `": "`, a quote or bracket, or the end of the line. This takes a few words after an unquoted path with it (`cannot open ~/a.txt and retry` reads `cannot open ~`), never fewer; `open '~/My Notes/a b.txt': denied` reads `open '~': denied`. `file:///` links count as paths.
+**A path goes whole, spaces and all.** A file name can hold a space, so a path (under home, or any other that is not a system one) goes on past spaces, apostrophes and brackets: after a quote or a bracket to the one that closes it, else to the next `": "` or the end of the line (`probes.path_end`, one rule for the evidence and the report). This takes a few words after an unquoted path with it (`cannot open ~/a.txt and retry` reads `cannot open ~`), never fewer; `open '~/Mum's Notes (old)/a b.txt': denied` reads `open '~': denied`. `file:///` links count as paths, and so does `/run/media`, where a stick they plug in is mounted under their name; the rest of `/run` is the system's.
 
 A link over about 7000 characters after quoting opens the empty new-issue page (`paste=True`) and the whole report (title included) goes to the clipboard; the card says "Paste it here" when it got there. `already_reported` searches the project's issues for `[fp <hash>]` and is for after they pressed Send; only an open issue counts, because the fingerprint carries no build and a bug that comes back after its fix is a new report (the report names the build). `open_issue_page` slides the browser panel in, asks Chromium's port 9222 for a new tab through `browser.DevTools.new_tab` (retrying while Chromium starts), and falls back to `xdg-open`. Chromium keeps only the first `&`-separated field of the `/json/new` query, so the whole link is percent-encoded once more, as every page the browser panel opens is; without that the tab holds the title and nothing else. Only `https://github.com/` links are opened.
 

@@ -163,14 +163,17 @@ ShellRoot {
             active: modelData.name === root.deskScreen
         }
     }
+    readonly property bool forTest: Quickshell.env("BOMBADIL_BAR_INJECT") === "1"
     IpcHandler {
         target: "loop"
         // What the chip and card show, as JSON.
         function state(): string { return JSON.stringify(loopState.snapshot()) }
-        // The taps, for the headless test (no pointer there): the chip, and a row's buttons.
-        function chip(screen: string): void { loopState.chipClicked(screen) }
-        function press(id: string): void { loopState.press(loopState.rowById(id)) }
-        function notNow(id: string): void { loopState.notNow(loopState.rowById(id)) }
+        // The taps, for the headless test (no pointer there): the chip, and a row's buttons. Only on a bar started
+        // for a test (as `desk inject` below): what the bar sends counts as the person's own press, and any process
+        // of theirs, an agent's shell included, can call this.
+        function chip(screen: string): void { if (root.forTest) loopState.chipClicked(screen) }
+        function press(id: string): void { if (root.forTest) loopState.press(loopState.rowById(id)) }
+        function notNow(id: string): void { if (root.forTest) loopState.notNow(loopState.rowById(id)) }
     }
     IpcHandler {
         target: "desk"
@@ -320,12 +323,24 @@ ShellRoot {
     function takeKeyboard() { root.cardKeys = false; root.summonedOn = root.focusedScreenName() }
 
     // They said "noticed": the card stays up on the focused screen, and its pill takes the keyboard
-    // so Esc puts the card away. One card over the pill at a time.
+    // so Esc puts the card away. One card over the pill at a time. Under a full-screen window the pill
+    // is only the dot and the clock, so there is no card, only the window that the word opens as well.
     function noticedOpened() {
+        const screen = root.focusedScreenName()
+        if (deskState.capsule && screen === root.deskScreen) { loopState.closeCard(); return }
         pillState.closeAi()
         deskState.closeWidgets()
-        loopState.cardScreen = root.focusedScreenName()
+        loopState.cardScreen = screen
         if (root.hyprland) root.takeKeyboard()
+    }
+
+    // The screen the card is on was unplugged: a card nobody can see is not up, nor a pill nobody can type in.
+    Connections {
+        target: Quickshell
+        function onScreensChanged() {
+            if (loopState.kept && !root.hasScreen(loopState.cardScreen)) loopState.closeCard()
+            if (root.summonedOn !== "" && !root.hasScreen(root.summonedOn)) root.release()
+        }
     }
 
     // Running apps, for the chips above the prompt. Each app window lives in its own special
@@ -437,8 +452,10 @@ ShellRoot {
                     else if (root.cardKeys && personaCard.shown) personaCard.takeKeys()
                     else {
                         input.forceActiveFocus()
+                        // Under a full-screen window there is no field to take the keys: nothing went wrong.
+                        if (win.capsule) loopState.summonCancelled()
                         // Already holding the keyboard: no change will say so, and the summon worked.
-                        if (input.activeFocus) loopState.inputFocused()
+                        else if (input.activeFocus) loopState.inputFocused()
                     }
                 } else {
                     boxNext = false
@@ -466,6 +483,14 @@ ShellRoot {
             Connections {
                 target: pillState
                 function onTyping() { if (win.summoned) idle.restart() }
+            }
+            Connections {
+                target: loopState
+                // The pill held the keyboard for the card. With words in the field, or another card up, it still has a use.
+                function onWentAway(screen) {
+                    if (screen === win.modelData.name && win.summoned && input.text === ""
+                            && !widgetsCard.shown && !personaCard.shown) root.release()
+                }
             }
             // What a tip's button put in this pill, to tell those words from the person's own when the next one comes.
             property string tipWords: ""
@@ -532,7 +557,7 @@ ShellRoot {
                 interval: pillState.composing ? 120000 : (input.text === "" ? 20000 : 60000)
                 // Not while a card is up: the Widgets card and the Noticed card are read at the person's pace, and
                 // the persona card is waiting for an answer that is slow to type; the keyboard stays.
-                running: win.summoned && !widgetsCard.shown && !personaCard.shown && !loopState.kept
+                running: win.summoned && !widgetsCard.shown && !personaCard.shown && !noticedCard.shown
                 onTriggered: root.release()
             }
 
@@ -575,10 +600,11 @@ ShellRoot {
                     Layout.alignment: Qt.AlignHCenter
                     Component.onCompleted: setSource("CardHost.qml", {
                         pill: pillState, maxHeight: Math.round(modelData.height * 0.6) })
-                    // A full-screen window on this screen, or the Widgets card, puts the picture away (it is still there
-                    // after): the picture may take 60% of the screen, and the two together would push its top off a
-                    // small one.
-                    Binding { target: cardHost.item; property: "suppressed"; value: win.capsule || widgetsCard.shown; when: cardHost.item !== null }
+                    // A full-screen window on this screen, the Widgets card, or a Noticed card that was clicked up, puts the
+                    // picture away (it is still there after): the picture may take 60% of the screen, and the two together
+                    // would push the top off a small one. (Not a Noticed card that only peeks: the chip may sit on top of
+                    // the picture, and would slip out from under the pointer.)
+                    Binding { target: cardHost.item; property: "suppressed"; value: win.capsule || widgetsCard.shown || (noticedCard.shown && loopState.kept); when: cardHost.item !== null }
                     // A card with a box is drawn on one screen (a picture, on every one: the host knows which is which).
                     Binding {
                         target: cardHost.item; property: "onThisScreen"; when: cardHost.item !== null
@@ -913,8 +939,15 @@ ShellRoot {
                 quiet: win.capsule
                 // Past the desk's strips on this side of the pill, when there are any.
                 taken: stripsRight.shown ? stripsRight.width + 12 : 0
-                // A click keeps the card up, and the pill takes the keyboard so Esc can put it away.
-                onClicked: { if (loopState.kept) win.summonHere(); else if (win.summoned) root.release() }
+                // A click keeps the card up, and the pill takes the keyboard so Esc can put it away. One card over
+                // the pill at a time.
+                onClicked: {
+                    if (loopState.kept) {
+                        pillState.closeAi()
+                        deskState.closeWidgets()
+                        win.summonHere()
+                    } else if (win.summoned) root.release()
+                }
             }
             NoticedCard {
                 id: noticedCard

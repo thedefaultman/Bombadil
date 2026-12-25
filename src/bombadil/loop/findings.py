@@ -43,7 +43,16 @@ from pathlib import Path
 
 from .. import paths
 from . import db
-from .probes import Observation, Result, attach_words, scrub_text, strip_line, window_kind, write_json_atomic
+from .probes import (
+    Observation,
+    Result,
+    attach_words,
+    scrub_text,
+    special_kind,
+    strip_line,
+    window_kind,
+    write_json_atomic,
+)
 
 STATES = ("open", "reported", "sent", "dismissed", "never")
 SHOWING = ("open", "reported")   # what still waits for them; `sent` is done, the others are their no
@@ -258,7 +267,7 @@ def _window(c: dict) -> dict:
     return {"class": window_kind(c), "at": _pair(c.get("at")), "size": _pair(c.get("size")),
             "floating": c.get("floating") is True, "mapped": c.get("mapped") is not False,
             "hidden": c.get("hidden") is True, "fullscreen": _num(c.get("fullscreen")),
-            "workspace": ws["name"] if special else _num(ws.get("id")), "monitor": _num(c.get("monitor"))}
+            "workspace": special_kind(ws["name"]) if special else _num(ws.get("id")), "monitor": _num(c.get("monitor"))}
 
 
 def _monitor(m: dict) -> dict:
@@ -267,7 +276,7 @@ def _monitor(m: dict) -> dict:
     return {"name": m.get("name"), "width": _num(m.get("width")), "height": _num(m.get("height")),
             "x": _num(m.get("x")), "y": _num(m.get("y")), "scale": _num(m.get("scale")),
             "transform": _num(m.get("transform")), "disabled": m.get("disabled") is True,
-            "workspace": _num(active.get("id")), "special": special.get("name")}
+            "workspace": _num(active.get("id")), "special": special_kind(special.get("name"))}
 
 
 def _layers(layers) -> list[dict]:
@@ -604,11 +613,11 @@ class FindingsStore:
             "ORDER BY said_t DESC").fetchall()
         return [(self._finding(r), r["said_t"]) for r in rows]
 
-    @_guard(0)
-    def clear_found(self) -> int:
+    @_guard(None)
+    def clear_found(self) -> int | None:
         """"Clear what it found": every finding they have not said no to, with its evidence and held
         report, is dropped. A problem that is still there is found again at the next run; what they
-        dismissed or said never to stays dismissed. Returns how many were cleared."""
+        dismissed or said never to stays dismissed. Returns how many were cleared, None when it could not."""
         with db.transaction(self.conn):
             fps = [r["fp"] for r in self.conn.execute(
                 "SELECT fp FROM findings WHERE state NOT IN ('dismissed', 'never')").fetchall()]

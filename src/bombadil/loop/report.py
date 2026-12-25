@@ -39,7 +39,7 @@ from pathlib import Path
 from .. import browser, hypr, paths
 from . import db
 from .findings import evidence_dir
-from .probes import PATH_REST
+from .probes import path_end, sub_paths
 
 DEFAULT_REPO = "thedefaultman/Bombadil"
 LABELS = "found-by-bombadil"
@@ -59,7 +59,7 @@ STAYS = ("What you typed or said", "Your files and their paths", "The titles of 
 _TITLE_VERSION = {"hypr": "Hyprland", "bar": "Quickshell"}
 _VERSION_ORDER = ("Hyprland", "Quickshell", "Claude Code", "codex-cli", "kit")
 # Window classes that are Bombadil's own, as the picture names them (long and short).
-_LABELS = {"bombadil-app": ("app", "a"), "bombadil-details": ("details", "d"),
+_LABELS = {"bombadil-app": ("app", "a"), "bombadil-session": ("session", "s"), "bombadil-details": ("details", "d"),
            "bombadil-browser": ("browser", "b"), "bombadil-terminal": ("terminal", "t"),
            "bombadil-bar": ("bar", "b"), "panel": ("panel", "p")}
 _OTHER = ("other window", "other", "o")
@@ -70,9 +70,10 @@ _PRIVATE_KEYS = frozenset({"title", "initialTitle", "prompt", "result", "summary
 _SYSTEM = ("/usr/", "/opt/", "/etc/", "/lib/", "/lib64/", "/bin/", "/sbin/", "/dev/", "/proc/", "/sys/",
            "/run/")
 _GENERIC_NAMES = frozenset({"user", "root", "arch", "admin", "bombadil", "localhost", "archiso"})
-# A path goes on past a space (a file name can hold one), to the next ": ", a quote or a bracket, or the end.
-_HOME = re.compile(r"(?:/home/[^/\s]+|/Users/[^/\s]+|/root(?![\w.-])|~(?=/|\s|$))(?:/[^\s\"'<>)\]]*" + PATH_REST + ")?")
-_PATH = re.compile(r"(?<![\w/:.])(?P<run>/(?:[\w.@+%=,-]+/)*[\w.@+%=,-]+)(?P<rest>" + PATH_REST + ")")
+# Under a home (theirs or another's), and any other path. Where one ends is path_end()'s to say.
+_HOME = re.compile(r"(?:/home/[^/\s'\"`<>()\[\]:,]+|/Users/[^/\s'\"`<>()\[\]:,]+|/root(?![\w.-])|~(?=/|\s|$))")
+_PATH = re.compile(r"(?<![\w/.])(?<!\bqrc:)(?:/[\w.@+%=,-]+)+")
+_FILE_URL = re.compile(r"\bfile://(?=/)")
 # The last resort for a line that is kept, in the shapes such things take. It cannot know a title or a
 # name in a sentence: that is why an app's log is left out, and this is not instead of that.
 _LOOSE = (
@@ -175,11 +176,18 @@ def _names() -> list[str]:
     return sorted(names, key=len, reverse=True)
 
 
-def _path_label(m: re.Match) -> str:
-    run = m.group("run")
-    if run.startswith(_SYSTEM):
-        return run + _PATH.sub(_path_label, m.group("rest"))     # kept; what follows it may not be
-    return "<path>"
+def _home_paths(s: str) -> str:
+    """Every home folder, and whatever is under one, as "~"."""
+    out, at = [], 0
+    while m := _HOME.search(s, at):
+        out += [s[at:m.start()], "~"]
+        at = path_end(s, m.start()) if s[m.end():m.end() + 1] == "/" else m.end()
+    return "".join(out) + s[at:]
+
+
+def _path_label(m: re.Match) -> str | None:
+    """None keeps it: a path of the system's says what broke. What they plug in is mounted under /run/media."""
+    return None if m.group().startswith(_SYSTEM) and not m.group().startswith("/run/media/") else "<path>"
 
 
 def _first_line(text) -> str:
@@ -193,13 +201,12 @@ def _line(text, private: Iterable[str] = (), limit: int = 160) -> str:
     """One line of free text: its first line, what is private taken out, every path collapsed (under
     home to "~", the rest to "<path>" except the system's own), links, addresses, emails and keys
     taken out, their name and their machine's taken out, and cut."""
-    s = _first_line(text)
+    s = _FILE_URL.sub("", _first_line(text))
     for secret in private:
         s = s.replace(secret, "…")
     for home in _homes():
         s = s.replace(home, "~")
-    s = _HOME.sub("~", s)
-    s = _PATH.sub(_path_label, s)
+    s = sub_paths(_PATH, _path_label, _home_paths(s))
     for loose, label in _LOOSE:
         s = loose.sub(label, s)
     for name in _names():

@@ -109,7 +109,9 @@ use `launcher.known_apps()`, which lists only their apps, so the app does not ne
 | `clear_found` | drops findings and held reports they have not said no to | "Cleared what it found. A problem that is still there will be found again." |
 | `hide` `show` | as the words do | "Noticed is hidden. Say “show noticed” to bring it back." / "Noticed is back." |
 
-  A failure is `ok:false` with one plain sentence; an unknown op is "Noticed cannot do “…”." and never
+  A failure is `ok:false` with one plain sentence, and a write that did not happen is a failure: `_work` gives
+  its `default` when a step raised, so an op that says it did something looks at what came back (`NOT_SAVED`).
+  an unknown op is "Noticed cannot do “…”." and never
   raises. `id` is always read as text.
 - A receipt (`{"type":"event","kind":"local","turn":null,"action":"noticed","phase":"done","ok":…,
   "text":…,"undo_msg":{"type":"noticed_do","op":"undo","id":"i…"}}`) goes to the client that tapped, not to
@@ -150,7 +152,8 @@ back must be inside `loop_dir()/trash`.
   `others` holds only other ways to do it.
 - The button says "Make the word" (form A), "Make an app" (form D), "Got it" (when they already have a way);
   anything else keeps `offers.BUTTONS`.
-- Hidden (`hide noticed`) is kept in loop.db (`service_state`) and survives a restart; counting and
+- Hidden (`hide noticed`) is kept in loop.db (`service_state`) and survives a restart (the word is refused from an
+  agent's turn, in `AgentD.handle`, as the op is here); counting and
   checking go on, nothing is offered. A new offer is never fetched while hidden. `service_state` also holds
   when words were last swept, a note `app:<group>` for each app turn waiting for its row, and the number of
   the issue (`issue:<fp>`) of a problem the project already had.
@@ -178,7 +181,7 @@ the tap answers "Bombadil needs you to sign in before it can make an app." and s
 
 While the AI rests (its plan is used up, or its switch is off: [the resting state](../architecture/poor-man-switch.md))
 the tap answers "Kept. The app is made when the AI is back, and it will say what it made.", and agentd keeps the ask
-like any other. A turn the limit stops halfway writes a row with `requeued`, which says nothing yet: the row of
+like any other. A turn the limit stops halfway, or one that finds the login gone, writes a row with `requeued`, which says nothing yet: the row of
 its second run does. Because hours can pass between the tap and the turn, only files written since the turn began
 count as made or changed by it. An ask taken out of the queue (`on_dropped`) goes back to "not now". The optional
 model step waits for the AI too.

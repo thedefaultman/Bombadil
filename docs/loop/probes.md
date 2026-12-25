@@ -12,7 +12,7 @@ Files: `src/bombadil/loop/probes.py`, `findings.py`. Fixtures: `tests/fixtures/l
 
 ```python
 Observation(clients, monitors, layers, activewindow, configerrors, bar, events, agentd, coredumps,
-            ledger, tool_results, turn_errors, groups, medians, apps, now, details_at, agentd_started)
+            ledger, tool_results, turn_errors, groups, medians, apps, now, details_at, agentd_started, woke_at)
                                       # every field optional; None is "could not get it"
 Result(ok, id, component, rule, expected="", observed="", evidence={}, retry_after=None,
        kind="invariant", title="", at=None)   # ok True / False / None (not checked)
@@ -21,7 +21,8 @@ ids() get(id) red() green() unchecked()  @probe(id, component, kind, title, what
 run_probe(which, obs, retried=False) -> list[Result]      # never raises
 run_all(obs, only=None, skip=(), retried=False) -> list[Result]
 loads(text) -> object | None          # hyprctl's JSON, or None when it answered in prose
-scrub_text(text)  strip_line(text)  window_kind(client)  write_json_atomic(path, obj)
+scrub_text(text)  strip_line(text)  window_kind(client)  special_kind(name)  write_json_atomic(path, obj)
+path_end(text, start)  sub_paths(head, label, text)          # where a path ends; report.py uses the same rule
 attach_words(finding, prompts, fired=None) -> list[str]   # the one function that writes a file
 ```
 
@@ -37,35 +38,39 @@ attach_words(finding, prompts, fired=None) -> list[str]   # the one function tha
 - `Result.at` is when the thing happened, for facts already past (a crash, a turn, a summon), so the same
   fact read on every run is one sighting. `None` is the state of the machine now.
 - Evidence holds numbers, sizes, class kinds and rule names. Never a window title, a prompt, a path
-  under home, or an app's name. `window_kind` gives `bombadil-app`, `bombadil-details`, `panel` or `other`.
+  under home, an app's name, or a coding session's project. `window_kind` is a list of what may be said, not of
+  what may not: Bombadil's own windows by name (`bombadil-details`, `-browser`, `-terminal`, `-bar`),
+  `bombadil-app` and `bombadil-session` for a class that ends in their words, `bombadil` for any other of
+  Bombadil's, else `panel` or `other`. `special_kind` does the same for a special workspace: its own panels by
+  name, `special:app`, `special:other`. A new kind of window is unnamed until it is put on that list.
 
 ### What each probe checks
 
 | Probe | Kind | Checks | Needs |
 |---|---|---|---|
-| `drawer-focus` | invariant | `special:details` is shown and mapped, so `bombadil-details` must be the active window; not judged for 2 s after `details_at`, nor after a summon | clients, monitors, activewindow |
+| `drawer-focus` | invariant | `special:details` is shown and mapped, so `bombadil-details` must be the active window; not judged for 2 s after `details_at`, nor after a summon, nor while the focused monitor is one the drawer is not on | clients, monitors, activewindow |
 | `apps-stacked` | invariant | no two floating `bombadil-app-*` windows share (workspace, position, size) | clients |
 | `window-oversize` | invariant | no Bombadil window (class `bombadil-*`, or in a `special:` workspace) is larger than its monitor in logical pixels + 2 | clients, monitors |
-| `window-under-bar` | invariant | no floating app on a visible workspace overlaps a bar rect by 4 px or more; screen-local coordinates; not checked when the bar is older than 75 s or sent no rects | clients, monitors, bar |
+| `window-under-bar` | invariant | no floating app on a visible workspace overlaps a bar rect by 4 px or more; screen-local coordinates; the Noticed card (`noticedCard`) is left out, because they raised it over whatever is there; not checked when the bar is older than 75 s or sent no rects | clients, monitors, bar |
 | `monitor-narrow` | invariant | every enabled monitor is 1024 logical pixels wide or more (scale and rotation handled) | monitors |
 | `hypr-config` | invariant | `configerrors` is empty (paths scrubbed) | configerrors |
 | `bar-layer` | invariant | the `bombadil-bar` namespace is on some layer; `{}` is not checked | layers |
 | `summon-focus` | event | every `summon` has a `focus_ack` within 1.5 s (late ack and no ack are both red); `focus_timeout` with `bar: false` is nothing; a summon with a `focus_cancel` row (the bar gave the keyboard back with a second tap) is nothing; not judged for 4.5 s | events |
 | `agentd-ping` | invariant | a real connection to agentd's socket got a pong | agentd |
-| `bar-alive` | invariant | `bar.json`'s `alive_at` is under 75 s old (it comes every 30 s); not for 30 s after `agentd_started`, and not while agentd itself does not answer (only agentd writes `bar.json`, so a stale `alive_at` then says nothing about the bar, and `agentd-ping` is the finding) | bar, now, agentd |
+| `bar-alive` | invariant | `bar.json`'s `alive_at` is under 75 s old (it comes every 30 s); not for 30 s after `agentd_started`, and not while agentd itself does not answer (only agentd writes `bar.json`, so a stale `alive_at` then says nothing about the bar, and `agentd-ping` is the finding), and not for 75 s after `woke_at` (the machine slept, and the bar with it) | bar, now, agentd |
 | `bar-restarts` | event | fewer than 3 `restart` rows in 600 s (one result per burst) | events |
 | `coredump` | crash | no dump of agentd, the bar, Hyprland, an app, os-mcp or the browser panel in 7 days (each dump is one sighting at its own time; microseconds or seconds both read) | coredumps |
-| `turn-failed` | friction | a turn with `ok` false or null that was not stopped, not one the limit stopped to run again (`requeued`), not a `!command`, and not signed out, a limit or offline; the error's first line is shown with every echo of their asks taken out (see below) | ledger |
+| `turn-failed` | friction | a turn with `ok` false or null that was not stopped, not one that runs again (`requeued`: the limit stopped it, or the login was gone), not a `!command`, and not signed out, a limit or offline; the error's first line is shown with every echo of their asks taken out (see below) | ledger |
 | `os-tools` | event | no turn's `result`, or error event, says the OS tools did not start (the reason is kept) | ledger |
 | `tool-errors` | friction | no os-mcp tool fails in 40% or more of at least 5 calls in 3 days | tool_results |
-| `app-check` | friction | `create_app` does not fail its own check twice for the same missing piece | tool_results |
+| `app-check` | friction | `create_app` does not fail its own check twice for the same missing piece; the sentence names the piece only when it is the kit's or Qt's (see Traps) | tool_results |
 | `undo-soon` | friction | no undo within 60 s of the turn it undoes finishing (matched by `of`, else `of_snapshot`) | ledger |
 | `stop-soon` | friction | no turn stopped within 5 s of starting | ledger |
 | `rephrase` | friction | no typed ask repeated within 120 s of a failed, stopped or undone turn (shared words, or similarity 0.6) | ledger |
 | `slow-turn` | friction | no turn took 3 times its group's median | ledger, groups, medians |
 | `provider-drift` | drift | no turn had a stream message type the provider adapter does not know (`drift` in the row) | ledger |
 | `esc-friction` | friction | no bar `friction` row `what: esc` of 3 presses or more in 10 s or less (the drawer or a card that was up when the burst began is named) | events |
-| `app-health` | invariant | no app's status is not ok with its process gone, and no FATAL line after the log's last `---` run marker; the sentence says only that a log has a fatal line (the line goes to the evidence and, stripped, to the fingerprint) | apps |
+| `app-health` | invariant | no app that did not load (`ok` and `loaded` false) is gone without having been closed (`closed` in its status file), and no FATAL line after the log's last `---` run marker; the sentence says only that a log has a fatal line (the line goes to the evidence and, stripped, to the fingerprint) | apps |
 
 ### Red on six problems a real run found, green on the fixed state
 
@@ -96,7 +101,7 @@ store.all(states=None)  store.pending()       # counted in any state; friction n
 store.get(fp) -> Finding | None               # counted only
 store.mark(fp, state, now=None) -> Finding | None   # open | reported | sent | dismissed | never
 store.said_no() -> [(Finding, when)]          # dismissed and never, newest first
-store.clear_found() -> int                    # "Clear what it found"
+store.clear_found() -> int | None             # "Clear what it found"; None when it could not
 store.add_words(fp, prompts) -> list[str]     # their words of trouble, beside a finding's probe firing
 Finding(fp, component, rule, title, expected, observed, first, last, n, days, state, fixable,
         evidence, probe, kind)                # .report_only, .to_dict()
@@ -145,7 +150,7 @@ for r in results:
   its judges. Today nothing is `fixable`; the mender sets it.
 - **Fingerprint**: `component:rule:` and the first 6 hex of the sha1 of `strip_line(first observed line)`:
   paths, times, numbers, hex and request ids removed, lower-cased. Same problem, same fingerprint, whatever
-  pid or path. A probe whose sentence must not carry a line it read (`app-health`) puts that line, stripped,
+  pid or path. A probe whose sentence must not carry a line it read (`app-health`, `app-check`) puts that line, stripped,
   in `evidence["fp_line"]`; the fingerprint is made of it, and it is never written down.
 - **Flaky probe**: the finding about it carries the versions the runner passed to `record_retry` (and no
   other evidence of the window the probe looked at), so its report names the build.
@@ -156,7 +161,7 @@ for r in results:
 the probe id and `command` (`bombadil probe <id>`), windows without titles (class kind, workspace,
 position, size), monitors, layers (namespaces and boxes), the bar's rects, the last 40 log lines, the turn
 row without its words, the turn's tool events, versions, and `words`. Not in it: a screenshot, a prompt, a
-title, a path under home, a token, the app's name. Secrets in the observation or the turn row are found and
+title, a path under home, a token, the app's name, the name of a coding session's project. Secrets in the observation or the turn row are found and
 removed from every string by their value as well as by shape: one of 12 characters or more wherever it is,
 a shorter one only as a whole word (a typed "undo" is not in "undone"), and never from a probe's own title
 and expected sentence. The loop's own rows are not secrets: a local row whose prompt is its own action
@@ -174,7 +179,8 @@ and only from prompts within 5 minutes of a probe firing.
   that reason, but only a real Hyprland shows whether `{}` means "no focus" in that state.
 - **Bar rects.** `window-under-bar` assumes rects are in the screen's own coordinates and keyed by the
   monitor's name. Report only what is drawn over apps (the overlay: pill, line, chips), not the bottom-layer
-  desk rails, or every app beside a rail is red.
+  desk rails, or every app beside a rail is red. A card that lies over windows because they raised it belongs in
+  `_RAISED`.
 - **Coredumps** come as `coredumpctl list --json=short`: `time` in microseconds, `sig`, `exe`. The runner
   adds `comm` and `cmdline` when it has them; without them the program is read from `exe`.
 - **`details_at`** is when the drawer last opened (from Hyprland's `activespecial` event), so the 2 s grace is
@@ -182,19 +188,32 @@ and only from prompts within 5 minutes of a probe firing.
   moment (the retry catches that).
 - **`agentd_started`** is `agentd.json`'s start time. Without it `bar-alive` has no grace after agentd
   restarts: a bar that has not said hello yet is red once its `alive_at` is 75 s old.
+- **`woke_at`** is when the runner last saw the wall clock jump more than 5 s past the time programs ran: a
+  sleep, or a clock put right. What was last said by the wall clock then looks older than it is. Any new probe
+  that judges by age has to look at it.
 - **`tool_results`, `turn_errors`** are read from the per-turn logs by the runner: `{turn, tool, ok, t,
   text}` and `{turn, t, text}`. `groups` and `medians` come from the habits module; `slow-turn` is not
   checked without both.
 - **Events count on the first sighting.** `summon-focus` and `bar-restarts` are facts, but a noisy bar could
   make them noisy; moving them to "counts at 2" is one line in `_counts`.
 - **The app name is left out of `app-health`'s evidence** on purpose: it is their words.
+- **An app that is gone is mostly an app that was closed.** The runtime writes `closed: true` in the status file
+  on its way out, whatever its state was, and a machine that shuts down takes an app away without it. So only an
+  app that never loaded and was not closed counts; one that worked and died is a coredump or a FATAL line.
+- **An app's error is the app's.** What `create_app` reports first can be thrown by the app at run time with
+  anything of theirs in it, and a type's name can be made of their words (`OkaforCard`). `_sayable` lets into the
+  sentence only "Type X unavailable" and "X is not a type" for a type of the kit's (`_kit_types`, from its
+  `qmldir`), and "module X is not installed" for a module of Qt's or the kit's. The whole error stays in the
+  evidence (`line`, which no report reads) and tells one piece from another in the fingerprint.
 - **A provider's error line.** A CLI may echo their ask in its error, as it was, in JSON (escapes undone), over
   several lines, in another case or cut short. `turn-failed` takes out of the whole error every run of four
   of their words in a row (or of 24 characters), whole words only, and the whole of an ask shorter than four
   words; the first line is taken after that, so the error's own words stay and fingerprints stay apart.
-- **A path takes the rest of its name.** `scrub_text` and `strip_line` end a path at the next `": "`, a quote
-  or bracket, or the end of the line, so a path with a space in its name goes whole; the words after an
-  unquoted path go with it (a Hyprland config error reads `Config error in file <path>: no such function`).
+- **A path takes the rest of its name.** A name can hold a space, an apostrophe, a bracket or an ampersand, so
+  `path_end` goes by how the path was opened. After a quote it ends at the quote that closes it, which is not the
+  apostrophe in `'~/Mum's will.odt'`, nor a quote with another still to close after it. After a bracket it ends at
+  that bracket's own end. Unquoted, it ends at the next `": "` or the end of the line, and the words after it go
+  with it (a Hyprland config error reads `Config error in file <path>: no such function`).
 - **Fixture geometry is constructed**, not captured. The shapes are hyprctl's; the numbers are chosen to
   show each bug. Nothing here was run against a live Hyprland.
 - `summon-focus` uses 1.5 s for the ack (the task says so); the brief's 300 ms is a target, not a limit.

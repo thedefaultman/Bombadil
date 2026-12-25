@@ -980,7 +980,8 @@ class LoopService:
         """A model turn's row: if it is the one an "app" tap started, and it went well, find the app it
         made or changed (what the apps folder gained, or what changed in it) and put it in the trail. A
         turn that failed, was stopped, or touched no app made nothing: the ask goes back to "not now". A
-        turn the account's limit stopped runs again, so its first row (`requeued`) says nothing yet."""
+        turn the account's limit stopped, or one that found the login gone, runs again, so its first row
+        (`requeued`) says nothing yet."""
         if entry.get("origin") != "loop" or entry.get("requeued") is True:
             return
         pending = next((p for p in self._app_turns if p["text"] == entry.get("prompt")), None)
@@ -1317,7 +1318,8 @@ class LoopService:
     # forgetting, clearing, hiding
 
     async def _op_forget_asks(self, rid, form, writer) -> Result:
-        await self._work(self._w_forget, self.clock(), where="forget")
+        if await self._work(self._w_forget, self.clock(), where="forget") is None:
+            return Result(False, NOT_SAVED)
         return Result(True, "Forgot what you asked. The words made from it stay.")
 
     def _w_forget(self, now: float) -> dict:
@@ -1326,12 +1328,15 @@ class LoopService:
         return out
 
     async def _op_clear_found(self, rid, form, writer) -> Result:
-        await self._work(self._findings_clear, where="clear")
+        if await self._work(self._findings_clear, where="clear") is None:
+            return Result(False, NOT_SAVED)
         return Result(True, "Cleared what it found. A problem that is still there will be found again.")
 
-    def _findings_clear(self) -> int:
-        self._store.conn.execute("DELETE FROM service_state WHERE key LIKE 'issue:%'")
-        return self._findings.clear_found()
+    def _findings_clear(self) -> int | None:
+        gone = self._findings.clear_found()
+        if gone is not None:
+            self._store.conn.execute("DELETE FROM service_state WHERE key LIKE 'issue:%'")
+        return gone
 
     async def _op_hide(self, rid, form, writer) -> Result:
         if not await self._set_hidden(True):

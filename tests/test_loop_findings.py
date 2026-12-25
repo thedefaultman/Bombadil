@@ -510,7 +510,8 @@ def test_a_database_that_cannot_be_written_costs_a_line_and_no_more(store, capsy
     store.conn.close()
     assert store.record(result(), noon()) is None
     assert store.open_findings() == [] and store.get("x") is None and store.quarantined() == set()
-    assert store.clear_found() == 0 and store.mark("x", "sent") is None and store.all() == []
+    assert store.clear_found() is None      # not 0: nothing was cleared, and whoever asked must hear it
+    assert store.mark("x", "sent") is None and store.all() == []
     err = capsys.readouterr().err
     assert "findings: record: ProgrammingError" in err
     assert err.count("findings: record:") == 1                                  # said once, not every call

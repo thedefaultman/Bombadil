@@ -1438,7 +1438,10 @@ sequenceDiagram
 | What goes wrong | What the person sees | Code |
 |---|---|---|
 | An agent, a script or a coding session tries to press the button | Nothing changes, and the caller is told `That is yours to press. It cannot be done from an agent's turn.` | `src/bombadil/loop/service.py` (`_theirs`) |
-| The loop's notes cannot be read or written | `Noticed cannot look at its notes right now, so nothing was changed.` | `src/bombadil/loop/service.py` (`NOT_SAVED`) |
+| A process of an agent's turn says `hide noticed` | `Hiding Noticed is yours to do. It cannot be done from an agent's turn.`, and the chip stays | `src/bombadil/agentd.py` (`handle`) |
+| The login is gone when the turn that makes the app starts | The sign-in opens, the ask runs again after it, and the app gets its line and its Undo as if nothing had happened | `src/bombadil/agentd.py` (`_signed_out_turn`), `src/bombadil/loop/service.py` (`_app_row`) |
+| The loop's notes cannot be read or written | `Noticed cannot look at its notes right now, so nothing was changed.`, for `Forget what I ask` and `Clear what it found` too | `src/bombadil/loop/service.py` (`NOT_SAVED`) |
 | The word is already the name of an app, a panel or a launcher word | It is not offered; and were an app of that name made later, the app wins | `src/bombadil/loop/words.py`, `src/bombadil/launcher.py` (`match`) |
 | The person does not want any of this | `hide noticed` puts the chip away and holds every offer, and it stays that way over a restart. Counting goes on, on this machine only; `bombadil loop forget` makes it forget what was asked | `src/bombadil/loop/`, `bin/bombadil` |
+| A full-screen window covers the screen | No chip and no card; `noticed` opens the Noticed window, and a tap on Super changes nothing | `shell/shell.qml` (`noticedOpened`, `onSummonedChanged`) |
 | agentd is away | The chip goes with the socket and comes back with it | `shell/LoopState.qml` |

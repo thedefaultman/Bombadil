@@ -16,6 +16,8 @@ Files: `src/bombadil/agentd.py`, `providers.py`, `watch.py`, `loop/signals.py`.
 - **`origin`** comes from the prompt message (`typed`, `button`, `app`, `session`, `routine`,
   `loop`, `retry`, `cli`; anything else is ignored), else `app` for a text starting `[from app `,
   else `typed`. It follows the queued turn, not the connection.
+- **`requeued`** is written when the turn runs again under the same id: the account's limit stopped it, or it
+  found the login gone and the sign-in brings it back. The row is not how the ask ended, so nothing counts it.
 - **`tools.n`** counts provider `tool` events (a Bash call, an MCP call, a web search, a Codex to-do
   update), never the streamed `tool_start`/`tool_input` pieces. A `!command` is one step, `Bash`.
 - **`model`, `cost`, `usage`, `rate_limit`** are merged from the provider's `meta` events, last one wins.

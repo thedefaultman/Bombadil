@@ -1858,6 +1858,34 @@ async def test_the_words_hide_noticed_show_noticed_and_noticed_go_to_the_service
 
 
 @pytest.mark.asyncio
+async def test_an_agents_turn_cannot_hide_noticed_or_bring_it_back(machine, monkeypatch):
+    d = daemon()
+    ran = []
+    monkeypatch.setattr(d.launcher, "run", lambda action: ran.append((action.kind, action.target)) or (True, "ok"))
+    server = await boot(d)
+    r, w = await the_bar(d)
+    await until(lambda: d.loop._ingested > 0)
+
+    async def nobody(writer):
+        return False
+    persons, d._persons = d._persons, nobody
+    await say(w, {"type": "prompt", "text": "hide noticed"})
+    said, _ = await hear(r, lambda m: m.get("kind") == "error")
+    assert said["text"] == "Hiding Noticed is yours to do. It cannot be done from an agent's turn."
+    assert not (await noticed_now(r, w, lambda m: True))["hidden"]
+    d._persons = persons
+    await say(w, {"type": "prompt", "text": "hide noticed"})
+    await hear(r, lambda m: m.get("kind") == "local" and m.get("phase") == "done")
+    d._persons = nobody
+    await say(w, {"type": "prompt", "text": "show noticed"})      # the window, and what is hidden stays hidden
+    done, seen = await hear(r, lambda m: m.get("kind") == "local" and m.get("phase") == "done")
+    assert done["ok"] is True and ran == [("app", "noticed")]
+    assert not any(m.get("type") == "noticed_open" for m in seen)
+    assert (await noticed_now(r, w, lambda m: True))["hidden"] is True
+    await stop(d, server, w)
+
+
+@pytest.mark.asyncio
 async def test_without_a_service_the_word_noticed_says_it_is_not_running(machine):
     d = daemon(service=False)
     server = await boot(d)

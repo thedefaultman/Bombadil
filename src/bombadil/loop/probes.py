@@ -83,6 +83,7 @@ class Observation:
     now: float | None = None           # epoch seconds
     details_at: float | None = None    # when the drawer last opened (Hyprland's activespecial), when seen
     agentd_started: float | None = None  # agentd.json's start: a bar that has not come back yet is no fault
+    woke_at: float | None = None       # when the runner last saw the clock jump (a sleep, a clock put right)
 
     def missing(self, needs: Iterable[str]) -> list[str]:
         return [n for n in needs if getattr(self, n, None) is None]
@@ -283,14 +284,35 @@ def _ours(c: dict) -> bool:
     return _class(c).startswith("bombadil-") or _str(_ws(c).get("name")).startswith("special:")
 
 
+# Bombadil's own windows, by the class each always has. A list of what may be said, not of what may not: an
+# app's class ends in the name they gave it, a coding session's in the name of their project.
+_OWN_WINDOWS = frozenset({"bombadil-details", "bombadil-browser", "bombadil-terminal", "bombadil-bar"})
+_OWN_PANELS = frozenset({"browser", "terminal", "files", "details", "mail-engine"})
+
+
 def window_kind(c: dict) -> str:
-    """A class safe to write down: an app's name is their words, another program's class is their business."""
+    """A class safe to write down: an app's name is their words, and so is a coding session's; another
+    program's class is their business."""
     klass = _class(c)
     if _is_app(c):
         return "bombadil-app"
-    if klass.startswith("bombadil-"):
+    if klass.startswith("bombadil-session-"):
+        return "bombadil-session"
+    if klass in _OWN_WINDOWS:
         return klass
+    if klass.startswith("bombadil-"):
+        return "bombadil"
     return "panel" if _str(_ws(c).get("name")).startswith("special:") else "other"
+
+
+def special_kind(name) -> str:
+    """A special workspace's name safe to write down: Bombadil's own panels by name, an app's as
+    `special:app` (its name is their words), any other as `special:other`. "" when it is none."""
+    name = _str(name)
+    if not name.startswith("special:"):
+        return ""
+    panel = name.removeprefix("special:")
+    return name if panel in _OWN_PANELS else "special:app" if panel.startswith("app-") else "special:other"
 
 
 def _rect(c: dict) -> tuple | None:
@@ -327,11 +349,12 @@ def _now(obs: Observation) -> float | None:
     return _num(obs.now)
 
 
-# What goes in a fingerprint or a report must not carry where they keep things or machine noise.
-# A file name can hold a space, so a path goes on past one: to the next ": " (an error's own words), a
-# quote or a bracket, or the end of the line. That over-takes a word or two after a path, never less.
-PATH_REST = r"""(?:(?<!:)[ \t](?:(?!:[ \t])[^\n'"`<>()\[\]{}])*)?"""
-_PATH = re.compile(r"(?<![\w/:.])(?:~|/(?=[\w.]))[\w.@+%:=,-]*(?:/[\w.@+%:=,-]*)+" + PATH_REST)
+# What goes in a fingerprint or a report must not carry where they keep things or machine noise. A file name
+# can hold nearly anything, a quote and a bracket too, so where a path ends is not a matter of characters:
+# path_end() looks at how the path was opened. That over-takes a few words after a path, never less.
+_PATH_HEAD = re.compile(r"(?<![\w/.])(?<!\bqrc:)(?:~[\w.@+%:=,-]*|/[\w.][\w.@+%:=,-]*)/")
+_CLOSES = {"(": ")", "[": "]", "{": "}", "<": ">"}
+_COLON = re.compile(r":(?=[ \t]|$)")
 _FILE_URL = re.compile(r"\bfile://(?=/)")       # file:///home/x is a path with a scheme in front of it
 _UUID = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.IGNORECASE)
 _HEX = re.compile(r"\b0x[0-9a-f]+\b|\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{6,}\b", re.IGNORECASE)
@@ -341,15 +364,67 @@ _TIME = re.compile(r"\b\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?)?\b"     #
 _NUMBER = re.compile(r"\d+(?:\.\d+)?")
 
 
+def _paired(rest: str, quote: str) -> bool:
+    """Is every `quote` in `rest` one that `rest` opens and closes itself? An apostrophe inside a word is neither."""
+    depth = 0
+    for i, c in enumerate(rest):
+        if c != quote:
+            continue
+        before, after = rest[max(0, i - 1):i], rest[i + 1:i + 2]
+        if before.isalnum() and after.isalnum():
+            continue
+        if after and not after.isspace() and (not before or before.isspace() or before in "([{=,:"):
+            depth += 1
+        elif depth == 0:
+            return False
+        else:
+            depth -= 1
+    return True
+
+
+def path_end(text: str, start: int) -> int:
+    """Where the path that starts at `start` ends, by how it was opened. In quotes, it goes on to the quote that
+    closes it: not an apostrophe in a name ("Mum's will.odt"), nor a quote after which another has yet to close.
+    In a bracket, to that bracket's own end, brackets in the name included. Else to the next ": " (an error's own
+    words) or the end of the line, whatever is between."""
+    line = text.find("\n", start)
+    line = len(text) if line < 0 else line
+    opened = text[max(0, start - 1):start]
+    if opened and opened in "'\"`":
+        ends = [i for i in range(start, line) if text[i] == opened and not text[i + 1:i + 2].isalnum()]
+        return next((i for i in ends if _paired(text[i + 1:line], opened)), ends[-1] if ends else line)
+    if opened in _CLOSES:
+        depth = 1
+        for i in range(start, line):
+            depth += (text[i] == opened) - (text[i] == _CLOSES[opened])
+            if depth == 0:
+                return i
+    colon = _COLON.search(text, start, line)
+    return colon.start() if colon else line
+
+
+def sub_paths(head: re.Pattern, label: Callable[[re.Match], str | None], text: str) -> str:
+    """`text` with every path that `head` finds the beginning of replaced, whole, by its label; a label of None
+    leaves that path as it is."""
+    out, at, look = [], 0, 0
+    while m := head.search(text, look):
+        named = label(m)
+        look = m.end() if named is None else max(m.end(), path_end(text, m.start()))
+        if named is not None:
+            out += [text[at:m.start()], named]
+            at = look
+    return "".join(out) + text[at:]
+
+
 def scrub_text(text) -> str:
     """Where they keep things removed: a path (absolute, or under ~) becomes <path>."""
-    return _PATH.sub("<path>", _FILE_URL.sub("", str(text)))
+    return sub_paths(_PATH_HEAD, lambda m: "<path>", _FILE_URL.sub("", str(text)))
 
 
 def strip_line(text) -> str:
     """A line as the same problem always reads: no paths, pids, times, numbers, hex ids, uuids or
     request ids, one space between words. What a fingerprint is made of."""
-    s = _PATH.sub("", _FILE_URL.sub("", str(text)))
+    s = sub_paths(_PATH_HEAD, lambda m: "", _FILE_URL.sub("", str(text)))
     s = _UUID.sub("", s)
     s = _HEX.sub("", s)
     s = _OPAQUE.sub("", s)
@@ -465,6 +540,9 @@ def _drawer_focus(obs):
     active = _class(obs.activewindow)
     if active == "bombadil-details":
         return green(drawer="open", active="bombadil-details")
+    focused = [m for m in monitors if m.get("focused") is True]
+    if focused and not any(_special(m) == "special:details" for m in focused):
+        return unchecked("the drawer is up on one screen and they are on another")
     shown = window_kind(obs.activewindow) if active else "none"
     return red("bombadil-details is the active window within 2 s of Details opening",
                f"the drawer is open and the active window is {shown}",
@@ -515,14 +593,19 @@ def _window_oversize(obs):
                "a Bombadil window is bigger than its screen", windows=too_big[:5])
 
 
+# The Noticed card lies over whatever is behind it on purpose: they raised it, and it goes when they are done.
+_RAISED = frozenset({"noticedCard"})
+
+
 def _bar_rects(screen) -> list[dict]:
-    """What the bar says it shows on one screen, in that screen's own coordinates."""
+    """What the bar always shows on one screen, in that screen's own coordinates: not a card they raised."""
     rects = _dicts(screen.get("rects")) if isinstance(screen, dict) else None
-    return [r for r in rects or [] if all(_num(r.get(k)) is not None for k in "xywh")]
+    return [r for r in rects or [] if all(_num(r.get(k)) is not None for k in "xywh")
+            and _str(r.get("name")) not in _RAISED]
 
 
 @probe("window-under-bar", "hypr", "invariant", "The line above the pill covers an app",
-       "no floating app window sits under a rectangle the bar shows (the pill, the line, the chips)",
+       "no floating app window sits under what the bar always shows (the pill, the line, the chips)",
        needs=("clients", "monitors", "bar"))
 def _window_under_bar(obs):
     clients, monitors = _dicts(obs.clients), _dicts(obs.monitors)
@@ -687,6 +770,9 @@ def _bar_alive(obs):
     started = _num(obs.agentd_started)
     if started is not None and alive < started and now - started < AGENTD_SETTLE:
         return unchecked("agentd has only just started and the bar has not said hello to it yet")
+    woke = _num(obs.woke_at)
+    if woke is not None and alive < woke and now - woke < BAR_FRESH:
+        return unchecked("the machine was asleep until just now, and the bar with it")
     live = obs.agentd
     if isinstance(live, dict) and (live.get("connected") is not True or live.get("ponged") is not True):
         return unchecked("agentd is not answering, so it cannot hear the bar")   # agentd-ping says so
@@ -925,6 +1011,35 @@ _FIRST_ERROR = re.compile(r'"errors":\s*\[\s*"((?:[^"\\]|\\.)*)"')
 _WHERE = re.compile(r"\S+\.qml:\d+(?::\d+)?:?\s*")
 
 
+# The two things Qt says of a piece that is not there, and the pieces that may be named in a report: Qt's and
+# the kit's. Any other name was made up for this app, out of what they asked for.
+_NO_TYPE = re.compile(r"^(?:Type (\w+) unavailable|(\w+) is not a type)\b")
+_NO_MODULE = re.compile(r"""^module ["'](?:Qt\w+(?:\.\w+)*|Bombadil(?:\.Style)?)["'] is not installed\b""")
+_NATIVE_TYPES = frozenset({"App", "System", "Store", "Vault", "Processes", "Command", "TextFile", "Clipboard",
+                           "Agent", "Highlighter"})
+_QMLDIR_TYPE = re.compile(r"^(?:singleton\s+)?([A-Z]\w*)\s+\d", re.MULTILINE)
+
+
+@functools.cache
+def _kit_types() -> frozenset[str]:
+    """The names of the kit's own components, from its qmldir (read once); the native ones alone without it."""
+    try:
+        listed = (Path(__file__).resolve().parents[3] / "share/qml/Bombadil/qmldir").read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        listed = ""
+    return _NATIVE_TYPES | frozenset(_QMLDIR_TYPE.findall(listed))
+
+
+def _sayable(piece: str) -> str:
+    """The part of that error a report may repeat: which kit or Qt piece was missing, or "". An error can be the
+    app's own, thrown at run time, with anything of theirs in it."""
+    m = _NO_TYPE.match(piece)
+    if m and (m.group(1) or m.group(2)) in _kit_types():
+        return m.group(0)
+    m = _NO_MODULE.match(piece)
+    return m.group(0) if m else ""
+
+
 def _missing_piece(text: str) -> str:
     """The first error a failed create_app check lists, without where in which file it was."""
     m = _FIRST_ERROR.search(text)
@@ -949,10 +1064,14 @@ def _app_check(obs):
     for seen in pieces.values():
         if len(seen) >= 2:
             newest = max((_num(r.get("t"), 0) for r, _ in seen), default=0) or None
-            piece = _one_line(seen[-1][1], 100) or "no error line"
+            piece = seen[-1][1]
+            said = _sayable(piece)
+            # The error itself stays on this machine (`line`), and tells one piece from another in the fingerprint.
             bad.append(red("create_app's check passes once the app is written",
-                           f"create_app failed its check again for the same piece: {piece}",
-                           at=newest, times=len(seen), turns=len({_key(r.get("turn")) for r, _ in seen})))
+                           "create_app failed its check again for the same piece" + (f": {said}" if said else ""),
+                           at=newest, times=len(seen), turns=len({_key(r.get("turn")) for r, _ in seen}),
+                           fp_line=strip_line(piece)[:100],
+                           **({"line": _one_line(piece, 160)} if piece != said else {})))
     return bad or green(failed=sum(len(v) for v in pieces.values()))
 
 
@@ -1118,16 +1237,19 @@ _FATAL = re.compile(r"\bfatal\b|segmentation fault|core dumped", re.IGNORECASE)
 
 
 @probe("app-health", "apps", "invariant", "An app stopped working",
-       "no app's status says not ok with its process gone, and no app's log has a FATAL line",
+       "no app that did not load is gone without having been closed, and no app's log has a FATAL line",
        needs=("apps",))
 def _app_health(obs):
     apps = _dicts(obs.apps)
     if apps is None:
         return unchecked("the app statuses were not a list")
-    gone = sum(1 for a in apps if a.get("ok") is False and a.get("running") is False)
+    # An app that had an error and was closed is only closed. One that worked and went by itself is a coredump,
+    # or a FATAL line below; a machine shutting down leaves it just the same.
+    gone = sum(1 for a in apps if a.get("ok") is False and a.get("loaded") is False
+               and a.get("running") is False and a.get("closed") is not True)
     if gone:
-        return red("an app that is not ok is still running, or is fixed",
-                   "an app's status says it is not ok and its process is gone", apps=gone)
+        return red("an app that does not load stays up and says so",
+                   "an app did not load and its process is gone", apps=gone)
     for a in apps:
         log = [_str(x) for x in a["log"]] if isinstance(a.get("log"), list) else []
         # Only this run's lines: the runtime writes a "---" line each time the app starts.

@@ -13,6 +13,9 @@ QtObject {
     signal outgoing(var msg)
     // They said "noticed": the card is kept up, and shell.qml picks the screen and takes the keyboard.
     signal opened()
+    // The kept card went without a press of theirs on it (nothing waits any more, a turn started, it was hidden):
+    // shell.qml gives back the keyboard the pill was holding for its Esc.
+    signal wentAway(string screen)
     // Just connected: every bar window reports where its parts are.
     signal announce()
 
@@ -115,7 +118,7 @@ QtObject {
         const had = rows.length
         rows = _list(ev.rows).filter(r => r && typeof r === "object")
         // "hide noticed" puts the card away too.
-        if (ev.hidden && !hidden) { kept = false; peeked = false }
+        if (ev.hidden && !hidden) _drop()
         hidden = !!ev.hidden
         count = Math.max(0, parseInt(ev.count) || 0)
         resting = String(ev.resting || "")
@@ -124,7 +127,7 @@ QtObject {
         if (focusedRow !== "" && !rows.some(r => String(r.id) === focusedRow)) focusedRow = ""
         if (result && !rows.some(r => String(r.id) === result.id)) result = null
         // The last thing that waited is done: the card has nothing more to say.
-        if (had > 0 && rows.length === 0) { kept = false; peeked = false }
+        if (had > 0 && rows.length === 0) _drop()
     }
 
     // -- the chip --
@@ -133,16 +136,23 @@ QtObject {
         const want = count > 0 && !hidden && !busy && connected
         if (!want) _shown = false
         else if (!_shown && !typing) _shown = true
-        // A turn started: the card goes with the chip. A peek ends with its chip.
-        if (busy) { kept = false; peeked = false }
-        else if (!_shown && !kept) peeked = false
+        // A peek ends with its chip.
+        if (!_shown && !kept) peeked = false
     }
     onCountChanged: _refresh()
     onHiddenChanged: _refresh()
-    onBusyChanged: _refresh()
+    // A turn started: the card goes with the chip. (One they ask for by its word while a turn runs stays up.)
+    onBusyChanged: { _refresh(); if (busy) _drop() }
     onTypingChanged: _refresh()
 
     // -- the card --
+
+    function _drop() {
+        const was = kept
+        kept = false
+        peeked = false
+        if (was) wentAway(cardScreen)
+    }
 
     function hoverChip(screen, on) {
         _chipHover = on

@@ -95,7 +95,7 @@ Every `BOMBADIL_*` name found by searching `src/`, `bin/`, `shell/`, `share/`, `
 | Variable | Default | Effect | Detail in |
 |---|---|---|---|
 | `BOMBADIL_APPS` | `~/Apps` | The folder of generated apps (`paths.apps_dir`). | [agentd](architecture/agentd.md#environment-variables) |
-| `BOMBADIL_BAR_INJECT` | unset | `1` lets `quickshell ipc call desk inject` feed the bar a `notice` or `notice_end`. No session of the image sets it; `tests/desktop/driver.py` does. Tests only. | [the shell](architecture/shell.md#environment-variables) |
+| `BOMBADIL_BAR_INJECT` | unset | `1` lets `quickshell ipc call desk inject` feed the bar a `notice` or `notice_end`, and `quickshell ipc call loop chip`, `press` and `notNow` press the Noticed chip and its rows. No session of the image sets it; `tests/desktop/driver.py` does. Tests only. | [the shell](architecture/shell.md#environment-variables) |
 | `BOMBADIL_BRAIN_DB` | `<state dir>/brain.db` | The brain's database file (`paths.brain_db`). | [brain](architecture/brain.md) |
 | `BOMBADIL_BRAIN_SOCKET` | `<runtime dir>/brain.sock` | The brain's socket (`paths.brain_socket`). `share/apps/brain/app.py` reads it too. | [brain](architecture/brain.md) |
 | `BOMBADIL_BROWSERD_SOCKET` | `<runtime dir>/browserd.sock` | The browser service's socket (`paths.browserd_socket`). | [Messages and connections](CONNECT.md) |

@@ -27,7 +27,7 @@ Feed it with `handle(ev)`; it speaks through `outgoing(msg)` (shell.qml writes t
 | handles | does |
 |---|---|
 | `noticed` | sets `count`, `hidden`, `resting`, `lately`, `rows`; clears `pending`; closes the card when `hidden` turns on or the last row is gone |
-| `noticed_open` | `kept = true`, emits `opened()` (shell.qml picks the screen and takes the keyboard) |
+| `noticed_open` | `kept = true`, emits `opened()` (shell.qml picks the screen and takes the keyboard; under a full-screen window it puts the card away again, and only the window opens). It stays up during a turn: a turn puts a card away only as it starts |
 | `noticed_result` | `result = {op, id, ok, text, preview}`: a preview or a failure shows under its row. The answer to `report` and `send` carries no preview here: the Noticed window shows the whole report, and a card with it would be taller than the screen. A long preview is clipped to six lines |
 | `summon` | remembers `id` and the time, for `focus_ack` (or `focus_cancel`) |
 
@@ -70,9 +70,10 @@ Actions: `press(row)`, `choose(row, way)`, `notNow(row)`, `never(row)`, `toggleW
   never gives one twice.
 - `focus_ack {id, ms}` when a summon arrived and the input then has the keyboard within 3 s. A summon that
   never gets the keyboard sends nothing, and agentd writes it up when the time is out.
-- `focus_cancel {id}` when a summon is answered by giving the keyboard back: a second tap on Super toggles
-  the pill off, so no ack is coming and none was meant to. shell.qml's `summon()` calls
-  `loopState.summonCancelled()` when the tap leaves `summonedOn` empty; it says it once, for the summon
+- `focus_cancel {id}` when no keyboard was meant to come: a second tap on Super toggles the pill off, and under
+  a full-screen window the pill is a dot and a clock with no field to type in. shell.qml's `summon()` calls
+  `loopState.summonCancelled()` when the tap leaves `summonedOn` empty, and the window's `onSummonedChanged`
+  calls it in the capsule; it says it once, for the summon
   that was just answered, and an earlier summon that never got the keyboard stays unanswered.
 - `friction {what:"esc", count:3, seconds:10, drawer, card}` once per burst: a burst starts with an Esc
   while a drawer (as far as the bar knows) or the card is up, and every Esc within 10 s of the last belongs
@@ -96,6 +97,14 @@ its own), and the line shows that instead of the receipt.
 - A kept card lasts while the pill has the keyboard: a click elsewhere clears the focus grab and puts the
   card away. If opening the Noticed window takes Hyprland's focus and clears the grab, the card goes at
   once; that is checked only on a real Hyprland.
+- The pill holds the keyboard for a kept card's Esc, and the idle timer waits while the card is drawn. So when the
+  card goes by itself (`wentAway(screen)`: nothing waits any more, a turn started, it was hidden) shell.qml gives
+  the keyboard back, unless there are words in the field or another card is up. Without that, the next Esc would
+  stop a turn they started meanwhile. A new way for the card to go must do one or the other.
+- A screen that is unplugged takes its card and its summon with it (`onScreensChanged` in shell.qml).
+- `press`, `chip` and `notNow` of the shell's IPC target `loop` do nothing unless the bar was started with
+  `BOMBADIL_BAR_INJECT=1`. agentd takes what the bar sends for the person's own press, and any process of
+  theirs can call the shell's IPC, an agent's shell included.
 - Esc is only seen while the pill has the keyboard, so the details drawer (its own window) never reports
   its Esc; `drawerUp` is a guess from Details and close_details. Expect a burst of three Esc right after a
   put-away to count; the probe wants three sightings on two days anyway.
@@ -103,8 +112,10 @@ its own), and the line shows that instead of the receipt.
   (the chip moves past them, or above the pill when that leaves no room).
 - Under a full-screen window the pill is the desk's capsule (a dot and the clock). `NoticedChip.quiet` is bound to
   it and hides the chip, and shell.qml puts an open card away (`onCapsuleChanged`).
-- One card at a time: opening Noticed closes the AI card and the Widgets card, and opening either of those closes
-  this one (`noticedOpened()`, `onAiOpenChanged` and `onWidgetsRequested` in shell.qml).
+- One card at a time: opening Noticed, by its word or by a click on the chip, closes the AI card and the Widgets
+  card, and opening either of those closes this one (`noticedOpened()`, the chip's `onClicked`, `onAiOpenChanged`
+  and `onWidgetsRequested` in shell.qml). A kept card also puts the picture away until it goes; a peek does not,
+  because a chip that sits on the picture would slip out from under the pointer.
 - Hovering grows the layer for the card (exclusive zone stays 64). The chip and card are zero-sized while
   hidden so the input mask takes no room for them.
 - Rows from JSON are real arrays; a test's variant lists are not, so lists go through `_list()`.

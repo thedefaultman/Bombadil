@@ -688,11 +688,12 @@ class Host:
             "at": _stamp(),
         }
 
-    def write_status(self) -> None:
+    def write_status(self, closed: bool = False) -> None:
+        """`closed` marks the last one, written on the way out: without it, an app that is gone went by itself."""
         self._dirty = False
         if not self.ctx.check and not self._closed:
             try:
-                _write_json(self.ctx.status_path, self.status())
+                _write_json(self.ctx.status_path, {**self.status(), **({"closed": True} if closed else {})})
             except OSError as e:   # a full disk: the app runs on without it
                 _log(f"cannot write {self.ctx.status_path.name}: {e}")
 
@@ -735,6 +736,8 @@ class Host:
         if self.root is not None:
             self.app.aboutToReload.emit()
         self._save_size()
+        if self.attempts:
+            self.write_status(closed=True)
         self._closed = True
         for t in (self._debounce, self._size_timer, self._status_timer):
             t.stop()

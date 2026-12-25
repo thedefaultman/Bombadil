@@ -328,7 +328,7 @@ def test_the_log_is_three_lines_and_a_home_path_in_it_is_a_tilde():
     assert "FATAL" in rep.log[-1]
     f, bundle = drawer()
     mine = report.build(f, {**bundle, "log": ["QML error: /home/robin/notes/app.qml:12: boom"]})
-    assert mine.log == ("QML error: ~ boom",)
+    assert mine.log == ("QML error: ~: boom",)
 
 
 def test_log_lines_are_the_last_ones_that_say_something_went_wrong_else_the_last_ones():

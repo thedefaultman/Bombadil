@@ -562,7 +562,8 @@ def test_apps_are_the_status_files_of_the_last_days_with_the_end_of_their_log():
     root = paths.state_dir() / "apps"
     root.mkdir(parents=True)
     write_lines(root / "notes.log", ["line 1", "QML error: bad"])
-    (root / "notes.status.json").write_text(json.dumps({"ok": False, "pid": 2 ** 30}))
+    (root / "notes.status.json").write_text(json.dumps({"ok": False, "loaded": False, "closed": True,
+                                                         "pid": 2 ** 30}))
     (root / "clock.status.json").write_text(json.dumps({"ok": True}))
     (root / "torn.status.json").write_text("{torn")
     (root / "no-ok.status.json").write_text("{}")
@@ -574,7 +575,8 @@ def test_apps_are_the_status_files_of_the_last_days_with_the_end_of_their_log():
             stamp(f, NOW - 60)
     got = {a["name"]: a for a in runner.Collectors(hyprland=Hypr(), clock=lambda: NOW).apps()}
     assert set(got) == {"notes", "clock", "no-ok"}
-    assert got["notes"] == {"name": "notes", "ok": False, "running": False, "log": ["line 1", "QML error: bad"]}
+    assert got["notes"] == {"name": "notes", "ok": False, "loaded": False, "closed": True, "running": False,
+                            "log": ["line 1", "QML error: bad"]}
     assert got["clock"]["ok"] is True and got["clock"]["log"] == [] and got["no-ok"]["ok"] is None
 
 

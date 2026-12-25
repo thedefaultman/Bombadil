@@ -484,17 +484,18 @@ def test_an_os_tool_that_fails_often_enough_often_is_friction():
 
 
 CHECK = ('create_app: check FAILED. The files are written; a running app keeps its last good version.\n'
-         '{"ok": false, "errors": ["main.qml:14:9: Type Card unavailable", "main.qml:3:1: other"]}')
+         '{"ok": false, "errors": ["main.qml:14:9: Type Panel unavailable", "main.qml:3:1: other"]}')
 
 
 def test_create_app_failing_its_check_again_for_one_piece_is_friction():
     same = [tool("mcp__bombadil-os__create_app", text=CHECK, t=T0 - 90, turn_id="a-1"),
             tool("mcp__bombadil-os__create_app", text=CHECK.replace("14:9", "31:5"), t=T0 - 30, turn_id="a-1")]
     r = one("app-check", Observation(tool_results=same))
-    assert r.ok is False and r.at == T0 - 30 and r.evidence == {"times": 2, "turns": 1}
-    assert r.observed == "create_app failed its check again for the same piece: Type Card unavailable"
+    assert r.ok is False and r.at == T0 - 30
+    assert r.evidence == {"times": 2, "turns": 1, "fp_line": "type panel unavailable"}
+    assert r.observed == "create_app failed its check again for the same piece: Type Panel unavailable"
     assert one("app-check", Observation(tool_results=same[:1])).ok is True
-    other = CHECK.replace("Type Card unavailable", "Cannot assign to non-existent property")
+    other = CHECK.replace("Type Panel unavailable", "Cannot assign to non-existent property")
     assert one("app-check", Observation(tool_results=[same[0], tool("create_app", text=other)])).ok is True
     passed = tool("create_app", text="create_app: check passed.")
     assert one("app-check", Observation(tool_results=[passed, passed])).ok is True
@@ -589,12 +590,17 @@ def test_esc_pressed_again_and_again_with_something_up_is_friction():
 
 # -- apps --
 
-def test_an_app_whose_status_is_not_ok_and_whose_process_is_gone_is_a_bug():
-    assert one("app-health", Observation(apps=[{"ok": False, "running": False, "log": []}])).ok is False
-    assert one("app-health", Observation(apps=[{"ok": False, "running": True, "log": []}])).ok is True    # a red banner
-    assert one("app-health", Observation(apps=[{"ok": True, "running": False, "log": []}])).ok is True
-    assert one("app-health", Observation(apps=[{"running": False}])).ok is True       # no status yet
-    assert one("app-health", Observation(apps=[{"ok": False}])).ok is True            # cannot tell it is gone
+def test_an_app_that_did_not_load_and_went_by_itself_is_a_bug():
+    def health(**status):
+        return one("app-health", Observation(apps=[{"log": [], **status}])).ok
+    dead = {"ok": False, "loaded": False, "running": False}
+    assert health(**dead) is False
+    assert health(**{**dead, "running": True}) is True            # it stays up and shows its errors
+    assert health(**{**dead, "closed": True}) is True             # they read the errors and closed it
+    assert health(**{**dead, "loaded": True}) is True             # it worked, with an error in its log
+    assert health(ok=True, loaded=True, running=False) is True
+    assert health(running=False) is True                          # no status yet
+    assert health(ok=False, loaded=False) is True                 # cannot tell it is gone
     assert one("app-health", Observation(apps=[])).ok is True
 
 

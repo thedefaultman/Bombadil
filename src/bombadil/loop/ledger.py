@@ -175,8 +175,9 @@ def iter_rows(path: Path, offset: int = 0, inode: int | None = None) -> Iterator
 
 def request_from_row(row: dict) -> Request | None:
     """The request a model turn's row describes, or None for any other row (a launcher action, a press,
-    the loop's own trail), for a turn with no words, and for the row of a turn the account's limit
-    stopped: that one runs again, and the row it ends with then is the ask's (`requeued`, agentd.py)."""
+    the loop's own trail), for a turn with no words, and for the row of a turn that runs again (the
+    account's limit stopped it, or the login was gone): the row it ends with then is the ask's
+    (`requeued`, agentd.py)."""
     row = _upgrade(row)
     if row is None or row.get("kind") is not None or row.get("requeued") is True:
         return None
