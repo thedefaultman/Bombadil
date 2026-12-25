@@ -29,7 +29,9 @@ POLL = 1.0           # seconds between looks at a printer or a feeder
 STUCK_AFTER = 30     # seconds of connecting before a printer is said to be out of reach
 WAIT = 20            # seconds to put the next page on a flatbed
 NOTE_MAX = 40        # a note is a few words beside a meter
-IMAGES = {".png", ".jpg", ".jpeg", ".gif", ".tif", ".tiff", ".bmp", ".webp"}
+IMAGES = {".png", ".jpg", ".jpeg", ".tif", ".tiff"}
+# What CUPS draws, told by the first bytes. Anything else that is not text it sends to the printer as it is, or refuses.
+DRAWN = (b"%PDF", b"%!", b"\x89PNG", b"\xff\xd8\xff", b"II*\x00", b"MM\x00*")
 SIDES = {"one": "one-sided", "long": "two-sided-long-edge", "short": "two-sided-short-edge"}
 
 # What a printer's state reasons mean, the first one that fits.
@@ -177,6 +179,16 @@ def unreadable(path: Path) -> str:
     return "is locked with a password" if "Incorrect password" in r.stderr else "is damaged and cannot be read"
 
 
+def undrawable(path: Path) -> bool:
+    """A picture or a document CUPS cannot make pages of. A WEBP, a HEIC or a Word file would reach the printer byte
+    for byte, and the job would call it printed."""
+    if path.suffix.lower() == ".pdf":
+        return False          # pdfinfo answers for those
+    with path.open("rb") as f:
+        head = f.read(8192)
+    return b"\0" in head and not head.startswith(DRAWN)
+
+
 def total_pages(files: list[Path], copies: int, ranges: str) -> int | None:
     counts = [pages_of(f) for f in files]
     if any(c is None for c in counts):
@@ -224,7 +236,9 @@ class Watch:
 
 
 def why(reasons: str) -> str:
-    return next((words for key, words in WHY if key in reasons), "")
+    """What the printer is waiting for, "" when nothing. A reason ending in "-report" is a remark, not a stop."""
+    live = [r for r in reasons.split(",") if not r.strip().endswith("-report")]
+    return next((words for key, words in WHY if any(key in r for r in live)), "")
 
 
 def given_up(job: dict[str, str]) -> str:
@@ -308,6 +322,8 @@ def print_job(argv: list[str]) -> int:
         if not f.is_file():
             raise Problem(f"There is no file called {f.name}.")
     for f in args.files:
+        if undrawable(f):
+            raise Problem(f"{f.name} cannot be printed as it is: make a PDF of it first.")
         if why_not := unreadable(f):
             raise Problem(f"{f.name} {why_not}, so it cannot be printed.")
     total = total_pages(args.files, args.copies, args.pages)
@@ -524,10 +540,17 @@ def scan_job(argv: list[str], sleep=time.sleep) -> int:
         if lang not in have:
             raise Problem(f"Reading {lang} needs tesseract-data-{lang}, which is not installed yet.")
     out = args.out.expanduser()
+    if not out.name or out.is_dir():
+        raise Problem("Give the scan a file name, not a folder.")
     if out.suffix.lower() != ".pdf":
         out = out.with_name(out.name + ".pdf")
     if not out.parent.is_dir():
         raise Problem(f"There is no folder called {out.parent}.")
+    try:                  # found out now, not after every page is through
+        with tempfile.TemporaryFile(dir=out.parent):
+            pass
+    except OSError as e:
+        raise Problem(f"Nothing can be saved in {out.parent}.") from e
     device = choose_scanner(args.device)
     choices = sources(device)
     # The glass is named, so that a scanner that starts on its feeder does not take pages from there. Most backends call
@@ -543,7 +566,7 @@ def scan_job(argv: list[str], sleep=time.sleep) -> int:
     # Several pages go through the feeder when there is one; a scanner with only a feeder always does.
     use_tray = bool(tray) and not args.glass and (asked or not glass or (args.pages or 1) > 1)
     mode = "Gray" if args.gray else "Color"
-    note("scanning")
+    note("page 1")
     cache = Path(os.environ.get("XDG_CACHE_HOME") or paths.home() / ".cache") / "bombadil"
     cache.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="scan-", dir=cache) as folder:

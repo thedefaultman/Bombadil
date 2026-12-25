@@ -56,8 +56,9 @@ with the `job` tool, so they outlive the turn, are on the desk and can be stoppe
 
 agentd reads `::note` and `::said` **only from the log of a job whose command runs one of the two programs**
 (`jobs.helper`). Another command that prints a line like that (a download of a page, say) only prints it: the closing
-line in the pill, the history and the next turn's notes never carry words from a log that the two programs did not write.
-The words they write are the printer's queue name, the file name asked for, counts and fixed sentences.
+line of a job that went well never comes from a log the two programs did not write. A failed job still quotes its last
+output line, as every job does. The words in `::note` and `::said` are the printer's queue name, the file name asked for,
+counts and fixed sentences.
 
 **Which printer.** The one named, else the default, else the only one that is set up. CUPS also lists printers that the
 network merely advertises (`lpstat -e`), and will print to one by making a queue on the spot, so **a printer that nobody
@@ -71,9 +72,14 @@ end by themselves, so they fail the job and cancel it at CUPS: a job CUPS could 
 (`job-completed-with-errors` or `cups-filter-crashed`, which stays listed) and one held for a password
 (`cups-held-for-authentication`). A PDF
 that cannot be opened (locked or damaged) is refused before it is sent, because some queues would hold it for ever
-without saying so. A printer that is merely out of paper, jammed or paused is waited for. The page count is
-the document's (`pdfinfo`) times the copies, narrowed by `--pages`; for a file whose pages cannot be known before
-printing, the row says only that it was sent.
+without saying so. A printer that is merely out of paper, jammed or paused is waited for; a reason it gives as a
+`-report` is a remark and is not shown as waiting. The page count is the document's (`pdfinfo`) times the copies,
+narrowed by `--pages`; for a file whose pages cannot be known before printing there is no total and no meter: the row
+says the page it is on if the printer counts, else only that it was sent.
+
+PDFs, text and PNG, JPEG and TIFF pictures go to CUPS as they are. A file that is none of those and holds binary data
+(a WEBP or HEIC photo, a Word file) is refused with a line that says to make a PDF of it: CUPS would send it to the
+printer byte for byte and count it as printed.
 
 **Scanning.** `scanimage` takes pages from the feeder (a batch, counted as the files appear) or, one at a time, from
 the glass, with 20 seconds between pages to put the next one on. Which of the two: the feeder when `--feeder` or
@@ -83,7 +89,7 @@ running out of paper (a jam, an open cover) saves nothing**: a part of a contrac
 network scanner that SANE lists twice is one scanner, a webcam (SANE's `v4l`) is not one, and a scanner on a cable is
 never hidden by one on the network: with both the job asks which. `tesseract` turns the pictures into one PDF with the
 words under them. The finished file is put at the name asked for, or at the next free one (`lease (2).pdf`): **a scan
-never writes over a file**. The pictures of pages are kept only while the job runs.
+never writes over a file**. A folder given as the name, or one nothing can be saved in, is refused before a page moves. The pictures of pages are kept only while the job runs.
 
 ### Installed on first need
 
@@ -94,7 +100,7 @@ scanners by their `.local` names, and `avahi-daemon` turned on), `sane-airscan` 
 the live stick nothing is installed, and a printer is added by its address.
 
 `/etc/nsswitch.conf` belongs to Arch's `filesystem` package, so asking it to use mDNS is a numbered migrate step
-([004](installed-os.md#the-three-ways-a-file-changes)): when `nss-mdns` is there and the `hosts:` line has no `mdns` in it,
+([005](installed-os.md#the-three-ways-a-file-changes)): when `nss-mdns` is there and the `hosts:` line has no `mdns` in it,
 `mdns_minimal [NOTFOUND=return]` goes in before `resolve` or `dns`. A line that already asks mDNS in any form is left as
 it is. The pacman hook runs the step right after the transaction that installed `nss-mdns`.
 
@@ -103,11 +109,11 @@ the queue's underscores shown as spaces.
 
 ### Undo
 
-A job is not part of the turn that started it, and `undo` treats what it writes like a file you saved yourself. A scan
-saved after the turn has ended is not in the pair of restore points `undo` compares, so it stays. One saved while the
-turn still runs is left where it is too, and named in the line, when the brain saw who wrote it; without the brain it goes
-to the Trash with what the turn made ([undo for your own files](home-undo.md)). Nothing brings paper back out of the
-printer.
+A scan that a job of the turn saves while that turn still runs counts as the turn's work
+([undo for your own files](home-undo.md)): `undo` moves it to the Trash with what the turn made, and `redo` brings it
+back. One saved after the turn has ended is not in the pair of restore points `undo` compares, so it stays. One that a
+job of an earlier turn saves while a later turn runs is left where it is and named in that undo's line, when the brain
+saw who wrote it; without the brain it goes to the Trash too. Nothing brings paper back out of the printer.
 
 ## Interfaces other pieces depend on
 

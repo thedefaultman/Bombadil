@@ -270,6 +270,38 @@ def test_a_pdf_that_cannot_be_read_is_not_sent(desk, error, expect):
     assert not any(c.startswith("lp ") for c in desk.calls())
 
 
+@pytest.mark.parametrize("name,data", [
+    ("photo.webp", b"RIFF\x24\x1a\x00\x00WEBPVP8 \x18\x00"),
+    ("photo.heic", b"\x00\x00\x00\x18ftypheic"),
+    ("lease.docx", b"PK\x03\x04\x14\x00\x06\x00"),
+])
+def test_a_file_cups_would_send_as_it_is_never_reaches_it(desk, name, data):
+    desk.cups()
+    (desk.work / name).write_bytes(data)
+    r = desk.run(PRINT, name)
+    assert r.returncode == 1 and r.stdout.strip() == f"{name} cannot be printed as it is: make a PDF of it first."
+    assert not any(c.startswith("lp ") for c in desk.calls())
+
+
+@pytest.mark.parametrize("name,data", [
+    ("notes.txt", "Zürich, 3 pm\n".encode()),
+    ("plan.png", b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0d"),
+    ("photo.jpg", b"\xff\xd8\xff\xe0\x00\x10JFIF\x00"),
+    ("page.tif", b"II*\x00\x08\x00\x00\x00"),
+])
+def test_what_cups_can_draw_is_sent(desk, name, data):
+    desk.cups()
+    (desk.work / name).write_bytes(data)
+    r = desk.run(PRINT, name)
+    assert r.returncode == 0, r.stdout
+
+
+def test_a_remark_of_the_printer_is_not_shown_as_waiting(desk):
+    desk.cups(states=("processing", "processing", "completed"), impressions=(1, 2), reasons="media-empty-report")
+    r = desk.run(PRINT, "plan.pdf")
+    assert r.returncode == 0 and "waiting" not in r.stdout and "::note page 1 of 2" in r.stdout
+
+
 def test_printing_without_cups_says_so(desk):
     r = desk.run(PRINT, "plan.pdf")
     assert r.returncode == 1 and r.stdout.strip() == "Printing needs cups, which is not on this computer."
@@ -399,6 +431,19 @@ def test_two_languages_are_read_together(desk):
     assert desk.run(SCAN, "--lang", "eng+osd", "x.pdf").returncode == 0
     r = desk.run(SCAN, "--lang", "eng+deu", "y.pdf")
     assert r.stdout.strip() == "Reading deu needs tesseract-data-deu, which is not installed yet."
+
+
+@pytest.mark.parametrize("out,expect", [
+    ("contracts", "Give the scan a file name, not a folder."),
+    (".", "Give the scan a file name, not a folder."),
+    ("/proc/self/lease.pdf", "Nothing can be saved in /proc/self."),
+])
+def test_a_scan_with_nowhere_to_go_is_refused_before_a_page_moves(desk, out, expect):
+    desk.scanner()
+    (desk.work / "contracts").mkdir()
+    r = desk.run(SCAN, out)
+    assert r.returncode == 1 and r.stdout.strip() == expect
+    assert not any(c.startswith("scanimage ") for c in desk.calls())
 
 
 def test_a_scan_never_writes_over_a_file(desk):

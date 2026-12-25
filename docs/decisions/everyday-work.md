@@ -1,6 +1,6 @@
 # Decision log: Everyday work
 
-156 decisions. This is one area of [the decision log](README.md): the columns, the statuses and how to add a row are explained there. The briefs in [`design/`](../design/README.md) hold the reasoning in full and the [roadmap](../roadmap.md) says where each piece stands today.
+160 decisions. This is one area of [the decision log](README.md): the columns, the statuses and how to add a row are explained there. The briefs in [`design/`](../design/README.md) hold the reasoning in full and the [roadmap](../roadmap.md) says where each piece stands today.
 
 | ID | Date | Decision | Why | Status | Source | Built |
 | --- | --- | --- | --- | --- | --- | --- |

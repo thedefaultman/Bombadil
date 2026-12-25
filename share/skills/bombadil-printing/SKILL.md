@@ -19,8 +19,9 @@ says when the job ends: "Printed 2 × A3 on Office MFP.", "Scanned 'Hollis contr
 ## Printing
 
 `bombadil-print FILE...` with: `-d` the printer (the default one without it), `-n` copies, `--media A3`,
-`--sides long` (both sides, turned on the long edge), `--pages 1-3,5`. PDFs and pictures print as they are. Turn a
-Word or Excel file into a PDF first (the bombadil-documents skill).
+`--sides long` (both sides, turned on the long edge), `--pages 1-3,5`. PDFs, text and PNG, JPEG or TIFF pictures print
+as they are. Turn anything else into a PDF first: a Word or Excel file with the bombadil-documents skill, a HEIC or
+WEBP photo with a converter.
 
 `lpstat -v` lists the printers that are set up and `lpstat -d` says which is the default. `lpstat -e` also names the
 ones the network only advertises: the command never picks one of those by itself, so pass `-d` with the name once they
