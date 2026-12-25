@@ -1167,11 +1167,16 @@ class AgentD:
     async def _follow_focus(self):
         """Which window is in front, from Hyprland's event socket: the session in front never
         announces itself, and looking at a finished one is what makes it seen."""
+        desktop = None
         while True:
             path = hypr.events_path()
             if path is None or not path.exists():
                 await asyncio.sleep(5)
                 continue
+            if desktop not in (None, path):
+                # Hyprland crashed and came back: the window that was in front went with the old one.
+                await asyncio.to_thread(self.dev.focused, "")
+            desktop = path
             try:
                 reader, writer = await asyncio.open_unix_connection(str(path))
                 try:

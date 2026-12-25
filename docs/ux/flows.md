@@ -1548,7 +1548,8 @@ flowchart TD
 | Enter on an empty field | Nothing: it is not a try | `share/lock/hyprlock.conf` (`ignore_empty_input`) |
 | Caps Lock is on | The outline of the field turns amber | `share/lock/hyprlock.conf` (`capslock_color`) |
 | The lock screen crashes | The screen stays locked, with no field for a moment, and the field comes back | `bombadil-lock.service` |
-| The whole desktop crashes, locked or not | It comes back locked, once the account has a password. The new desktop can be open for a moment before the lock | `share/hypr/bombadil.lua` (`bombadil-lock --again`), `bombadil-idle.service` (`--came-back`) |
+| The whole desktop crashes, locked or not | Bombadil's own desktop comes back, with its keys and keyboard layout, locked once the account has a password. The new desktop can be open for a moment before the lock. The programs that were open are gone, and an ask that was running carries on | `packaging/bombadil/root/usr/share/bombadil/greetd/run-hyprland`, `share/hypr/bombadil.lua` (`bombadil-lock --again`), `bombadil-idle.service` (`--came-back`) |
+| It crashes a third time in ten minutes | Hyprland's own safe mode: a yellow note, a US keyboard, none of Bombadil's keys, and a button that loads the config. This is the way to a desktop when the config is what crashes | `run-hyprland` |
 | The person forgot the password | Nothing on the lock screen helps. The computer has to be restarted: an encrypted disk asks for its own password or for the recovery key, and the desktop then starts unlocked. `set a password` asks for the old one, but `sudo passwd user` in a terminal does not, because `sudo` asks for no password here | `packaging/bombadil/root/etc/sudoers.d/bombadil`, `src/bombadil/launcher.py` (`_password`) |
 
 ## 29. Closing the lid

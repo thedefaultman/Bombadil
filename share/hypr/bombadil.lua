@@ -81,7 +81,11 @@ hl.on("hyprland.start", function()
     -- there. It does nothing on the first start of a boot or without a password, and it never gets more than 9 seconds.
     -- The bar is stopped first: after a log out systemd tries to start it again every second, and it would be up as soon
     -- as there is a screen, before the lock.
-    hl.exec_cmd("systemctl --user --no-block stop bombadil-shell; systemctl --user import-environment; timeout 9 bombadil-lock --again; systemctl --user restart bombadil-agentd bombadil-shell")
+    -- After a crash of Hyprland (run-hyprland left the mark) the daemon is still there, maybe in the middle of an ask:
+    -- it is started only if it is gone, and finds the new desktop by itself (hypr.py). The mark is taken first, so
+    -- that a hook of a desktop that has crashed again cannot take the next one's. Getting here is also what
+    -- run-hyprland counts as having come up.
+    hl.exec_cmd("c=; rm $XDG_RUNTIME_DIR/bombadil/after-crash 2>/dev/null && c=1; rm -f $XDG_RUNTIME_DIR/bombadil/starts; systemctl --user --no-block stop bombadil-shell; systemctl --user import-environment; timeout 9 bombadil-lock --again; if [ $c ]; then systemctl --user start bombadil-agentd; systemctl --user restart bombadil-shell; else systemctl --user restart bombadil-agentd bombadil-shell; fi")
     -- Dims, locks and turns the screen off when nobody is there. On its own, so nothing waits for it.
     hl.exec_cmd("systemctl --user import-environment && systemctl --user restart bombadil-idle.service")
     -- No notification daemon is started: the bar's NotificationServer owns org.freedesktop.Notifications on the

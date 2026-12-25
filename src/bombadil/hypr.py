@@ -106,8 +106,46 @@ def _socket_path() -> Path | None:
     sig = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")
     if not sig:
         return None
-    base = os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
-    return Path(base) / "hypr" / sig / ".socket.sock"
+    base = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")) / "hypr"
+    path = base / sig / ".socket.sock"
+    lock = _lock(path.parent)
+    # (A Hyprland that was killed leaves its folder and its socket behind: who holds the lock says whether it runs.)
+    if path.exists() and (lock is None or _runs(lock[0])):
+        return path
+    return _came_back(base) or path
+
+
+def _lock(folder: Path) -> tuple[str, str] | None:
+    """(pid, WAYLAND_DISPLAY) of the Hyprland that made this instance folder."""
+    try:
+        pid, display = (folder / "hyprland.lock").read_text().split()[:2]
+    except (OSError, ValueError):
+        return None
+    return pid, display
+
+
+def _runs(pid: str) -> bool:
+    return pid.isdigit() and Path("/proc", pid).exists()
+
+
+def _came_back(base: Path) -> Path | None:
+    """The socket of the Hyprland that runs now, when the one this process was started under is gone: it crashed and
+    was started again, and agentd stays through that with the turn it runs. What is started from here on is given the
+    new one's names too. None while no other one runs."""
+    for folder in sorted(base.glob("*"), key=_mtime, reverse=True):
+        lock, sock = _lock(folder), folder / ".socket.sock"
+        if lock and _runs(lock[0]) and sock.exists():
+            os.environ["HYPRLAND_INSTANCE_SIGNATURE"] = folder.name
+            os.environ["WAYLAND_DISPLAY"] = lock[1]
+            return sock
+    return None
+
+
+def _mtime(path: Path) -> float:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return 0.0
 
 
 def events_path() -> Path | None:

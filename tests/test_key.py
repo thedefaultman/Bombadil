@@ -729,7 +729,7 @@ def test_the_session_locks_before_the_bar_and_no_failure_keeps_the_bar_away(hypr
     first, idle = hyprland()["exec"][:2]
     # (stopped first: systemd starts the bar again by itself every second until it finds the new desktop)
     assert first.index("--no-block stop bombadil-shell") < first.index("import-environment") < first.index(
-        "bombadil-lock --again") < first.index("restart bombadil-agentd")
+        "bombadil-lock --again") < first.index("restart bombadil-agentd bombadil-shell")
     assert "bombadil-shell" not in idle and "restart bombadil-idle.service" in idle
     # Run for real: whatever the lock does (is missing, fails, hangs) and whatever systemd says of the environment, the
     # bar is started after it.
@@ -748,4 +748,15 @@ def test_the_session_locks_before_the_bar_and_no_failure_keeps_the_bar_away(hypr
         lines = (tmp_path / "log").read_text().splitlines()
         assert lines == ["systemctl --user --no-block stop bombadil-shell", "systemctl --user import-environment", *(["lock --again"] if lock else []),
                          "systemctl --user restart bombadil-agentd bombadil-shell"]
+    # After a crash of Hyprland (run-hyprland's mark) the daemon that stayed is not restarted under its turn.
+    mark = tmp_path / "run/bombadil/after-crash"
+    mark.parent.mkdir(parents=True)
+    mark.write_text("1\n")
+    (mark.parent / "starts").write_text("1\n")   # run-hyprland's count of starts that have not come up
+    (tmp_path / "log").write_text("")
+    subprocess.run(["sh", "-c", re.sub(r"timeout \d+", "timeout 1", first)],
+                   env={**env, "XDG_RUNTIME_DIR": str(tmp_path / "run")}, capture_output=True, timeout=20, check=False)
+    assert (tmp_path / "log").read_text().splitlines()[-2:] == ["systemctl --user start bombadil-agentd",
+                                                                "systemctl --user restart bombadil-shell"]
+    assert not mark.exists() and not (mark.parent / "starts").exists()
     assert int(re.search(r"timeout (\d+) bombadil-lock", first).group(1)) <= 10

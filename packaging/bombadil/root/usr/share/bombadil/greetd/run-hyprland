@@ -1,0 +1,58 @@
+#!/usr/bin/bash
+# What greetd's start-hyprland starts in place of Hyprland (start-hyprland --path): Hyprland, without the safe mode
+# that is asked for after a crash (docs/architecture/session-services.md).
+#
+# After Hyprland crashes, start-hyprland starts it again with --safe-mode, and keeps doing so. Safe mode is a Hyprland
+# without Bombadil's config: a US keyboard, a yellow note and none of the keys. So the argument is taken off and
+# Bombadil's own desktop comes back, locked where there is a password. Safe mode is what starts when
+#   - a desktop crashes three times in ten minutes, or
+#   - Hyprland was started twice in a row in the last two minutes and neither start came up: it ended before it was
+#     ready, so start-hyprland gave up and greetd started it afresh, without --safe-mode, and would for ever.
+# Either way a config that crashes leaves a way to a desktop.
+#
+# Everything else is passed on as it came (--watchdog-fd, --locked), and `exec` leaves start-hyprland waiting for
+# Hyprland itself.
+crashes=3
+within=600
+starts=3
+apart=120
+
+args=() safe=""
+for a in "$@"; do
+  if [[ $a == --safe-mode ]]; then safe=1; else args+=("$a"); fi
+done
+
+dir=${XDG_RUNTIME_DIR:+$XDG_RUNTIME_DIR/bombadil}
+printf -v now '%(%s)T' -1
+
+# Adds now to the times in $dir/$1, forgets those older than $2 seconds, and sets n to how many are left. False when
+# they cannot be kept.
+count() {
+  local when kept=()
+  [[ -n $dir ]] && mkdir -p "$dir" 2>/dev/null || return 1
+  if [[ -r $dir/$1 ]]; then
+    while read -r when; do
+      [[ $when =~ ^[0-9]+$ ]] && ((now - when < $2)) && kept+=("$when")
+    done <"$dir/$1"
+  fi
+  kept+=("$now")
+  n=${#kept[@]}
+  { printf '%s\n' "${kept[@]}" >"$dir/$1"; } 2>/dev/null
+}
+
+if [[ -n $safe ]]; then
+  # A crash. The mark tells the start hook of Bombadil's config (share/hypr/bombadil.lua) to leave the daemon that
+  # stayed, and the ask it works on, as they are. A crash that cannot be counted or marked is one too many: without
+  # either a desktop could crash and come back for ever.
+  if count crashes $within && ((n < crashes)) && { echo "$now" >"$dir/after-crash"; } 2>/dev/null; then
+    echo "bombadil: Hyprland crashed; starting Bombadil's desktop again, not safe mode" >&2
+    exec Hyprland "${args[@]}"
+  fi
+  echo "bombadil: Hyprland keeps crashing; starting it in safe mode" >&2
+# Bombadil's config takes the file of starts away once it is up, so what is in it never came that far.
+elif count starts $apart && ((n >= starts)); then
+  echo "bombadil: Hyprland keeps ending before it is up; starting it in safe mode" >&2
+  rm -f "$dir/starts" 2>/dev/null
+  set -- "$@" --safe-mode
+fi
+exec Hyprland "$@"
