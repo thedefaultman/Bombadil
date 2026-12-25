@@ -204,18 +204,20 @@ def messages(n, words=1):
 
 @pytest.mark.parametrize("make", [message_card, task_card])
 def test_on_a_tall_enough_screen_a_card_with_a_box_and_the_key_card_are_both_there(bar_at, make):
-    bar = bar_at(1080)
+    bar = bar_at(1440)
     bar.key()
+    bar.meeting()
     bar.card(make())
     bar.snap(make.__name__)
     assert bar.key_up() and bar.item("cardHost").property("shown")
-    assert bar.taken() <= 1080 + MARGIN
+    assert bar.taken() <= 1440 + MARGIN
     assert bar.warnings == []
 
 
+@pytest.mark.parametrize("height", [768, 1080])
 @pytest.mark.parametrize("make", [message_card, task_card])
-def test_on_a_short_screen_the_key_card_waits_for_a_card_with_a_box_however_small(bar_at, make):
-    bar = bar_at(768)
+def test_the_key_card_waits_for_a_card_with_a_box_however_small(bar_at, make, height):
+    bar = bar_at(height)
     bar.key()
     bar.card(make())
     assert not bar.key_up() and bar.item("cardHost").property("shown")
@@ -429,7 +431,7 @@ def into_the_box(bar):
     bar.pump()
 
 
-@pytest.mark.parametrize("height", [768, 1080])
+@pytest.mark.parametrize("height", [768, 1080, 1440])
 @pytest.mark.parametrize("make", [message_card, task_card])
 def test_nothing_moves_as_a_box_is_gone_into_written_in_and_sent(bar_at, make, height):
     bar = bar_at(height)
@@ -457,6 +459,14 @@ def test_nothing_moves_as_a_box_is_gone_into_written_in_and_sent(bar_at, make, h
     box.setProperty("readOnly", True)    # what a send does to it
     bar.pump()
     assert bar.key_up() == was and foot() == at_first
+    # The line comes and goes under the card (a receipt, a meeting): the card moves by the line's own height, as
+    # the column always did, and the key card stays as it was.
+    for _ in range(2):
+        before = foot()
+        bar.meeting()
+        assert bar.key_up() == was and before - foot() < 120
+        bar.feed(type="notice_end", id=2)
+        assert bar.key_up() == was and foot() == before
     assert bar.warnings == []
 
 
