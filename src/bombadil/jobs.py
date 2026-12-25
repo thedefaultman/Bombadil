@@ -93,6 +93,8 @@ def ending(rec: dict) -> tuple[str, bool]:
         return (f"{title} failed: {last}" if last else f"{title} failed."), False
     if rec["kind"] == "timer":
         return f"{title} is up.", True
+    if rec.get("say"):
+        return rec["say"], True
     return f"{title} is done in {span((rec.get('ended') or rec['started']) - rec['started'])}.", True
 
 
@@ -118,6 +120,32 @@ def title_of(job_id) -> str:
 
 
 # -- reading what a job wrote --
+
+# The two commands that speak of themselves in the log (paper.py). Only their logs are read for those lines: anything
+# another command prints that looks like one is only output.
+_HELPER = re.compile(r"(?:^|[;&|(\n])\s*(?:[^\s;&|()]*/)?bombadil-(?:print|scan)(?=\s|$)")
+_MARK = re.compile(r"^::(note|said) (.*)$")
+MAX_NOTE = 40     # what a helper says beside its meter
+MAX_SAID = 200    # the closing line of a job a helper finished
+
+
+def helper(command: str) -> bool:
+    """Whether a job's command is bombadil-print or bombadil-scan."""
+    return bool(_HELPER.search(command))
+
+
+def marked(text: str) -> tuple[str, str, str]:
+    """A helper's log: its last `::note`, its last `::said`, and the rest of what it wrote."""
+    found = {"note": "", "said": ""}
+    rest = []
+    for line in re.split(r"[\r\n]", text):
+        m = _MARK.match(line)
+        if m:
+            found[m.group(1)] = m.group(2)
+        else:
+            rest.append(line)
+    return _clean(found["note"], MAX_NOTE), _clean(found["said"], MAX_SAID), "\n".join(rest)
+
 
 def reading(text: str) -> tuple[float | None, str]:
     """How far along the output says the job is (the last NN%, clamped to 0..100, else None) and
@@ -242,7 +270,9 @@ class Jobs:
                 "deadline": deadline, "ended": opt("ended"), "state": raw["state"],
                 "exit": code if isinstance(code, int) and not isinstance(code, bool) else None,
                 "pct": opt("pct"), "last": _clean(raw.get("last"), MAX_LAST),
-                "dismissed": raw.get("dismissed") is True}
+                "dismissed": raw.get("dismissed") is True,
+                **{key: _clean(raw[key], limit) for key, limit in (("note", MAX_NOTE), ("say", MAX_SAID))
+                   if isinstance(raw.get(key), str) and raw[key]}}
 
     def _save(self, rec: dict) -> bool:
         """Write the record, all or nothing. A disk that will not take it never costs the job."""
@@ -425,10 +455,18 @@ class Jobs:
             return None   # none yet, or one still being written
 
     def _reading(self, rec: dict) -> bool:
-        """Take the progress and the last line from the end of the log. True when they changed."""
-        pct, last = reading(_tail(self._file(rec["id"], "log")))
-        changed = (pct, last) != (rec["pct"], rec["last"])
+        """Take the progress, the last line and, from a helper, what it says from the end of the log. True when
+        they changed."""
+        text = _tail(self._file(rec["id"], "log"))
+        says = {}
+        if helper(rec["command"]):
+            note, said, text = marked(text)
+            # A line can scroll out of the part that is read; what it said stands until the next one.
+            says = {key: value for key, value in (("note", note), ("say", said)) if value}
+        pct, last = reading(text)
+        changed = (pct, last) != (rec["pct"], rec["last"]) or any(rec.get(k) != v for k, v in says.items())
         rec["pct"], rec["last"] = pct, last
+        rec.update(says)
         return changed
 
     def _units(self, rec: dict) -> list[str]:
@@ -466,7 +504,8 @@ class Jobs:
             now = self._clock()
             rows = [{"id": r["id"], "title": r["title"], "kind": r["kind"], "state": r["state"],
                      "started": r["started"], "deadline": r["deadline"], "ended": r["ended"],
-                     "pct": r["pct"], "last": r["last"], "unit": _unit(r["kind"], r["id"])}
+                     "pct": r["pct"], "last": r["last"], "unit": _unit(r["kind"], r["id"]),
+                     **{key: r[key] for key in ("note", "say") if r.get(key)}}
                     for r in sorted(self._jobs.values(), key=lambda r: (r["started"], r["id"]))
                     if self._showing(r, now)]
             return {"type": "jobs", "jobs": rows}
@@ -488,6 +527,8 @@ class Jobs:
                 said = [row["id"], row["title"], state]
                 if row["pct"] is not None and row["state"] == "running":
                     said.append(f"{row['pct']:.0f}%")
+                if row.get("note") and row["state"] == "running":
+                    said.append(row["note"])
                 if row["last"]:
                     said.append(row["last"])
                 lines.append(" · ".join(said))

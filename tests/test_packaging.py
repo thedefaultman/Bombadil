@@ -173,7 +173,7 @@ def test_package_makes_a_link_in_usr_bin_for_every_command_and_sets_every_mode(t
     for name in own:
         assert modes[pkgdir / "usr/bin" / name] == 0o755, name
     for step in ("run", "001-pacman-repo.sh", "002-os-release-logo.sh", "003-browser-env.sh",
-                 "004-home-restore-points.sh"):
+                 "004-home-restore-points.sh", "005-mdns.sh"):
         assert modes[pkgdir / "usr/share/bombadil/migrate" / step] == 0o755, step
     assert modes[pkgdir / "etc/grub.d/000_bombadil_screen"] == 0o755
     assert modes[pkgdir / "usr/share/bombadil/src/bombadil/paths.py"] == 0o644
@@ -743,6 +743,38 @@ def test_step_004_keeps_twice_as_many_restore_points_of_home_and_leaves_a_chosen
     for own in ('TIMELINE_CREATE="no"\nNUMBER_LIMIT="10"\n', 'TIMELINE_CREATE="yes"\nNUMBER_LIMIT="30"\n'):
         config.write_text(own)
         assert step(root, "004-home-restore-points.sh").stdout.strip() == "already" and config.read_text() == own
+
+
+@pytest.mark.parametrize("hosts,expect", [
+    ("hosts: mymachines resolve [!UNAVAIL=return] files myhostname dns",
+     "hosts: mymachines mdns_minimal [NOTFOUND=return] resolve [!UNAVAIL=return] files myhostname dns"),
+    ("hosts: files dns", "hosts: files mdns_minimal [NOTFOUND=return] dns"),
+    ("hosts: files", "hosts: files mdns_minimal [NOTFOUND=return]"),
+])
+def test_step_005_asks_mdns_for_local_names_once_nss_mdns_is_there(tmp_path, hosts, expect):
+    root = fake_root(tmp_path)
+    file = root / "etc/nsswitch.conf"
+    file.write_text(f"passwd: files\n{hosts}\n")
+    file.chmod(0o644)
+    assert step(root, "005-mdns.sh").stdout.strip() == "already"      # no nss-mdns yet
+    assert file.read_text() == f"passwd: files\n{hosts}\n"
+    (root / "usr/lib/libnss_mdns_minimal.so.2").write_bytes(b"")
+    assert step(root, "005-mdns.sh").stdout.strip() == "changed"
+    assert file.read_text() == f"passwd: files\n{expect}\n"
+    assert stat.S_IMODE(file.stat().st_mode) == 0o644
+    assert step(root, "005-mdns.sh").stdout.strip() == "already"
+
+
+def test_step_005_leaves_a_hosts_line_that_already_asks_mdns_alone(tmp_path):
+    root = fake_root(tmp_path)
+    (root / "usr/lib/libnss_mdns_minimal.so.2").write_bytes(b"")
+    own = "hosts: files mdns4_minimal [NOTFOUND=return] dns\n"
+    file = root / "etc/nsswitch.conf"
+    file.write_text(own)
+    assert step(root, "005-mdns.sh").stdout.strip() == "already" and file.read_text() == own
+    file.write_text("passwd: files\n")
+    r = step(root, "005-mdns.sh")
+    assert r.returncode == 1 and "no hosts line" in r.stdout
 
 
 def test_the_runner_runs_every_step_logs_each_and_always_exits_0(tmp_path):
