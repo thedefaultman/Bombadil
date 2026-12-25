@@ -22,13 +22,14 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from . import apps, hypr, paths, snapshots
+from . import apps, hypr, paths, snapshots, standing
 from .desk import RAILS, STATES, WIDGETS
 
 PROTOCOL_VERSION = "2025-06-18"
 Tool = tuple[dict, Callable[[dict], Any]]
 DESK_TIMEOUT = 10.0   # seconds agentd has to answer a desk request
 JOB_TIMEOUT = 25.0    # and a job request: starting one waits for systemd
+STANDING_TIMEOUT = 75.0   # and a promise or a watcher: its check is tried once first, for up to half a minute
 
 
 class ToolError(Exception):
@@ -175,6 +176,49 @@ class OsTools:
         def job(a):
             return _job(a)
 
+        when = {"title": {"type": "string"}, "say": {"type": "string"}, "check": {"type": "string"},
+                "every": {"type": "integer", "minimum": standing.MIN_EVERY}, "path": {"type": "string"},
+                "run": {"type": "string"}}
+        looks = ("`path` is a folder (each new file in it, with {out} in `say` for its name) or one file (when it "
+                 "appears or changes); it is noticed within seconds. `check` is a short shell script that ends with 0 "
+                 "when it is so and 1 when it is not, run every `every` seconds without any AI; quiet, no "
+                 "notifications, at most 30 seconds, full paths, and {out} in `say` is the last line it prints. With "
+                 "both, the check runs when the path changes. ")
+
+        @t("promise",
+           "Tell the user something later, once: \"tell me when the ISO is done\", \"remind me at five to call the "
+           "dentist\". This is the ONLY way you can follow up: nothing wakes you after this turn, so never say you "
+           "will let them know without it. It is kept as a systemd unit, survives a restart, and speaks above the "
+           "bar when it comes true; you do not wait for it. `title` is its short name in the user's list, `say` the "
+           "line they will read then. Give one of these. `at`: a time (17:00, 2026-12-31 09:00, +90m). " + looks +
+           "`run` is a command started in the background when it comes true, and $OUT is what the check printed. "
+           "For a count of minutes the user wants to see on the desk, use job with seconds; for a command you start "
+           "yourself, job says when it ends.",
+           {**when, "at": {"type": "string"}}, ["title", "say"])
+        def promise(a):
+            return _autopilot({"op": "promise", **{k: a.get(k) for k in (*when, "at")}})
+
+        @t("set_watcher",
+           "Keep an eye on something and tell the user every time, until they stop it: \"tell me whenever a PDF lands "
+           "in Downloads\", \"let me know if the site goes down\". It is kept as a systemd unit, survives a restart "
+           "and costs no AI. `title` is its short name in the user's list, `say` the line they will read. Give `path`, "
+           "`check` or both. " + looks + "It speaks when the check becomes so, and again when what it prints is "
+           "different; so to report every change of a value, print the value and end with 0. `run` is a command "
+           "started in the background each time, and $OUT is what the check printed (for a folder, the full paths). "
+           "For one time only, use promise.",
+           when, ["title", "say"])
+        def set_watcher(a):
+            return _autopilot({"op": "watch", **{k: a.get(k) for k in when}})
+
+        @t("autopilot",
+           "What runs on its own on this computer: promises, watchers and background jobs, with when each looks next "
+           "and when it last spoke. list gives them with their names; pause, resume and stop take a name (or a title). "
+           "Use it when the user asks what you are watching or wants one gone; never stop one they did not mean.",
+           {"op": {"type": "string", "enum": ["list", "pause", "resume", "stop"]}, "name": {"type": "string"}},
+           ["op"])
+        def autopilot(a):
+            return _autopilot({"op": a["op"], "name": a.get("name")})
+
         from . import cardtools  # pictures: show_card, system_map
         cardtools.register(self)
 
@@ -302,6 +346,21 @@ def _job(a: dict) -> str:
     if a.get("id") is not None:
         msg["job"] = a["id"]
     reply = _ask_agentd(msg, "job-result", JOB_TIMEOUT, "the job table", "`list` says what is running.")
+    if not reply.get("ok"):
+        raise ToolError(str(reply.get("text") or "Nothing was changed."))
+    return str(reply.get("text") or "Done.")
+
+
+def _autopilot(a: dict) -> str:
+    """Ask agentd to keep, list, pause or stop a promise or a watcher (autopilot.py), as `_job` asks it for a job."""
+    turn = os.environ.get("BOMBADIL_TURN", "")
+    if not turn.isdigit():
+        raise ToolError("Promises and watchers can only be kept from inside a turn, and this process was not told "
+                        "which.")
+    msg = {"type": "standing-tool", "id": uuid.uuid4().hex, "turn": int(turn),
+           **{k: v for k, v in a.items() if v is not None}}
+    reply = _ask_agentd(msg, "standing-result", STANDING_TIMEOUT, "Autopilot",
+                        "`autopilot` with op list says what is kept.")
     if not reply.get("ok"):
         raise ToolError(str(reply.get("text") or "Nothing was changed."))
     return str(reply.get("text") or "Done.")

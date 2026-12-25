@@ -75,6 +75,7 @@ class Notice:
     at: float
     until: float | None              # on the monotonic clock; None waits for ever
     handler: Handler | None = None
+    keep: bool = False               # the person asked to be told this: other lines do not push it off
     version: int = 0                 # counts replacements, so a handler can tell it was replaced
     busy: bool = field(default=False, repr=False)
 
@@ -94,16 +95,18 @@ class Notices:
         self._next = 0
 
     def post(self, source: str, line: str, tone: str = "step", actions=(), ttl: float = 0,
-             handler: Handler | None = None) -> int:
-        """Say something. The oldest notice that is not an error makes room when the stack is full."""
+             handler: Handler | None = None, keep: bool = False) -> int:
+        """Say something. When the stack is full, the oldest notice that is neither an error nor one to `keep` (a
+        promise's line) makes room."""
         self._next += 1
         ttl = max(0.0, float(ttl or 0))
         notice = Notice(self._next, str(source), one_line(line), tone if tone in TONES else "step",
-                        _actions(actions), ttl, self.clock(), self.mono() + ttl if ttl else None, handler)
+                        _actions(actions), ttl, self.clock(), self.mono() + ttl if ttl else None, handler, keep)
         while len(self._live) >= self.limit:
             # An error is something the person must not miss (a send nobody can be sure of, one that was not
             # theirs): a run of new mail does not push it off. Only when every one is an error does one go.
-            self.dismiss(next((i for i, n in self._live.items() if n.tone != "error"), next(iter(self._live))))
+            self.dismiss(next((i for i, n in self._live.items() if n.tone != "error" and not n.keep),
+                              next((i for i, n in self._live.items() if n.tone != "error"), next(iter(self._live)))))
         self._live[notice.id] = notice
         self.emit(notice.wire())
         return notice.id

@@ -21,6 +21,10 @@
   bombadil dev next                    bring the next session waiting for you to the front
   bombadil dev why <key>               the last screen of a session that stopped
   bombadil dev run <key> [--resume]    (inside a session's pane) run its tool
+  bombadil autopilot [list]            what runs on its own: promises, watchers and background jobs
+  bombadil autopilot show NAME         what one of them does: your words, its check, and what that last found
+  bombadil autopilot pause|resume|stop NAME
+  bombadil autopilot fire NAME         (its systemd unit runs this) it came true: tell agentd
   bombadil brain [status]              what the brain knows, and whether it sees every save
   bombadil brain why PATH              who made a file, and when
   bombadil brain find WORDS            things whose names match: title · where · when
@@ -413,6 +417,43 @@ def mail_show(view: str, client, launcher) -> int:
     return 0
 
 
+def autopilot(args: list[str]) -> int:
+    """`bombadil autopilot ...`: the promises and watchers, straight from their units, so it works without agentd."""
+    from bombadil import autopilot as pilot
+    from bombadil.jobs import Jobs
+    from bombadil.standing import Standing, StandingError
+    sub, rest = (args[0], " ".join(args[1:])) if args else ("list", "")
+    kept = Standing()
+    if sub == "fire" and rest:
+        if not kept.mark_due(rest):
+            print(f"{rest} is not kept any more.", file=sys.stderr)
+            return 1
+        send({"type": "standing-fire"})   # agentd not running is no failure: it reads the folders when it starts
+        return 0
+    if sub == "list" and not rest:
+        print(pilot.as_text(pilot.rows_of(kept.items(), kept.next_times(), Jobs().snapshot()["jobs"], time.time())))
+        return 0
+    if sub not in ("show", "pause", "resume", "stop") or not rest:
+        print(__doc__)
+        return 2
+    found = kept.find(rest)
+    if len(found) != 1:
+        print("Which one: " + ", ".join(i.name for i in found) + "?" if found else
+              f"Nothing in Autopilot is called {rest}.", file=sys.stderr)
+        return 1
+    if sub == "show":
+        print(pilot.details(kept, found[0], time.time()))
+        watch.wait_for_key()
+        return 0
+    try:
+        {"pause": kept.pause, "resume": kept.resume, "stop": kept.remove}[sub](found[0].name)
+    except StandingError as e:
+        print(e, file=sys.stderr)
+        return 1
+    print({"pause": "Paused", "resume": "Resumed", "stop": "Stopped"}[sub] + f": {found[0].title}.")
+    return 0
+
+
 def main() -> int:
     if len(sys.argv) < 2:
         print(__doc__)
@@ -451,6 +492,8 @@ def main() -> int:
         return 0 if s else 1
     elif cmd == "dev":
         return dev_command(args)
+    elif cmd == "autopilot":
+        return autopilot(args)
     elif cmd == "brain":
         return brain(args)
     elif cmd == "provider":

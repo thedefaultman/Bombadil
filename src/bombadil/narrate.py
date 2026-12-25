@@ -960,6 +960,16 @@ def _os_tool(tool: str, a: dict) -> Step | None:
         if op == "stop":
             return Step(f"Stopped {jobs.title_of(a.get('id')) or 'a background job'}")
         return Step("Checking the background jobs")
+    # Promises and watchers: lines only. Autopilot lists them, so there is no closing sentence and no Undo.
+    if tool == "promise":
+        title = _job_title(a.get("title"))
+        return Step(f"Making a note to tell you: {title}" if title else "Making a note to tell you")
+    if tool == "set_watcher":
+        title = _job_title(a.get("title"))
+        return Step(f"Keeping an eye on {title}" if title else "Keeping an eye on something")
+    if tool == "autopilot":
+        return Step({"pause": "Pausing something in Autopilot", "resume": "Resuming something in Autopilot",
+                     "stop": "Stopping something in Autopilot"}.get(str(a.get("op") or ""), "Looking at Autopilot"))
     if tool == "show_card":
         title = " ".join(str(a.get("title") or "").split())
         return Step(f"Drawing {_quote(title, 40)}" if title else "Drawing a picture")

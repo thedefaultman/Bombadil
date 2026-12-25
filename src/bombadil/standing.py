@@ -1,0 +1,854 @@
+"""What the machine keeps an eye on: promises and watchers, each one a systemd user unit.
+
+A promise ("tell me when the ISO is done", "remind me at five") speaks once and is gone. A watcher ("tell me
+whenever a PDF lands in Downloads") stays and speaks each time. Both are plain unit files in the person's own
+~/.config/systemd/user, so systemd runs them, they are there after a restart, and nothing in Bombadil has to
+stay awake for them:
+
+    bombadil-<kind>-<slug>.service     what happens: the check, then `bombadil autopilot fire <kind>-<slug>`
+    bombadil-<kind>-<slug>.timer       when: at a time, or every so often
+    bombadil-<kind>-<slug>.path        when: something changes in a folder, or a file does
+
+The unit files are the registry. The [X-Bombadil] section of the .service holds the words a person reads (systemd
+ignores X- sections), so there is no second list to disagree with what really runs. Beside them, one folder per
+item in ~/.local/state/bombadil/standing/ keeps what the units themselves cannot:
+
+    check        the script that looks (none for a plain time)
+    was, said    what it found the last time, so a watcher speaks when something becomes so and not all the time
+    fails        how often in a row the check could not look, and since when; `broken` when the user is to be told
+    due          it has come true and agentd has not read it yet
+    run          a command of several lines (one line is in the unit)
+    paused       the person paused it
+    last.json    when it last spoke
+
+A check is a script and never the AI. `bin/bombadil-check` runs it as the unit's ExecCondition, so a check that
+finds nothing costs one small process. When it finds something, ExecStart leaves `due` in the folder and wakes
+agentd, which reads the folders once more whenever it starts: what came true while agentd was not there is said
+when it is.
+
+This module makes, reads and removes these files, and knows what a row means. autopilot.py says the lines and
+draws the list; agentd carries the messages. Every method takes the lock, since agentd calls them from worker
+threads. A slug is made here from the title and checked before any path or unit name is built from it, and
+nothing a person or a page wrote reaches a unit file except on one line of its own with its escapes in it.
+"""
+
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+import threading
+import time
+import unicodedata
+from collections.abc import Callable
+from dataclasses import dataclass, replace
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import NamedTuple
+
+from . import paths, plaintext
+from .jobs import CALL_TIMEOUT, _said, _why, span
+
+KINDS = ("promise", "watch")
+SECTION = "X-Bombadil"
+_NAME_RE = re.compile(r"(?:promise|watch)-[a-z0-9]+(?:-[a-z0-9]+)*")
+_SLUG_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+
+MAX_ITEMS = 50               # kept at once; more is a runaway loop, not a passenger's list
+MAX_SLUG = 40
+MAX_TITLE = 80
+MAX_SAY = 160                # with the words around it, a line still fits a notice
+MAX_WORDS = 400
+MAX_SCRIPT = 20_000
+MAX_OUT = 4000               # of what a check printed, that a command is given
+MIN_EVERY, MAX_EVERY = 15, 7 * 24 * 3600
+EVERY = {"promise": 60, "watch": 300}      # seconds between two looks when nobody said
+PATH_EVERY = 600             # a folder is also looked at this often: a change while the check ran is not seen
+FARTHEST = 2 * 366 * 24 * 3600             # a promise for a time further off than this is a mistake
+LATE = 120.0                 # seconds after its time that a promise says it is late
+OWN_LATE = 600.0             # a watcher of Bombadil's own that does not want missed times: older than this is missed
+MAX_TIMES = 64               # times a watcher of Bombadil's own may hold; the nearest are kept
+FIRST_LOOK = 45.0            # seconds the first look may take (the check itself gets 30, see bin/bombadil-check)
+KEEP_LINES = 7 * 24 * 3600.0               # a line nobody has seen is said again for this long
+_TRIGGERS = ("timer", "path")
+
+
+class StandingError(Exception):
+    """Something asked of the registry that cannot be done, said as one plain sentence."""
+
+
+# -- words --
+
+def clean(text, limit: int) -> str:
+    """One line of printable text, as it is shown and as it is written into a unit file."""
+    s = plaintext.strip(" ".join(str(text if text is not None else "").split()))
+    return "".join(c for c in s if c.isprintable())[:limit].strip()
+
+
+def clock(epoch: float, now: float) -> str:
+    """A time as the pill says it: "17:00" today, "Tue 17:00" within a week, "3 Jan 17:00" beyond."""
+    then, today = datetime.fromtimestamp(epoch), datetime.fromtimestamp(now)
+    days = abs((then.date() - today.date()).days)
+    if days == 0:
+        return f"{then:%H:%M}"
+    return f"{then:%a %H:%M}" if days < 7 else f"{then.day} {then:%b %H:%M}"
+
+
+def slug_of(title: str) -> str:
+    """The title as part of a unit's name: "The ISO is done" becomes "the-iso-is-done"."""
+    plain = unicodedata.normalize("NFKD", title).encode("ascii", "ignore").decode().lower()
+    return re.sub(r"[^a-z0-9]+", "-", plain)[:MAX_SLUG].strip("-") or "item"
+
+
+def parse_at(text, now: float) -> float:
+    """When, from what the agent wrote: "17:00" (the next one), "2026-12-31 09:00" (this machine's time; an
+    offset is honoured), or "+90m", "+2h", "+3d" from now. Raises StandingError for anything else and for a time
+    that is past."""
+    s = " ".join(str(text if text is not None else "").split())
+    m = re.fullmatch(r"\+\s?(\d{1,6})\s?([smhd])\w*", s)
+    if m:
+        t = now + int(m[1]) * {"s": 1, "m": 60, "h": 3600, "d": 86400}[m[2]]
+    elif m := re.fullmatch(r"(\d{1,2}):(\d{2})", s):
+        if int(m[1]) > 23 or int(m[2]) > 59:
+            raise StandingError(f"{s} is not a time of day.")
+        then = datetime.fromtimestamp(now).replace(hour=int(m[1]), minute=int(m[2]), second=0, microsecond=0)
+        t = then.timestamp()
+        if t <= now:
+            t = (then + timedelta(days=1)).timestamp()
+    else:
+        try:
+            t = datetime.fromisoformat(s).timestamp()
+        except (ValueError, OverflowError, OSError):
+            raise StandingError(f"I cannot read the time {s[:40]!r}. Write it as 17:00, 2026-12-31 09:00 or "
+                                "+90m.") from None
+    if t <= now:
+        raise StandingError(f"{clock(t, now)} is already past; it is {clock(now, now)} now.")
+    if t - now > FARTHEST:
+        raise StandingError("That is more than two years away.")
+    return float(int(t))
+
+
+def names_line(lines: list[str]) -> str:
+    """New files as words: "a.pdf", "a.pdf and b.pdf", "a.pdf and 3 more"."""
+    names = [x.rstrip("/").rsplit("/", 1)[-1] for x in lines]
+    if len(names) <= 2:
+        return " and ".join(names)
+    return f"{names[0]} and {len(names) - 1} more"
+
+
+def how(item: "Item") -> str:
+    """How an item looks, in the list's words: "looks every 5 min, no AI"."""
+    if item.own:
+        return item.note
+    if item.due is not None:
+        return "tells you once, no AI"
+    if item.path:
+        looks = f"looks when {item.path.rstrip('/').rsplit('/', 1)[-1] or '/'} changes"
+    else:
+        looks = f"looks every {span(item.every or 0)}"
+    return looks + (" and tells you once" if item.kind == "promise" else "") + ", no AI"
+
+
+# -- unit files --
+
+def _esc(value) -> str:
+    """A value for the [X-Bombadil] section: one line, and no backslash, which would join it to the next."""
+    return str(value).replace("\\", "\\x5c")
+
+
+def _unesc(value: str) -> str:
+    return value.replace("\\x5c", "\\")
+
+
+def _arg(value) -> str:
+    """One argument of a unit's command line: quoted, with systemd's % and $ meaning themselves."""
+    s = str(value).replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%").replace("$", "$$")
+    return f'"{s}"'
+
+
+def _section(text: str, name: str = SECTION) -> dict[str, list[str]]:
+    """The keys of one section, each with all its values, in order."""
+    found: dict[str, list[str]] = {}
+    here = False
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith("["):
+            here = line == f"[{name}]"
+        elif here and line and line[0] not in "#;":
+            key, eq, value = line.partition("=")
+            if eq:
+                found.setdefault(key.strip(), []).append(value.strip())
+    return found
+
+
+@dataclass(frozen=True)
+class Item:
+    kind: str                    # promise or watch
+    slug: str
+    title: str                   # what the list calls it: "The ISO is done"
+    say: str = ""                # what the pill says; {out} is what the check printed
+    words: str = ""              # what the person typed when it was made
+    turn: int | None = None      # the turn that made it
+    made: float = 0.0
+    due: float | None = None     # a promise for a time: that time
+    every: int | None = None     # seconds between two looks
+    path: str = ""               # the folder or file whose changes start a look
+    checked: bool = False        # a script decides; else the time alone does
+    script: bool = False         # the agent wrote that script (else it is ours, for a path)
+    run: str = ""                # a command started as a background job when it comes true
+    own: bool = False            # ships with Bombadil: it has a function in agentd, no words, and no Stop
+    note: str = ""               # an own watcher's one line about itself
+    late: bool = True            # a time missed while the machine was off still counts
+    times: tuple[float, ...] = ()            # an own watcher's times
+    paused: bool = False
+    spoke: float | None = None   # when it last spoke
+    failing: float | None = None             # the check has not managed a look since then
+
+    @property
+    def name(self) -> str:
+        return f"{self.kind}-{self.slug}"
+
+
+class Added(NamedTuple):
+    """What `add` did: the item, or None when a promise was already true and there is nothing to wait for."""
+    item: Item | None
+    already: bool = False        # it is so right now
+    out: str = ""                # what the check printed when it was
+
+
+@dataclass(frozen=True)
+class Firing:
+    """An item that has come true: what to say about it."""
+    item: Item
+    at: float                    # when it came true
+    out: str = ""                # what the check printed
+    broken: str | None = None    # the check could not look any more: its last complaint
+    times: tuple[float, ...] = ()            # an own watcher's times that have come
+
+    def line(self, now: float) -> str:
+        """The one line. A promise for a time that has gone by says so."""
+        lines = [x.strip() for x in self.out.splitlines() if x.strip()]
+        found = (names_line(lines) if self.item.path and not self.item.script else lines[-1]) if lines else ""
+        text = self.item.say.replace("{out}", clean(found, 100)) if self.item.say else self.item.title
+        text = clean(text, 300)
+        due = self.item.due
+        if due is not None and now - due > LATE:
+            text = f"Late, this was for {clock(due, now)}: {text}"
+        return text
+
+
+# -- the check for a path --
+# Ours, so "tell me when something lands in Downloads" needs no script from the agent. Each prints the full path of
+# what it found, one a line. A file still being written (its time is a moment ago, or a browser's half download)
+# waits a little and is otherwise left for the next look: closing the file starts one.
+
+_LAND = """#!/bin/bash
+# What is new in a folder, since the last look. Written by Bombadil.
+folder={folder}
+list() {{
+    cd -- "$folder" 2>/dev/null || return 0
+    for f in *; do
+        [ -e "$f" ] || continue
+        case $f in *.part | *.crdownload | *.download | *.tmp | *.partial) continue ;; esac
+        printf '%s\\n' "$f"
+    done
+}}
+fresh() {{ [ $(($(date +%s) - $(stat -c %Y -- "$folder/$1" 2>/dev/null || echo 0))) -lt 2 ]; }}
+here=$PWD
+if [ ! -e seen ]; then list | LC_ALL=C sort > seen; exit 1; fi
+found=1
+now=$(list | LC_ALL=C sort)
+: > next
+while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    if LC_ALL=C grep -Fxq -- "$f" "$here/seen"; then printf '%s\\n' "$f" >> next; continue; fi
+    for _ in 1 2 3 4; do fresh "$f" || break; sleep 1; done
+    fresh "$f" && continue
+    printf '%s\\n' "$f" >> next
+    printf '%s\\n' "$folder/$f"
+    found=0
+done <<< "$now"
+mv -f next seen
+exit $found
+"""
+
+_FILE = """#!/bin/bash
+# Has a file appeared or changed, since the last look? Written by Bombadil.
+file={file}
+mark() {{ stat -c '%Y %s %i' -- "$file" 2>/dev/null || echo none; }}
+now=$(mark)
+if [ ! -e seen ]; then printf '%s\\n' "$now" > seen; exit 1; fi
+[ "$now" = "$(cat seen)" ] && exit 1
+for _ in 1 2 3 4 5; do
+    [ $(($(date +%s) - $(stat -c %Y -- "$file" 2>/dev/null || echo 0))) -lt 2 ] || break
+    sleep 1
+done
+now=$(mark)
+printf '%s\\n' "$now" > seen
+[ "$now" != none ] || exit 1
+printf '%s\\n' "$file"
+"""
+
+
+def path_check(path: str) -> str:
+    """The script that looks at a folder for new files, or at a file for a change."""
+    if os.path.isdir(path):
+        return _LAND.format(folder=shlex.quote(path))
+    return _FILE.format(file=shlex.quote(path))
+
+
+def _script(text: str) -> str:
+    """The agent's check as a file: a plain list of commands gets bash, a script keeps its own first line."""
+    text = text.replace("\r\n", "\n").strip("\n") + "\n"
+    return text if text.startswith("#!") else "#!/bin/bash\n" + text
+
+
+def _bin(name: str) -> str:
+    """Our own command, the checkout's when this runs from one (as launcher._bombadil does)."""
+    local = Path(__file__).resolve().parents[2] / "bin" / name
+    return str(local) if local.exists() else f"/usr/bin/{name}"
+
+
+class Standing:
+    """The items, as the unit files say. `runner` is subprocess.run or a test's stand-in."""
+
+    def __init__(self, units: Path | None = None, state: Path | None = None, runner=subprocess.run,
+                 clock_: Callable[[], float] = time.time):
+        self._units, self._state = units, state
+        self._run = runner
+        self.now = clock_
+        self._lock = threading.RLock()
+        self._lines_lock = threading.Lock()      # its own: agentd's loop drops a line and must not wait for systemd
+
+    @property
+    def units(self) -> Path:
+        return self._units or paths.user_units()
+
+    @property
+    def state(self) -> Path:
+        return self._state or paths.standing_dir()
+
+    def folder(self, name: str) -> Path:
+        if not _NAME_RE.fullmatch(name):
+            raise ValueError(f"not an item's name: {name!r}")
+        return self.state / name
+
+    def _unit(self, name: str, ext: str) -> Path:
+        if not _NAME_RE.fullmatch(name):
+            raise ValueError(f"not an item's name: {name!r}")
+        return self.units / f"bombadil-{name}.{ext}"
+
+    # -- reading --
+
+    def items(self) -> list[Item]:
+        """Everything kept, in the order it was made."""
+        with self._lock:
+            found = []
+            try:
+                files = sorted(self.units.glob("bombadil-*.service"))
+            except OSError:
+                return []
+            for f in files:
+                item = self.get(f.name[len("bombadil-"):-len(".service")])
+                if item is not None:
+                    found.append(item)
+            return sorted(found, key=lambda i: (i.own, i.made, i.name))
+
+    def get(self, name) -> Item | None:
+        """The item with this name, None for anything that is not one of ours."""
+        if not isinstance(name, str) or not _NAME_RE.fullmatch(name):
+            return None
+        try:
+            got = _section(self._unit(name, "service").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        if not got:
+            return None
+
+        def text(key: str) -> str:
+            return _unesc(got.get(key, [""])[-1])
+
+        def number(key: str) -> float | None:
+            try:
+                return float(text(key))
+            except ValueError:
+                return None
+        kind, _, slug = name.partition("-")
+        folder = self.folder(name)
+        every, turn = number("Every"), number("Turn")
+        return Item(kind=kind, slug=slug, title=clean(text("Title"), MAX_TITLE) or slug, say=text("Say"),
+                    words=text("Words"), turn=int(turn) if turn is not None else None, made=number("Made") or 0.0,
+                    due=number("Due"), every=int(every) if every is not None else None, path=text("Path"),
+                    checked=text("Checks") == "yes", script=text("Script") == "yes", run=text("Run"),
+                    own=text("Own") == "yes", note=text("Note"), late=text("Late") != "no",
+                    times=tuple(float(t) for t in text("Times").split() if t.isdigit()),
+                    paused=(folder / "paused").exists(), spoke=self._spoke(folder), failing=self._failing(folder))
+
+    @staticmethod
+    def _spoke(folder: Path) -> float | None:
+        try:
+            got = json.loads((folder / "last.json").read_text(encoding="utf-8"))
+            return float(got["at"])
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+
+    @staticmethod
+    def _failing(folder: Path) -> float | None:
+        """Since when the check could not look, once that is more than a passing thing (bin/bombadil-check)."""
+        try:
+            n, since, *told = (folder / "fails").read_text(encoding="utf-8").split()
+            return float(since) if int(n) >= 3 or told else None
+        except (OSError, ValueError):
+            return None
+
+    def find(self, words: str) -> list[Item]:
+        """The items somebody means by these words: the one with that name or title, else those whose title has
+        all of the words in it."""
+        said = " ".join(str(words or "").lower().split())
+        if not said:
+            return []
+        items = self.items()
+        exact = [i for i in items if said in (i.name, i.slug, i.title.lower())]
+        if exact:
+            return exact
+        want = set(re.findall(r"\w+", said))
+        return [i for i in items if want and want <= set(re.findall(r"\w+", i.title.lower()))]
+
+    # -- making --
+
+    def add(self, kind: str, title, say="", *, at=None, check=None, every=None, path=None, run=None, words="",
+            turn: int | None = None) -> Added:
+        """Keep a promise or a watcher. Raises StandingError, in a plain sentence, when it cannot."""
+        if kind not in KINDS:
+            raise StandingError(f"There is no {str(kind)[:20]!r} to keep. It is a promise or a watcher.")
+        now = self.now()
+        title, say, run = clean(title, MAX_TITLE), clean(say, MAX_SAY), str(run or "").strip()
+        if not title:
+            raise StandingError("Give it a short name for the user's list, like “The ISO is done”.")
+        if len(run) > MAX_SCRIPT or "\x00" in run:
+            raise StandingError("The command to run is too long; put it in a script and run that.")
+        script = str(check or "").strip()
+        if len(script) > MAX_SCRIPT or "\x00" in script:
+            raise StandingError("The check is too long; put it in a script and call that.")
+        due = None
+        if at not in (None, ""):
+            if kind == "watch":
+                raise StandingError("A watcher stays, so it has no time of its own. For one time, make a promise.")
+            if script or path:
+                raise StandingError("Give a time, or something to check or a path to watch, not both.")
+            due = parse_at(at, now)
+        elif not script and not path:
+            raise StandingError("Say when: " + ("a time (at), " if kind == "promise" else "")
+                                + "a check to run, or a path to watch.")
+        where = self._path(path) if path else ""
+        seconds = None if due is not None else self._every(kind, every, bool(where))
+        with self._lock:
+            kept = [i for i in self.items() if not i.own]
+            if len(kept) >= MAX_ITEMS:
+                raise StandingError(f"{MAX_ITEMS} promises and watchers are kept already. Stop one first.")
+            if kind == "watch" and any(i.kind == "watch" and i.title.lower() == title.lower() for i in kept):
+                raise StandingError(f"There is already a watcher called {title}. Stop it first, or pick another name.")
+            item = Item(kind=kind, slug=self._free(kind, title), title=title, say=say, words=clean(words, MAX_WORDS),
+                        turn=turn, made=float(int(now)), due=due, every=seconds, path=where,
+                        checked=due is None, script=bool(script), run=run)
+            folder = self.folder(item.name)      # it holds the name from here on
+            try:
+                folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+                if item.checked:
+                    self._write(folder / "check", _script(script) if script else path_check(where), 0o700)
+            except OSError as e:
+                self._forget(item.name)
+                raise StandingError(f"Could not keep it: {e.strerror or e}.") from None
+        try:
+            # Without the lock: a look may take half a minute, and other items come true meanwhile.
+            true, out = self._first(item) if item.checked else (False, "")
+            if true and kind == "promise":
+                with self._lock:
+                    self._forget(item.name)
+                return Added(None, True, out)
+            with self._lock:
+                self._install(item)
+        except StandingError:
+            with self._lock:
+                self._forget(item.name)
+            raise
+        return Added(item, true, out if true else "")
+
+    def _path(self, path) -> str:
+        p = Path(str(path)).expanduser()
+        if not p.is_absolute():
+            raise StandingError(f"{str(path)[:80]} is not a full path.")
+        text = str(p)
+        if any(not c.isprintable() for c in text):
+            raise StandingError("That path has characters in it that cannot be watched.")
+        return text
+
+    @staticmethod
+    def _every(kind: str, every, path: bool) -> int:
+        if every in (None, "", 0):
+            return PATH_EVERY if path else EVERY[kind]
+        try:
+            n = int(float(every))
+        except (TypeError, ValueError, OverflowError):
+            raise StandingError("How often to look is a number of seconds.") from None
+        if not MIN_EVERY <= n <= MAX_EVERY:
+            raise StandingError(f"It can look every {MIN_EVERY} seconds at the most often, and once in 7 days at the "
+                                "least.")
+        return n
+
+    def _free(self, kind: str, title: str) -> str:
+        slug = base = slug_of(title)
+        n = 1
+        while self._unit(f"{kind}-{slug}", "service").exists() or self.folder(f"{kind}-{slug}").exists():
+            n += 1
+            slug = f"{base[:MAX_SLUG - 4].strip('-')}-{n}"
+        return slug
+
+    def _first(self, item: Item) -> tuple[bool, str]:
+        """Look once while it is set up, in a unit of its own as every later look will be: is it already so? A
+        check that does not work is the agent's to mend now, not something to find out at night."""
+        argv = ["systemd-run", "--user", "--quiet", "--wait", "--pipe", "--collect", "-p", "NoNewPrivileges=yes",
+                _bin("bombadil-check"), "--first", str(self.folder(item.name))]
+        try:
+            r = self._run(argv, capture_output=True, text=True, timeout=FIRST_LOOK, check=False,
+                          stdin=subprocess.DEVNULL)
+        except (OSError, subprocess.SubprocessError) as e:
+            raise StandingError(f"Could not try the check: {_why(e)}.") from None
+        out = str(r.stdout or "").strip()
+        if r.returncode in (0, 1):
+            return r.returncode == 0, out[:MAX_OUT]
+        said = _said(r)
+        why = {124: "it took longer than 30 seconds", 126: "it cannot be run", 127: "a command in it was not found"}
+        raise StandingError(f"The check does not work: {why.get(r.returncode, f'it ended with {r.returncode}')}"
+                            + (f" ({said})" if said and not said.startswith("systemd said") else "")
+                            + ". It must end with 0 when it is so and 1 when it is not.")
+
+    # -- writing the units --
+
+    @staticmethod
+    def _write(path: Path, text: str, mode: int = 0o644):
+        """All or nothing, with the mode it has to have (systemd complains about a unit others can write)."""
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + ".tmp")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+
+    def service_text(self, item: Item) -> str:
+        """The .service: the check decides whether agentd is told, and [X-Bombadil] says what this is."""
+        folder = self.folder(item.name)
+        keys = [("Title", item.title), ("Say", item.say), ("Words", item.words), ("Note", item.note),
+                ("Turn", item.turn), ("Made", int(item.made)),
+                ("Due", int(item.due) if item.due is not None else None), ("Every", item.every), ("Path", item.path),
+                ("Checks", "yes" if item.checked else None), ("Script", "yes" if item.script else None),
+                ("Run", " ".join(item.run.split()) if item.run and "\n" not in item.run else None),
+                ("Own", "yes" if item.own else None), ("Late", "no" if not item.late else None),
+                ("Times", " ".join(str(int(t)) for t in item.times) or None), ("Model", "no")]
+        what = {"promise": "tell the user once", "watch": "watch for the user"}[item.kind]
+        lines = ["# Bombadil wrote this. Type “autopilot” in the pill to pause or stop it.",
+                 "[Unit]",
+                 f"Description=Bombadil, {what}: {item.title.replace('%', '%%').replace(chr(92), '/')}",
+                 "StartLimitIntervalSec=0",
+                 "",
+                 "[Service]",
+                 "Type=oneshot",
+                 "TimeoutStartSec=90",
+                 "NoNewPrivileges=yes",
+                 "Nice=10"]
+        # A checkout or a test keeps its things elsewhere, and what the unit starts has to know where.
+        for var in ("BOMBADIL_RUNTIME", "BOMBADIL_SOCKET", "BOMBADIL_STATE", "BOMBADIL_UNITS"):
+            if os.environ.get(var):
+                lines.append(f"Environment={_arg(var + '=' + os.environ[var]).replace('$$', '$')}")
+        if item.checked:
+            lines.append(f"ExecCondition={_arg(_bin('bombadil-check'))} {_arg(folder)}")
+        lines += [f"ExecStart={_arg(_bin('bombadil'))} autopilot fire {item.name}", "", f"[{SECTION}]"]
+        lines += [f"{key}={_esc(value)}" for key, value in keys if value not in (None, "")]
+        return "\n".join(lines) + "\n"
+
+    def trigger_texts(self, item: Item) -> dict[str, str]:
+        """The units that start the .service, by extension."""
+        head = "# Bombadil wrote this. Type “autopilot” in the pill to pause or stop it.\n[Unit]\n" \
+               f"Description=Bombadil, when to look: {item.title.replace('%', '%%').replace(chr(92), '/')}\n\n"
+        out = {}
+        times = [item.due] if item.due is not None else list(item.times)
+        if times:
+            # Persistent: a time that went by while the machine was off is caught up with at the next sign-in.
+            out["timer"] = head + "[Timer]\n" + "".join(f"OnCalendar=@{int(t)}\n" for t in times) \
+                + f"Persistent={'yes' if item.late else 'no'}\nAccuracySec=1s\n\n[Install]\nWantedBy=timers.target\n"
+        elif item.every is not None:
+            # From the end of one look to the start of the next, so a slow look is never on top of another.
+            slack = max(1, min(60, item.every // 10))
+            soon = 1 if item.path else min(30, item.every)       # at sign-in too: what came while it was off is seen
+            out["timer"] = head + f"[Timer]\nOnActiveSec={soon}\nOnUnitInactiveSec={item.every}\n" \
+                + f"AccuracySec={slack}s\n\n[Install]\nWantedBy=timers.target\n"
+        if item.path:
+            out["path"] = head + f"[Path]\nPathChanged={item.path.replace('%', '%%')}\n\n" \
+                                 "[Install]\nWantedBy=paths.target\n"
+        return out
+
+    def _systemctl(self, *args: str) -> tuple[bool, str]:
+        """One `systemctl --user` call: did it work, and what it said when it did not."""
+        try:
+            r = self._run(["systemctl", "--user", *args], capture_output=True, text=True, timeout=CALL_TIMEOUT,
+                          check=False)
+        except (OSError, subprocess.SubprocessError) as e:
+            return False, _why(e)
+        return r.returncode == 0, "" if r.returncode == 0 else _said(r)
+
+    def _triggers(self, name: str) -> list[str]:
+        """The units of an item that start it, as they are on the disk."""
+        return [f"bombadil-{name}.{ext}" for ext in _TRIGGERS if self._unit(name, ext).exists()]
+
+    def _install(self, item: Item, start: bool = True):
+        """Write the units and start waiting. Anything half made is the caller's to forget."""
+        texts = self.trigger_texts(item)
+        if item.run and "\n" in item.run:
+            self._write(self.folder(item.name) / "run", item.run + "\n", 0o600)
+        try:
+            self._write(self._unit(item.name, "service"), self.service_text(item))
+            for ext in _TRIGGERS:
+                if ext in texts:
+                    self._write(self._unit(item.name, ext), texts[ext])
+                else:
+                    self._unit(item.name, ext).unlink(missing_ok=True)
+        except OSError as e:
+            raise StandingError(f"Could not keep it: {e.strerror or e}.") from None
+        ok, why = self._systemctl("daemon-reload")
+        if ok and start and texts:
+            ok, why = self._systemctl("enable", "--now", *self._triggers(item.name))
+        if not ok:
+            raise StandingError(f"Could not keep it: {why}.")
+
+    def _forget(self, name: str):
+        """Take an item away: its units, what systemd remembers of them, and its folder."""
+        triggers = self._triggers(name)
+        if triggers:
+            self._systemctl("disable", "--now", *triggers)
+            timers = [t for t in triggers if t.endswith(".timer")]
+            if timers:
+                self._systemctl("clean", "--what=state", *timers)   # when it last ran, kept for Persistent=
+        had = self._unit(name, "service").exists()
+        for ext in ("service", *_TRIGGERS):
+            try:
+                self._unit(name, ext).unlink()
+            except OSError:
+                pass
+        if had or triggers:
+            self._systemctl("daemon-reload")
+            self._systemctl("reset-failed", f"bombadil-{name}.service")   # says no when nothing failed: fine
+        folder = self.folder(name)
+        try:
+            for f in folder.iterdir():
+                f.unlink()
+            folder.rmdir()
+        except OSError as e:
+            if folder.exists():
+                print(f"standing: could not clear {folder}: {e}", file=sys.stderr)
+
+    # -- pausing and stopping --
+
+    def pause(self, name) -> Item | None:
+        """Stop looking until `resume`. It holds over a restart."""
+        with self._lock:
+            item = self.get(name)
+            if item is None or item.paused:
+                return item
+            triggers = self._triggers(item.name)
+            if triggers:
+                ok, why = self._systemctl("disable", "--now", *triggers)
+                if not ok:
+                    raise StandingError(f"Could not pause {item.title}: {why}.")
+            self._write(self.folder(item.name) / "paused", f"{int(self.now())}\n", 0o600)
+            return replace(item, paused=True)
+
+    def resume(self, name) -> Item | None:
+        """Look again. A promise whose time went by while it was paused speaks now, and says it is late."""
+        with self._lock:
+            item = self.get(name)
+            if item is None or not item.paused:
+                return item
+            folder = self.folder(item.name)
+            # Files that came while a watcher was paused are not news; what a promise is for still is.
+            for f in ("fails", "broken", *(("seen",) if item.kind == "watch" else ()), "paused"):
+                (folder / f).unlink(missing_ok=True)
+            triggers = self._triggers(item.name)
+            if triggers:
+                ok, why = self._systemctl("enable", "--now", *triggers)
+                if not ok:
+                    self._write(folder / "paused", f"{int(self.now())}\n", 0o600)
+                    raise StandingError(f"Could not start {item.title} again: {why}.")
+                if item.checked:        # look now: what is there from here on is what is new
+                    self._systemctl("start", "--no-block", f"bombadil-{item.name}.service")
+            return replace(item, paused=False)
+
+    def remove(self, name) -> Item | None:
+        """Stop it for good. What ships with Bombadil is paused instead: it would be back tomorrow otherwise."""
+        with self._lock:
+            item = self.get(name)
+            if item is None:
+                return None
+            if item.own:
+                return self.pause(name)
+            self._forget(item.name)
+            return item
+
+    # -- what ships with Bombadil --
+
+    def own(self, slug: str, title: str, note: str = "", late: bool = False) -> Item:
+        """What an own watcher is, before it has any times. Its file is written by `schedule`."""
+        if not _SLUG_RE.fullmatch(slug) or len(slug) > MAX_SLUG:
+            raise ValueError(f"not a slug: {slug!r}")
+        return Item(kind="watch", slug=slug, title=clean(title, MAX_TITLE), note=clean(note, MAX_TITLE), own=True,
+                    late=late)
+
+    def schedule(self, item: Item, times) -> Item:
+        """Give an own watcher the times it fires at, instead of the ones it had. Doing it again with the same
+        times does nothing, and a pause stays a pause: new times are written and not started."""
+        now = self.now()
+        ahead = tuple(sorted({float(int(t)) for t in times if t > now})[:MAX_TIMES])
+        with self._lock:
+            before = self.get(item.name)
+            if before is not None and not before.own:
+                raise StandingError(f"The user has a watcher of their own called {item.name}.")
+            # A time that has just come may still be on its way to agentd, and stays until it is told.
+            waiting = tuple(t for t in (before.times if before else ()) if now - OWN_LATE < t <= now
+                            and t > (before.spoke or 0))
+            new = replace(item, times=tuple(sorted({*waiting, *ahead})),
+                          made=before.made if before else float(int(now)), paused=before.paused if before else False)
+            if before is not None and before.times == new.times and self.service_text(
+                    replace(new, spoke=before.spoke)) == self._read_unit(new.name):
+                return before
+            if before is not None and not before.paused and self._triggers(new.name):
+                self._systemctl(*(("stop",) if new.times else ("disable", "--now")), *self._triggers(new.name))
+            self._install(new, start=not new.paused)
+            return new
+
+    def _read_unit(self, name: str) -> str:
+        try:
+            return self._unit(name, "service").read_text(encoding="utf-8")
+        except OSError:
+            return ""
+
+    # -- coming true --
+
+    def mark_due(self, name) -> bool:
+        """`bombadil autopilot fire`: leave word that this has come true. agentd takes it from there, now or when it
+        starts."""
+        if self.get(name) is None:
+            return False
+        self._write(self.folder(name) / "due", f"{int(self.now())}\n", 0o600)
+        return True
+
+    def due(self) -> list[str]:
+        """The names of the items that have come true and that nobody has taken yet, oldest first."""
+        found = []
+        try:
+            for f in self.state.glob("*/due"):
+                if _NAME_RE.fullmatch(f.parent.name):
+                    found.append((f.stat().st_mtime, f.parent.name))
+        except OSError:
+            pass
+        return [name for _, name in sorted(found)]
+
+    def take(self, name: str) -> Firing | None:
+        """What has come true, once: a second call finds nothing. The item itself stays as it was; what becomes
+        of it (a promise is kept and gone) is `done`'s, after the line is safe."""
+        with self._lock:
+            folder = self.folder(name)
+            try:
+                at = float((folder / "due").read_text(encoding="utf-8").strip() or 0)
+            except ValueError:
+                at = self.now()
+            except OSError:
+                return None
+            item = self.get(name)
+            if item is None or item.paused:
+                (folder / "due").unlink(missing_ok=True)
+                return None
+
+            def read(f: str) -> str | None:
+                try:
+                    return (folder / f).read_text(encoding="utf-8", errors="replace")[-MAX_OUT:]
+                except OSError:
+                    return None
+            times = ()
+            if item.own:
+                since = item.spoke or item.made
+                times = tuple(t for t in item.times if since < t <= at + 1 and (item.late or at - t <= OWN_LATE))
+            if item.run == "" and (run := read("run")):
+                item = replace(item, run=run.strip())
+            broken = read("broken")
+            return Firing(item, at, out=(read("said") or "").strip() if item.checked else "",
+                          broken=clean(broken, 200) if broken is not None else None, times=times)
+
+    def done(self, firing: Firing):
+        """It was said (or its line is on the disk): a promise is over, a watcher goes on."""
+        with self._lock:
+            name = firing.item.name
+            if firing.item.kind == "promise" and firing.broken is None:
+                self._forget(name)
+                return
+            folder = self.folder(name)
+            if folder.exists():
+                if firing.broken is None:
+                    self._write(folder / "last.json", json.dumps({"at": firing.at}), 0o600)
+                for f in ("broken", "due"):      # `due` last: until it is gone, the check does not look again
+                    (folder / f).unlink(missing_ok=True)
+
+    # -- lines nobody has seen --
+    # A notice lives in agentd's memory. A promise's line is what the person asked for, so it is on the disk until
+    # they put it away: a restart in between says it again.
+
+    def _lines_file(self) -> Path:
+        return self.state / "lines.json"
+
+    def lines(self) -> dict[str, dict]:
+        """The lines not put away yet, by item: {line, at, open}, `open` being a file the line is about or ""."""
+        with self._lines_lock:
+            return self._read_lines()
+
+    def _read_lines(self) -> dict[str, dict]:
+        try:
+            got = json.loads(self._lines_file().read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        old = self.now() - KEEP_LINES
+        return {k: {"line": v["line"], "at": v["at"], "open": str(v.get("open") or "")} for k, v in got.items()
+                if isinstance(v, dict) and isinstance(v.get("line"), str) and isinstance(v.get("at"), (int, float))
+                and v["at"] > old and _NAME_RE.fullmatch(k)} if isinstance(got, dict) else {}
+
+    def keep_line(self, name: str, line: str, at: float, opens: str = ""):
+        with self._lines_lock:
+            self._save_lines({**self._read_lines(), name: {"line": line, "at": at, "open": opens}})
+
+    def drop_line(self, name: str):
+        with self._lines_lock:
+            lines = self._read_lines()
+            if lines.pop(name, None) is not None:
+                self._save_lines(lines)
+
+    def _save_lines(self, lines: dict):
+        try:
+            self._write(self._lines_file(), json.dumps(lines), 0o600)
+        except OSError as e:
+            print(f"standing: could not save the lines: {e}", file=sys.stderr)
+
+    # -- when --
+
+    def next_times(self) -> dict[str, float]:
+        """When systemd will start each item next, by name. Empty when it cannot be asked."""
+        try:
+            r = self._run(["systemctl", "--user", "list-timers", "--all", "-o", "json", "bombadil-promise-*",
+                           "bombadil-watch-*"], capture_output=True, text=True, timeout=CALL_TIMEOUT, check=False)
+            rows = json.loads(r.stdout or "[]")
+        except (OSError, subprocess.SubprocessError, ValueError):
+            return {}
+        out = {}
+        for row in rows if isinstance(rows, list) else []:
+            m = re.fullmatch(r"bombadil-(.+)\.timer", str(row.get("unit") if isinstance(row, dict) else ""))
+            if m and isinstance(row.get("next"), (int, float)) and row["next"]:
+                out[m[1]] = row["next"] / 1e6
+        return out

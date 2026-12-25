@@ -82,6 +82,16 @@ TIPS_COMMANDS = {
     "tips": ["tips", "the tips", "open tips", "show tips", "open the tips", "show the tips", "what can you do",
              "what can I ask", "help"],
 }
+# The one list of what runs on its own (autopilot.py); agentd draws it. "pause", "resume" and "stop" with the name
+# of something in that list act on it (`_kept_action`); with any other word they are for the agent.
+AUTOPILOT_COMMANDS = {
+    "autopilot": ["autopilot", "the autopilot", "open autopilot", "show autopilot", "what are you watching",
+                  "what are you watching for me", "what runs on its own", "what is running on its own",
+                  "what do you do on your own", "promises", "my promises", "what did you promise", "reminders",
+                  "my reminders", "watchers", "my watchers"],
+}
+KEPT_VERBS = ((("pause",), "pause"), (("resume", "unpause"), "resume"),
+              (("stop watching", "stop", "forget", "cancel"), "stop"))
 # Signing in to the AI, and switching which AI runs the machine; agentd does these itself.
 SIGNIN_WORDS = ["sign in", "log in", "login", "signin", "sign in again", "log in again", "sign me in",
                 "log me in"]
@@ -357,7 +367,8 @@ def _fixed_word(t: str) -> bool:
     """Is this text one of Bombadil's own words: a model, the brain's, Tips, Mail, a panel? A project or a
     session named like one never stands in for it ("open mail" opens Mail whatever ~/Projects holds);
     its own form, "claude mail", still names the project."""
-    if any(_lookup(t, table) is not None for table in (MODEL_WORDS, BRAIN_COMMANDS, TIPS_COMMANDS)):
+    if any(_lookup(t, table) is not None for table in (MODEL_WORDS, BRAIN_COMMANDS, TIPS_COMMANDS,
+                                                             AUTOPILOT_COMMANDS)):
         return True
     for verbs in (OPEN_VERBS, CLOSE_VERBS, HIDE_VERBS, ()):
         word = _strip_verb(t, verbs) if verbs else t.removeprefix("the ")
@@ -366,10 +377,23 @@ def _fixed_word(t: str) -> bool:
     return False
 
 
-def match(text: str, app_list: list | None = None, dev_names=None, busy: bool = False) -> Action | None:
+def _kept_action(t: str, kept) -> Action | None:
+    """"stop watching new PDFs", "pause iso download" -> that promise or watcher, by its whole name. `kept` is
+    (name, title) of each (autopilot.Autopilot.names); two with one title are for the agent to ask about."""
+    for verbs, verb in KEPT_VERBS:
+        word = _strip_verb(t, verbs)
+        key = _title_key(word) if word else ""       # without its "the", so a title loses its own too
+        found = [(name, title) for name, title in kept
+                 if key and key in (_title_key(normalize(title)).removeprefix("the "), name)]
+        if len(found) == 1:
+            return Action("kept", found[0][0], verb, found[0][1])
+    return None
+
+
+def match(text: str, app_list: list | None = None, dev_names=None, busy: bool = False, kept=()) -> Action | None:
     """The local action for exactly this text, or None to send it to the agent. `dev_names`
     (agentd's dev.Dev) adds the coding sessions' words. `busy`: a turn is running, so a bare "why"
-    asks about its current step."""
+    asks about its current step. `kept`: the promises and watchers, for "stop" and a name."""
     raw = str(text).strip()
     if not raw or raw.startswith("!"):
         return None   # "!cmd" is a shell command, whatever follows the "!"
@@ -404,6 +428,8 @@ def match(text: str, app_list: list | None = None, dev_names=None, busy: bool = 
             if target:
                 return Action("rest", target, verb, REST_TITLES[target])
     cmd = _lookup(t, CORE_COMMANDS) if plain else None
+    if not cmd and kept and (mine := _kept_action(t, kept)) is not None:
+        return mine      # after "stop" and the machine's own words, before anything an app or a project is called
     if cmd:
         if cmd in ("restart", "shutdown", "desk", "widgets") and raw.endswith("?"):
             return None   # "restart?" asks, it does not tell
@@ -421,6 +447,8 @@ def match(text: str, app_list: list | None = None, dev_names=None, busy: bool = 
     tips = _lookup(t, TIPS_COMMANDS) if plain else None
     if tips:
         return Action(tips, title="Tips")
+    if plain and _lookup(t, AUTOPILOT_COMMANDS):
+        return Action("autopilot", title="Autopilot")
     connect = _connect_action(apostrophe) if apostrophe.isascii() else None
     if connect is not None:
         return connect
@@ -523,7 +551,7 @@ def entries(app_list: list | None = None, dev_names=None) -> list[dict]:
         if w in APP_WIDGETS and match(f"show {words[0]}", []) is None:
             entry["open"] = False
         out.append(entry)
-    for table in (CORE_COMMANDS, BRAIN_COMMANDS, TIPS_COMMANDS, UTILITY_COMMANDS):
+    for table in (CORE_COMMANDS, BRAIN_COMMANDS, TIPS_COMMANDS, AUTOPILOT_COMMANDS, UTILITY_COMMANDS):
         out += [{"name": c, "title": words[0].capitalize(), "kind": "command", "words": words[:1]}
                 for c, words in table.items() if c not in NO_COMPLETE]
     out.append({"name": "signin", "title": "Sign in", "kind": "command", "words": ["sign in"]})

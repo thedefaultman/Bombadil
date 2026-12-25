@@ -1,0 +1,72 @@
+#!/bin/bash
+# bombadil-check FOLDER          one look for a promise or a watcher: exit 0 when the user should be told now, 1 when not
+# bombadil-check --first FOLDER  the look made while it is set up: print what the check printed, exit as the check did
+#
+# The ExecCondition of the units standing.py writes, so a look that finds nothing is this one small process: no
+# Python and no AI. FOLDER is the item's own (~/.local/state/bombadil/standing/<kind>-<slug>) and holds `check`, the
+# script that looks. It ends with 0 when it is so, 1 when it is not, and anything else means it could not look.
+#
+# A promise speaks the first time it is so. A watcher speaks when it becomes so, and again when what the check prints
+# is not what it printed when it last spoke. `was` and `said` keep that. A check that cannot look is tried again
+# quietly, as a laptop is often offline. One that cannot run at all, or that has not managed a look for a day, leaves
+# `broken` once, and then the user is told that; it goes on being tried.
+set -u
+umask 077
+first=
+if [ "${1-}" = --first ]; then first=1; shift; fi
+if [ $# -ne 1 ] || ! cd -- "$1" 2>/dev/null; then
+    echo "usage: bombadil-check [--first] FOLDER" >&2
+    exit 2
+fi
+name=${PWD##*/}
+
+if [ -z "$first" ]; then
+    [ -e paused ] || [ -e due ] && exit 1   # not looking, or agentd has not read the last one yet
+fi
+
+# A look ends in 30 seconds, and nothing it writes grows past 20 MB. `timeout` ends what the check started, too.
+( ulimit -f 20480; exec timeout -k 2 30 ./check ) > out.new 2> err.new < /dev/null
+rc=$?
+tail -c 4000 out.new > out.cut && mv -f out.cut out.new
+
+if [ -n "$first" ]; then
+    cat out.new
+    tail -n 3 err.new >&2
+    # How it is now is what a watcher's next look is compared with.
+    [ "$rc" -eq 0 ] && mv -f out.new said
+    [ "$rc" -le 1 ] && echo "$rc" > was
+    rm -f out.new err.new
+    exit "$rc"
+fi
+
+case $rc in
+0)
+    rm -f fails
+    case $name in
+    watch-*)
+        if [ "$(cat was 2>/dev/null)" = 0 ] && [ "$(cat out.new)" = "$(cat said 2>/dev/null)" ]; then
+            rm -f out.new err.new
+            exit 1
+        fi ;;
+    esac
+    mv -f out.new said
+    echo 0 > was
+    rm -f err.new
+    exit 0 ;;
+1)
+    rm -f fails out.new err.new
+    echo 1 > was
+    exit 1 ;;
+esac
+
+now=$(date +%s)
+n=0 since=$now told=
+[ -r fails ] && read -r n since told < fails
+n=$((n + 1))
+if [ -z "$told" ] && { { [ "$rc" -eq 126 ] || [ "$rc" -eq 127 ]; } && [ "$n" -ge 2 ] || [ $((now - since)) -ge 86400 ]; }; then
+    tail -n 1 err.new > broken
+    echo "$n $since told" > fails
+    exit 0
+fi
+echo "$n $since $told" > fails
+exit 1

@@ -60,6 +60,12 @@ Client -> daemon:  {"type": "prompt", "text": "..."}   a turn, or a launcher wor
                    {"type": "job-tool", "id": s, "turn": n, "op": "start"|"list"|"stop", "title": ...,
                     "command": ..., "kind": "job"|"watch", "seconds": n, "job": id}
                                                         the os-mcp `job` tool; answered with job-result
+                   {"type": "standing-tool", "id": s, "turn": n, "op": "promise"|"watch"|"list"|"pause"|
+                    "resume"|"stop", "name"?, "title"?, "say"?, "at"?, "check"?, "every"?, "path"?, "run"?}
+                                                        the os-mcp promise, set_watcher and autopilot tools;
+                                                        answered with standing-result
+                   {"type": "standing-fire"}            a promise or a watcher came true (`bombadil autopilot
+                                                        fire`, from its systemd unit); agentd reads which
                    {"type": "mail-tool", "id": s, "turn": n, "op": "search"|"read"|"draft"|"mark"|"show",
                     ...}                                the os-mcp mail tools; answered with mail-result
                    {"type": "press", "kind": "mail", "id": draft, "fingerprint": fp, "again"?: true}
@@ -73,7 +79,8 @@ Client -> daemon:  {"type": "prompt", "text": "..."}   a turn, or a launcher wor
                    {"type": "proposal", "op": "open"|"edit"|"shown"|"discard", ...}
                                                         the box of a reply or a task on a card (proposals.py)
                    {"type": "card_action", "card": id, "row"?: id, "action": "open"|"disconnect"|"connect"|
-                    "copy_open"|"dismiss"}              a button on a card or on one of its rows
+                    "copy_open"|"dismiss"|"pause"|"resume"|"stop"}
+                                                        a button on a card or on one of its rows
                    {"type": "notification", "id": n, "app", "summary", "body", "urgency", "icon", "actions"}
                                                         from the bar's notification server (notifications.py)
                    {"type": "notice_action", "id": n, "action": "open"}  a chip on a notice
@@ -120,6 +127,8 @@ Daemon -> clients: {"type": "event", "kind": "turn_start"|"snapshot"|"status"|"t
                                                         the jobs table: to whoever asks, and on change
                    {"type": "job-result", "id": s, "ok": bool, "text": "..."}
                                                         the answer to a job-tool, to its sender only
+                   {"type": "standing-result", "id": s, "ok": bool, "text": "..."}
+                                                        the answer to a standing-tool, to its sender only
                    {"type": "mail-result", "id": s, "ok": bool, "text": "..."}
                                                         the answer to a mail-tool, to its sender only
                    {"type": "press_result", "kind", "id", "ok": bool, "line": "...", "code": "",
@@ -208,6 +217,13 @@ neither. While the table has anything in it agentd looks at it every JOBS_POLL s
 the table when it changes, and when a job ends says one line in the pill (a "local" event with no
 turn) and tells the next turn's prompt.
 
+Promises and watchers ("tell me when ...", "tell me whenever ...") outlive agentd and a restart: standing.py keeps
+each as systemd user units in the person's home, which look and wait without agentd and without a model. When one
+comes true its unit leaves word in the item's folder and sends `standing-fire`; agentd reads the folders then, and
+once at its start, and says each as a notice that stays until it is put away (autopilot.py). The standing-tool
+keeps one only in the turn that is running. "autopilot" draws a list card (id "autopilot") of these and the
+running jobs, whose rows are paused, resumed and stopped with card_action or by name, with no model.
+
 The Machine card is one message, {"type": "machine", "present", "asked", "calm", "why", "strip", "rows"}
 (vitals.py has the whole shape). agentd samples the machine (vitals.py) only while a bar is connected and the
 desk has not put Machine away: every few seconds when calm, every second while the card is up or something
@@ -261,6 +277,7 @@ thread, never waited for, and a brain that is slow, down or broken costs the tur
 """
 
 import asyncio
+import functools
 import json
 import os
 import re
@@ -274,8 +291,9 @@ import urllib.parse
 from dataclasses import replace
 from pathlib import Path
 
-from . import (browser, cards, config, dev, finder, homefix, hypr, launcher, narrate, notifications, outbox, paths, procs,
-               providers, rest, signin, snapshots, sysmap, version, voice, watch)
+from . import (autopilot, browser, cards, config, dev, finder, homefix, hypr, launcher, narrate, notifications, outbox,
+               paths, procs, providers, rest, signin, snapshots, sysmap, version, voice, watch)
+from .autopilot import Autopilot
 from .away import Away
 from .brain import client as brain_client
 from .connect import cardmake as connect_cards
@@ -289,6 +307,7 @@ from .mail import tools as mail_tools
 from .mail import watch as mail_watch
 from .notices import Notices, one_line
 from .proposals import ProposalError, is_empty
+from .standing import Standing
 from .tips import BANG, Tips, job_keys, local_keys, read_facts, tool_keys
 from .vitals import Vitals
 
@@ -379,7 +398,7 @@ class AgentD:
                  stopper: procs.Stopper | None = None, explain: str = "normal", desk: Desk | None = None,
                  jobs: Jobs | None = None, chosen: bool = True, auto_signin: bool = False, panel=None,
                  vitals: Vitals | None = None, sessions: dev.Dev | None = None, away: Away | None = None,
-                 tips: Tips | None = None):
+                 tips: Tips | None = None, standing: Standing | None = None):
         self.provider = provider
         self.explain = explain                      # brief | normal | teach: at brief no receipts
         self.snaps = snaps or snapshots.Snapshots()
@@ -494,6 +513,14 @@ class AgentD:
         self._connect_watch = connect_watch.Watch(self.connect_says.push)
         self.notifier = notifications.Notifier(self.notices, self._enqueue_all, self._connect_card)
         self._open_card: dict | None = None         # the message, task or list card the bar was last given, as made
+        # Promises and watchers (standing.py keeps them as systemd units): the lines they say, and the one list of
+        # what runs on its own.
+        self.autopilot = Autopilot(
+            standing or Standing(), self.jobs, self.notices, card=self._connect_card, is_open=self._card_is_open,
+            say=self._autopilot_say, note=self._tell, log=self._log_line,
+            ask=functools.partial(self._ask_as, "autopilot"), open_path=functools.partial(self.open_thing, "path"),
+            job=self._autopilot_job, stop_job=self._autopilot_stop_job, view=self._autopilot_view,
+            why_job=self._jobs_why)
         # The machine's readings. BOMBADIL_VITALS=0 turns the card off (the tests do, so nothing reads /proc).
         self.vitals = vitals if vitals is not None else (Vitals() if os.environ.get("BOMBADIL_VITALS") != "0"
                                                          else None)
@@ -594,6 +621,7 @@ class AgentD:
                                                   self._follow_focus())]
         self._background(self.check_access(start=self.auto_signin))
         self._jobs_kick()   # what a restarted agentd finds still running is counted again
+        self._background(self.autopilot.start())   # what came true while agentd was not here is said now
         async with server:
             try:
                 await server.serve_forever()
@@ -772,6 +800,10 @@ class AgentD:
             await self._away_op(msg, writer)
         elif t == "job-tool":
             await self._send(writer, await self._job_tool(msg))
+        elif t == "standing-tool":
+            await self._send(writer, await self._standing_tool(msg))
+        elif t == "standing-fire":
+            self._background(self.autopilot.fire())   # only says there is something to read: the folders say what
         elif t == "mail-tool":
             await self._send(writer, await self._mail_tool(msg))
         elif t == "press":
@@ -850,7 +882,8 @@ class AgentD:
     async def _match(self, text: str) -> launcher.Action | None:
         try:
             # "why" is a launcher word only while a turn runs: then it asks about the step in front of you.
-            return await asyncio.to_thread(launcher.match, text, None, self.dev, self.current is not None)
+            busy = self.current is not None
+            return await asyncio.to_thread(lambda: launcher.match(text, None, self.dev, busy, self.autopilot.names()))
         except Exception as e:  # noqa: BLE001 - when in doubt the agent gets the text
             print(f"agentd: launcher match: {type(e).__name__}: {e}", file=sys.stderr)
             return None
@@ -1477,6 +1510,77 @@ class AgentD:
             return result(False, str(e))
         return result(False, f"Jobs cannot {op or 'do that'}. They can start, list and stop.")
 
+    # -- promises, watchers and Autopilot (autopilot.py) --
+
+    async def _standing_tool(self, msg: dict) -> dict:
+        """The os-mcp `promise`, `set_watcher` and `autopilot` tools, answered to the one client that asked. Keeping
+        something needs the running turn, whose own words are kept beside it; listing and stopping need none."""
+        turn = msg.get("turn")
+        mine = turn if self.current is not None and not isinstance(turn, bool) and turn == self.current else None
+
+        def alive() -> bool:
+            return self.current == mine and not self.stopping
+        try:
+            ok, text = await self.autopilot.tool(msg, mail_tools.typed_words(self.turn_prompt or ""), mine, alive)
+        except Exception as e:  # noqa: BLE001 - a tool call is always answered
+            print(f"agentd: standing-tool: {type(e).__name__}: {e}", file=sys.stderr)
+            ok, text = False, f"Autopilot failed: {launcher._reason(e)}"
+        return {"type": "standing-result", "id": msg.get("id"), "ok": ok, "text": text}
+
+    async def _autopilot_word(self, action: launcher.Action, typed: str):
+        """"autopilot", or "pause", "resume" and "stop" with the name of something in it: no model, no turn."""
+        if action.kind == "kept":
+            await self.autopilot.act(action.target, action.verb)
+            return
+        await self.event("local", turn=None, action="autopilot", phase="start", text="Looking at what runs on its own")
+        try:
+            ok, text = await self.autopilot.show()
+        except Exception as e:  # noqa: BLE001 - one plain line, whatever broke
+            print(f"agentd: autopilot: {type(e).__name__}: {e}", file=sys.stderr)
+            ok, text = False, f"Could not open Autopilot: {launcher._reason(e)}"
+        await self.event("local", turn=None, action="autopilot", phase="done", ok=ok, text=text)
+        self._log_line({"t": time.time(), "kind": "local", "prompt": typed, "action": "autopilot", "target": "",
+                        "result": text, "ok": ok})
+
+    async def _autopilot_say(self, text: str, ok: bool = True):
+        await self.event("local", turn=None, action="autopilot", phase="done", ok=ok, text=text)
+
+    async def _autopilot_job(self, title: str, command: str):
+        """A command a promise or a watcher starts when it comes true: a background job like any other."""
+        await asyncio.to_thread(self.jobs.start, title, command)
+        self._jobs_kick()
+        self._jobs_soon()
+
+    async def _autopilot_stop_job(self, job_id: str):
+        await asyncio.to_thread(self.jobs.stop, job_id)
+        self._jobs_soon()
+
+    async def _autopilot_view(self, item):
+        """What a row is, in the drawer: the person's words, its check, and what that last found."""
+        try:
+            await asyncio.to_thread(self.launcher.details, [launcher._bombadil(), "autopilot", "show", item.name], True)
+        except Exception as e:  # noqa: BLE001
+            await self._autopilot_say(f"Could not show it: {launcher._reason(e)}", False)
+
+    def _tell(self, note: str):
+        """What the next turn's prompt says happened without it."""
+        self.notes = [*self.notes, note][-10:]
+
+    async def _ask_as(self, who: str, text: str):
+        """Queue a turn that a press asked for. Its words are agentd's and not typed by the person, and `who` says
+        so (`asked_by`): nothing in it counts as their word for the desk or for an address."""
+        self.next_id += 1
+        turn_id = self.next_id
+        self.asked_by[turn_id] = who
+        waits = not self._runnable(text)
+        self.pending.append((turn_id, text))
+        self._wake.set()
+        if self.current is not None or len(self.pending) > 1 or waits:
+            await self.broadcast({"type": "event", "kind": "queued", "turn": turn_id, "prompt": text})
+        await self.broadcast(self._status())
+        if waits and self.access == "signed_out":
+            self._background(self.start_signin())
+
     # -- notices, mail and the press --
 
     def _notice_emit(self, msg: dict):
@@ -1488,6 +1592,7 @@ class AgentD:
             self._notices_kick()
         elif msg["type"] == "notice_end":
             self.notifier.notice_ended(msg["id"])
+            self.autopilot.notice_ended(msg["id"])
 
     def _notices_kick(self):
         if self.notices.next_expiry() is not None and (self._notices_task is None or self._notices_task.done()):
@@ -1714,6 +1819,8 @@ class AgentD:
                 await self._connect_say("I could not copy that. Your words are still in the box.", False)
             elif not self.notifier.copy_open(card):
                 await self._connect_say("The app that sent that is not holding it any more.", False)
+        elif card == autopilot.CARD_ID:
+            await self.autopilot.card_action(row, action)
         else:
             await self.connect_says.card_action(card, row if isinstance(row, str) and row else None, action)
 
@@ -1811,6 +1918,9 @@ class AgentD:
             return
         if action.kind in ("messages", "connect"):
             await self._connect_word(action, typed)
+            return
+        if action.kind in ("autopilot", "kept"):
+            await self._autopilot_word(action, typed)
             return
         if action.kind == "stop":
             stopping = await self.stop(by_person=True)

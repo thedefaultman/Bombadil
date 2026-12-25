@@ -117,6 +117,17 @@ def jobs_dir() -> Path:
     return state_dir() / "jobs"
 
 
+def standing_dir() -> Path:
+    """One folder for each promise and watcher: its check, and what it found the last time (standing.py)."""
+    return state_dir() / "standing"
+
+
+def user_units() -> Path:
+    """The person's own systemd units, where promises and watchers are files that systemd runs (standing.py)."""
+    base = os.environ.get("XDG_CONFIG_HOME") or str(home() / ".config")
+    return _env_path("BOMBADIL_UNITS", Path(base) / "systemd" / "user")
+
+
 def home_file() -> Path:
     """What homefix has done in this home, step by step (homefix.py)."""
     return state_dir() / "home.json"

@@ -1,0 +1,578 @@
+"""The registry of promises and watchers: the unit files it writes, the checks they run, what comes true and when.
+
+systemd is a stand-in here, except that a check really runs (bin/bombadil-check is what a unit runs, and what the
+first look runs). The same things on a real systemd: tests/standing/run.sh."""
+
+import json
+import os
+import shutil
+import subprocess
+import time
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+
+from bombadil import paths, standing
+from bombadil.standing import Item, Standing, StandingError
+
+CHECK = Path(__file__).resolve().parents[1] / "bin" / "bombadil-check"
+NOON = datetime(2026, 3, 10, 12, 0).timestamp()      # a Tuesday
+
+
+class Clock:
+    def __init__(self, t=NOON):
+        self.t = t
+
+    def __call__(self):
+        return self.t
+
+
+class Systemd:
+    """Stands in for systemctl, and runs what `systemd-run --wait` is given."""
+
+    def __init__(self):
+        self.calls = []
+        self.enabled = set()
+        self.refuse = {}         # verb -> what systemctl says instead of doing it
+        self.timers = []
+
+    def __call__(self, argv, **kw):
+        assert kw.get("check") is False and kw.get("timeout")
+        self.calls.append(list(argv))
+        if argv[0] == "systemd-run":
+            return subprocess.run(argv[argv.index(str(CHECK)):], capture_output=True, text=True, timeout=40, check=False)
+        assert argv[:2] == ["systemctl", "--user"]
+        verb, names = argv[2], [a for a in argv[3:] if not a.startswith("-")]
+        if verb in self.refuse:
+            return subprocess.CompletedProcess(argv, 1, "", self.refuse[verb] + "\n")
+        if verb == "enable":
+            self.enabled |= set(names)
+        elif verb == "disable":
+            self.enabled -= set(names)
+        elif verb == "list-timers":
+            return subprocess.CompletedProcess(argv, 0, json.dumps(self.timers), "")
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    def verbs(self):
+        return [c[2] for c in self.calls if c[0] == "systemctl"]
+
+
+@pytest.fixture
+def kept(home):
+    s = Standing(runner=Systemd(), clock_=Clock())
+    s.sd = s._run
+    return s
+
+
+def look(s, name):
+    """One look, as the unit makes it: True when the user would be told. ExecStart then leaves `due`."""
+    r = subprocess.run([str(CHECK), str(s.folder(name))], check=False)
+    assert r.returncode in (0, 1)
+    if r.returncode == 0:
+        assert s.mark_due(name)
+    return r.returncode == 0
+
+
+def unit(s, name, ext="service"):
+    return (s.units / f"bombadil-{name}.{ext}").read_text(encoding="utf-8")
+
+
+# -- a time --
+
+@pytest.mark.parametrize("text, want", [
+    ("17:00", datetime(2026, 3, 10, 17, 0)),
+    ("9:30", datetime(2026, 3, 11, 9, 30)),               # past today: the next one
+    ("12:00", datetime(2026, 3, 11, 12, 0)),
+    ("2026-12-31 09:00", datetime(2026, 12, 31, 9, 0)),
+    ("2026-12-31T09:00:30", datetime(2026, 12, 31, 9, 0, 30)),
+    ("+90m", datetime(2026, 3, 10, 13, 30)),
+    ("+ 2 hours", datetime(2026, 3, 10, 14, 0)),
+    ("+3d", datetime(2026, 3, 13, 12, 0)),
+])
+def test_a_time_is_read_the_ways_it_is_written(text, want):
+    assert standing.parse_at(text, NOON) == want.timestamp()
+
+
+@pytest.mark.parametrize("text, words", [
+    ("2026-03-10 11:00", "11:00 is already past"), ("2026-03-08 11:00", "Sun 11:00 is already past"),
+    ("25:00", "not a time of day"), ("tomorrow", "cannot read the time"), ("", "cannot read the time"),
+    (None, "cannot read the time"), ("+999999d", "two years"), ("2100-01-01", "two years"),
+])
+def test_a_time_that_makes_no_sense_is_said_plainly(text, words):
+    with pytest.raises(StandingError, match=words):
+        standing.parse_at(text, NOON)
+
+
+def test_a_promise_for_a_time_is_two_units_and_a_folder(kept):
+    item = kept.add("promise", "Call the dentist", "Time to call the dentist.", at="17:00",
+                    words="remind me at five to call the dentist", turn=7).item
+    assert item.name == "promise-call-the-dentist"
+    timer = unit(kept, item.name, "timer")
+    due = int(datetime(2026, 3, 10, 17, 0).timestamp())
+    assert f"OnCalendar=@{due}\n" in timer
+    assert "Persistent=yes\n" in timer            # one that went by while the machine was off is caught up with
+    assert "WantedBy=timers.target" in timer
+    service = unit(kept, item.name)
+    assert f'ExecStart="{CHECK.parent}/bombadil" autopilot fire promise-call-the-dentist\n' in service
+    assert "ExecCondition" not in service         # nothing to look at: the time is all
+    assert "NoNewPrivileges=yes" in service
+    assert kept.sd.enabled == {"bombadil-promise-call-the-dentist.timer"}
+    assert not (kept.units / "bombadil-promise-call-the-dentist.path").exists()
+    # The unit file is the registry: a second one reads the same item back.
+    again = Standing(runner=kept.sd, clock_=kept.now).get(item.name)
+    assert again == item
+    assert (again.words, again.turn, again.due) == ("remind me at five to call the dentist", 7, due)
+
+
+def test_units_are_not_writable_by_others(kept):
+    old = os.umask(0)
+    try:
+        item = kept.add("promise", "Tea", "Tea is ready", check="exit 1").item
+    finally:
+        os.umask(old)
+    for f in kept.units.glob("bombadil-*"):
+        assert f.stat().st_mode & 0o777 == 0o644
+    assert (kept.folder(item.name) / "check").stat().st_mode & 0o777 == 0o700
+
+
+def test_words_cannot_write_a_line_of_their_own_into_a_unit(kept):
+    nasty = 'x\nExecStart=/bin/evil\n[Service]\r\nExecStartPre=/bin/evil \\'
+    item = kept.add("watch", nasty + " %h $HOME", nasty + " {out}", check="exit 1", words=nasty, run="echo hi\\").item
+    service = unit(kept, item.name)
+    lines = service.splitlines()
+    assert [x for x in lines if x.startswith("ExecStart")] == [x for x in lines if "autopilot fire" in x]
+    assert not any(x.startswith("ExecStartPre") for x in lines)
+    assert [x for x in lines if x.startswith("[")] == ["[Unit]", "[Service]", "[X-Bombadil]"]
+    assert not any(x.endswith("\\") for x in lines)
+    assert "%%h" in next(x for x in lines if x.startswith("Description="))
+    assert kept.get(item.name).run == "echo hi\\"
+    assert kept.get(item.name).say.endswith("\\ {out}")
+
+
+def test_two_with_one_title_get_two_names(kept):
+    names = [kept.add("promise", "Call home", "Call home", at=t).item.name for t in ("17:00", "18:00", "19:00")]
+    assert names == ["promise-call-home", "promise-call-home-2", "promise-call-home-3"]
+    assert standing.slug_of("¿Qué? 日本") == "que"
+    assert standing.slug_of("日本") == "item"
+    assert len(standing.slug_of("a very long title " * 9)) <= standing.MAX_SLUG
+
+
+@pytest.mark.parametrize("kind, args, words", [
+    ("promise", {"title": "", "at": "17:00"}, "short name"),
+    ("promise", {"title": "x"}, "Say when"),
+    ("promise", {"title": "x", "at": "17:00", "check": "true"}, "not both"),
+    ("watch", {"title": "x", "at": "17:00"}, "make a promise"),
+    ("watch", {"title": "x"}, "Say when"),
+    ("watch", {"title": "x", "path": "Downloads"}, "not a full path"),
+    ("watch", {"title": "x", "path": "/tmp/a\nb"}, "cannot be watched"),
+    ("watch", {"title": "x", "check": "true", "every": 5}, "15 seconds at the most often"),
+    ("watch", {"title": "x", "check": "true", "every": "often"}, "number of seconds"),
+    ("watch", {"title": "x", "check": "x" * 30_000}, "too long"),
+    ("routine", {"title": "x", "check": "true"}, "a promise or a watcher"),
+])
+def test_what_cannot_be_kept_says_why_and_leaves_nothing(kept, kind, args, words):
+    with pytest.raises(StandingError, match=words):
+        kept.add(kind, args.pop("title"), "say", **args)
+    assert kept.items() == []
+    assert not list(kept.units.glob("*")) and not list(kept.state.glob("*"))
+
+
+def test_systemd_saying_no_leaves_nothing_behind(kept):
+    kept.sd.refuse["enable"] = "Unit name is not valid."
+    with pytest.raises(StandingError, match="Could not keep it: Unit name is not valid"):
+        kept.add("promise", "Tea", "Tea", check="exit 1")
+    assert kept.items() == [] and not list(kept.units.glob("*")) and not list(kept.state.glob("*"))
+
+
+def test_there_is_a_limit_and_a_watcher_is_kept_once(kept, monkeypatch):
+    monkeypatch.setattr(standing, "MAX_ITEMS", 2)
+    kept.add("watch", "New PDFs", "x", check="exit 1")
+    with pytest.raises(StandingError, match="already a watcher called new pdfs"):
+        kept.add("watch", "new pdfs", "x", check="exit 1")
+    kept.add("promise", "Tea", "x", at="17:00")
+    with pytest.raises(StandingError, match="2 promises and watchers"):
+        kept.add("promise", "More", "x", at="17:00")
+
+
+# -- the first look --
+
+def test_a_promise_that_is_already_so_is_not_kept(kept):
+    added = kept.add("promise", "The build is done", "Done", check="echo it is done")
+    assert added == (None, True, "it is done")
+    assert kept.items() == [] and not list(kept.state.glob("*"))
+
+
+@pytest.mark.parametrize("script, words", [
+    ("nosuchcommandhere", "a command in it was not found.*nosuchcommandhere"),
+    ("echo oh no >&2; exit 7", r"it ended with 7 \(oh no\)"),
+    ("if", "it ended with 2"),
+])
+def test_a_check_that_does_not_work_is_refused_while_the_agent_is_there_to_mend_it(kept, script, words):
+    with pytest.raises(StandingError, match=words):
+        kept.add("watch", "x", "x", check=script)
+    assert kept.items() == [] and not list(kept.state.glob("*"))
+
+
+def test_the_first_look_runs_as_every_later_one_will(kept):
+    kept.add("promise", "Tea", "x", check="exit 1")
+    argv = next(c for c in kept.sd.calls if c[0] == "systemd-run")
+    assert "NoNewPrivileges=yes" in argv and "--wait" in argv and "--user" in argv
+    service = unit(kept, "promise-tea")
+    assert f'ExecCondition="{CHECK}" "{kept.folder("promise-tea")}"' in service
+
+
+# -- looking --
+
+def test_a_promise_speaks_once_and_is_gone(kept):
+    flag = paths.home() / "flag"
+    kept.add("promise", "The flag is up", "Up: {out}", check=f"[ -e {flag} ] && echo first && echo second")
+    name = "promise-the-flag-is-up"
+    assert not look(kept, name)
+    flag.touch()
+    assert look(kept, name)
+    assert not look(kept, name)        # not again while nobody has read it
+    assert kept.due() == [name]
+    firing = kept.take(name)
+    assert firing.line(NOON) == "Up: second"          # {out} is the last line it printed
+    kept.done(firing)
+    assert kept.items() == [] and kept.due() == [] and kept.take(name) is None
+    assert not list(kept.units.glob("*")) and not list(kept.state.glob("*"))
+    assert kept.sd.enabled == set()
+
+
+def test_a_watcher_speaks_when_it_becomes_so_and_when_the_answer_changes(kept):
+    value = paths.home() / "value"
+    kept.add("watch", "The price", "Now {out}", check=f"cat {value} 2>/dev/null || exit 1", every=60)
+    name = "watch-the-price"
+
+    def told(text):
+        value.write_text(text) if text is not None else value.unlink()
+        if not look(kept, name):
+            return None
+        firing = kept.take(name)
+        kept.done(firing)
+        return firing.line(NOON)
+    assert told("10") == "Now 10"
+    assert told("10") is None
+    assert told("12") == "Now 12"
+    assert told(None) is None
+    assert told("12") == "Now 12"      # it was not so in between
+    assert kept.get(name).spoke == int(NOON)
+
+
+def test_a_watcher_that_is_already_so_waits_for_a_change(kept):
+    value = paths.home() / "value"
+    value.write_text("10")
+    added = kept.add("watch", "The price", "Now {out}", check=f"cat {value}")
+    assert added.already and added.out == "10"
+    assert not look(kept, "watch-the-price")
+    value.write_text("11")
+    assert look(kept, "watch-the-price")
+
+
+def old(path, seconds=60):
+    """A file that was finished a while ago."""
+    path.write_text("x")
+    os.utime(path, (time.time() - seconds, time.time() - seconds))
+
+
+def test_new_files_in_a_folder_need_no_script(kept):
+    folder = paths.home() / "Down loads'"
+    folder.mkdir()
+    old(folder / "there before.pdf")
+    kept.add("watch", "New files", "{out} landed", path=str(folder))
+    name = "watch-new-files"
+    assert f"PathChanged={folder}\n" in unit(kept, name, "path")
+    assert "OnUnitInactiveSec=600" in unit(kept, name, "timer")       # and a slow look, for what the path misses
+    assert kept.sd.enabled == {f"bombadil-{name}.path", f"bombadil-{name}.timer"}
+    assert not look(kept, name)
+
+    def told():
+        if not look(kept, name):
+            return None
+        firing = kept.take(name)
+        kept.done(firing)
+        return firing.line(NOON), firing.out
+    old(folder / "a b.pdf")
+    assert told() == ("a b.pdf landed", f"{folder}/a b.pdf")
+    old(folder / "movie.mkv.part")      # half a download is not a file yet
+    assert told() is None
+    for n in "cde":
+        old(folder / n)
+    assert told()[0] == "c and 2 more landed"
+    (folder / "c").unlink()
+    assert told() is None
+    old(folder / "c")
+    assert told()[0] == "c landed"       # it went and came back
+
+
+def test_a_file_still_being_written_waits(kept):
+    folder = paths.home() / "in"
+    folder.mkdir()
+    kept.add("watch", "New files", "{out}", path=str(folder))
+    f = folder / "big.iso"
+    f.write_text("x")
+    ahead = time.time() + 30             # written to again and again
+    os.utime(f, (ahead, ahead))
+    assert not look(kept, "watch-new-files")
+    os.utime(f, (ahead - 90, ahead - 90))
+    assert look(kept, "watch-new-files")
+
+
+def test_one_file_appearing_or_changing(kept):
+    f = paths.home() / "x.iso"
+    kept.add("promise", "The ISO", "{out} is there", path=str(f))
+    assert not look(kept, "promise-the-iso")
+    old(f)
+    assert look(kept, "promise-the-iso")
+    assert kept.take("promise-the-iso").line(NOON) == "x.iso is there"
+    kept.add("watch", "The notes", "{out} changed", path=str(f))
+    assert not look(kept, "watch-the-notes")
+    old(f, 50)
+    assert look(kept, "watch-the-notes")
+
+
+def test_a_check_that_cannot_look_is_tried_quietly_and_told_once(kept):
+    tool = paths.home() / "tool"
+    tool.write_text("#!/bin/sh\nexit 1\n")
+    tool.chmod(0o755)
+    kept.add("promise", "The site is back", "Back", check=str(tool))
+    name = "promise-the-site-is-back"
+    tool.write_text("#!/bin/sh\necho no network >&2\nexit 6\n")
+    for _ in range(5):
+        assert not look(kept, name)          # offline: a laptop often is
+    assert kept.get(name).failing is not None
+    n, _ = (kept.folder(name) / "fails").read_text().split()
+    assert n == "5"
+    (kept.folder(name) / "fails").write_text(f"5 {int(time.time()) - 90_000}\n")      # for more than a day
+    assert look(kept, name)
+    firing = kept.take(name)
+    assert firing.broken == "no network"
+    kept.done(firing)
+    assert kept.get(name) is not None        # it goes on
+    assert not look(kept, name) and kept.due() == []
+    tool.write_text("#!/bin/sh\nexit 0\n")
+    assert look(kept, name)
+    assert kept.take(name).broken is None
+
+
+def test_a_check_whose_command_went_away_is_told_after_two_looks(kept):
+    tool = paths.home() / "tool"
+    tool.write_text("#!/bin/sh\nexit 1\n")
+    tool.chmod(0o755)
+    kept.add("watch", "x", "x", check=str(tool))
+    tool.unlink()
+    assert not look(kept, "watch-x")
+    assert look(kept, "watch-x")
+    assert "tool" in kept.take("watch-x").broken
+
+
+def test_a_check_prints_at_most_so_much_and_leaves_no_litter(kept):
+    kept.add("watch", "Noise", "{out}", check="head -c 100000 /dev/zero | tr '\\0' x; echo; echo end; exit 1")
+    (kept.folder("watch-noise") / "check").write_text(
+        "#!/bin/bash\nhead -c 100000 /dev/zero | tr '\\0' x; echo; echo end\n")
+    assert look(kept, "watch-noise")
+    firing = kept.take("watch-noise")
+    assert len(firing.out) <= standing.MAX_OUT and firing.line(NOON) == "end"
+    kept.done(firing)
+    assert sorted(p.name for p in kept.folder("watch-noise").iterdir()) == ["check", "last.json", "said", "was"]
+
+
+# -- late, and lines nobody has seen --
+
+def test_a_promise_whose_time_went_by_says_it_is_late(kept):
+    item = kept.add("promise", "Call the dentist", "Call the dentist.", at="17:00").item
+    kept.now.t = item.due + 5
+    kept.mark_due(item.name)
+    assert kept.take(item.name).line(kept.now()) == "Call the dentist."
+    kept.now.t = item.due + 3 * 3600
+    assert kept.take(item.name).line(kept.now()) == "Late, this was for 17:00: Call the dentist."
+    kept.now.t = item.due + 2 * 86400
+    assert kept.take(item.name).line(kept.now()) == "Late, this was for Tue 17:00: Call the dentist."
+
+
+def test_a_line_stays_until_it_is_put_away(kept):
+    kept.keep_line("promise-tea", "Tea is ready", NOON)
+    kept.keep_line("watch-pdfs", "a.pdf landed", NOON, "/x/a.pdf")
+    again = Standing(runner=kept.sd, clock_=kept.now)
+    assert again.lines() == {"promise-tea": {"line": "Tea is ready", "at": NOON, "open": ""},
+                             "watch-pdfs": {"line": "a.pdf landed", "at": NOON, "open": "/x/a.pdf"}}
+    again.drop_line("promise-tea")
+    assert list(kept.lines()) == ["watch-pdfs"]
+    kept.now.t += standing.KEEP_LINES + 1
+    assert kept.lines() == {}
+
+
+@pytest.mark.parametrize("junk", ["", "[]", "{", '{"promise-x": 1}', '{"../x": {"line": "a", "at": 9e9}}'])
+def test_a_spoiled_file_of_lines_is_no_lines(kept, junk):
+    kept.state.mkdir(parents=True, exist_ok=True)
+    (kept.state / "lines.json").write_text(junk)
+    assert kept.lines() == {}
+
+
+# -- pausing and stopping --
+
+def test_a_pause_holds_and_nothing_is_looked_at(kept):
+    folder = paths.home() / "in"
+    folder.mkdir()
+    kept.add("watch", "New files", "{out}", path=str(folder))
+    name = "watch-new-files"
+    assert kept.pause(name).paused
+    assert kept.sd.enabled == set()
+    assert Standing(runner=kept.sd, clock_=kept.now).get(name).paused
+    old(folder / "while paused")
+    assert not look(kept, name)
+    assert not kept.resume(name).paused
+    assert kept.sd.enabled == {f"bombadil-{name}.path", f"bombadil-{name}.timer"}
+    assert not look(kept, name)              # what came meanwhile is not news
+    old(folder / "after")
+    assert look(kept, name)
+
+
+def test_what_fired_as_it_was_paused_is_not_said(kept):
+    kept.add("watch", "x", "x", check="exit 1")
+    kept.mark_due("watch-x")
+    kept.pause("watch-x")
+    assert kept.take("watch-x") is None and kept.due() == []
+
+
+def test_a_resume_systemd_refuses_stays_paused(kept):
+    kept.add("watch", "x", "x", check="exit 1")
+    kept.pause("watch-x")
+    kept.sd.refuse["enable"] = "no"
+    with pytest.raises(StandingError, match="Could not start x again: no"):
+        kept.resume("watch-x")
+    assert kept.get("watch-x").paused
+
+
+def test_stopping_takes_the_units_the_folder_and_the_stamp(kept):
+    kept.add("watch", "x", "x", check="exit 1")
+    assert kept.remove("watch-x").title == "x"
+    assert kept.items() == [] and not list(kept.units.glob("*")) and not list(kept.state.glob("*"))
+    assert "clean" in kept.sd.verbs() and kept.sd.verbs()[-2:] == ["daemon-reload", "reset-failed"]
+    assert kept.remove("watch-x") is None
+
+
+@pytest.mark.parametrize("name", ["../../x", "job-1", "promise-", "promise-A", "watch-a/b", "", None, 7, "watch-a--b"])
+def test_only_its_own_names_become_paths(kept, name):
+    assert kept.get(name) is None and kept.pause(name) is None and kept.remove(name) is None
+    assert not kept.mark_due(name)
+    if isinstance(name, str):
+        with pytest.raises(ValueError):
+            kept.folder(name)
+
+
+def test_other_units_are_left_alone(kept):
+    kept.units.mkdir(parents=True)
+    (kept.units / "bombadil-watch-notes.service").write_text("[Service]\nExecStart=/bin/true\n")   # not made by us
+    (kept.units / "backup.service").write_text("[Service]\nExecStart=/bin/true\n")
+    (kept.units / "bombadil-agentd.service").write_text("[X-Bombadil]\nTitle=x\n")
+    assert kept.items() == []
+    assert kept.remove("watch-notes") is None and (kept.units / "bombadil-watch-notes.service").exists()
+
+
+def test_found_by_name_title_or_words(kept):
+    kept.add("watch", "New PDFs in Downloads", "x", check="exit 1")
+    kept.add("watch", "New photos", "x", check="exit 1")
+    assert [i.slug for i in kept.find("new pdfs in downloads")] == ["new-pdfs-in-downloads"]
+    assert [i.slug for i in kept.find("watch-new-photos")] == ["new-photos"]
+    assert [i.slug for i in kept.find("pdfs")] == ["new-pdfs-in-downloads"]
+    assert len(kept.find("new")) == 2 and kept.find("cats") == [] and kept.find("") == [] and kept.find("...") == []
+
+
+def test_when_each_looks_next_comes_from_systemd(kept):
+    kept.sd.timers = [{"next": 1_790_000_000_000_000, "unit": "bombadil-watch-x.timer"},
+                      {"next": None, "unit": "bombadil-promise-y.timer"}, {"next": 5, "unit": "fstrim.timer"}, 7]
+    assert kept.next_times() == {"watch-x": 1_790_000_000.0}
+
+
+# -- what ships with Bombadil --
+
+def test_an_own_watcher_fires_at_the_times_it_is_given(kept):
+    meetings = kept.own("meetings", "Meeting lines", "before each meeting, no AI")
+    kept.schedule(meetings, [NOON + 7200, NOON + 3600, NOON - 60])
+    timer = unit(kept, "watch-meetings", "timer")
+    assert [x for x in timer.splitlines() if x.startswith("OnCalendar")] == \
+        [f"OnCalendar=@{int(NOON) + 3600}", f"OnCalendar=@{int(NOON) + 7200}"]
+    assert "Persistent=no" in timer
+    assert kept.sd.enabled == {"bombadil-watch-meetings.timer"}
+    calls = len(kept.sd.calls)
+    kept.schedule(meetings, [NOON + 3600, NOON + 7200])
+    assert len(kept.sd.calls) == calls           # the same times: nothing to do
+    kept.now.t = NOON + 3601
+    kept.mark_due("watch-meetings")
+    firing = kept.take("watch-meetings")
+    assert firing.times == (NOON + 3600,)
+    kept.done(firing)
+    kept.now.t = NOON + 7201
+    kept.mark_due("watch-meetings")
+    assert kept.take("watch-meetings").times == (NOON + 7200,)
+
+
+def test_a_time_that_has_just_come_is_not_lost_when_the_times_change(kept):
+    meetings = kept.own("meetings", "Meeting lines")
+    kept.schedule(meetings, [NOON + 60])
+    kept.now.t = NOON + 61
+    kept.mark_due("watch-meetings")
+    kept.schedule(meetings, [NOON + 9000])       # the calendar was read again before agentd took it
+    assert kept.take("watch-meetings").times == (NOON + 60,)
+
+
+def test_missed_times_are_let_go_unless_wanted(kept):
+    for slug, late, want in (("a", False, ()), ("b", True, (NOON + 60,))):
+        item = kept.own(slug, slug, late=late)
+        kept.now.t = NOON
+        kept.schedule(item, [NOON + 60])
+        kept.now.t = NOON + 9000
+        kept.mark_due(f"watch-{slug}")
+        assert kept.take(f"watch-{slug}").times == want
+
+
+def test_a_pause_of_an_own_watcher_holds_over_new_times_and_a_stop_is_a_pause(kept):
+    meetings = kept.own("meetings", "Meeting lines")
+    kept.schedule(meetings, [NOON + 60])
+    assert kept.remove("watch-meetings").paused
+    kept.schedule(meetings, [NOON + 120])
+    assert kept.sd.enabled == set() and kept.get("watch-meetings").paused
+    assert f"@{int(NOON) + 120}" in unit(kept, "watch-meetings", "timer")
+    kept.resume("watch-meetings")
+    assert kept.sd.enabled == {"bombadil-watch-meetings.timer"}
+
+
+def test_an_own_watcher_with_no_times_stays_in_the_list(kept):
+    meetings = kept.own("meetings", "Meeting lines")
+    kept.schedule(meetings, [NOON + 60])
+    kept.now.t = NOON + 5000
+    kept.schedule(meetings, [])
+    assert kept.get("watch-meetings").times == ()
+    assert not (kept.units / "bombadil-watch-meetings.timer").exists()
+    kept.schedule(meetings, [NOON + 6000])
+    assert (kept.units / "bombadil-watch-meetings.timer").exists()
+
+
+def test_many_times_keep_the_nearest(kept):
+    item = kept.schedule(kept.own("meetings", "x"), [NOON + 60 * n for n in range(1, 200)])
+    assert len(item.times) == standing.MAX_TIMES and item.times[0] == NOON + 60
+
+
+@pytest.mark.parametrize("item, words", [
+    (Item("promise", "x", "x", due=NOON), "tells you once, no AI"),
+    (Item("promise", "x", "x", every=60, checked=True), "looks every 1 min and tells you once, no AI"),
+    (Item("watch", "x", "x", every=3600, checked=True), "looks every 1 h, no AI"),
+    (Item("watch", "x", "x", every=600, path="/home/alex/Downloads", checked=True), "looks when Downloads changes, no AI"),
+    (Item("watch", "x", "x", own=True, note="before each meeting, no AI"), "before each meeting, no AI"),
+])
+def test_how_it_looks_in_words(item, words):
+    assert standing.how(item) == words
+
+
+@pytest.mark.skipif(shutil.which("shellcheck") is None, reason="shellcheck is not installed")
+def test_the_checks_are_clean_shell(kept, tmp_path):
+    f = tmp_path / "f"
+    f.touch()
+    for n, text in enumerate((CHECK.read_text(), standing.path_check(str(tmp_path)), standing.path_check(str(f)))):
+        script = tmp_path / f"s{n}.sh"
+        script.write_text(text)
+        r = subprocess.run(["shellcheck", str(script)], capture_output=True, text=True, check=False)
+        assert r.returncode == 0, r.stdout
