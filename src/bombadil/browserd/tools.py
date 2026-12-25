@@ -114,7 +114,8 @@ NOT_KEPT = "[page not kept]"
 TYPED_NOT_KEPT = "[typed text not kept]"
 
 OVER = "That turn is over, so the browser stays as it is."
-BUSY = "Slack is being connected in the browser just now, so the hands stay off it."
+BUSY = ("Slack is being connected in the browser just now, so the hands stay off it. Finish anything else, then end "
+        "with one short line saying what is left for the user, like: Say continue when Slack is connected.")
 RESTARTED = "The browser service started again. Look at the page again."
 NO_SUCH = "The browser cannot do that. It can open, look, click, type, key, scroll, read and hand over."
 LOOK_FIRST = "Look at the page first: browser_look gives the refs, and browser_open opens a page."
@@ -177,8 +178,11 @@ NOT_YOURS = (HAS_IT + ". Leave it alone for the rest of this turn: finish anythi
 WAITED_ON = NOT_YOURS.replace(HAS_IT, WAITS_FOR_THEM)
 THEIRS = "it is the user's to "             # (the service says it too, of a link that answers somebody)
 THEIR_PRESS = THEIRS + "press."
-WAITS = ("Do what else is left on this page first, without leaving it (the button would wait no more), then end "
-         "with one short line saying it is ready; never say it was sent.")
+FIRST_THE_REST = ("Do what else is left on this page first, without leaving it (the button would wait no more), then "
+                  "end with one short line ")
+WAITS = FIRST_THE_REST + "saying it is ready; never say it was sent."
+# Nobody knows what a button with no name does: a menu, as often as not, with the work still to come behind it.
+UNREAD = FIRST_THE_REST + "saying what is left for them, like: Press the button under my pointer, then say continue."
 NO_MORE = ("{button} does not wait for the user any more (its page changed, you left it, or they are done with it): "
            "never say it is ready.")
 HANDED = ("signin", "code", "puzzle", "pay", "file", "shared", "dialog")   # the stops that hand it over
@@ -929,12 +933,12 @@ class Broker:
                 self._refresh()
             self._said_waits = label
             if why == "unreadable" or not button:
-                first = f"That button has no name I can read, so {THEIR_PRESS}"
-            elif button == "Enter":
+                return (f"That button has no name I can read, so {THEIR_PRESS} The pointer is on it, and its label "
+                        f"says that it is theirs. {UNREAD}")
+            if button == "Enter":
                 return f"“Enter” reaches other people here, so {THEIR_PRESS} {WAITS}"
-            else:
-                first = f"“{button}” reaches other people, so {THEIR_PRESS}"
-            return f"{first} The pointer is on it, and its label says that it is theirs. {WAITS}"
+            return (f"“{button}” reaches other people, so {THEIR_PRESS} The pointer is on it, and its label says that "
+                    f"it is theirs. {WAITS}")
         self._take(hand, why if why in HANDED else "took")
         return self._theirs()
 
