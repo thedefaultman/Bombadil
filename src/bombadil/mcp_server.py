@@ -179,8 +179,9 @@ class OsTools:
         when = {"title": {"type": "string"}, "say": {"type": "string"}, "check": {"type": "string"},
                 "every": {"type": "integer", "minimum": standing.MIN_EVERY}, "path": {"type": "string"},
                 "run": {"type": "string"}}
-        looks = ("`path` is a folder (each new file in it, with {out} in `say` for its name) or one file (when it "
-                 "appears or changes); it is noticed within seconds. `check` is a short shell script that ends with 0 "
+        looks = ("`path` is a folder (each new file in it), some of its files (~/Downloads/*.pdf: each new one like "
+                 "that), or one file (when it appears or changes); {out} in `say` is the name of what is new, what was "
+                 "there before does not count, and it is noticed within seconds. `check` is a short shell script that ends with 0 "
                  "when it is so and 1 when it is not, run every `every` seconds without any AI; quiet, no "
                  "notifications, at most 30 seconds, full paths, and {out} in `say` is the last line it prints. With "
                  "both, the check runs when the path changes. ")

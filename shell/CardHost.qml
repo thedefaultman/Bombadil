@@ -37,8 +37,7 @@ Rectangle {
     // The keyboard goes to the card's box (the bar was just given it): false when this card has none.
     function focusBox() {
         const f = face.item
-        if (f && f.focusBox) { f.focusBox(); return true }
-        return false
+        return !!(f && f.focusBox) && f.focusBox() !== false       // (a list has none when no row does anything)
     }
 
     // The height is not animated. The bar's window is as tall as its contents, so a height that

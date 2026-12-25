@@ -90,8 +90,10 @@ AUTOPILOT_COMMANDS = {
                   "what do you do on your own", "promises", "my promises", "what did you promise", "reminders",
                   "my reminders", "watchers", "my watchers"],
 }
-KEPT_VERBS = ((("pause",), "pause"), (("resume", "unpause"), "resume"),
-              (("stop watching", "stop", "forget", "cancel"), "stop"))
+# (the words, what they do, whether they can only mean something in that list)
+AUTOPILOT_CLAIMED = frozenset({"autopilot"})       # apps.CLAIMED has it too: no app of yours can be called that
+KEPT_VERBS = ((("stop watching", "forget"), "stop", True), (("pause",), "pause", False),
+              (("resume", "unpause"), "resume", False), (("stop", "cancel"), "stop", False))
 # Signing in to the AI, and switching which AI runs the machine; agentd does these itself.
 SIGNIN_WORDS = ["sign in", "log in", "login", "signin", "sign in again", "log in again", "sign me in",
                 "log me in"]
@@ -377,16 +379,23 @@ def _fixed_word(t: str) -> bool:
     return False
 
 
-def _kept_action(t: str, kept) -> Action | None:
+def _kept_action(t: str, kept, app_list: list, dev_names) -> Action | None:
     """"stop watching new PDFs", "pause iso download" -> that promise or watcher, by its whole name. `kept` is
-    (name, title) of each (autopilot.Autopilot.names); two with one title are for the agent to ask about."""
-    for verbs, verb in KEPT_VERBS:
+    (name, title) of each and of each running job (autopilot.Autopilot.names). Two with one title are for the agent
+    to ask about, and so is "stop" with what is an app's, a project's or a session's name as well."""
+    for verbs, verb, sure in KEPT_VERBS:
         word = _strip_verb(t, verbs)
-        key = _title_key(word) if word else ""       # without its "the", so a title loses its own too
+        if not word:
+            continue
+        key = _title_key(word)       # without its "the", so a title loses its own too
         found = [(name, title) for name, title in kept
-                 if key and key in (_title_key(normalize(title)).removeprefix("the "), name)]
-        if len(found) == 1:
-            return Action("kept", found[0][0], verb, found[0][1])
+                 if key in (_title_key(normalize(title)).removeprefix("the "), name)]
+        if len(found) != 1 or (found[0][0].startswith("job:") and (sure or verb != "stop")):
+            return None
+        if not sure and (_find_app(word, app_list) is not None
+                         or (dev_names is not None and (dev_names.project(word) or dev_names.named(word)))):
+            return None
+        return Action("kept", found[0][0], verb, found[0][1])
     return None
 
 
@@ -428,7 +437,8 @@ def match(text: str, app_list: list | None = None, dev_names=None, busy: bool = 
             if target:
                 return Action("rest", target, verb, REST_TITLES[target])
     cmd = _lookup(t, CORE_COMMANDS) if plain else None
-    if not cmd and kept and (mine := _kept_action(t, kept)) is not None:
+    if not cmd and kept and not raw.endswith("?") \
+            and (mine := _kept_action(t, kept, app_list, dev_names)) is not None:
         return mine      # after "stop" and the machine's own words, before anything an app or a project is called
     if cmd:
         if cmd in ("restart", "shutdown", "desk", "widgets") and raw.endswith("?"):
@@ -447,7 +457,8 @@ def match(text: str, app_list: list | None = None, dev_names=None, busy: bool = 
     tips = _lookup(t, TIPS_COMMANDS) if plain else None
     if tips:
         return Action(tips, title="Tips")
-    if plain and _lookup(t, AUTOPILOT_COMMANDS):
+    # An app of yours called Reminders opens for "reminders"; only the list's own name is always the list.
+    if plain and _lookup(t, AUTOPILOT_COMMANDS) and (_key(t) in AUTOPILOT_CLAIMED or _find_app(t, app_list) is None):
         return Action("autopilot", title="Autopilot")
     connect = _connect_action(apostrophe) if apostrophe.isascii() else None
     if connect is not None:
@@ -535,7 +546,7 @@ def entries(app_list: list | None = None, dev_names=None) -> list[dict]:
     widgets, then commands."""
     app_list = known_apps() if app_list is None else app_list
     out = [{"name": a.name, "title": str(a.title), "kind": "app", "words": [str(a.title).lower(), a.name]}
-           for a in app_list if a.name != MAIL_APP and a.name not in CONNECT_CLAIMED]
+           for a in app_list if a.name != MAIL_APP and a.name not in CONNECT_CLAIMED | AUTOPILOT_CLAIMED]
     out.append({"name": MAIL_APP, "title": "Mail", "kind": "app", "words": list(MAIL_WORDS["mail"])})
     if dev_names is not None:
         out += dev_names.names()

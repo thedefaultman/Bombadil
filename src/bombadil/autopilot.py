@@ -4,14 +4,15 @@ standing.py keeps the promises and the watchers as systemd units. This is the pa
 them: the line when one comes true, the one list of everything that runs on its own (the word "autopilot", the
 card, the agent's `autopilot` tool and `bombadil autopilot` all read the same rows), and Pause, Resume and Stop.
 
-    a unit fires -> `bombadil autopilot fire <name>` leaves `due` in the item's folder -> {"type": "standing-fire"}
+    a unit fires -> `due` in the item's folder -> `bombadil autopilot fire <name>` sends {"type": "standing-fire"}
     -> `Autopilot.fire` takes everything that is due -> a notice above the pill, no model and no turn
 
 Rules this module keeps:
 
 - A line is on the disk before its unit goes, and stays there until the person puts the notice away, so neither a
   restart nor a crash in between loses what they asked to be told. One item has one line: a watcher that speaks
-  again replaces what it said, and never fills the screen.
+  again puts its newest words there and says how many times it has spoken, and never fills the screen. A line that
+  had to make room for another waits on the disk and comes back when there is a place.
 - Nothing said here came from the model at the time, and what a check printed is somebody else's words: it is
   shown, and the agent is told only that the item spoke.
 - Bombadil's own watchers (`own`) are a function in agentd with times that change. They are in the list like the
@@ -19,20 +20,22 @@ Rules this module keeps:
 """
 
 import asyncio
-import shlex
+import re
 import sys
 from collections.abc import Awaitable, Callable, Iterable
-from pathlib import Path
 
 from .jobs import JobError, Jobs, span
 from .notices import MAX_LINE, Notices, one_line
-from .standing import Added, Firing, Item, Standing, StandingError, clock, how
+from .plaintext import strip
+from .standing import Added, Firing, Item, Line, Standing, StandingError, clock, how, when_path
 
 CARD_ID = "autopilot"
 SOURCE = "autopilot"
 PROMISES, WATCHING, RUNNING = "Promises", "Watching", "Running now"
 MAX_ROWS = 40                # the card scrolls; what does not fit is counted in its sentence (cards.py has the same)
 LONG = 3600                  # a look this seldom says when the next one is
+
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 OwnFire = Callable[[float, float], Awaitable[None]]
 
@@ -114,6 +117,11 @@ def as_text(rows: list[dict]) -> str:
     return "\n".join(out)
 
 
+def _shown(text: str) -> list[str]:
+    """Lines for the drawer, which is a terminal: a check's own words may hold what a terminal obeys."""
+    return ["    " + _CONTROL.sub("", strip(x.expandtabs(4))) for x in text.strip().split("\n")]
+
+
 def details(st: Standing, item: Item, now: float) -> str:
     """Everything about one item, for the drawer: the person's words, what it does, its check and what it found."""
     folder = st.folder(item.name)
@@ -133,17 +141,19 @@ def details(st: Standing, item: Item, now: float) -> str:
         lines.append(f"It watches {item.path}.")
     if item.say:
         lines.append(f"It says: {item.say}")
-    if item.run or read("run"):
-        lines += ["It then runs:", "", *("    " + x for x in (item.run or read("run")).splitlines())]
+    if item.run:
+        lines += ["It then runs:", "", *_shown(item.run), ""]
     if item.made:
         lines.append(f"Kept since {clock(item.made, now)}."
                      + (f" Last spoke {clock(item.spoke, now)}." if item.spoke else ""))
     if item.failing is not None:
         lines.append(f"The check has not managed to look since {clock(item.failing, now)}.")
     if item.script and read("check"):
-        lines += ["", "The check, which runs without the AI:", "", *("    " + x for x in read("check").splitlines())]
+        lines += ["", "The check, which runs without the AI:", "", *_shown(read("check"))]
     if read("said"):
-        lines += ["", "What it found the last time:", "", *("    " + x for x in read("said").splitlines()[:20])]
+        found = _shown(read("said"))
+        more = [f"    … and {len(found) - 20} more"] if len(found) > 20 else []
+        lines += ["", "What it found the last time:", "", *found[:20], *more]
     lines += ["", f"Units: bombadil-{item.name}.* in {st.units}"]
     return "\n".join(lines)
 
@@ -151,15 +161,15 @@ def details(st: Standing, item: Item, now: float) -> str:
 # -- agentd's part --
 
 class Autopilot:
-    """What agentd does with the registry. The callables are agentd's: `card(card)` shows a card, `is_open(id)` says
-    whether it is on screen, `say(text, ok)` is a line in the pill, `note(text)` tells the agent at its next turn,
+    """What agentd does with the registry. The callables are agentd's: `card(card, refresh)` shows a card (`refresh`:
+    only where it still is on screen), `is_open(id)` says whether it is, `say(text, ok)` is a line in the pill, `note(text)` tells the agent at its next turn,
     `log(row)` adds a row to turns.jsonl, `ask(prompt)` queues a turn, `open_path(path)` opens a file,
-    `job(title, command)` starts a background job and `view(argv)` shows a command in the drawer."""
+    `job(title, command, out)` starts a background job and `view(item)` shows one in the drawer."""
 
-    def __init__(self, registry: Standing, jobs: Jobs, notices: Notices, *, card: Callable[[dict], Awaitable[bool]],
+    def __init__(self, registry: Standing, jobs: Jobs, notices: Notices, *, card: Callable[[dict, bool], Awaitable[bool]],
                  is_open: Callable[[str], bool], say: Callable[..., Awaitable[None]], note: Callable[[str], None],
                  log: Callable[[dict], None], ask: Callable[[str], Awaitable[None]],
-                 open_path: Callable[[str], Awaitable[None]], job: Callable[[str, str], Awaitable[None]],
+                 open_path: Callable[[str], Awaitable[None]], job: Callable[[str, str, str], Awaitable[None]],
                  stop_job: Callable[[str], Awaitable[None]], view: Callable[[Item], Awaitable[None]],
                  why_job: Callable[[str], Awaitable[None]]):
         self.standing, self.jobs, self.notices = registry, jobs, notices
@@ -168,7 +178,8 @@ class Autopilot:
         self._open_path, self._job, self._stop_job = open_path, job, stop_job
         self._view, self._why_job = view, why_job
         self._own: dict[str, tuple[Item, OwnFire]] = {}
-        self._spoken: dict[str, int] = {}        # item -> its notice
+        self._lines: dict[str, Line] = {}        # item -> what it said, until the person puts it away
+        self._spoken: dict[str, int] = {}        # item -> its notice, while that is on screen
         self._firing = asyncio.Lock()
 
     # -- what ships with Bombadil --
@@ -193,13 +204,13 @@ class Autopilot:
         """agentd has started: say again what nobody has put away, then what came true while it was not there."""
         async with self._firing:
             for name, line in (await asyncio.to_thread(self.standing.lines)).items():
-                self._post(name, line["line"], line["open"], await asyncio.to_thread(self.standing.get, name))
-            await asyncio.to_thread(self.standing.overdue)
+                self._post(name, line)
         await self.fire()
 
     async def fire(self) -> None:
         """Take everything that is due, once each."""
         async with self._firing:
+            await asyncio.to_thread(self.standing.overdue)
             for name in await asyncio.to_thread(self.standing.due):
                 try:
                     firing = await asyncio.to_thread(self.standing.take, name)
@@ -224,38 +235,45 @@ class Autopilot:
             await asyncio.to_thread(self.standing.done, firing)
             self._broken(item, firing.broken)
             return
-        line = firing.line(now)
-        found = [x.strip() for x in firing.out.splitlines() if x.strip()]
-        opens = found[0] if item.path and not item.script and len(found) == 1 else ""
         # The line first, then the item: whatever happens between, it is said at least once.
-        await asyncio.to_thread(self.standing.keep_line, item.name, line, firing.at, opens)
+        line = await asyncio.to_thread(self.standing.keep_line, firing)
         await asyncio.to_thread(self.standing.done, firing)
-        self._post(item.name, line, opens, item)
+        self._post(item.name, line)
         what = "promise" if item.kind == "promise" else "watcher"
         self._note(f"the {what} “{item.title}” came true and the user was told")
         self._log({"t": now, "kind": "local", "prompt": what, "action": item.kind, "target": item.title,
-                   "result": line, "ok": True, "made_by": item.turn})
+                   "result": firing.line(now), "ok": True, "made_by": item.turn})
         if item.run:
             try:
-                await self._job(item.title, f"export OUT={shlex.quote(firing.out)}\n{item.run}" if firing.out else item.run)
+                await self._job(item.title, item.run, firing.out)
             except JobError as e:
                 await self._say(f"{item.title}: {e}", False)
 
-    def _post(self, name: str, line: str, opens: str, item: Item | None) -> None:
+    def _post(self, name: str, line: Line) -> None:
         """The line above the pill. A watcher that speaks again takes its old line's place."""
-        actions = [{"id": "open", "label": "Open", "style": "primary"}] if opens else []
-        if item is not None and item.kind == "watch":
+        self._lines[name] = line
+        actions = [{"id": "open", "label": "Open", "style": "primary"}] if line.opens else []
+        if name.startswith("watch-"):
             actions.append({"id": "stop", "label": "Stop watching"})
 
         async def pressed(action: str) -> None:
             if action == "open":
-                await self._open_path(opens)
+                await self._open_path(line.opens)
             elif action == "stop":
                 await self.act(name, "stop")
-        said = self._spoken.get(name)
-        if said is None or not self.notices.replace(said, line=line, tone="done", actions=actions, ttl=0,
+        said, words = self._spoken.get(name), line.said(self.standing.now())
+        if said is None or not self.notices.replace(said, line=words, tone="done", actions=actions, ttl=0,
                                                     handler=pressed):
-            self._spoken[name] = self.notices.post(SOURCE, line, "done", actions, ttl=0, handler=pressed, keep=True)
+            self._spoken[name] = self.notices.post(SOURCE, words, "done", actions, ttl=0, handler=pressed, keep=True,
+                                                   at=line.at)
+
+    def _fill(self) -> None:
+        """A place is free: the newest line that had to make room comes back."""
+        waiting = [name for name in self._lines if name not in self._spoken]
+        for name in sorted(waiting, key=lambda n: self._lines[n].at, reverse=True):
+            if self.notices.full():
+                return
+            self._post(name, self._lines[name])
 
     def _broken(self, item: Item, why: str) -> None:
         async def pressed(action: str) -> None:
@@ -271,12 +289,20 @@ class Autopilot:
                           [{"id": "fix", "label": "Fix", "style": "primary"}, {"id": "stop", "label": "Stop"}],
                           handler=pressed)
 
-    def notice_ended(self, notice_id: int) -> None:
-        """The person put a line away, or pressed something on it: it is not said again."""
+    def notice_ended(self, notice_id: int, room: bool = False) -> None:
+        """A notice, ours or another's, is off the screen. One of ours that the person put away, or pressed something
+        on, is not said again. One that only made `room` for another still waits."""
         for name, said in list(self._spoken.items()):
             if said == notice_id:
                 del self._spoken[name]
-                self.standing.drop_line(name)
+                if not room:
+                    self._drop(name)
+        if not room:
+            self._fill()
+
+    def _drop(self, name: str) -> None:
+        self._lines.pop(name, None)
+        self.standing.drop_line(name)
 
     # -- the list --
 
@@ -289,15 +315,17 @@ class Autopilot:
     async def show(self) -> tuple[bool, str]:
         """The word "autopilot": the card, and what the pill says beside it."""
         rows = await asyncio.to_thread(self._rows)
-        await self._card(list_card(rows))
+        await self._card(list_card(rows), False)
         n = len(rows)
         return True, "Nothing runs on its own." if not n else \
             f"{n} thing{'s run' if n > 1 else ' runs'} on {'their' if n > 1 else 'its'} own."
 
     async def refresh(self) -> None:
-        """Draw the card again if it is the one on screen."""
+        """Draw the card again if it is the one on screen, and still is when the rows are read."""
         if self._is_open(CARD_ID):
-            await self._card(list_card(await asyncio.to_thread(self._rows)))
+            rows = await asyncio.to_thread(self._rows)
+            if self._is_open(CARD_ID):
+                await self._card(list_card(rows), True)
 
     async def act(self, name: str, verb: str, speak: bool = True) -> tuple[bool, str]:
         """Pause, resume or stop one row. Says so in the pill, and draws the card again."""
@@ -333,14 +361,15 @@ class Autopilot:
             return False, "That is not in Autopilot any more."
         if verb == "stop" and not item.own:
             self._forget_line(name)
-            return True, f"Stopped: {item.title}."
+            return True, f"Stopped: {item.title}. You will not be told." if item.kind == "promise" else \
+                f"Stopped watching: {item.title}."
         return True, f"{'Resumed' if verb == 'resume' else 'Paused'}: {item.title}."
 
     def _forget_line(self, name: str) -> None:
         said = self._spoken.pop(name, None)
+        self._drop(name)
         if said is not None:
             self.notices.dismiss(said)
-        self.standing.drop_line(name)
 
     async def card_action(self, row, action: str) -> None:
         """A button on a row of the card, or a click on the row (what it does, in the drawer)."""
@@ -380,19 +409,22 @@ class Autopilot:
             added = await asyncio.to_thread(
                 lambda: self.standing.add(op, msg.get("title"), msg.get("say"), at=msg.get("at"),
                                           check=msg.get("check"), every=msg.get("every"), path=msg.get("path"),
-                                          run=msg.get("run"), words=words, turn=turn))
+                                          run=msg.get("run"), words=words, turn=turn, still=alive))
         except StandingError as e:
             return False, str(e)
         if added.item is None:
             return True, ("That is already so" + (f" ({one_line(added.out, 200)})" if added.out else "")
-                          + ", so there is nothing to wait for and nothing was kept. Tell the user now"
-                          + (", and run the command yourself." if msg.get("run") else "."))
+                          + ", so nothing was kept. If that is what the user meant, tell them now"
+                          + (" and run the command yourself" if msg.get("run") else "") + ". If they meant a new one, "
+                          "or the next time, the check has to tell those apart from what is there already (`path` "
+                          "does): make it again that way.")
         await self.refresh()
         return True, kept_text(added, self.standing.now())
 
     def names(self) -> list[tuple[str, str]]:
-        """(name, title) of what the words "pause", "resume" and "stop" can mean. Blocking."""
-        return [(i.name, i.title) for i in self.standing.items() if not i.own or i.name in self._own]
+        """(name, title) of what the words "pause", "resume" and "stop" can mean, jobs that run too. Blocking."""
+        return [(i.name, i.title) for i in self.standing.items() if not i.own or i.name in self._own] \
+            + [(f"job:{j['id']}", j["title"]) for j in self.jobs.snapshot()["jobs"] if j.get("state") == "running"]
 
 
 def kept_text(added: Added, now: float) -> str:
@@ -401,13 +433,14 @@ def kept_text(added: Added, now: float) -> str:
     if item.due is not None:
         when = f"at {clock(item.due, now)}"
     elif item.path:
-        when = f"when {Path(item.path).name or item.path} changes"
+        when = when_path(item.path)
     else:
         when = f"by looking every {span(item.every or 0)}"
+    runs = " The command runs then too, as a background job." if item.run else ""
     if item.kind == "promise":
         return (f"Kept as {item.name}: the user is told once, {when}, after a restart too. Nothing more to do: say in "
-                "one short sentence that you will tell them, and do not wait for it in this turn.")
+                "one short sentence that you will tell them, and do not wait for it in this turn." + runs)
     so = (" It is so right now, so it first speaks when that has changed and is so again, or when the check prints "
           "something else.") if added.already else ""
     return (f"Watching as {item.name}: the user is told each time, {when}, until they stop it.{so} Say so in one short "
-            "sentence.")
+            "sentence." + runs)

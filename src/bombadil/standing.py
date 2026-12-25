@@ -44,7 +44,7 @@ import threading
 import time
 import unicodedata
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import NamedTuple
@@ -249,16 +249,46 @@ class Firing:
     broken: str | None = None    # the check could not look any more: its last complaint
     times: tuple[float, ...] = ()            # an own watcher's times that have come
 
-    def line(self, now: float) -> str:
-        """The one line. A promise for a time that has gone by says so."""
-        lines = [x.strip() for x in self.out.splitlines() if x.strip()]
+    def words(self) -> str:
+        """What to say, with what was found in it."""
+        lines = self.found()
         found = (names_line(lines) if self.item.path and not self.item.script else lines[-1]) if lines else ""
-        text = self.item.say.replace("{out}", clean(found, 100)) if self.item.say else self.item.title
-        text = clean(text, 300)
-        due = self.item.due
-        if due is not None and now - due > LATE:
-            text = f"Late, this was for {clock(due, now)}: {text}"
-        return text
+        return clean(self.item.say.replace("{out}", clean(found, 100)) if self.item.say else self.item.title, MAX_SAY)
+
+    def found(self) -> list[str]:
+        return [x.strip() for x in self.out.splitlines() if x.strip()]
+
+    def opens(self) -> str:
+        """The file or folder the line is about, for its Open: "" when a script found it."""
+        found = self.found()
+        if not found or not self.item.path or self.item.script:
+            return ""
+        return found[0] if len(found) == 1 else os.path.dirname(found[0])
+
+    def line(self, now: float) -> str:
+        """The one line, as it is said when nothing of this item waits already."""
+        return Line(self.words(), self.at, self.item.due).said(now)
+
+
+@dataclass(frozen=True)
+class Line:
+    """What an item said, until the person puts it away. The words that place it in time are made when it is said, as
+    it may be said again days later: "17:00" read on Friday is not Tuesday's."""
+    text: str
+    at: float                    # when it came true, the last time
+    due: float | None = None     # the time the person named
+    opens: str = ""              # a file or a folder the line is about
+    first: float | None = None   # when it first spoke, of those that nobody has put away
+    times: int = 1               # how often it has spoken since then
+
+    def said(self, now: float) -> str:
+        if self.due is not None and self.at - self.due > LATE:
+            return f"Late, this was for {clock(self.due, now)}: {self.text}"
+        if self.times > 1:
+            return f"{self.text.rstrip('.')} · {self.times} times since {clock(self.first or self.at, now)}"
+        if now - self.at > LATE:
+            return f"From {clock(self.due or self.at, now)}: {self.text}"
+        return self.text
 
 
 # -- the check for a path --
@@ -560,8 +590,9 @@ class Standing:
 
     def _free(self, kind: str, title: str) -> str:
         slug = base = slug_of(title)
-        n = 1
-        while self._unit(f"{kind}-{slug}", "service").exists() or self.folder(f"{kind}-{slug}").exists():
+        n, waiting = 1, self.lines()         # (one that has been said and not put away still has its name)
+        while self._unit(f"{kind}-{slug}", "service").exists() or self.folder(f"{kind}-{slug}").exists() \
+                or f"{kind}-{slug}" in waiting:
             n += 1
             slug = f"{base[:MAX_SLUG - 4].strip('-')}-{n}"
         return slug
@@ -841,7 +872,7 @@ class Standing:
         with self._lock:
             folder = self.folder(name)
             try:
-                at = float((folder / "due").read_text(encoding="utf-8").strip() or 0)
+                at = float((folder / "due").read_text(encoding="utf-8").strip())
             except ValueError:
                 at = self.now()
             except OSError:
@@ -885,24 +916,41 @@ class Standing:
     def _lines_file(self) -> Path:
         return self.state / "lines.json"
 
-    def lines(self) -> dict[str, dict]:
-        """The lines not put away yet, by item: {line, at, open}, `open` being a file the line is about or ""."""
+    def lines(self) -> dict[str, Line]:
+        """The lines not put away yet, by item, the oldest first."""
         with self._lines_lock:
             return self._read_lines()
 
-    def _read_lines(self) -> dict[str, dict]:
+    def _read_lines(self) -> dict[str, Line]:
         try:
             got = json.loads(self._lines_file().read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return {}
-        old = self.now() - KEEP_LINES
-        return {k: {"line": v["line"], "at": v["at"], "open": str(v.get("open") or "")} for k, v in got.items()
-                if isinstance(v, dict) and isinstance(v.get("line"), str) and isinstance(v.get("at"), (int, float))
-                and v["at"] > old and _NAME_RE.fullmatch(k)} if isinstance(got, dict) else {}
 
-    def keep_line(self, name: str, line: str, at: float, opens: str = ""):
+        def number(v) -> float | None:
+            return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+        lines, old = {}, self.now() - KEEP_LINES
+        for name, v in got.items() if isinstance(got, dict) else ():
+            if not isinstance(v, dict) or not isinstance(v.get("text"), str) or not _NAME_RE.fullmatch(name):
+                continue
+            at, times = number(v.get("at")), number(v.get("times"))
+            if at is not None and at > old:
+                lines[name] = Line(v["text"], at, number(v.get("due")), str(v.get("opens") or ""),
+                                   number(v.get("first")), max(1, int(times or 1)))
+        return dict(sorted(lines.items(), key=lambda kv: kv[1].at))
+
+    def keep_line(self, firing: Firing) -> Line:
+        """Put what an item says on the disk. A watcher that speaks again while its last line still waits has one line
+        for all of them: the newest words, and how many times since when."""
+        new = Line(firing.words(), firing.at, firing.item.due, firing.opens(), firing.at)
         with self._lines_lock:
-            self._save_lines({**self._read_lines(), name: {"line": line, "at": at, "open": opens}})
+            lines = self._read_lines()
+            old = lines.get(firing.item.name)
+            if old is not None and firing.item.kind == "watch":
+                opens = new.opens if new.opens in ("", old.opens) else os.path.dirname(firing.found()[0])
+                new = replace(new, first=old.first or old.at, times=old.times + 1, opens=opens)
+            self._save_lines({**lines, firing.item.name: new})
+            return new
 
     def drop_line(self, name: str):
         with self._lines_lock:
@@ -910,9 +958,9 @@ class Standing:
             if lines.pop(name, None) is not None:
                 self._save_lines(lines)
 
-    def _save_lines(self, lines: dict):
+    def _save_lines(self, lines: dict[str, Line]):
         try:
-            self._write(self._lines_file(), json.dumps(lines), 0o600)
+            self._write(self._lines_file(), json.dumps({k: asdict(v) for k, v in lines.items()}), 0o600)
         except OSError as e:
             print(f"standing: could not save the lines: {e}", file=sys.stderr)
 

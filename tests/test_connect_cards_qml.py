@@ -133,8 +133,8 @@ class Bar:
         QtCore.QMetaObject.invokeMethod(self.pill, "handle", QtCore.Q_ARG("QVariant", ev))
         self.pump()
 
-    def card(self, card):
-        self.feed(type="card", card=card)
+    def card(self, card, **more):
+        self.feed(type="card", card=card, **more)
 
     def proposal(self, **p):
         self.feed(type="proposal", proposal=p)
@@ -1201,6 +1201,67 @@ def test_pausing_with_the_keyboard_leaves_the_keyboard_there(bar):
     bar.key(QtCore.Qt.Key_Return)
     assert bar.sent == [{"type": "card_action", "card": "autopilot", "row": "watch-pdfs", "action": "open"}]
     assert not bar.warnings
+
+
+def long_list(n=20):
+    row = autopilot_card()["rows"][1]
+    return list_card(id="autopilot", title="Autopilot", source="autopilot",
+                     rows=[{**row, "id": f"watch-w{i}", "title": f"Watcher {i}"} for i in range(n)], say="x")
+
+
+def test_a_list_drawn_again_does_not_come_back_once_it_is_put_away(bar):
+    bar.card(autopilot_card())
+    bar.card(autopilot_card(paused=True), refresh=True)
+    assert "Resume" in [b.property("label") for b in bar.items("rowAction")]
+    bar.call("dismissCard")
+    bar.card(autopilot_card(), refresh=True)
+    assert bar.pill.property("card") is None
+    bar.card(list_card())
+    bar.card(autopilot_card(), refresh=True)              # nor does it take another card's place
+    assert dict(bar.pill.property("card").toVariant())["id"] == list_card()["id"]
+
+
+def test_the_window_a_row_opens_leaves_the_list_beside_it(bar):
+    bar.card(autopilot_card())
+    bar.pill.setProperty("cardAt", 0)
+    row = sorted(bar.items("listRow"), key=lambda r: bar.where(r)[1])[0]
+    bar.click(row)
+    assert bar.sent_of("card_action")[-1]["action"] == "open"
+    bar.call("windowOpened")
+    assert bar.pill.property("card") is not None
+    bar.pill.setProperty("clickedAt", 0)
+    bar.call("windowOpened")                                # any other window still takes the place
+    assert bar.pill.property("card") is None
+
+
+def test_the_keyboard_walks_a_long_list_and_the_list_follows(bar):
+    bar.card(long_list())
+    host = bar.item("cardHost")
+    assert QtCore.QMetaObject.invokeMethod(host, "focusBox", QtCore.Qt.DirectConnection, QtCore.Q_RETURN_ARG("QVariant"))
+    assert bar.win.activeFocusItem().objectName() == "listRow"
+    face = bar.item("listFace")
+
+    def in_view():
+        it = bar.win.activeFocusItem()
+        top = it.mapToItem(face, QtCore.QPointF(0, 0)).y()
+        return top >= -1 and top + it.height() <= face.height() + 1
+    for _ in range(45):
+        bar.key(QtCore.Qt.Key_Tab)
+        bar.pump(0.02)
+        assert in_view(), bar.win.activeFocusItem().objectName()
+    for _ in range(45):
+        bar.key(QtCore.Qt.Key_Backtab)
+        bar.pump(0.02)
+        assert in_view()
+    bar.key(QtCore.Qt.Key_Escape)
+    assert bar.pill.property("card") is None and bar.win.property("handOffs") >= 1
+    assert not bar.warnings
+
+
+def test_a_list_with_nothing_to_press_does_not_take_the_keyboard(bar):
+    bar.card(list_card(id="autopilot", title="Autopilot", source="autopilot", rows=[], say="Nothing runs on its own."))
+    assert not QtCore.QMetaObject.invokeMethod(bar.item("cardHost"), "focusBox", QtCore.Qt.DirectConnection,
+                                               QtCore.Q_RETURN_ARG("QVariant"))
 
 
 def owner(bar):

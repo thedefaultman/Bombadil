@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from bombadil import paths, standing
-from bombadil.standing import Item, Standing, StandingError
+from bombadil.standing import Firing, Item, Standing, StandingError
 
 CHECK = Path(__file__).resolve().parents[1] / "bin" / "bombadil-check"
 NOON = datetime(2026, 3, 10, 12, 0).timestamp()      # a Tuesday
@@ -542,25 +542,64 @@ def test_a_promise_whose_time_went_by_says_it_is_late(kept):
     kept.now.t = item.due + 5
     kept.mark_due(item.name)
     assert kept.take(item.name).line(kept.now()) == "Call the dentist."
-    kept.now.t = item.due + 3 * 3600
+    kept.now.t = item.due + 3 * 3600             # it came on time, and agentd was not there to say it
+    assert kept.take(item.name).line(kept.now()) == "From 17:00: Call the dentist."
+    (kept.folder(item.name) / "due").unlink()
+    kept.mark_due(item.name)                     # the machine was off, and the timer catches up now
     assert kept.take(item.name).line(kept.now()) == "Late, this was for 17:00: Call the dentist."
     kept.now.t = item.due + 2 * 86400
     assert kept.take(item.name).line(kept.now()) == "Late, this was for Tue 17:00: Call the dentist."
 
 
+def told(kind, title, say="", at=NOON, out="", **kw):
+    """An item that has come true."""
+    return Firing(Item(kind, standing.slug_of(title), title, say, **kw), at, out)
+
+
 def test_a_line_stays_until_it_is_put_away(kept):
-    kept.keep_line("promise-tea", "Tea is ready", NOON)
-    kept.keep_line("watch-pdfs", "a.pdf landed", NOON, "/x/a.pdf")
+    kept.keep_line(told("watch", "PDFs", "{out} landed", NOON + 5, "/x/a.pdf", path="/x"))
+    kept.keep_line(told("promise", "Tea", "Tea is ready", due=NOON))
     again = Standing(runner=kept.sd, clock_=kept.now)
-    assert again.lines() == {"promise-tea": {"line": "Tea is ready", "at": NOON, "open": ""},
-                             "watch-pdfs": {"line": "a.pdf landed", "at": NOON, "open": "/x/a.pdf"}}
+    lines = again.lines()
+    assert list(lines) == ["promise-tea", "watch-pdfs"]          # the oldest first
+    assert (lines["watch-pdfs"].text, lines["watch-pdfs"].opens) == ("a.pdf landed", "/x/a.pdf")
     again.drop_line("promise-tea")
     assert list(kept.lines()) == ["watch-pdfs"]
-    kept.now.t += standing.KEEP_LINES + 1
+    kept.now.t += standing.KEEP_LINES + 10
     assert kept.lines() == {}
 
 
-@pytest.mark.parametrize("junk", ["", "[]", "{", '{"promise-x": 1}', '{"../x": {"line": "a", "at": 9e9}}'])
+def test_a_line_said_again_says_when_it_is_from(kept):
+    tea = kept.keep_line(told("promise", "Tea", "Tea is ready.", due=NOON))
+    late = kept.keep_line(told("promise", "Call", "Call home.", NOON + 7200, due=NOON))
+    pdf = kept.keep_line(told("watch", "PDFs", "{out} landed.", NOON, "/x/a.pdf", path="/x"))
+    assert [x.said(NOON + 60) for x in (tea, pdf)] == ["Tea is ready.", "a.pdf landed."]
+    friday = NOON + 3 * 86400
+    assert [x.said(friday) for x in kept.lines().values()] == \
+        ["From Tue 12:00: Tea is ready.", "From Tue 12:00: a.pdf landed.", "Late, this was for Tue 12:00: Call home."]
+    assert late.said(NOON + 7200) == "Late, this was for 12:00: Call home."
+
+
+def test_a_watcher_that_speaks_again_says_how_often(kept):
+    for n, out in enumerate(("/x/a.pdf", "/x/b.pdf\n/x/c.pdf", "/x/d.pdf")):
+        line = kept.keep_line(told("watch", "PDFs", "{out} landed.", NOON + 600 * n, out, path="/x"))
+    assert line.said(NOON + 1200) == "d.pdf landed · 3 times since 12:00" and line.opens == "/x"
+    assert kept.lines()["watch-pdfs"] == line
+    kept.drop_line("watch-pdfs")
+    line = kept.keep_line(told("watch", "PDFs", "{out} landed.", NOON, "/x/e.pdf", path="/x"))
+    assert line.said(NOON) == "e.pdf landed." and line.opens == "/x/e.pdf"
+    for _ in range(2):          # one file, again and again: Open is still that file
+        line = kept.keep_line(told("watch", "Notes", "{out} changed", out="/x/notes", path="/x/notes"))
+    assert line.opens == "/x/notes"
+
+
+def test_a_name_is_not_used_again_while_its_line_waits(kept):
+    kept.keep_line(told("promise", "Tea", "The first one"))
+    assert kept.add("promise", "Tea", "The second one", at="17:00").item.name == "promise-tea-2"
+
+
+@pytest.mark.parametrize("junk", ["", "[]", "{", '{"promise-x": 1}', '{"../x": {"text": "a", "at": 9e9}}',
+                                  '{"promise-x": {"text": "a", "at": "soon"}}', '{"promise-x": {"text": 7, "at": 9e9}}'])
 def test_a_spoiled_file_of_lines_is_no_lines(kept, junk):
     kept.state.mkdir(parents=True, exist_ok=True)
     (kept.state / "lines.json").write_text(junk)

@@ -787,8 +787,10 @@ ShellRoot {
                                     if (text !== "") deskState.closeWidgets()
                                 }
                                 // Tab takes the suggested name: "pass" + Tab = "passwords". In an empty
-                                // pill it walks to the next session waiting for you.
+                                // pill it goes up to the rows of a list card, or walks to the next session waiting for you.
                                 Keys.onTabPressed: {
+                                    if (text === "" && cardHost.item && cardHost.item.shown && cardHost.item.kind === "list"
+                                            && cardHost.item.focusBox()) return
                                     if (text === "" && devState.sessions.length > 0) {
                                         devState.next()
                                         root.release()

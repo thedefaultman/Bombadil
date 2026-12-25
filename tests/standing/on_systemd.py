@@ -22,7 +22,7 @@ sys.path.insert(0, str(ROOT / "src"))
 tmp = Path(tempfile.mkdtemp(prefix=".bombadil-standing-", dir=Path.home()))      # /tmp may refuse to run a script
 os.environ.update(BOMBADIL_STATE=str(tmp / "state"), BOMBADIL_RUNTIME=str(tmp / "run"), BOMBADIL_VITALS="0",
                   BOMBADIL_TIPS="0")
-from bombadil import agentd, providers  # noqa: E402
+from bombadil import agentd, procs, providers  # noqa: E402
 from bombadil.standing import Standing  # noqa: E402
 
 PREFIX = f"Selftest {os.getpid()}"
@@ -82,12 +82,24 @@ async def main():
         took, _ = await a.line("It is time", 12)
         ok("a time comes", took)
         assert kept.get(at.name) is None and not list(kept.units.glob(f"bombadil-{at.name}.*"))
-        files = await asyncio.to_thread(add, "watch", "files", "{out} landed", path=str(folder))
+        log = tmp / "log"
+        files = await asyncio.to_thread(add, "watch", "files", "{out} landed", path=f"{folder}/*.pdf",
+                                        run=f"(grep ^0:: /proc/self/cgroup; printf '%s\\n' \"$OUT\") > '{log}'")
         await asyncio.sleep(1.5)
-        (folder / "one.pdf").write_text("x")
-        took, _ = await a.line("one.pdf landed", 10)
-        ok("a file lands", took)
-        await asyncio.to_thread(add, "promise", "flag", "The flag is up", check=f"[ -e '{flag}' ]", every=15)
+        (folder / "photo.jpg").write_text("x")
+        await a.quiet("photo", 3)
+        (folder / "one  two's.pdf").write_text("x")
+        took, _ = await a.line("one two's.pdf landed", 10)
+        ok("a file lands, and one of another kind says nothing", took)
+        while not (log.exists() and log.read_text().endswith(".pdf\n")):
+            await asyncio.sleep(0.1)
+        group, out = log.read_text().splitlines()
+        assert out == f"{folder}/one  two's.pdf", out
+        assert Path(group).name.startswith(procs.AGENT_SCOPES), group       # its doing is never taken for the person's
+        ok("its command gets the path, and runs as the agent's")
+        look = tmp / "look"
+        up = await asyncio.to_thread(add, "promise", "flag", "The flag is up", every=15,
+                                     check=f"grep ^0:: /proc/self/cgroup >> '{look}'; [ -e '{flag}' ]")
         missed = await asyncio.to_thread(add, "promise", "missed", "I was off", at="+6s")
         timer = f"bombadil-{missed.name}.timer"
         systemctl("stop", timer)                       # the machine goes off before its time
@@ -105,6 +117,8 @@ async def main():
         if not any("The flag is up" in n["line"] for n in a.d.notices.live()):
             took, _ = await a.line("The flag is up", 30)
         ok("a check every 15 seconds finds it", took)
+        groups = {Path(x).name for x in look.read_text().split()}
+        assert groups == {f"bombadil-{up.name}.service", f"bombadil-{up.name}-first.service"}, groups
         await asyncio.to_thread(kept.pause, files.name)
         (folder / "three.pdf").write_text("x")
         await a.quiet("three.pdf", 3)

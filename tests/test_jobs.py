@@ -190,6 +190,23 @@ def test_the_wrapper_really_keeps_the_output_and_the_status(tmp_path):
     assert j._file(timer["id"], "exit").read_text().strip() == "0"
 
 
+def test_what_a_command_is_given_comes_whole_and_as_words(tmp_path):
+    """$OUT, from the promise or the watcher that started it: other people's words, and maybe a lot of them."""
+    j, sd, clock = make(tmp_path)
+    given = "it's; rm -rf /.zip $(touch oops) `x`\n" + "\n".join(f"/a/file {n}" for n in range(4000))
+    rec = j.start("Unpack", 'printf %s "$OUT"', out=given)
+    argv = sd.calls[-1]
+    assert not any("oops" in a for a in argv)
+    r = subprocess.run([a.replace("$$", "$") for a in argv[argv.index("/bin/sh"):]], cwd=tmp_path, check=False)
+    assert r.returncode == 0 and j.log_path(rec["id"]).read_text() == given and not (tmp_path / "oops").exists()
+    clock.t += jobs.KEEP + 9
+    sd.states.clear()
+    j.poll()
+    j.dismiss(rec["id"])
+    plain = j.start("Plain", "echo hi")
+    assert "OUT=" not in sd.calls[-1][-1] and plain["command"] == "echo hi"
+
+
 def test_a_title_is_never_part_of_a_unit_name_or_a_command_line(tmp_path):
     j, sd, _ = make(tmp_path)
     evil = "x; rm -rf / $(touch pwned) `id` \n\t\x1b[31m\x00 — ü"

@@ -70,8 +70,19 @@ FocusScope {
         else face.pill.openThing(row.opens)
     }
 
+    // Tab in an empty pill comes here: the first row that does something.
+    function focusBox() {
+        for (let i = 0; i < _rows.length; i++) {
+            const group = groups.itemAt(i)
+            const to = !group ? null : group.line.openable ? group.line : group.button(0)
+            if (to) { to.forceActiveFocus(Qt.TabFocusReason); return true }
+        }
+        return false
+    }
+
     implicitHeight: scroll.implicitHeight
-    Keys.onEscapePressed: face.pill.dismissCard()
+    // Esc puts the card away, and the keyboard goes back to the windows, as from a card's box.
+    Keys.onEscapePressed: { const pill = face.pill; pill.dismissCard(); pill.handOff() }
 
     CardScroll {
         id: scroll
@@ -85,7 +96,7 @@ FocusScope {
             ColumnLayout {
                 id: group
                 readonly property Item line: row
-                function button(i) { return buttons.itemAt(Math.min(i, buttons.count - 1)) }
+                function button(i) { return buttons.count ? buttons.itemAt(Math.min(i, buttons.count - 1)) : null }
                 required property var modelData
                 required property int index
                 readonly property string section: modelData.section || ""

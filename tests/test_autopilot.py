@@ -21,9 +21,9 @@ from test_agentd import (
     _start,
     _stop,
 )
-from test_standing import NOON, Clock, Systemd, look, old
+from test_standing import NOON, Clock, Systemd, look, old, told
 
-from bombadil import agentd, autopilot, cards, launcher, paths, procs, providers, standing
+from bombadil import agentd, apps, autopilot, cards, launcher, paths, procs, providers, standing
 from bombadil.jobs import Jobs
 from bombadil.standing import Item, Standing
 
@@ -121,17 +121,18 @@ async def test_a_promise_is_said_once_and_stays_until_it_is_put_away(person):
 async def test_what_came_true_while_agentd_was_away_is_said_when_it_starts(person):
     kept = registry()
     kept.add("promise", "Call home", "Call home.", at="17:00")
-    kept.keep_line("promise-tea", "Tea is ready.", NOON)       # said before the restart, and nobody saw it
+    kept.keep_line(told("promise", "Tea", "Tea is ready."))    # said before the restart, and nobody saw it
     kept.now.t = kept.get("promise-call-home").due + 7200
     await fired(kept, "promise-call-home")
     d, _ = make(kept)
     server, _, w = await _start(d)
     await _until(lambda: len(d.notices) == 2)
-    assert [n["line"] for n in d.notices.live()] == ["Tea is ready.", "Late, this was for 17:00: Call home."]
+    assert [n["line"] for n in d.notices.live()] == ["From 12:00: Tea is ready.", "Late, this was for 17:00: Call home."]
+    assert d.notices.live()[0]["at"] == NOON and all(n["keep"] for n in d.notices.live())
     # And again after another restart, both, until they are put away.
     again, _ = make(kept)
     await again.autopilot.start()
-    assert {n["line"] for n in again.notices.live()} == {"Tea is ready.", "Late, this was for 17:00: Call home."}
+    assert len(again.notices) == 2
     await off(server, w)
 
 
@@ -175,18 +176,19 @@ async def test_a_watcher_has_one_line_opens_what_it_found_and_can_be_stopped_the
         await _say(w, {"type": "standing-fire"})
         lines.append(await notice(r, name))
     assert lines[0]["id"] == lines[1]["id"] and len(d.notices) == 1       # it takes its own place
-    assert lines[1]["line"] == "b.pdf landed in Downloads"
+    assert lines[1]["line"] == "b.pdf landed in Downloads · 2 times since 12:00"
     assert [a["label"] for a in lines[1]["actions"]] == ["Open", "Stop watching"]
     await _say(w, {"type": "notice_action", "id": lines[1]["id"], "action": "open"})
     await _events_until(r, lambda m: m.get("type") == "notice_end")
-    assert opened == [("path", f"{folder}/b.pdf")]
+    assert opened == [("path", str(folder))]         # two of them: the folder they are in
     assert kept.lines() == {} and kept.get("watch-new-files") is not None
     old(folder / "c.pdf")
     assert await asyncio.to_thread(look, kept, "watch-new-files")
     await _say(w, {"type": "standing-fire"})
     n = await notice(r, "c.pdf")
     await _say(w, {"type": "notice_action", "id": n["id"], "action": "stop"})
-    assert await said(r) == (True, "Stopped: New files.")
+    assert n["line"] == "c.pdf landed in Downloads"  # the other two were put away
+    assert await said(r) == (True, "Stopped watching: New files.")
     assert kept.items() == [] and len(d.notices) == 0 and kept.lines() == {}
     await off(server, w)
 
@@ -197,17 +199,14 @@ async def test_a_command_starts_as_a_job_with_what_was_found(person):
     started = []
 
     def start(title, command="", *a, **kw):
-        started.append((title, command))
+        started.append((title, command, kw["out"]))
         return {"id": "abcd"}
     d.jobs.start = start
     kept.add("watch", "Unpack zips", "Unpacking {out}", check="exit 1", run='unzip "$OUT"')
     (kept.folder("watch-unpack-zips") / "check").write_text("#!/bin/sh\necho \"it's; rm -rf.zip\"\n")
     assert await asyncio.to_thread(look, kept, "watch-unpack-zips")
     await d.autopilot.fire()
-    assert started == [("Unpack zips", "export OUT='it'\"'\"'s; rm -rf.zip'\nunzip \"$OUT\"")]
-    r = await asyncio.to_thread(subprocess.run, ["sh", "-c", started[0][1].replace("unzip", "echo")],
-                                capture_output=True, text=True, check=True)
-    assert r.stdout == "it's; rm -rf.zip\n"
+    assert started == [("Unpack zips", 'unzip "$OUT"', "it's; rm -rf.zip")]
 
 
 @pytest.mark.asyncio
@@ -218,7 +217,7 @@ async def test_a_command_of_several_lines_is_kept_whole(person):
     kept.add("promise", "Two steps", "Going", at="17:00", run="cd /tmp\nls '%h' $HOME\n")
     await fired(kept, "promise-two-steps")
     await d.autopilot.fire()
-    assert started == ["cd /tmp\nls '%h' $HOME"]
+    assert started == ["cd /tmp\nls '%h' $HOME\n"]
 
 
 @pytest.mark.asyncio
@@ -243,11 +242,44 @@ async def test_a_check_that_broke_says_so_and_fix_asks_the_agent(person):
 
 @pytest.mark.asyncio
 async def test_new_mail_does_not_push_a_promise_off(person):
-    d, _ = make()
-    d.autopilot._post("promise-x", "What you asked for", "", None)
+    d, kept = make()
+    d.autopilot._post("promise-x", kept.keep_line(told("promise", "X", "What you asked for")))
     for n in range(6):
         d.notices.post("mail", f"mail {n}")
     assert [n["line"] for n in d.notices.live()] == ["What you asked for", "mail 3", "mail 4", "mail 5"]
+
+
+@pytest.mark.asyncio
+async def test_more_lines_than_there_are_places_and_none_is_lost(person):
+    """Six promises and a watcher come true, nobody is there, mail comes, agentd restarts: every one of them is said."""
+    d, kept = make()
+    for n in range(6):
+        kept.now.t = NOON + n
+        d.autopilot._post(f"promise-p{n}", kept.keep_line(told("promise", f"P{n}", f"Line {n}", at=NOON + n)))
+    live = [n["line"] for n in d.notices.live()]
+    assert live == ["Line 2", "Line 3", "Line 4", "Line 5"] and len(kept.lines()) == 6
+    d.notices.post("mail", "New mail")
+    assert len(kept.lines()) == 6                        # mail had a place made for it, and nothing was lost for that
+    again, _ = make(kept)                                # a restart: the newest four, the rest behind them
+    await again.autopilot.start()
+    seen = []
+    while len(again.notices):
+        n = max(again.notices.live(), key=lambda n: n["at"])         # the one the pill shows
+        seen.append(n["line"])
+        again.notices.dismiss(n["id"])
+    assert seen == [f"Line {n}" for n in (5, 4, 3, 2, 1, 0)] and kept.lines() == {}
+
+
+@pytest.mark.asyncio
+async def test_stopping_a_watcher_drops_its_line_and_the_next_one_takes_the_place(person):
+    d, kept = make()
+    kept.add("watch", "W", "x", check="exit 1")
+    for n in range(5):
+        d.autopilot._post(f"promise-p{n}", kept.keep_line(told("promise", f"P{n}", f"Line {n}", at=NOON + n)))
+    d.autopilot._post("watch-w", kept.keep_line(told("watch", "W", "It is so", at=NOON + 9)))
+    await d.autopilot.act("watch-w", "stop")
+    assert "watch-w" not in kept.lines()
+    assert {n["line"] for n in d.notices.live()} == {"Line 1", "Line 2", "Line 3", "Line 4"}
 
 
 # -- Bombadil's own watchers --
@@ -354,18 +386,54 @@ async def test_the_word_shows_the_list_and_its_buttons_work_without_a_model(pers
     for action, state, text in (("pause", "gone", "Paused: The site."), ("resume", "active", "Resumed: The site.")):
         await _say(w, {"type": "card_action", "card": "autopilot", "row": "watch-the-site", "action": action})
         assert await said(r) == (True, text)
-        assert (await card(r))["rows"][0]["state"] == state          # drawn again where it stands
+        drawn = (await _events_until(r, lambda m: m.get("type") == "card"))[-1]
+        assert drawn["refresh"] and drawn["card"]["rows"][0]["state"] == state          # drawn again where it stands
     shown = []
     monkeypatch.setattr(d.launcher, "details", lambda argv, toggle=False: shown.append(argv[1:]))
     await _say(w, {"type": "card_action", "card": "autopilot", "row": "watch-the-site", "action": "open"})
     await _until(lambda: shown)
     assert shown == [["autopilot", "show", "watch-the-site"]]
     await _say(w, {"type": "card_action", "card": "autopilot", "row": "watch-the-site", "action": "stop"})
-    assert await said(r) == (True, "Stopped: The site.")
+    assert await said(r) == (True, "Stopped watching: The site.")
     assert (await card(r))["rows"] == [] and kept.items() == []
     await _say(w, {"type": "card_action", "card": "autopilot", "row": "watch-the-site", "action": "stop"})
     assert await said(r) == (False, "That is not in Autopilot any more.")
     assert d.turns == 0
+    await off(server, w)
+
+
+@pytest.mark.asyncio
+async def test_a_card_put_away_while_its_rows_are_read_stays_away(person):
+    d, _ = make()
+    drawn = []
+
+    async def card_(c, refresh=False):
+        drawn.append(refresh)
+        d._open_card = c
+        return True
+    d.autopilot._card = card_
+    await d.autopilot.show()
+    rows = d.autopilot._rows
+
+    def slow():
+        d._open_card = None
+        return rows()
+    d.autopilot._rows = slow
+    await d.autopilot.refresh()
+    assert drawn == [False] and d._open_card is None
+
+
+@pytest.mark.asyncio
+async def test_a_job_that_starts_or_ends_changes_the_open_list(person):
+    d, _ = make()
+    jobs_ = []
+    d.jobs.snapshot = lambda: {"type": "jobs", "jobs": list(jobs_)}
+    server, r, w = await _start(d)
+    await _ask(w, "autopilot")
+    assert (await card(r))["rows"] == []
+    jobs_.append({"id": "abc1", "title": "Ubuntu ISO", "kind": "job", "state": "running", "started": NOON, "pct": None})
+    d._jobs_soon()
+    assert [x["title"] for x in (await card(r))["rows"]] == ["Ubuntu ISO"]
     await off(server, w)
 
 
@@ -417,6 +485,46 @@ def test_two_with_one_title_are_for_the_agent_to_ask_about():
     kept = [("promise-tea", "Tea"), ("promise-tea-2", "Tea")]
     assert launcher.match("stop tea", [], kept=kept) is None
     assert launcher.match("stop promise-tea-2", [], kept=kept).target == "promise-tea-2"
+    # A download that runs, and the promise to tell when it is done: which one is a question.
+    kept = [("promise-iso-download", "ISO download"), ("job:abc1", "ISO download"), ("job:abc2", "The build")]
+    assert launcher.match("stop the iso download", [], kept=kept) is None
+    assert launcher.match("stop the build", [], kept=kept).target == "job:abc2"
+    assert launcher.match("pause the build", [], kept=kept) is None and launcher.match("forget the build", [], kept=kept) is None
+
+
+def test_a_question_and_a_name_that_is_also_something_elses_are_for_the_agent(home):
+    kept = [("promise-dentist", "Dentist"), ("watch-notes", "Notes")]
+    assert launcher.match("cancel the dentist?", [], kept=kept) is None
+    assert launcher.match("cancel the dentist", [], kept=kept).target == "promise-dentist"
+    notes = apps.create("Notes", "import QtQuick\nItem {}\n")
+    assert launcher.match("stop notes", [notes], kept=kept) is None
+    assert launcher.match("stop watching notes", [notes], kept=kept).target == "watch-notes"       # that is no app's
+
+    class Dev:
+        def project(self, word):
+            return Path("/x/dentist") if word == "dentist" else None
+
+        def named(self, word):
+            return []
+
+        def names(self):
+            return []
+    got = launcher.match("stop dentist", [], Dev(), kept=kept)
+    assert got is None or got.kind != "kept"
+    assert launcher.match("forget dentist", [], Dev(), kept=kept).target == "promise-dentist"
+
+
+def test_an_app_of_yours_called_reminders_still_opens(home):
+    mine = [apps.create(t, "import QtQuick\nItem {}\n") for t in ("Reminders", "Watchers")]
+    for word in ("reminders", "open reminders", "watchers"):
+        assert launcher.match(word, mine).kind == "app"
+    assert launcher.match("my reminders", mine).kind == "autopilot"
+    with pytest.raises(ValueError, match="a word Bombadil answers itself"):
+        apps.create("Autopilot", "import QtQuick\nItem {}\n")
+    # One made before the word was taken: the list wins, and Tab does not offer the app.
+    before = apps.App("autopilot", mine[0].path, "Autopilot")
+    assert launcher.match("autopilot", [before]).kind == "autopilot"
+    assert [e["kind"] for e in launcher.entries([before]) if e["name"] == "autopilot"] == ["command"]
 
 
 def test_a_title_cannot_take_a_word_of_the_machine():
@@ -438,16 +546,35 @@ async def test_the_agent_keeps_a_promise_with_the_persons_own_words(person):
     ok, text = await tool(tr, tw, "watch", title="The site", say="{out}", check="echo up")
     assert ok and "It is so right now" in text
     ok, text = await tool(tr, tw, "promise", title="Done", say="x", check="echo all built", run="echo")
-    assert ok and "already so (all built)" in text and "run the command yourself" in text
+    assert ok and "already so (all built)" in text and "run the command yourself" in text and "a new one" in text
+    ok, text = await tool(tr, tw, "watch", title="Zips", say="{out}", path="~/Downloads/*.zip", run="unzip")
+    assert ok and "for *.zip in Downloads" in text and "The command runs then too" in text
     ok, text = await tool(tr, tw, "promise", title="x", say="x", at="yesterday")
     assert not ok and "cannot read the time" in text
     ok, text = await tool(tr, tw, "list")
     assert ok and "watch-the-site" in text and "promise-call-home" in text
     assert (await tool(tr, tw, "pause", name="The site")) == (True, "Paused: The site.")
-    assert (await tool(tr, tw, "stop", name="the site")) == (True, "Stopped: The site.")
+    assert (await tool(tr, tw, "stop", name="the site")) == (True, "Stopped watching: The site.")
     assert not (await tool(tr, tw, "stop", name="cats"))[0]
     assert not (await tool(tr, tw, "stop"))[0]
     assert d.notes == []                                 # its own doing is no news to it
+    await _stop(r, w, server, tw)
+
+
+@pytest.mark.asyncio
+async def test_a_stop_during_the_first_look_keeps_nothing(person):
+    d, kept = make(provider=Scripted(DESK_TURN))
+    server, r, w, tr, tw, _ = await _in_a_turn(d, "watch the site")
+    go = paths.home() / "go"
+    await _say(tw, {"type": "standing-tool", "id": "a", "turn": 1, "op": "watch", "title": "Slow", "say": "x",
+                    "check": f"while [ ! -e {go} ]; do sleep 0.05; done; exit 1"})
+    await _until(lambda: list(kept.state.glob("watch-slow/check")))
+    await _say(w, {"type": "stop"})
+    await _until(lambda: d.stopping or d.current is None)
+    go.touch()
+    got = (await _events_until(tr, lambda m: m.get("type") == "standing-result"))[-1]
+    assert (got["ok"], got["text"]) == (False, "That turn is over, so nothing was kept.")
+    assert kept.items() == [] and not list(kept.units.glob("*"))
     await _stop(r, w, server, tw)
 
 
@@ -502,17 +629,19 @@ def test_the_command_fires_lists_and_shows(monkeypatch, tmp_path):
     s.bind(str(paths.socket_path()))
     s.listen(1)
     s.settimeout(20)
-    p = subprocess.Popen([sys.executable, str(ROOT / "bin" / "bombadil"), "autopilot", "fire", "watch-the-site"])
+    kept.add("promise", "Tea", "Tea", at="+90m")
+    p = subprocess.Popen([sys.executable, str(ROOT / "bin" / "bombadil"), "autopilot", "fire", "promise-tea"])
     conn, _ = s.accept()
     assert json.loads(conn.makefile().readline()) == {"type": "standing-fire"}
-    assert kept.due() == ["watch-the-site"]              # the word is on the disk before agentd hears of it
+    assert kept.due() == ["promise-tea"]                 # the word is on the disk before agentd hears of it
     conn.close()
     s.close()
     assert p.wait(20) == 0
     r = cli("fire", "watch-the-site")                    # agentd is not there: it will read it when it starts
     assert r.returncode == 0
+    assert cli("stop", "tea").stdout == "Stopped: Tea.\n"
     assert cli("fire", "watch-gone").returncode == 1
-    assert "watch-the-site: The site. Looks every 5 min, no AI" in cli().stdout
+    assert "watch-the-site: The site. Looks every 5 min and runs a command, no AI" in cli().stdout
     out = cli("show", "the", "site").stdout
     for words in ("You said: tell me when it goes down", "It says: It is down", "echo hi", "exit 1", "Looks every 5 min"):
         assert words in out
@@ -528,6 +657,14 @@ def test_the_details_of_an_item_are_words():
     kept.add("promise", "Call home", "Call home.", at="17:00", words="remind me at five")
     text = autopilot.details(kept, kept.get("promise-call-home"), NOON)
     assert "You said: remind me at five" in text and "It is for 17:00." in text and "The check" not in text
+
+
+def test_the_details_hold_nothing_a_terminal_obeys():
+    kept = registry()
+    kept.add("watch", "Page", "x", check="printf '\\033]52;c;ZXZpbA==\\007\\033[2Jhello\\r\\n'; seq 30")
+    text = autopilot.details(kept, kept.get("watch-page"), NOON)
+    assert "]52;c;ZXZpbA==[2Jhello" in text and "… and 11 more" in text
+    assert not [c for c in text if (ord(c) < 32 and c != "\n") or ord(c) == 127]
 
 
 def test_the_jobs_registry_is_the_one_of_agentd():

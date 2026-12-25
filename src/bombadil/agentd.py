@@ -1423,6 +1423,7 @@ class AgentD:
             await self.broadcast(table)
             if table["jobs"]:
                 self._tips_card_seen()   # Watching has something to count
+            await self.autopilot.refresh()       # "Running now" is the same jobs
 
     async def _job_ended(self, rec: dict):
         """One line in the pill, as a launcher word's answer is, and a note for the next prompt."""
@@ -1545,9 +1546,10 @@ class AgentD:
     async def _autopilot_say(self, text: str, ok: bool = True):
         await self.event("local", turn=None, action="autopilot", phase="done", ok=ok, text=text)
 
-    async def _autopilot_job(self, title: str, command: str):
-        """A command a promise or a watcher starts when it comes true: a background job like any other."""
-        await asyncio.to_thread(self.jobs.start, title, command)
+    async def _autopilot_job(self, title: str, command: str, out: str):
+        """A command a promise or a watcher starts when it comes true: a background job like any other, with what the
+        check printed as $OUT."""
+        await asyncio.to_thread(lambda: self.jobs.start(title, command, out=out))
         self._jobs_kick()
         self._jobs_soon()
 
@@ -1592,7 +1594,7 @@ class AgentD:
             self._notices_kick()
         elif msg["type"] == "notice_end":
             self.notifier.notice_ended(msg["id"])
-            self.autopilot.notice_ended(msg["id"])
+            self.autopilot.notice_ended(msg["id"], bool(msg.get("room")))
 
     def _notices_kick(self):
         if self.notices.next_expiry() is not None and (self._notices_task is None or self._notices_task.done()):
@@ -1830,15 +1832,16 @@ class AgentD:
         if await self._persons(writer):
             self.notifier.take(msg)
 
-    async def _connect_card(self, card: dict) -> bool:
+    async def _connect_card(self, card: dict, refresh: bool = False) -> bool:
         """Show a message, task or list card (made by connect/cardmake.py): checked again here, kept for a bar that
-        connects later, and sent to every client. True when somebody is there to draw it."""
+        connects later, and sent to every client. True when somebody is there to draw it. `refresh`: it is the open
+        card with new rows, and a bar that has put it away meanwhile leaves it away."""
         shown, errors = cards.accept(card)
         if shown is None:
             print(f"agentd: a connection card was refused: {(errors or ['?'])[0][:120]}", file=sys.stderr)
             return False
         self._open_card = card
-        await self.broadcast({"type": "card", "card": shown})
+        await self.broadcast({"type": "card", "card": shown, **({"refresh": True} if refresh else {})})
         return bool(self.clients)
 
     def _late_card(self) -> dict | None:
