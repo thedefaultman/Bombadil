@@ -243,6 +243,7 @@ def test_a_queue_cups_made_by_itself_is_not_one_that_was_set_up(desk):
 @pytest.mark.parametrize("job_reasons,expect", [
     ("job-completed-with-errors", "Office MFP could not print it: the file could not be printed."),
     ("cups-held-for-authentication", "Office MFP could not print it: the printer asks for a password."),
+    ("cups-filter-crashed", "Office MFP could not print it: the file could not be printed."),
 ])
 def test_a_job_cups_will_never_finish_fails_and_is_cancelled(desk, job_reasons, expect):
     desk.cups(states=("processing-stopped",), job_reasons=job_reasons)
@@ -355,6 +356,29 @@ def test_a_network_scanner_does_not_hide_one_on_a_cable(desk):
     r = desk.run(SCAN, "x.pdf")
     assert r.returncode == 1 and r.stdout.strip() == \
         "Say which scanner with -d: genesys:libusb:001:004, airscan:e0:Office MFP."
+
+
+def test_a_webcam_is_not_a_scanner(desk):
+    desk.scanner(devices=("v4l:/dev/video0", "airscan:e0:Office MFP"))
+    r = desk.run(SCAN, "x.pdf")
+    assert r.returncode == 0, r.stdout
+    assert any("-d airscan:e0:Office MFP" in c for c in desk.calls())
+    desk.scanner(devices=("v4l:/dev/video0",))
+    r = desk.run(SCAN, "y.pdf")
+    assert r.stdout.strip() == "No scanner was found. Is it on, and on this network?"
+
+
+def test_glass_that_a_backend_calls_normal_is_the_glass(desk):
+    desk.scanner(sources="Normal|ADF Front", feed=0)
+    r = desk.run(SCAN, "page.pdf")
+    assert r.returncode == 0, r.stdout
+    assert any("--source Normal" in c for c in desk.calls()) and not any("--batch=" in c for c in desk.calls())
+
+
+def test_a_scanner_with_only_a_feeder_has_no_glass_to_take_from(desk):
+    desk.scanner(sources="ADF|ADF Duplex")
+    r = desk.run(SCAN, "--glass", "x.pdf")
+    assert r.returncode == 1 and r.stdout.strip() == "This scanner has no glass, only a feeder."
 
 
 def test_a_file_that_cannot_be_filled_is_taken_away(tmp_path, monkeypatch):

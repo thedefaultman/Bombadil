@@ -296,7 +296,7 @@ A picture above the pill ([cards-and-pictures.md](cards-and-pictures.md)) takes 
 | Widget | Strip text | Dot |
 |---|---|---|
 | `now` | `step N of M`, or `working` with no plan, or `done` | orange with a breathing ring; green, no ring, when done |
-| `watching` | the first word of the first meter's title and its percent (`Ubuntu 43%`), else `N counting`; `finished` when nothing counts | orange with a ring; green or, if one failed, red when finished |
+| `watching` | the first word of the first meter's title and its percent (`Ubuntu 43%`), else the first word and note of a print or a scan (`Printing waiting: out of paper`), else `N counting`; `finished` when nothing counts | orange with a ring; green or, if one failed, red when finished |
 | `needs` | `N need you` | white, outlined |
 | `away` | the model's `strip` (`DeskState._applyAway`), which overrides `_stripOf`: `back · N things`, `back · 1 thing`, and `back · nothing new` when it was asked for with nothing to say. N is the message's `count` (everything found), not the rows shown | none |
 | `alive` | `N alive` | none |

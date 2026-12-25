@@ -233,7 +233,7 @@ def given_up(job: dict[str, str]) -> str:
     reasons = job.get("job-state-reasons", "")
     if "cups-held-for-authentication" in reasons:
         return "the printer asks for a password"
-    if "job-completed-with-errors" not in reasons:
+    if "job-completed-with-errors" not in reasons and "cups-filter-crashed" not in reasons:
         return ""
     if "encrypt" in job.get("job-printer-state-message", "").lower():
         return "the file is locked with a password"
@@ -349,7 +349,7 @@ def scanners() -> list[str]:
 def choose_scanner(name: str) -> str:
     if name:
         return name
-    found = scanners()
+    found = [d for d in scanners() if not d.startswith("v4l:")]      # a webcam is not where paper is scanned
     if any(d.startswith("airscan:") for d in found):
         found = [d for d in found if not d.startswith("escl:")]    # the same network scanners, listed a second time
     if len(found) == 1:
@@ -530,12 +530,16 @@ def scan_job(argv: list[str], sleep=time.sleep) -> int:
         raise Problem(f"There is no folder called {out.parent}.")
     device = choose_scanner(args.device)
     choices = sources(device)
-    # The glass is named, so that a scanner that starts on its feeder does not take pages from there.
-    glass = next((c for c in choices if "flatbed" in c.lower() or "platen" in c.lower()), "")
+    # The glass is named, so that a scanner that starts on its feeder does not take pages from there. Most backends call
+    # it "Flatbed" or "Platen", a few "Normal"; failing those it is the first source that is not a feeder.
+    flat = [c for c in choices if not re.search(r"adf|feeder", c, re.I)]
+    glass = next((c for c in flat if re.search(r"flatbed|platen|normal", c, re.I)), flat[0] if flat else "")
     tray = feeder(choices, args.duplex)
     asked = args.feeder or args.duplex
     if asked and not tray:
         raise Problem("This scanner has no feeder" + (" for both sides." if args.duplex else "."))
+    if args.glass and tray and not glass:
+        raise Problem("This scanner has no glass, only a feeder.")
     # Several pages go through the feeder when there is one; a scanner with only a feeder always does.
     use_tray = bool(tray) and not args.glass and (asked or not glass or (args.pages or 1) > 1)
     mode = "Gray" if args.gray else "Color"

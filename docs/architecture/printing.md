@@ -68,7 +68,8 @@ stranger's printer. With several and no default, or none set up, the failed job'
 (`job-state`, `job-impressions-completed`, the reasons the printer gives), says how far it is once a second, and ends
 when CUPS does: completed, or cancelled or aborted, which is a failed job with the printer's reason. Two states never
 end by themselves, so they fail the job and cancel it at CUPS: a job CUPS could not process
-(`job-completed-with-errors`, which stays listed) and one held for a password (`cups-held-for-authentication`). A PDF
+(`job-completed-with-errors` or `cups-filter-crashed`, which stays listed) and one held for a password
+(`cups-held-for-authentication`). A PDF
 that cannot be opened (locked or damaged) is refused before it is sent, because some queues would hold it for ever
 without saying so. A printer that is merely out of paper, jammed or paused is waited for. The page count is
 the document's (`pdfinfo`) times the copies, narrowed by `--pages`; for a file whose pages cannot be known before
@@ -79,8 +80,8 @@ the glass, with 20 seconds between pages to put the next one on. Which of the tw
 `--duplex` asks for it, when several pages are asked for, or when the scanner has nothing else; `--glass` is the glass
 in any case, and an empty feeder that nobody asked for falls back to the glass. **A feeder that stops for anything but
 running out of paper (a jam, an open cover) saves nothing**: a part of a contract must not pass for the contract. A
-network scanner that SANE lists twice is one scanner; a scanner on a cable is never hidden by one on the network, and
-with both the job asks which. `tesseract` turns the pictures into one PDF with the
+network scanner that SANE lists twice is one scanner, a webcam (SANE's `v4l`) is not one, and a scanner on a cable is
+never hidden by one on the network: with both the job asks which. `tesseract` turns the pictures into one PDF with the
 words under them. The finished file is put at the name asked for, or at the next free one (`lease (2).pdf`): **a scan
 never writes over a file**. The pictures of pages are kept only while the job runs.
 

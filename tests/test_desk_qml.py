@@ -1448,12 +1448,13 @@ def test_a_print_or_a_scan_shows_what_it_counts(desk):
     desk.clock(5)
     (row,) = desk.watch["rows"]
     assert row["kind"] == "dot" and row["sub"] == "page 2 on the glass: 12 s" and row["pulse"]
-    assert desk.watch["strip"]["text"] == "1 counting"
+    assert desk.watch["strip"]["text"] == "Scanning page 2 on the glass: 12 s"      # folded, it still says
     # A note too long to sit beside a meter takes the line under the title, whole.
     desk.jobs(job("9c", "Printing 2 × A3", pct=25.0, note="waiting: out of paper"))
     desk.clock(9)
     (row,) = desk.watch["rows"]
     assert row["kind"] == "dot" and row["sub"] == "waiting: out of paper" and row["title"] == "Printing 2 × A3"
+    assert desk.watch["strip"]["text"] == "Printing waiting: out of paper"
 
 
 def test_the_strip_beside_the_pill_reads_the_jobs_when_the_card_folds(desk):
