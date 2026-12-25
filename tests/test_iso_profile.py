@@ -130,7 +130,7 @@ def test_super_return_opens_a_terminal_that_does_not_belong_to_the_drawer_showin
 
 
 def test_the_agent_is_told_a_replaced_kernel_needs_a_restart():
-    # modprobe of a module (overlay, br_netfilter, docker's) fails after pacman -Syu replaced the running kernel.
+    # (Its old modules stay until then, kernel-modules-hook sees to that, but the new kernel and its fixes do not run.)
     from bombadil import providers
     assert "If an upgrade replaced the kernel, tell the user a restart is needed" in providers.system_prompt()
 

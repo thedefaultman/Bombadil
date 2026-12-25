@@ -599,6 +599,54 @@ def test_a_widgets_name_is_a_launcher_word_only_after_a_verb_that_puts_a_thing_o
     assert bar.call("exact", "desk?") == "" and bar.call("exact", "show machine?") == ""
 
 
+def test_a_question_that_the_launcher_leaves_to_the_agent_has_no_hint(bar):
+    """The hint and the launcher read every word it knows alike, with a question mark and without."""
+    bar.send(type="entries", entries=launcher.entries([]))
+    for entry in launcher.entries([]):
+        for word in [*entry.get("words", []), entry["name"]]:
+            for text in (word, word + "?"):
+                if bar.call("exact", text):
+                    assert launcher.match(text, []) is not None, text
+    assert bar.call("exact", "update") == "Update" and bar.call("exact", "update?") == ""
+    assert bar.call("exact", "recovery key") == "Recovery key" and bar.call("exact", "showkey") == ""
+
+
+def test_looking_for_updates_stands_until_its_answer_comes(bar):
+    bar.send(kind="local", action="updates", phase="start", text="Looking for updates")
+    assert bar.pill.property("fadeAfter") > 180_000        # as long as agentd gives the look
+    bar.send(kind="local", action="updates", phase="done", ok=True, text="Everything is up to date.")
+    assert bar.text() == "Everything is up to date." and bar.pill.property("fadeAfter") == 5000
+
+
+def test_looking_for_updates_goes_with_an_agentd_that_goes(bar):
+    bar.send(kind="local", action="updates", phase="start", text="Looking for updates")
+    bar.call("lost")
+    assert bar.pill.property("mode") == "idle" and bar.pill.property("line") == ""
+
+
+@pytest.mark.parametrize("waits", ["", "notice", "sign in"])
+def test_looking_for_updates_holds_no_notice_and_no_button_back_for_long(bar, waits):
+    if waits == "sign in":
+        bar.send(**CHOOSE)
+    bar.send(kind="local", action="updates", phase="start", text="Looking for updates")
+    if waits == "notice":
+        feed(bar, type="notice", id=1, source="mail", line="Priya Shah: Launch date", tone="ask", ttl=60, at=1.0, actions=[])
+    bar.pump(0.6)
+    assert bar.text() == "Looking for updates"             # it is read first
+    bar.pill.setProperty("lineAt", bar.pill.property("lineAt") - 16_000)
+    bar.pump(0.6)
+    assert bar.text() == {"": "Looking for updates", "notice": "Priya Shah: Launch date",
+                          "sign in": "Which AI should run this computer?"}[waits]
+    bar.send(kind="local", action="updates", phase="done", ok=True, text="Everything is up to date.")
+    assert bar.text() == "Everything is up to date."       # the answer comes all the same
+
+
+def test_the_clock_is_no_button_beside_a_full_screen_window():
+    # Cards wait while a window is full screen, so the one a click asks for would appear long after it.
+    clock = (SHELL / "shell.qml").read_text().split("id: clock", 1)[1].split("Timer {", 1)[0]
+    assert "HoverHandler { enabled: !win.capsule;" in clock and "TapHandler { enabled: !win.capsule;" in clock
+
+
 def test_keep_is_a_launcher_word_of_the_widgets_on_the_card_and_of_nothing_else(bar):
     # "keep machine" and "keep machine on the desk" hint, complete and count as launcher words like "show machine".
     for word in ("keep machine", "keep machine on the desk", "keep machine on my desk", "keep machine.",

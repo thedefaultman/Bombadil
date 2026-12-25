@@ -624,7 +624,10 @@ QtObject {
                 redoLine = undoes && ev.redo === true ? line : ""
                 accountLine = undoes ? line : ""
                 // Undo says what it covered, and a picture brings its own words: give people time to read them.
-                fadeAfter = undoes ? 15000
+                // "Looking for updates" stands until its answer comes; agentd gives the look 180 s. (StatusLine lets
+                // it go after 15 s when a notice or the "Sign in" button waits behind it.)
+                fadeAfter = ev.action === "updates" && ev.phase === "start" ? 185000
+                          : undoes ? 15000
                           : ev.action === "picture" && ev.phase === "done" ? 8000 : 5000
                 // The answer to "pause claude" is the resting line itself. It stays the resting line, with its
                 // button, whichever of the two (this answer, agentd's setup) comes first.
@@ -987,6 +990,8 @@ QtObject {
         } else if (mode === "setup") {
             // "Sign in" and "Claude" chips under a dead agentd answer nobody; the new one sends the setup again.
             mode = "idle"; line = ""
+        } else if (mode === "local" && fadeAfter > 15000) {
+            mode = "idle"; line = ""   // "Looking for updates": its answer died with agentd
         }
     }
 
@@ -1234,7 +1239,7 @@ QtObject {
         const k = _key(rest)
         const title = _title(rest)
         if (!k && !title) return ""
-        // A question about the desk ("desk?", "show machine?") goes to the agent, not the launcher.
+        // A question about the desk or an update ("desk?", "show machine?", "update?") goes to the agent, not the launcher.
         const asks = /\?\s*$/.test(String(text || ""))
         for (const e of entries) {
             // Only the widgets on the card are kept, and nothing else by that word.
@@ -1243,8 +1248,10 @@ QtObject {
             if (!k || (s.verb && e.kind === "command")) continue
             if (e.kind === "widget" && (asks || !_opens(e, s.verb)
                     || (s.verb !== "keep " && _widgetVerbs.indexOf(s.verb) < 0))) continue
-            if (asks && e.name === "desk") continue
-            for (const w of (e.words || []).concat([e.name, String(e.title || "").toLowerCase()])) {
+            if (asks && ["desk", "widgets", "update"].indexOf(e.name) >= 0) continue
+            // (A command's name is agentd's own, "showkey"; its words and its title are what a person types.)
+            const own = e.kind === "command" ? [] : [e.name]
+            for (const w of (e.words || []).concat(own, String(e.title || "").toLowerCase())) {
                 if (_key(w) === k) return e.title || e.name
             }
         }

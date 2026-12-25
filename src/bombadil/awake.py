@@ -64,6 +64,35 @@ def external_power(root: Path | None = None) -> bool:
     return not battery or (charging and not adapter)
 
 
+def battery_left(root: Path | None = None) -> int | None:
+    """How full the batteries are together, in percent. None without one, or when none of them says."""
+    root = root or Path(os.environ.get("BOMBADIL_SYS") or "/sys")
+    now = full = 0.0
+    levels = []
+    try:
+        supplies = sorted((root / "class/power_supply").iterdir())
+    except OSError:
+        return None
+    for supply in supplies:
+        if _value(supply / "type") != "Battery" or _value(supply / "scope") == "Device":
+            continue
+        try:
+            levels.append(int(_value(supply / "capacity")))
+        except ValueError:
+            continue
+        for kind in ("energy", "charge"):
+            try:
+                holds = float(_value(supply / f"{kind}_full"))
+                now, full = now + float(_value(supply / f"{kind}_now")), full + holds
+                break
+            except ValueError:
+                pass
+    if not levels:
+        return None
+    # Two batteries of different sizes are one to the person, and to an install that has to end before both are empty.
+    return round(100 * now / full) if len(levels) > 1 and full else round(sum(levels) / len(levels))
+
+
 def jobs_work(rows: list[dict], now: float | None = None) -> bool:
     """Does one of these rows of the jobs table (jobs.py, `snapshot`) need the machine awake?"""
     now = time.time() if now is None else now

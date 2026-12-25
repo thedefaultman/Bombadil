@@ -550,14 +550,14 @@ def test_the_refresh_note_names_the_programs_the_old_system_had_that_the_new_one
 # -- the record -----------------------------------------------------------------------------------------------
 
 def record(tmp_path, *, mode="fresh", zone="Europe/Lisbon", source="detected", recovery="", old="", work=None,
-           drivers=""):
+           drivers="", image=""):
     target = tmp_path / "target"
     (target / "etc").mkdir(parents=True, exist_ok=True)
     link = target / "etc/localtime"
     link.unlink(missing_ok=True)
     link.symlink_to(f"/usr/share/zoneinfo/{zone}")
     where = f'work="{work}"; ' if work else ""
-    sh(f'{where}target="{target}"; mode={mode}; version="Bombadil 0.1"; encrypt={"yes" if recovery else "no"}; '
+    sh(f'{where}target="{target}"; image="{image}"; mode={mode}; version="Bombadil 0.1"; encrypt={"yes" if recovery else "no"}; '
        f'kind=usb; recovery="{recovery}"; old="{old}"; stick_brought=(); drivers_added=({drivers}); '
        f'P_TIMEZONE_SOURCE={source}; record')
     return json.loads((target / "var/lib/bombadil/install.json").read_text()), target
@@ -577,6 +577,38 @@ def test_the_record_names_the_drivers_the_installer_added(tmp_path):
     assert rec["drivers"] == ["nvidia"]
     rec, _ = record(tmp_path, drivers="nvidia broadcom")
     assert rec["drivers"] == ["nvidia", "broadcom"]
+
+
+def test_the_first_mark_of_an_update_is_the_day_the_image_was_made(tmp_path):
+    """Arch's notes since that day count at the first update, however late the install is."""
+    image = tmp_path / "airootfs"
+    _, target = record(tmp_path, image=image)
+    mark = target / "var/lib/bombadil/updated.json"
+    assert not mark.exists()                       # no package says when it came: the update looks at the log instead
+
+    def installed(root, when):
+        desc = root / "var/lib/pacman/local/filesystem-2026.08.01-1/desc"
+        desc.parent.mkdir(parents=True, exist_ok=True)
+        desc.write_text(f"%NAME%\nfilesystem\n\n%BUILDDATE%\n1785542400\n\n%INSTALLDATE%\n{when}\n\n%SIZE%\n1\n")
+        return desc
+
+    desc = installed(image, 1788220800)
+    installed(target, 1790000000)                  # what the stick had updated went in with today's date
+    record(tmp_path, drivers="nvidia", image=image)
+    assert json.loads(mark.read_text()) == {"updated": 1788220800} and stat.S_IMODE(mark.stat().st_mode) == 0o644
+    desc.write_text("%NAME%\nfilesystem\n\n%INSTALLDATE%\n")
+    record(tmp_path, image=image)                  # a record that says nothing is no reason for an install to fail
+
+
+def test_a_copy_of_a_running_system_keeps_that_systems_own_mark(tmp_path):
+    mark = tmp_path / "target/var/lib/bombadil/updated.json"
+    mark.parent.mkdir(parents=True)
+    mark.write_text('{"updated": 1789000000, "news_done": ["0123456789abcdef"]}')
+    desc = tmp_path / "target/var/lib/pacman/local/filesystem-2026.08.01-1/desc"
+    desc.parent.mkdir(parents=True)
+    desc.write_text("%NAME%\nfilesystem\n\n%INSTALLDATE%\n1700000000\n")
+    record(tmp_path)
+    assert json.loads(mark.read_text()) == {"updated": 1789000000, "news_done": ["0123456789abcdef"]}
 
 
 OLD_ROOT = "@.before-refresh-20261001-120000"
