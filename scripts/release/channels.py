@@ -16,6 +16,7 @@ promoted to stable after a newer one has replaced it as the channel's current bo
 
     channels.py record FILE --channel C --id ID --commit SHA --built-at T --package P --keyring K [--promoted-at T]
     channels.py files FILE ID                  the asset names of build ID, one a line
+    channels.py copy FROM ID TO --channel C --promoted-at T      put build ID of FROM, as it was recorded, into TO
     channels.py newer FILE ID                  exit 1 when FILE already holds a build later than ID
     channels.py prune FILE --keep N            keep the newest N builds; print the assets no kept build uses
     channels.py choose --testing T --stable S --git-dir D --branch B --now T [--soak-days 3] [--id ID | --newest]
@@ -167,6 +168,13 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("file")
     p.add_argument("id")
 
+    p = sub.add_parser("copy")
+    p.add_argument("source")
+    p.add_argument("id")
+    p.add_argument("file")
+    p.add_argument("--channel", required=True, choices=("testing", "stable"))
+    p.add_argument("--promoted-at", required=True)
+
     p = sub.add_parser("newer")
     p.add_argument("file")
     p.add_argument("id")
@@ -204,6 +212,13 @@ def main(argv: list[str] | None = None) -> int:
             print(f"no build {a.id} in {a.file}", file=sys.stderr)
             return 1
         print("\n".join(files_of(build)))
+    elif a.cmd == "copy":
+        build = next((b for b in load(a.source)["builds"] if b["id"] == a.id), None)
+        if build is None:
+            print(f"no build {a.id} in {a.source}", file=sys.stderr)
+            return 1
+        parse_time(a.promoted_at)
+        save(a.file, record(load(a.file), a.channel, {**build, "promoted_at": a.promoted_at}))
     elif a.cmd == "newer":
         later = [b["id"] for b in load(a.file)["builds"] if order(b["id"]) > order(a.id)]
         if later:
