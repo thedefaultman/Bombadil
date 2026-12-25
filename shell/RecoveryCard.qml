@@ -5,8 +5,9 @@ import Bombadil as Kit
 // The disk's recovery key, at the first installed start: the key to write down and a QR code of it for a phone's
 // camera, with "I saved it" (agentd then deletes the saved copy) and "Later". It takes no keyboard: the pill
 // keeps it, and typing words for the card would be a way to close it by accident. shell.qml shows it on one screen
-// and puts it away while a turn runs (the agent looks at the screen), a sign-in is under way, the name card is up
-// or a window is full screen, and on a screen too short for it and the card above the line (CardRoom.qml).
+// and puts it away while a turn runs (the agent looks at the screen), a sign-in is under way, the browser is the
+// person's or waits for their press (the card would lie over that page), the name card is up or a window is full
+// screen, and on a screen too short for it and the card above the line (CardRoom.qml).
 Rectangle {
     id: card
     required property var pill       // a PillState
@@ -17,6 +18,7 @@ Rectangle {
     readonly property var key: pill.recoveryKey
     readonly property bool wanted: key !== null && key !== undefined && here && !suppressed
                                    && !pill.busy && pill.personaAsk === null && pill.setupState !== "signing_in"
+                                   && !pill.wheel.on
     readonly property bool shown: wanted && !crowded
     readonly property real fullHeight: content.implicitHeight + 28     // what it takes when it is up
     // The key as agentd sends it, "abcdefgh-ijklmnop-...": four lines of two groups read and copy best. Every

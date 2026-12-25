@@ -286,7 +286,7 @@ async def test_a_turn_cut_off_partway_says_what_it_changed_and_its_rerun_is_told
     await _until(r, _ready, timeout=10)
     await _until(r, _ended)
     again = cli.prompts[1]
-    assert again.startswith("[The last try stopped at a usage limit after: ")
+    assert again.startswith("[The last try was cut off after: ")
     assert "Check what is done before redoing it.]" in again and again.endswith("make me a habit tracker")
     assert cli.prompts[0] == "make me a habit tracker"
     await _stop(server, w)
@@ -341,7 +341,7 @@ async def test_a_second_refusal_adds_to_what_the_rerun_is_told_without_repeating
     cli.mode = "ok"
     await _until(r, _ready, timeout=10)
     await _until(r, _ended)
-    assert cli.prompts[-1].count("The last try stopped at a usage limit after") == 1
+    assert cli.prompts[-1].count("The last try was cut off after") == 1
     assert len(cli.prompts) == 3
     await _stop(server, w)
 

@@ -693,6 +693,18 @@ def test_the_smoke_test_covers_connections_and_notifications():
     assert f"MemoryMax={300 << 20}" in asked
 
 
+def test_the_smoke_test_covers_the_hands_in_the_browser():
+    # The one place where the hands meet the real panel and the real compositor's mouse. That the lines do what their
+    # names say is tests/test_smoke_hands.py, against a real page.
+    smoke = (PAYLOAD / "usr/bin/bombadil-smoke").read_text()
+    for name in ("hands-open-a-page", "hands-panel-shown", "hands-click-a-button", "hands-leave-the-mouse-alone",
+                 "hands-stop-at-send", "hands-mouse-takes-over", "hands-stay-off", "hands-end", "hands-browser-hide",
+                 "hands-browser-away"):
+        assert f"check {name} " in smoke, name
+    # Hyprland's own words for moving the mouse, which only a machine with Hyprland can prove.
+    assert "hl.dsp.cursor.move({ x = $1, y = $2 })" in smoke
+
+
 def test_a_dev_session_runs_connections_on_the_fake_engine_in_its_scratch_folder_the_socket_too():
     # The same reasoning as for mail: at the system unit's socket, agentd would reach a real service, and the fake
     # could not start beside it. The service has to be up before agentd looks, and agentd has to have the variables.

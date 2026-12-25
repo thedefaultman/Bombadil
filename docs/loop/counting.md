@@ -45,9 +45,13 @@ an injected time. Thresholds come from `config.toml` `[offers]` (`offers.Config`
 
 ## Rules worth knowing
 
-- Counted: typed asks that are not empty, shell, sign-in, private (route or words), over 300
+- Counted: typed asks that are not empty, shell, sign-in, an answer, private (route or words), over 300
   characters, stopped, failed, undone within 60 s, a rephrase within 120 s of a failed turn, or
   something they said Never to. Each has a reason in `requests.reason`.
+- An answer (`answer`): "continue", "go on", "go ahead", "carry on" or "keep going", with or without a
+  "please" and a full stop, and nothing else (`_GO_ON` in `habits.py`). It goes on with an ask and is none,
+  and Continue on the browser's row says it for the person, so it would soon be what they "ask" most. Its words
+  are not kept in `loop.db`. "continue the report" is an ask like any other. Added on 2026-12-25.
 - Private words: words about secrets (ssh keys, tokens, a keyring, "credentials", a seed phrase), a secret
   said aloud ("my password is ...", "sudo password ...", "login as x pass y", "my pin is ...", an SSN, a
   CVV), and what a secret looks like (a key's prefix such as `sk-`, `ghp_`, `AKIA` or `xox`, a JWT, a long

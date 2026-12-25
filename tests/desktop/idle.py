@@ -178,6 +178,14 @@ ipc("desk", "cover", json.dumps({"windows": [{"x": 300, "y": 150, "w": 640, "h":
 time.sleep(4)
 sample("a job and a window on the stage")
 
+# 4. the browser is the person's: the row over the pill says so, with Continue and Done, for up to half an hour
+ipc("desk", "inject", json.dumps({"type": "wheel", "on": True, "line": "You have the browser", "host": "example.com"}))
+time.sleep(4)
+shown = json.loads(ipc("line", "state").stdout or "{}")
+check("the row \"You have the browser\" is up while the bar is measured",
+      (shown.get("wheel") or {}).get("line") == "You have the browser", shown.get("wheel"))
+sample("the person having the browser")
+
 for p in procs.values():
     p.terminate()
 for p in procs.values():
