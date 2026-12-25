@@ -1,0 +1,153 @@
+# Bombadil's packages: every change is tested, and every merge to main is built, signed and put in the testing channel.
+# docs/architecture/releases.md says how the channels, the key and the three-day rule work. Nothing here names an
+# account: the repository's own name is github.repository.
+name: Packages
+
+on:
+  pull_request:
+  push:
+    branches: [main, claude/project-thread-krgu2l]   # TEMPORARY: the second runs this while it is being made, and is removed before merge
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # The tests that decide whether a change may be built as a release. The whole suite is the next job and does not decide yet.
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Packaging and release tests
+        run: |
+          python3 -m pip install --quiet pytest
+          python3 -m pytest -q tests/test_packaging.py tests/test_iso_profile.py tests/test_channels.py tests/test_publish.py
+          if [[ -f tests/test_release.py ]]; then python3 -m pytest -q tests/test_release.py; fi
+      - name: Real pacman, a real signed repository, and an update that is refused when it should be
+        run: tests/repo/run.sh
+      - name: Documents
+        run: python3 docs/tools/check_docs.py
+
+  # Everything else, to see how long it takes and what fails on a runner. It does not stop a build.
+  suite:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install --quiet pytest pytest-asyncio lupa
+      - run: python3 -m pytest -q -x --deselect tests/test_packaging.py --ignore=tests/repo -p no:cacheprovider tests
+
+  # Builds and signs the two packages. The key is here and nowhere else: the job that publishes can write to releases and
+  # has no key, and this one has the key and cannot write.
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      publish: ${{ steps.plan.outputs.publish }}
+    env:
+      SIGNING_KEY: ${{ secrets.BOMBADIL_SIGNING_KEY }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # the release number counts the commits
+      - name: Plan
+        id: plan
+        run: |
+          # A release is signed with the owner's key, and only a push or a run by hand gets that far: a pull request is built
+          # with a development key, to show it builds. Only main publishes.
+          release=false; publish=false
+          if [[ "$GITHUB_EVENT_NAME" != pull_request && -n "$SIGNING_KEY" && -s packaging/bombadil-keyring/signing-key.asc ]]; then release=true; fi
+          if [[ "$release" == true && "$GITHUB_REF" == refs/heads/main ]]; then publish=true; fi
+          echo "release=$release" >> "$GITHUB_OUTPUT"; echo "publish=$publish" >> "$GITHUB_OUTPUT"
+          if [[ "$release" == false ]]; then
+            echo "::notice::Built with a development key and published nowhere: there is no signing key for this run (a pull request, or the secret BOMBADIL_SIGNING_KEY is not set)."
+          fi
+      - name: The signing key works, and is the one the repository trusts
+        if: steps.plan.outputs.release == 'true'
+        run: |
+          export GNUPGHOME="$RUNNER_TEMP/gnupg"; mkdir -m 700 "$GNUPGHOME"
+          printf '%s' "$SIGNING_KEY" | base64 -d | gpg --batch --quiet --import 2>/dev/null
+          fpr="$(gpg --batch --with-colons --list-secret-keys | awk -F: '/^fpr:/ { print $10; exit }')"
+          want="$(gpg --batch --show-keys --with-colons packaging/bombadil-keyring/signing-key.asc | awk -F: '/^fpr:/ { print $10; exit }')"
+          [[ -n "$fpr" && "$fpr" == "$want" ]] || { echo "::error::The secret BOMBADIL_SIGNING_KEY is not a key of $want, the one in packaging/bombadil-keyring/signing-key.asc"; exit 1; }
+          # The master key is not in the secret, and what is in it has to sign.
+          [[ "$(gpg --batch --with-colons --list-secret-keys | awk -F: '/^sec:/ { print $15 }')" == "#" ]] \
+            || { echo "::error::The secret holds the master key. It is to hold the signing subkey only (scripts/release/make-signing-key.sh makes it so)."; exit 1; }
+          echo ok > "$RUNNER_TEMP/probe"; gpg --batch --quiet --local-user "$fpr" --detach-sign --output "$RUNNER_TEMP/probe.sig" "$RUNNER_TEMP/probe"
+          check="$(mktemp -d)"; chmod 700 "$check"
+          GNUPGHOME="$check" gpg --batch --quiet --import packaging/bombadil-keyring/signing-key.asc 2>/dev/null
+          GNUPGHOME="$check" gpg --batch --quiet --verify "$RUNNER_TEMP/probe.sig" "$RUNNER_TEMP/probe" 2>/dev/null \
+            || { echo "::error::A signature made with the secret does not verify against packaging/bombadil-keyring/signing-key.asc"; exit 1; }
+          echo "BOMBADIL_SIGN_KEY=$fpr" >> "$GITHUB_ENV"
+          echo "The signing key $fpr signs, and the repository's key verifies it." >> "$GITHUB_STEP_SUMMARY"
+          status=0; msg="$(scripts/release/key-status.sh)" || status=$?
+          echo "$msg"; echo "$msg" >> "$GITHUB_STEP_SUMMARY"
+          if [[ $status == 3 ]]; then echo "::warning::$msg"; elif [[ $status != 0 ]]; then echo "::error::$msg"; exit 1; fi
+      - name: What is already published stays as it is
+        if: steps.plan.outputs.release == 'true'
+        run: |
+          mkdir -p out/published
+          gh release download testing --repo "$GITHUB_REPOSITORY" --pattern 'bombadil-*.pkg.tar.*' --dir out/published 2>/dev/null || echo "Nothing is published yet."
+      - name: Build and sign the packages
+        run: |
+          if [[ "${{ steps.plan.outputs.release }}" == true ]]; then
+            export BOMBADIL_RELEASE=1 BOMBADIL_GNUPGHOME="$RUNNER_TEMP/gnupg" BOMBADIL_REUSE_DIR="$PWD/out/published"
+            export BOMBADIL_RELEASES_URL="https://github.com/$GITHUB_REPOSITORY/releases/download"
+            keyring=packaging/bombadil-keyring/signing-key.asc
+          else
+            keyring=out/dev-signing/public.asc
+          fi
+          scripts/build-in-container.sh package
+          scripts/release/verify-repo.sh out/repo "$keyring"
+          ls -l out/repo
+      - name: What was built
+        run: |
+          { echo '```'; ls -l out/repo | awk '{ print $5, $9 }' | sed '/^ *$/d'; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the build for the job that publishes it
+        if: steps.plan.outputs.publish == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: repo
+          path: |
+            out/repo/*.pkg.tar.*
+            out/repo/bombadil.db.tar.*
+            out/repo/bombadil.files.tar.*
+          if-no-files-found: error
+          retention-days: 1
+      - name: Take the key off the runner
+        if: always()
+        run: |
+          sudo chown -R "$(id -u):$(id -g)" out "$RUNNER_TEMP/gnupg" 2>/dev/null || true
+          if [[ -d "$RUNNER_TEMP/gnupg" ]]; then gpgconf --homedir "$RUNNER_TEMP/gnupg" --kill gpg-agent 2>/dev/null || true; rm -rf "$RUNNER_TEMP/gnupg"; fi
+
+  # Puts the build in the testing channel. It can write to releases and holds no key.
+  publish:
+    needs: build
+    if: needs.build.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    concurrency:
+      group: publish-packages
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: repo
+          path: repo
+      - name: Put the build in the testing channel
+        run: BOMBADIL_COMMIT="$GITHUB_SHA" scripts/release/publish.sh build repo

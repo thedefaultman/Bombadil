@@ -114,7 +114,10 @@ finish() {
 case "${1:-}" in
   build)
     [[ $# == 2 ]] || die "usage: $0 build REPO_DIR"
-    dir="$(cd "$2" && pwd)"
+    # The build, as real files: a folder that came through an upload has no links, and a release has none.
+    src="$(cd "$2" && pwd)"; dir="$work/build"; mkdir -p "$dir"
+    for f in "$src"/*.pkg.tar.* "$src"/bombadil.db.tar.* "$src"/bombadil.files.tar.*; do [[ -e "$f" ]] && cp -L "$f" "$dir/"; done
+    ln -sf bombadil.db.tar.zst "$dir/bombadil.db"; ln -sf bombadil.files.tar.zst "$dir/bombadil.files"
     commit="${BOMBADIL_COMMIT:-$(git -C "$root" rev-parse HEAD)}"
     [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || die "BOMBADIL_COMMIT is the full hash of the commit that was built"
     pkg="$(cd "$dir" && printf '%s\n' bombadil-[0-9]*-x86_64.pkg.tar.zst | head -n 1)"
