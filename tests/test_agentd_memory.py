@@ -18,6 +18,7 @@ from bombadil.memory import Memory, fact_id
 CLI = """
 import json, os, sys, time
 from pathlib import Path
+sys.path.insert(0, SRC)     # the tools' code, which this program is not installed with
 prompt = sys.stdin.read()
 def say(m):
     print(json.dumps(m), flush=True)
@@ -61,7 +62,8 @@ class Talks(Scripted):
         self.seen_sessions.append(turn.session_id)
         steps = self.turns_to_play.pop(0) if self.turns_to_play else []
         self.prompts.append(turn)
-        return [sys.executable, "-c", CLI.replace("STEPS", repr(steps))]
+        src = str(Path(__file__).resolve().parents[1] / "src")
+        return [sys.executable, "-c", CLI.replace("STEPS", repr(steps)).replace("SRC", repr(src))]
 
 
 @pytest.fixture
