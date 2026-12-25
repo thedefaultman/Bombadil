@@ -16,7 +16,8 @@
 # Signing (docs/architecture/releases.md): every build is signed. With none of the BOMBADIL_SIGN_* settings, a development key is made
 # in out/dev-signing on the first build and signs every build after it, which is what the test VMs and the laptop VM use. A release
 # sets BOMBADIL_RELEASE, BOMBADIL_RELEASES_URL, BOMBADIL_SIGN_KEY and BOMBADIL_GNUPGHOME (the host folder that holds the key's secret,
-# which the container sees as /bombadil-gnupg).
+# which the container sees as /bombadil-gnupg). BOMBADIL_REUSE_DIR names a folder of packages that are already published: one this
+# build would make again under the same name is taken from there as it is (scripts/build-package.sh says why).
 #
 # Behind an HTTP(S) proxy, export HTTPS_PROXY (and SSL_CERT_FILE for a private CA) and set
 # BOMBADIL_HOST_NET=1 if the proxy listens on localhost; both are passed through to pacman.
@@ -43,6 +44,10 @@ done
 if [[ "${BOMBADIL_GNUPGHOME:-}" ]]; then
   [[ -d "$BOMBADIL_GNUPGHOME" ]] || { echo "BOMBADIL_GNUPGHOME ($BOMBADIL_GNUPGHOME) is not a folder" >&2; exit 2; }
   args+=(-v "$BOMBADIL_GNUPGHOME:/bombadil-gnupg" -e BOMBADIL_GNUPGHOME=/bombadil-gnupg)
+fi
+if [[ "${BOMBADIL_REUSE_DIR:-}" ]]; then
+  [[ -d "$BOMBADIL_REUSE_DIR" ]] || { echo "BOMBADIL_REUSE_DIR ($BOMBADIL_REUSE_DIR) is not a folder" >&2; exit 2; }
+  args+=(-v "$BOMBADIL_REUSE_DIR:/bombadil-published:ro" -e BOMBADIL_REUSE_DIR=/bombadil-published)
 fi
 [[ -z "${BOMBADIL_DEV_KEY_DIR:-}" ]] || { echo "BOMBADIL_DEV_KEY_DIR is not passed into the container: the development key lives in out/dev-signing" >&2; exit 2; }
 for v in HTTP_PROXY HTTPS_PROXY http_proxy https_proxy NO_PROXY no_proxy; do

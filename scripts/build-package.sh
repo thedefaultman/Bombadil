@@ -30,6 +30,8 @@
 #   BOMBADIL_KEYRING_REVOKED  a file of fingerprints for the keyring's revoked list in a build that is not a release (default:
 #                      packaging/bombadil-keyring/revoked)
 #   BOMBADIL_DEV_KEY_DIR where the development key lives (default: out/dev-signing)
+#   BOMBADIL_REUSE_DIR a folder of packages that are already published (with their .sig): one this build would make again under
+#                      the same name is taken from there, signature too, instead of being the new bytes (see build_package)
 #   BOMBADIL_RELEASES_URL where releases are published, for example https://github.com/OWNER/REPO/releases/download: the
 #                      computer takes updates from URL/stable. Without it the package names no server on the internet.
 #   BOMBADIL_DEV_SERVER  set for a build that a test VM on a laptop installs or updates from: its pacman repository file
@@ -232,10 +234,22 @@ build_package() {
   cp "$built" "$kbuilt" "$repo/"
   built="$repo/$(basename "$built")"; kbuilt="$repo/$(basename "$kbuilt")"
 
+  # A package that is already published stays as it was published, signature and all: a file never changes under its
+  # name, because the database of a channel holds its checksum, and a build that made the same file again with other
+  # bytes (the keyring is rebuilt by every build of main) would break the computers that read the older database.
+  if [[ -n "${BOMBADIL_REUSE_DIR:-}" ]]; then
+    for f in "$built" "$kbuilt"; do
+      if [[ -f "$BOMBADIL_REUSE_DIR/${f##*/}" && -f "$BOMBADIL_REUSE_DIR/${f##*/}.sig" ]]; then
+        cp "$BOMBADIL_REUSE_DIR/${f##*/}" "$f"; cp "$BOMBADIL_REUSE_DIR/${f##*/}.sig" "$f.sig"
+        echo "${f##*/} is already published, and stays as it is"
+      fi
+    done
+  fi
+
   # Each package is signed on its own (a detached, binary signature next to it, as pacman reads), then the databases.
   export GNUPGHOME="$sign_home"
   for f in "$built" "$kbuilt"; do
-    gpg --batch --yes --quiet --detach-sign --local-user "$sign_key" --output "$f.sig" "$f"
+    [[ -f "$f.sig" ]] || gpg --batch --yes --quiet --detach-sign --local-user "$sign_key" --output "$f.sig" "$f"
   done
   repo-add --quiet --sign --key "$sign_key" "$repo/bombadil.db.tar.zst" "$built" "$kbuilt"
   gpgconf --homedir "$sign_home" --kill gpg-agent 2>/dev/null || true

@@ -23,7 +23,7 @@ trap 'kill "${server:-}" 2>/dev/null || true' EXIT
 git config --global --add safe.directory "$root" 2>/dev/null || true
 
 ok()   { passes=$((passes + 1)); echo "ok - $1"; }
-nok()  { fails=$((fails + 1)); echo "not ok - $1"; [[ -z "${2:-}" ]] || sed 's/^/    /' <<<"$2"; }
+nok()  { local line; fails=$((fails + 1)); echo "not ok - $1"; [[ -z "${2:-}" ]] || while IFS= read -r line; do echo "    $line"; done <<<"$2"; }
 check() { local name="$1" out; shift; if out="$("$@" 2>&1)"; then ok "$name"; else nok "$name" "$out"; fi; }
 # A command that has to fail, and has to say something that matches.
 refused() { local name="$1" pattern="$2" out rc; shift 2; out="$("$@" 2>&1)"; rc=$?
@@ -43,11 +43,11 @@ pac() { local c; c="$(mktemp -d -p "$T" cache.XXXXXX)"; chmod 777 "$c"; pacman -
 update() { pac -Syyu -dd --noconfirm; }   # what the agent's "update" runs, minus the other repositories
 installed() { pacman -Q bombadil | awk '{ print $2 }'; }
 fingerprint() { cat "$1/fingerprint"; }
-trusted() { pacman-key --list-keys 2>/dev/null | tr -d ' ' | grep -q "$1"; }
+trusted() { local keys; keys="$(pacman-key --list-keys 2>/dev/null | tr -d ' ')"; grep -q "$1" <<<"$keys"; }
 
 mkdir -p "$T/web"
 # pacman's keyring needs its own key, the one it signs the keys it trusts with; a fresh container has the keys and not that.
-gpg --homedir /etc/pacman.d/gnupg --list-secret-keys 2>/dev/null | grep -q '^sec' \
+[[ "$(gpg --homedir /etc/pacman.d/gnupg --list-secret-keys 2>/dev/null)" == *sec* ]] \
   || { pacman-key --init >/dev/null 2>&1 && pacman-key --populate archlinux >/dev/null 2>&1; } \
   || { echo "BAIL OUT: pacman's keyring could not be made"; exit 1; }
 export BOMBADIL_DEV_KEY_DIR="$T/key1"
@@ -60,6 +60,13 @@ echo "# the first key is $K1, the second $K2"
 build v1 1 || { echo "BAIL OUT: the first build failed"; exit 1; }
 build v2 2 || { echo "BAIL OUT: the second build failed"; exit 1; }
 check "the repository verifies against its own keyring" "$root/scripts/release/verify-repo.sh" "$T/v1" "$T/key1/public.asc"
+# A file that is published never changes under its name: the next build takes the keyring (and what else is the same name)
+# from what is published, signature too, so the database another channel holds still matches it.
+build v1b 3 BOMBADIL_REUSE_DIR="$T/v1" || { echo "BAIL OUT: the build that reuses published files failed"; exit 1; }
+check "a package that is already published is taken as it was, with its signature" bash -c "
+  cd $T && k=\$(cd v1 && ls bombadil-keyring-*.pkg.tar.zst) &&
+  [[ \"\$(sha256sum < v1/\$k)\" == \"\$(sha256sum < v1b/\$k)\" && \"\$(sha256sum < v1/\$k.sig)\" == \"\$(sha256sum < v1b/\$k.sig)\" ]]"
+check "and the build that reused it still verifies" "$root/scripts/release/verify-repo.sh" "$T/v1b" "$T/key1/public.asc"
 check "every package, and the database, has a signature" bash -c "cd $T/v1 && for f in bombadil-*.pkg.tar.zst bombadil.db.tar.zst bombadil.files.tar.zst; do test -s \$f.sig || exit 1; done"
 check "the keyring package holds the key and trusts it" bash -c "
   cd $T && mkdir k && bsdtar -xf v1/bombadil-keyring-*.pkg.tar.zst -C k && test -s k/usr/share/pacman/keyrings/bombadil.gpg &&
@@ -92,9 +99,8 @@ sleep 1
 
 # -- 3. an update, signed ------------------------------------------------------------------------------------------------
 point v1
-db_is_read() { pac -Syy >/dev/null 2>&1 && pac -Si bombadil | grep -q 2026; }
+db_is_read() { pac -Syy >/dev/null 2>&1 && [[ "$(pac -Si bombadil 2>/dev/null)" == *2026* ]]; }
 check "the database is read, and verified, from the server" db_is_read
-v1_version="$(installed)"
 point v2
 check "an update signed by the trusted key installs" update
 check "the installed package is the update" bash -c "[[ \"\$(pacman -Q bombadil | awk '{ print \$2 }')\" == *-2 ]]"
@@ -106,17 +112,18 @@ build v3 3 || { echo "BAIL OUT: the third build failed"; exit 1; }
 untouched() { [[ "$(installed)" == "$v2_version" ]]; }
 attack() {  # attack NAME PATTERN SETUP: a copy of the third build, changed by SETUP (run in it), is refused
   local name="$1" pattern="$2" setup="$3"
-  rm -rf "$T/attack"; cp -r "$T/v3" "$T/attack"; ( cd "$T/attack" && eval "$setup" )
+  rm -rf "$T/attack"; cp -R "$T/v3" "$T/attack"; ( cd "$T/attack" && eval "$setup" )
   point attack
   refused "refused: $name" "$pattern" update
   check "and the installed package stays: $name" untouched
 }
-pkg3() { ls "$T"/attack/bombadil-2026*.pkg.tar.zst | grep -v '\.sig$'; }
+pkg3() { ls "$T"/attack/bombadil-2026*.pkg.tar.zst; }
 sign_with() {  # sign_with GNUPGHOME FPR FILE...: detached signatures of files, by another key
   local home="$1" fpr="$2"; shift 2
   for f in "$@"; do GNUPGHOME="$home/gnupg" gpg --batch --yes --quiet --detach-sign --local-user "$fpr" --output "$f.sig" "$f"; done
 }
-attack "a package with one byte changed" "corrupt|checksum|signature" 'printf X | dd of=$(ls bombadil-2026*.pkg.tar.zst | grep -v "\.sig$") bs=1 seek=300 conv=notrunc 2>/dev/null'
+# shellcheck disable=SC2016  # the commands are run later, by eval, inside the copy
+attack "a package with one byte changed" "corrupt|checksum|signature" 'printf X | dd of=$(ls bombadil-2026*.pkg.tar.zst) bs=1 seek=300 conv=notrunc 2>/dev/null'
 attack "a package with no signature" "signature|missing|failed retrieving" 'rm bombadil-2026*.pkg.tar.zst.sig'
 attack "a database with no signature" "signature|missing|[.]sig" 'rm bombadil.db.tar.zst.sig'
 attack "a package signed by a key that is not trusted" "unknown|missing from keyring|trust|signature" "sign_with $T/key2 $K2 bombadil-2026*.pkg.tar.zst"
@@ -130,7 +137,7 @@ v3_version="$(installed)"
 # -- 5. no network: the copy on the image ---------------------------------------------------------------------------------
 mkdir -p /var/lib/bombadil; rm -rf /var/lib/bombadil/repo; cp -a "$T/v1" /var/lib/bombadil/repo
 rm -f "$T/web/current"
-copy_answers() { pac -Syy >/dev/null 2>&1 && pac -Si bombadil | grep -q 2026; }
+copy_answers() { pac -Syy >/dev/null 2>&1 && [[ "$(pac -Si bombadil 2>/dev/null)" == *2026* ]]; }
 check "with no server the signed copy on the image answers" copy_answers
 check "and an older copy does not replace a newer installed package" bash -c "[[ \"\$(pacman -Q bombadil | awk '{ print \$2 }')\" == '$v3_version' ]]"
 
