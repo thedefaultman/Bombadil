@@ -1446,3 +1446,451 @@ def test_the_files_keyring_files_makes_are_the_files_the_keyring_package_install
     assert (installed / "bombadil-trusted").read_text() == f"{keys['a'].fpr}:4:\n"
 
 
+# ==================================================================================================================
+# 7. build-iso.sh: verify_signing reads the image tree back
+# ==================================================================================================================
+
+def function_of(path: Path, name: str) -> str:
+    text = path.read_text()
+    start = text.index(f"{name}() {{")
+    return text[start:text.index("\n}\n", start) + 3]
+
+
+def verify_signing(work: Path, root: Path, env: dict | None = None) -> subprocess.CompletedProcess:
+    """build-iso.sh's own verify_signing (and the function it calls), run under its own set -e against a tree the test made."""
+    functions = function_of(BUILD_ISO, "fingerprints_of") + function_of(BUILD_ISO, "verify_signing")
+    return bash(f'set -euo pipefail\nwork="$1"\nroot="$2"\n{functions}\nverify_signing', work, root, env=env)
+
+
+@pytest.fixture(scope="session")
+def image_parts(short_root, keys, signed_repo):
+    """What the package and the build put in an image, made by the real code: the keyring files of key a, of key b and of
+    both, and the repository file and the channel file of a build with an address for releases and one without."""
+    base = short_root / "parts"
+    base.mkdir()
+    parts = {}
+    both = base / "both.asc"
+    both.write_text(keys["a"].asc.read_text() + keys["b"].asc.read_text())
+    for name, asc in (("a", keys["a"].asc), ("b", keys["b"].asc), ("ab", both)):
+        r = keyring_files(asc, base / f"keyring-{name}")
+        assert r.returncode == 0, r.stderr
+        parts[f"keyring-{name}"] = base / f"keyring-{name}"
+    for name, env in (("none", {}), ("url", {"BOMBADIL_RELEASES_URL": URL})):
+        r = stage(base / f"stage-{name}", env)
+        assert r.returncode == 0, r.stderr
+        parts[f"stage-{name}"] = base / f"stage-{name}/etc/pacman.d"
+    parts["both.asc"] = both
+    parts["repo-a"] = signed_repo
+    parts["repo-b"] = sign_repo(make_repo(base / "repo-b"), keys["b"])
+    return parts
+
+
+def make_image(work: Path, parts: dict, keys: dict, *, channel: str = "none", keyring: str = "a", sign: str = "a",
+               build_asc: Path | None = None) -> Path:
+    """A tree as mkarchiso leaves it (keyring: whose keyring package it holds; sign: whose signature its copy of the repository
+    has), with the build's record of what signed it and which key file it made the keyring from ($work/signing.env)."""
+    rootfs = work / "build/x86_64/airootfs"
+    etc = rootfs / "etc/pacman.d"
+    etc.mkdir(parents=True)
+    shutil.copy(parts[f"stage-{channel}"] / "bombadil.conf", etc)
+    shutil.copy(parts[f"stage-{channel}"] / "bombadil-channel", etc)
+    shutil.copytree(parts[f"keyring-{keyring}"], rootfs / "usr/share/pacman/keyrings")
+    copy_repo(parts[f"repo-{sign}"], rootfs / "var/lib/bombadil/repo")
+    asc = build_asc or {"a": keys["a"].asc, "b": keys["b"].asc, "ab": parts["both.asc"]}[keyring]
+    # build-package.sh writes this with printf %q, so a path with a space in it arrives escaped.
+    r = bash('printf "sign_key=%q\\nkeyring_asc=%q\\n" "$1" "$2" > "$3"', keys[sign].fpr, asc, work / "signing.env")
+    assert r.returncode == 0, r.stderr
+    return rootfs
+
+
+def release_root(base: Path, asc: Path) -> Path:
+    """The repository root of a release build, as verify_signing finds the key it must trust."""
+    root = base / "rel"
+    (root / "scripts/release").mkdir(parents=True)
+    shutil.copy2(VERIFY_REPO, root / "scripts/release/verify-repo.sh")
+    (root / "packaging/bombadil-keyring").mkdir(parents=True)
+    shutil.copy2(asc, root / "packaging/bombadil-keyring/signing-key.asc")
+    return root
+
+
+def plain_root(base: Path) -> Path:
+    root = base / "plain"
+    (root / "scripts/release").mkdir(parents=True)
+    shutil.copy2(VERIFY_REPO, root / "scripts/release/verify-repo.sh")
+    return root
+
+
+RELEASE_ENV = {"BOMBADIL_RELEASE": "1", "BOMBADIL_RELEASES_URL": URL}
+
+
+@needs_gpg
+def test_an_image_that_trusts_the_key_it_was_signed_with_and_requires_it_passes(work, keys, image_parts):
+    make_image(work, image_parts, keys)
+    r = verify_signing(work, plain_root(work))
+    assert r.returncode == 0, r.stderr
+    assert r.stdout == (f"The image trusts {keys['a'].fpr} and requires it on every update, "
+                        "and holds a signed copy of the repository.\n")
+    # A test build given an address for releases may name it in the channel too.
+    make_image(work / "u", image_parts, keys, channel="url")
+    r = verify_signing(work / "u", plain_root(work / "u"), {"BOMBADIL_RELEASES_URL": URL})
+    assert r.returncode == 0, r.stderr
+
+
+@needs_gpg
+def test_an_image_with_a_replacement_key_beside_the_old_one_passes_when_the_build_file_holds_both(work, keys, image_parts):
+    make_image(work, image_parts, keys, keyring="ab")
+    r = verify_signing(work, plain_root(work))
+    assert r.returncode == 0, r.stderr
+    trusted = r.stdout.removeprefix("The image trusts ").split(" and requires")[0].split()
+    assert sorted(trusted) == sorted([keys["a"].fpr, keys["b"].fpr])
+
+
+@needs_gpg
+def test_a_signing_record_with_a_path_that_has_a_space_in_it_is_read_back(work, keys, image_parts):
+    spaced = work / "a folder"
+    spaced.mkdir()
+    shutil.copy(keys["a"].asc, spaced / "public key.asc")
+    make_image(work, image_parts, keys, build_asc=spaced / "public key.asc")
+    assert "public\\ key.asc" in (work / "signing.env").read_text()
+    assert verify_signing(work, plain_root(work)).returncode == 0
+
+
+@needs_gpg
+@pytest.mark.parametrize("name", KEYRING_FILES)
+def test_an_image_with_a_keyring_file_missing_is_refused_naming_the_file(work, keys, image_parts, name):
+    rootfs = make_image(work, image_parts, keys)
+    (rootfs / "usr/share/pacman/keyrings" / name).unlink()
+    r = verify_signing(work, plain_root(work))
+    assert r.returncode == 1
+    assert (f"Error: the image has no /usr/share/pacman/keyrings/{name}, "
+            "so it would trust no signature of Bombadil's") in r.stderr
+
+
+@needs_gpg
+def test_an_image_whose_keyring_holds_another_key_than_the_builds_is_refused_with_both_named(work, keys, image_parts):
+    make_image(work, image_parts, keys, keyring="b", sign="a", build_asc=keys["a"].asc)
+    r = verify_signing(work, plain_root(work))
+    assert r.returncode == 1
+    assert (f"Error: the keyring in the image holds {keys['b'].fpr}, "
+            f"and this build's keyring file holds {keys['a'].fpr}") in r.stderr
+    # A keyring that holds one more key than the build's file is not the build's keyring either.
+    make_image(work / "x", image_parts, keys, keyring="ab", build_asc=keys["a"].asc)
+    r = verify_signing(work / "x", plain_root(work / "x"))
+    assert r.returncode == 1 and "the keyring in the image holds" in r.stderr
+
+
+@needs_gpg
+def test_an_image_with_no_key_in_its_keyring_file_is_refused(work, keys, image_parts):
+    rootfs = make_image(work, image_parts, keys)
+    (rootfs / "usr/share/pacman/keyrings/bombadil.gpg").write_bytes(b"")
+    r = verify_signing(work, plain_root(work))
+    assert r.returncode == 1
+    assert f"Error: the keyring in the image holds no key, and this build's keyring file holds {keys['a'].fpr}" in r.stderr
+
+
+@needs_gpg
+def test_an_image_whose_build_file_holds_no_key_is_refused(work, keys, image_parts):
+    (work / "none.asc").write_text("")
+    make_image(work, image_parts, keys, build_asc=work / "none.asc")
+    r = verify_signing(work, plain_root(work))
+    assert r.returncode == 1 and f"Error: could not read a key from {work / 'none.asc'}" in r.stderr
+
+
+@needs_gpg
+@pytest.mark.parametrize("trusted", ["other", "extra", "none"])
+def test_an_image_that_trusts_other_keys_than_the_ones_in_its_keyring_is_refused(work, keys, image_parts, trusted):
+    rootfs = make_image(work, image_parts, keys)
+    file = rootfs / "usr/share/pacman/keyrings/bombadil-trusted"
+    other = f"{keys['b'].fpr}:4:\n"
+    file.write_text({"other": other, "extra": file.read_text() + other, "none": ""}[trusted])
+    r = verify_signing(work, plain_root(work))
+    assert r.returncode == 1 and "Error: the image trusts other keys than the ones in its keyring" in r.stderr
+
+
+@needs_gpg
+def test_an_image_built_with_a_key_that_its_keyring_does_not_hold_is_refused(work, keys, image_parts):
+    # The build says key b signed it, and the keyring (and the file it was made from) hold key a.
+    make_image(work, image_parts, keys, sign="b")
+    r = verify_signing(work, plain_root(work))
+    assert r.returncode == 1 and f"Error: the image does not hold the key {keys['b'].fpr} that signed this build" in r.stderr
+
+
+@needs_gpg
+@pytest.mark.parametrize("line", [
+    "SigLevel = Optional TrustAll",
+    "SigLevel = Optional",
+    "SigLevel = Required",
+    "SigLevel = DatabaseRequired",
+    "SigLevel = Never",
+    "# SigLevel = Required DatabaseRequired",
+    "SigLevel = Required DatabaseRequired TrustAll",
+    None,
+])
+def test_an_image_whose_repository_file_does_not_require_a_signature_on_packages_and_database_is_refused(
+        work, keys, image_parts, line):
+    rootfs = make_image(work, image_parts, keys)
+    conf = rootfs / "etc/pacman.d/bombadil.conf"
+    lines = conf.read_text().splitlines()
+    index = lines.index("SigLevel = Required DatabaseRequired")
+    if line is None:
+        del lines[index]
+    else:
+        lines[index] = line
+    conf.write_text("\n".join(lines) + "\n")
+    r = verify_signing(work, plain_root(work))
+    assert r.returncode == 1
+    assert "Error: /etc/pacman.d/bombadil.conf in the image does not require a signature on packages and database" in r.stderr
+
+
+@needs_gpg
+def test_an_image_whose_repository_file_does_not_include_the_channel_is_refused(work, keys, image_parts):
+    rootfs = make_image(work, image_parts, keys)
+    conf = rootfs / "etc/pacman.d/bombadil.conf"
+    include = "Include = /etc/pacman.d/bombadil-channel"
+    conf.write_text(conf.read_text().replace(include, "# " + include))
+    r = verify_signing(work, plain_root(work))
+    assert r.returncode == 1 and "Error: /etc/pacman.d/bombadil.conf in the image does not include the channel file" in r.stderr
+
+
+@needs_gpg
+def test_an_image_with_no_channel_file_is_refused(work, keys, image_parts):
+    rootfs = make_image(work, image_parts, keys)
+    (rootfs / "etc/pacman.d/bombadil-channel").unlink()
+    r = verify_signing(work, plain_root(work))
+    assert r.returncode == 1 and "Error: the image has no /etc/pacman.d/bombadil-channel" in r.stderr
+
+
+@needs_gpg
+def test_an_image_of_a_build_with_no_address_for_releases_that_names_a_server_is_refused(work, keys, image_parts):
+    make_image(work, image_parts, keys, channel="url")
+    r = verify_signing(work, plain_root(work))
+    assert r.returncode == 1
+    assert "Error: the channel file in the image names a server, and this build was given no address for releases" in r.stderr
+
+
+@needs_gpg
+def test_a_release_image_that_names_the_stable_channel_of_the_address_and_trusts_the_repository_key_passes(
+        work, keys, image_parts):
+    make_image(work, image_parts, keys, channel="url")
+    r = verify_signing(work, release_root(work, keys["a"].asc), RELEASE_ENV)
+    assert r.returncode == 0, r.stderr
+    assert f"The image trusts {keys['a'].fpr} and requires it" in r.stdout
+
+
+@needs_gpg
+@pytest.mark.parametrize("what", ["no server", "testing", "another address", "http", "another place's stable"])
+def test_a_release_image_whose_channel_does_not_name_the_https_stable_channel_of_the_address_is_refused(
+        work, keys, image_parts, what):
+    rootfs = make_image(work, image_parts, keys, channel="url")
+    channel = rootfs / "etc/pacman.d/bombadil-channel"
+    server = f"Server = {URL}/stable"
+    replacement = {"no server": "# " + server, "testing": f"Server = {URL}/testing",
+                   "another address": "Server = https://mirror.example.com/x/stable",
+                   "http": f"Server = {URL.replace('https', 'http')}/stable",
+                   "another place's stable": f"Server = {URL}/stable/extra"}[what]
+    channel.write_text(channel.read_text().replace(server, replacement))
+    r = verify_signing(work, release_root(work, keys["a"].asc), RELEASE_ENV)
+    assert r.returncode == 1
+    assert f"Error: the channel file in the image does not name {URL}/stable" in r.stderr
+
+
+@needs_gpg
+def test_a_release_image_that_was_built_with_no_address_names_no_server_and_is_refused(work, keys, image_parts):
+    make_image(work, image_parts, keys, channel="none")
+    r = verify_signing(work, release_root(work, keys["a"].asc), RELEASE_ENV)
+    assert r.returncode == 1 and f"does not name {URL}/stable" in r.stderr
+
+
+@needs_gpg
+def test_a_release_image_that_trusts_another_key_than_the_one_in_the_repository_is_refused(work, keys, image_parts):
+    make_image(work, image_parts, keys, channel="url", keyring="b", sign="b")
+    r = verify_signing(work, release_root(work, keys["a"].asc), RELEASE_ENV)
+    assert r.returncode == 1
+    assert "Error: a release must trust packaging/bombadil-keyring/signing-key.asc and no other key" in r.stderr
+    # The development key a test build made is the very thing a release must not hold: the same image passes
+    # as a test build, and the release check is the one that refuses it.
+    make_image(work / "t", image_parts, keys, keyring="b", sign="b")
+    assert verify_signing(work / "t", plain_root(work / "t")).returncode == 0
+
+
+@needs_gpg
+@pytest.mark.parametrize("env", [{}, RELEASE_ENV])
+def test_an_image_with_a_copy_of_the_repository_that_does_not_verify_is_refused(work, keys, image_parts, env):
+    rootfs = make_image(work, image_parts, keys, channel="url" if env else "none")
+    flip(rootfs / "var/lib/bombadil/repo" / REPO_FILES[0], 100)
+    root = release_root(work, keys["a"].asc) if env else plain_root(work)
+    r = verify_signing(work, root, env)
+    assert r.returncode == 1
+    assert "Error: the copy of the repository on the image does not verify against its own key" in r.stderr
+
+
+@needs_gpg
+@pytest.mark.parametrize("damage", ["unsigned", "other key", "no database link", "no copy"])
+def test_an_image_whose_copy_of_the_repository_is_unsigned_signed_by_another_key_or_not_whole_is_refused(
+        work, keys, image_parts, damage):
+    rootfs = make_image(work, image_parts, keys)
+    repo = rootfs / "var/lib/bombadil/repo"
+    if damage == "unsigned":
+        (repo / f"{REPO_FILES[2]}.sig").unlink()
+    elif damage == "other key":
+        sign_file(keys["b"], repo / REPO_FILES[1])
+    elif damage == "no database link":
+        (repo / "bombadil.db").unlink()
+    else:
+        shutil.rmtree(repo)
+    r = verify_signing(work, plain_root(work))
+    assert r.returncode == 1
+    assert "Error: the copy of the repository on the image does not verify against its own key" in r.stderr
+
+
+# ==================================================================================================================
+# 8. facts about the files
+# ==================================================================================================================
+
+def keyring_problems(folder: Path) -> list[str]:
+    """What is wrong with a folder that holds the keyring's signing-key.asc, VERSION and revoked list (nothing, if all is
+    right)."""
+    asc, version, revoked = folder / "signing-key.asc", folder / "VERSION", folder / "revoked"
+    problems = []
+    if not version.is_file():
+        return ["VERSION is not there"]
+    lines = version.read_text().splitlines()
+    fields = dict(ln.split("=", 1) for ln in lines if "=" in ln)
+    if len(lines) != 2 or set(fields) != {"version", "sha256"}:
+        problems.append(f"VERSION is not the two lines version= and sha256=: {lines}")
+    day = fields.get("version", "")
+    try:
+        assert re.fullmatch(r"\d{8}", day)
+        datetime(int(day[:4]), int(day[4:6]), int(day[6:]), tzinfo=UTC)
+    except (ValueError, AssertionError):
+        problems.append(f"the version is not a day, YYYYMMDD: {day}")
+    if fields.get("sha256") != sha_of(asc, revoked):
+        problems.append(f"the sha256 of signing-key.asc and revoked, in that order, is {sha_of(asc, revoked)}, "
+                        f"and VERSION says {fields.get('sha256')}")
+    text = asc.read_text()
+    if not text.startswith("-----BEGIN PGP PUBLIC KEY BLOCK-----") or "PRIVATE" in text:
+        problems.append("signing-key.asc is not a public key block")
+    problems += revoked_problems(revoked)
+    return problems
+
+
+def revoked_problems(path: Path) -> list[str]:
+    lines = path.read_bytes().decode().split("\n")   # (not read_text or splitlines: a carriage return is a line end to those)
+    return [f"line {i}: {ln!r} is not a comment, a blank line or a 40-digit fingerprint"
+            for i, ln in enumerate(lines, 1)
+            if ln and not ln.startswith("#") and not re.fullmatch(r"[0-9A-Fa-f]{40}", ln)]
+
+
+def keyring_key_problems(folder: Path, scratch: Path) -> list[str]:
+    """What is wrong with the key in signing-key.asc itself (needs GnuPG): it is the release key and can be a keyring."""
+    asc = folder / "signing-key.asc"
+    problems = []
+    rows = show_keys(asc, scratch)
+    if [r[0] for r in rows].count("sec") or not fingerprints(rows):
+        problems.append("signing-key.asc holds no public key, or holds a secret one")
+    if any("development key" in r[9] for r in rows if r[0] == "uid"):
+        problems.append("signing-key.asc is a development key")
+    if not any(r[0] == "sub" and "s" in r[11] and r[1] not in "er" for r in rows):
+        problems.append("signing-key.asc has no signing subkey that is valid now")
+    r = keyring_files(asc, scratch / "files", env={"BOMBADIL_KEYRING_REVOKED": str(folder / "revoked")})
+    if r.returncode != 0:
+        problems.append(f"keyring_files refuses it: {r.stderr.strip()}")
+    return problems
+
+
+def test_the_keyring_version_file_goes_with_the_key_and_the_revoked_list_it_was_made_from(work):
+    asc = KEYRING / "signing-key.asc"
+    if not asc.exists():
+        pytest.skip("packaging/bombadil-keyring/signing-key.asc is not in the repository yet: the owner adds it, with "
+                    "VERSION, after running scripts/release/make-signing-key.sh")
+    assert keyring_problems(KEYRING) == []
+    if _gpg_version() >= (2, 2):
+        assert keyring_key_problems(KEYRING, work) == []
+
+
+@needs_gpg
+def test_the_checks_on_the_keyring_folder_accept_a_good_one_and_name_what_is_wrong_with_a_bad_one(work, keys, tmp_path):
+    def folder(name: str, asc: Path, *, version: str | None = None) -> Path:
+        d = tmp_path / name
+        d.mkdir()
+        shutil.copy(asc, d / "signing-key.asc")
+        shutil.copy(KEYRING / "revoked", d / "revoked")
+        digest = sha_of(d / "signing-key.asc", d / "revoked")
+        (d / "VERSION").write_text(version if version is not None else f"version=20261201\nsha256={digest}\n")
+        return d
+    split = keys["split"].asc
+    good = folder("good", split)
+    assert keyring_problems(good) == [] and keyring_key_problems(good, work) == []
+    # The digest does not follow a changed key, a changed list, or the order of the two.
+    stale = folder("stale", split, version=f"version=20261201\nsha256={'0' * 64}\n")
+    assert len(keyring_problems(stale)) == 1 and "sha256" in keyring_problems(stale)[0]
+    with (good / "revoked").open("a") as f:
+        f.write("0123456789ABCDEF0123456789ABCDEF01234567\n")
+    assert "sha256" in keyring_problems(good)[0]
+    swapped = folder("swapped", split)
+    swapped_digest = hashlib.sha256((swapped / "revoked").read_bytes() + (swapped / "signing-key.asc").read_bytes()).hexdigest()
+    (swapped / "VERSION").write_text(f"version=20261201\nsha256={swapped_digest}\n")
+    assert "sha256" in keyring_problems(swapped)[0]
+    # The version is a day, in two lines, and there is a file.
+    digest = sha_of(split, KEYRING / "revoked")
+    bad_versions = (f"version=2026-12-01\nsha256={digest}\n", f"version=20261301\nsha256={digest}\n",
+                    f"version=1\nsha256={digest}\n", f"sha256={digest}\n", f"version=20261201\nsha256={digest}\nmore=1\n",
+                    f"version=20261201\nsha256={digest.upper()}\n", f"version=20261201\nsha256={digest[:-1]}\n")
+    for n, text in enumerate(bad_versions):
+        assert keyring_problems(folder(f"v{n}", split, version=text)) != [], text
+    assert keyring_problems(tmp_path / "nothing") == ["VERSION is not there"]
+    # The key is a public key of the release: not a secret one, not a development key, not one that cannot sign.
+    secret = work / "secret.asc"
+    secret.write_text(gpg(keys["split"].home, "--armor", "--export-secret-subkeys", keys["split"].fpr).stdout)
+    assert any("not a public key" in p for p in keyring_problems(folder("secret", secret)))
+    assert any("holds no public key, or holds a secret one" in p for p in keyring_key_problems(folder("secret2", secret), work))
+    assert any("development key" in p for p in keyring_key_problems(folder("dev", keys["a"].asc), work))
+    for name in ("expired", "subexpired"):
+        problems = keyring_key_problems(folder(name, keys[name].asc), work)
+        assert any("no signing subkey that is valid now" in p or "holds no key that can sign" in p for p in problems), name
+
+
+def test_the_revoked_list_holds_only_comments_blank_lines_and_whole_fingerprints():
+    assert revoked_problems(KEYRING / "revoked") == []
+    text = (KEYRING / "revoked").read_text()
+    assert text.startswith("#") and text.endswith("\n"), "a comment first says what the file is"
+    # (a fingerprint with a space or a carriage return after it would be dropped, and its key still trusted)
+    assert "\r" not in text and not re.search(r"[ \t]$", text, re.MULTILINE)
+
+
+def test_the_check_of_the_revoked_list_names_a_line_that_would_be_dropped_in_silence(tmp_path):
+    f = tmp_path / "revoked"
+    good = "0123456789ABCDEF0123456789ABCDEF01234567"
+    f.write_text(f"# a comment\n\n{good}\n")
+    assert revoked_problems(f) == []
+    f.write_text(f"{good.lower()}\n")      # keyring_files takes either case
+    assert revoked_problems(f) == []
+    groups = " ".join(good[i:i + 4] for i in range(0, 40, 4))     # the way gpg prints a fingerprint
+    for bad in (good + " ", " " + good, good[:-1], good + "0", good + "\r", groups, good + " # leaked", good[:-1] + "G"):
+        f.write_text(f"{good}\n{bad}\n")
+        assert len(revoked_problems(f)) == 1 and revoked_problems(f)[0].startswith("line 2"), repr(bad)
+
+
+# Every script of the release work: the ones named, and whatever else is in scripts/release and tests/repo.
+RELEASE_SCRIPTS = [BUILD_PACKAGE, BUILD_ISO, CHANNEL_CMD, *sorted(RELEASE_DIR.glob("*.sh")),
+                   *sorted((ROOT / "tests/repo").glob("*.sh"))]
+
+
+def test_the_release_scripts_are_executable_in_git_and_parse():
+    assert [s.relative_to(ROOT).as_posix() for s in RELEASE_SCRIPTS if not s.is_file()] == []
+    for script in [*RELEASE_SCRIPTS, KEYRING_INSTALL]:
+        r = run(["bash", "-n", script])
+        assert r.returncode == 0, f"{script.relative_to(ROOT)}: {r.stderr}"
+    assert [s.relative_to(ROOT).as_posix() for s in RELEASE_SCRIPTS if git_mode(s) != "100755"] == []
+    assert {DEV_KEY, MAKE_KEY, VERIFY_REPO} <= set(RELEASE_SCRIPTS)
+    for script in (CHANNEL_CMD, *RELEASE_DIR.glob("*.sh")):
+        text = script.read_text()
+        assert text.startswith("#!/usr/bin/env bash\n") and "set -euo pipefail" in text, script.name
+
+
+@needs_shellcheck
+def test_the_release_scripts_and_the_keyring_scriptlet_pass_shellcheck():
+    # (tests/repo/e2e.sh is left out: it is the container test's own, and has findings of its own)
+    scripts = [s for s in RELEASE_SCRIPTS if s.name != "e2e.sh"]
+    r = run([SHELLCHECK, "-x", *scripts, KEYRING_INSTALL])
+    assert r.returncode == 0, r.stdout + r.stderr
