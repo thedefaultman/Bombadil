@@ -559,6 +559,27 @@ async def test_a_turn_that_a_lost_login_cut_off_runs_again_without_the_browser_t
         await bar.hears(lambda m: m.get("kind") == "turn_start")
         await _next(bar)
         ok, text = await bar.tool("look")
+@pytest.mark.asyncio
+@pytest.mark.parametrize("op, args, told", [("click", {"ref": "e1"}, True), ("scroll", {"to": "down"}, False)])
+async def test_a_turn_that_a_limit_cut_off_is_told_that_it_had_pressed_something(browserd, person, home, monkeypatch, op,
+                                                                                 args, told):
+    """Nothing on this computer changed by it, and the token would be made twice."""
+    monkeypatch.setattr(rest, "RESET_GRACE", 0.0)
+    async with Bar(Scripted(LIMIT)) as bar:
+        await bar.ask("make me a token on example.com")
+        await bar.tool("look")
+        await bar.tool(op, **args)
+        (home / "mode").write_text("x")
+        _go_on(bar)
+        await bar.hears(lambda m: m.get("kind") == "turn_end" and m.get("requeued"))
+        await bar.hears(lambda m: m.get("kind") == "turn_start")
+        said = await _next(bar)
+        assert said.startswith("[The last try stopped at a usage limit after: clicking or typing on a page in the "
+                               "browser. Check what is done before redoing it.]") is told
+        assert said.endswith("make me a token on example.com")
+        await bar.end()
+
+
         assert not ok and "at example.com" in text and bar.d.hands.wheel["on"]
         await bar.end()
 

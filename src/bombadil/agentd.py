@@ -3712,7 +3712,8 @@ class AgentD:
                 if again:
                     ends = {"requeued": True}
                     line = self._cut_off_line(narrator)
-                    self._cut = list(narrator.done)
+                    # (No file and no package says what was pressed in a page, and it would be pressed again.)
+                    self._cut = [*narrator.done, *([browser_tools.WORKED] if self.hands.acted else [])]
                 if not narrator.done and snap is not None:
                     await asyncio.to_thread(self.launcher.skip_restore_point, snap.number, undo_before)
             # The login was gone and the ask runs again after the sign-in (_signed_out_turn): its row is not how it
