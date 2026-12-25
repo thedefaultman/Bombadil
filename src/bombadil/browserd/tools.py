@@ -78,6 +78,7 @@ KEYS = ("Enter", "Tab", "Shift+Tab", "Escape", "Space", "ArrowUp", "ArrowDown", 
         "PageUp", "PageDown", "Home", "End", "Backspace", "Delete")
 PLACES = ("down", "up", "top", "bottom")
 WHYS = ("signin", "code", "puzzle", "pay", "asked")     # what the model can hand over for
+ONE_OF = {"to": PLACES, "why": WHYS}
 
 # Each limit is inside the next one out: the service holds an act under 40 s, this waits 45 for it, os-mcp 55
 # for this, and Codex 120 for os-mcp (providers.py).
@@ -319,7 +320,9 @@ def put_away() -> None:
 def kept_input(tool: str, given) -> dict:
     """The input of a browser tool as agentd may log it and tell its clients: what is typed is replaced,
     whatever name the model gave it, and so is a key that is none of the named ones (letters could be typed
-    one at a time). An address stays without the parts that can be a way in to somebody's account."""
+    one at a time). An address stays without the parts that can be a way in to somebody's account. Of any other
+    call only what the tool takes stays, and not the words looked for: a model that adds which button it means,
+    or looks for a name it has just read, says what the page says."""
     given = given if isinstance(given, dict) else {}
     if tool == "browser_type":
         return {k: v if (k in ("add", "enter") and isinstance(v, bool))
@@ -330,7 +333,9 @@ def kept_input(tool: str, given) -> dict:
     if tool == "browser_open":
         return {k: _bare(v) if isinstance(v, str)
                 else v if v is None or isinstance(v, bool | int) else NOT_KEPT for k, v in given.items()}
-    return dict(given)
+    return {k: v if v is None or isinstance(v, bool | int)
+            or (isinstance(v, str) and (k == "ref" and _REF.fullmatch(v) or v in ONE_OF.get(k, ()))) else NOT_KEPT
+            for k, v in given.items()}
 
 
 def _bare(address: str) -> str:

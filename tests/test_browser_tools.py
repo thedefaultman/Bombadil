@@ -1180,6 +1180,20 @@ def test_an_address_is_kept_without_what_lets_somebody_in(url, kept):
     assert "SECRET" not in json.dumps(tools.kept_input("browser_open", {"address": url, "url": [url], "n": 1}))
 
 
+@pytest.mark.parametrize("tool, given, kept", [
+    ("browser_click", {"ref": "e4", "element": "Pay Alex 12"}, {"ref": "e4", "element": "[page not kept]"}),
+    ("browser_click", {"ref": 'button "Pay Alex 12"'}, {"ref": "[page not kept]"}),
+    ("browser_look", {"find": "Alex 12"}, {"find": "[page not kept]"}),
+    ("browser_scroll", {"to": "down", "ref": "e2", "until": ["Alex 12"]},
+     {"to": "down", "ref": "e2", "until": "[page not kept]"}),
+    ("browser_scroll", {"to": "Alex 12"}, {"to": "[page not kept]"}),
+    ("browser_read", {"start": 20000}, {"start": 20000}),
+    ("browser_hand_over", {"why": "signin", "note": "Alex 12"}, {"why": "signin", "note": "[page not kept]"}),
+])
+def test_what_a_call_says_of_the_page_is_not_kept(tool, given, kept):
+    assert tools.kept_input(tool, given) == kept
+
+
 def test_a_refusal_that_quotes_a_button_is_not_kept_and_ours_is():
     assert tools.kept_error("The box “Pay Alex” takes no text.") == tools.NOT_KEPT
     assert tools.kept_error(tools.RULE_5) == tools.RULE_5 and tools.kept_error(None) == ""
