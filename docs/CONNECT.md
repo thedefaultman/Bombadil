@@ -311,7 +311,7 @@ connection to the same browser.
 
 The ops of `browserd.sock` that act in a page, for the agent's browser tools. How they behave and why, what the person
 sees, the guard and the tests are in [`architecture/browser-hands.md`](architecture/browser-hands.md); this section is
-the wire.
+the wire. It was checked on 2026-12-25 against the code at `44f103f`.
 
 A **hand** is one turn's use of the browser. Its name is 8 to 64 characters of `a-f0-9`, chosen by agentd, and one is out
 at a time: `hands_begin` ends the one before it. Each of its acts waits for the one before, and none of them is done
@@ -322,10 +322,10 @@ inside a turn, so the agent reaches them only through its tools.
 |---|---|---|
 | `hands_begin` | `hand`, `still?` (true: no motion) | `{"hand"}`. Touches no page |
 | `hands_open` | `hand`, `url` (`http` or `https`, at most 8000 characters) | an act's answer. The first makes a tab of the hand's own, which slides the panel in; later ones navigate that tab. A tab of the person's is never navigated. An address that answers for the person by being opened is `refused` |
-| `hands_look` | `hand`, `find?` (at most 200 characters) | an act's answer with `text` (the page as a screen reader is told it, with a ref such as `e12` on what can be used; at most 16 000 characters, 6 000 with `find`) and `links` (at most 400). With no page yet it takes the tab in front of the person |
-| `hands_click` | `hand`, `ref` | an act's answer |
-| `hands_type` | `hand`, `ref`, `text` (at most 20 000 characters), `add?`, `enter?` | an act's answer. The text replaces what is there, or goes after it with `add`. On a list to choose from it names the choice; a date, a colour and a slider are set |
-| `hands_key` | `hand`, `key` (Enter, Tab, Shift+Tab, Escape, Space, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, PageUp, PageDown, Home, End, Backspace, Delete) | an act's answer |
+| `hands_look` | `hand`, `find?` (at most 200 characters) | an act's answer with `text` (the page as a screen reader is told it, with a ref such as `e12` on what can be used and a table's row on one line; at most 16 000 characters, 6 000 with `find`) and `links` (at most 400). A box that holds a password, a code or card or bank details says only whether it is filled in ([the look](architecture/browser-hands.md#the-look)). With no page yet it takes the tab in front of the person |
+| `hands_click` | `hand`, `ref` | an act's answer. A ref means what the last look that showed it called it; when the thing is called something else by now the answer is `stale` |
+| `hands_type` | `hand`, `ref`, `text` (at most 20 000 characters), `add?`, `enter?` | an act's answer. The text replaces what is there, or goes after it with `add`. On a list to choose from it names the choice, which is judged as a click on it; a date, a colour and a slider are set. With `enter` and a `stop` of `leaving` or `unreadable` the text is in the box and only the Enter was held back |
+| `hands_key` | `hand`, `key` (Enter, Tab, Shift+Tab, Escape, Space, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, PageUp, PageDown, Home, End, Backspace, Delete) | an act's answer. Backspace and Delete with the keyboard on anything but a box to write in are `bad_request` |
 | `hands_scroll` | `hand`, `to` (`down`, `up`, `top`, `bottom`), `ref?` (a box that scrolls) | an act's answer |
 | `hands_read` | `hand`, `start?` | an act's answer with `text` (the page's words, 20 000 characters from `start`) and `left` (how many come after) |
 | `hands_over` | `hand`, `why` (`signin`, `code`, `puzzle`, `pay`, `asked`) | the state: the person has the browser |
@@ -350,32 +350,53 @@ inside a turn, so the agent reaches them only through its tools.
 **The state**, from `hands_over` and `hands_watch`:
 
 ```json
-{"seq": 14, "holder": "person", "why": "took", "doing": null, "wants": null, "untrusted": true,
+{"seq": 14, "holder": "person", "why": "gone", "doing": null, "wants": null, "untrusted": true,
  "page": {"url": "https://example.com/tokens", "title": "Tokens", "host": "example.com"},
- "did": [{"kind": "page", "url": "https://example.com/tokens", "title": "Tokens"}, {"kind": "click", "name": "Copy"}]}
+ "did": [{"kind": "page", "url": "https://example.com/tokens", "title": "Tokens"}, {"kind": "click", "name": "Copy"},
+         {"did": "gone", "name": "Send"}]}
 ```
 
 - `holder`: `machine`, `person`, or `nobody` once the hand has ended.
-- `why`, when it is the person's: `took` (mouse, key, touch, another tab), a stop's reason, `hidden` (they put the panel
-  away), `closed` (the page), `asked` (the agent gave it) or `pressed` (they pressed the button that waited).
+- `why`, when it is the person's: `took` (mouse, key, touch, another page or tab), a stop's reason, `hidden` (they put
+  the panel away), `closed` (the page), `asked` (the agent gave it), `pressed` (they pressed the button that waited) or
+  `gone` (that button left the page while they had it, and nobody was seen to press it).
 - `doing`: `{"verb", "name", "host"}` while an act runs, said before anything moves.
-- `wants`: the name of the button the pointer waits on; "this button" when it has none.
+- `wants`: the name of the button the pointer waits on; "this button" when it has none. `null` once it was pressed, or
+  has been off the page for 1.5 seconds. A button of the same name drawn in its place goes on waiting.
 - `did`: what the person did since they took it, at most 12, addresses without what stands after `?` or `#`. Never what
-  they typed.
+  they typed. An entry with `kind` is theirs, `page` or `click`. An entry `{"did": "gone", "name"}` says that the button
+  that waited is not on the page any more and may have been sent all the same. It comes while the machine has the
+  browser too, unless an act of the machine's own came in between.
 
 **Codes** beside the service's own: `taken` (the person has the browser), `no_hand` (that hand is over, or the service
-started again), `stale` (the ref is from a page that is gone), `covered` (something lies over it), `not_field` (nothing to
-type in) and `hidden` (the panel was put away). The sentence that comes with a code never holds a word of the page or of
-what was typed.
+started again), `stale` (the ref is from a page that is gone, or the thing is called something else by now), `covered`
+(something lies over it), `not_field` (nothing to type in) and `hidden` (the panel was put away). `refused` is also the
+answer in the tab of a Slack setup, for 2 minutes after the setup last used it, and on a page that keeps the mouse to
+itself, where the person would not be heard. The sentence that comes with a code never holds a word of the page or of what
+was typed.
+
+**What had already gone out.** The error answer to an act can have `went` beside its `code` and sentence, when input of the
+machine's had left before the act was stopped:
+
+```json
+{"id": 7, "ok": false, "code": "taken", "error": "The person has the browser.",
+ "went": {"kind": "click", "name": "Add to basket"}}
+```
+
+- `kind`: `click`, `type` (any piece of the text, or a choice) or `key`. `name` is the control's name, or the key's; it is
+  the one word of the page an error answer can hold, and never what was typed.
+- It comes only with `taken`, `hidden`, `no_hand`, `no_tab` and `page`. A scroll and an address that was opened have none.
+- In Python it is `BrowserdError.went`, a dict or `None`. Whoever reads it looks at the page before doing the act again.
 
 **On agentd's socket:**
 
 | Message | Who | What |
 |---|---|---|
 | `{"type": "browser-tool", "id", "turn", "op", ...}` | os-mcp to agentd | one of the agent's browser tools: `op` is `open`, `look`, `click`, `type`, `key`, `scroll`, `read`, `over`, or `put_away` (`hide_panel` sends it first, so that the machine's own putting away is not taken for the person's). Taken only for the turn that is running |
-| `{"type": "browser-result", "id", "ok", "text"}` | agentd to that client | the sentence for the model. Page words stand between marks, as a mail's do |
-| `{"type": "wheel", "on", "line", "host"}` | agentd to every client | the row above the pill: `line` is `You have the browser` or `Yours: ` and the button. Sent at every change, and last in the greeting while it is on |
+| `{"type": "browser-result", "id", "ok", "text"}` | agentd to that client | the sentence for the model. Page words stand between marks, as a mail's do. A routine's turn gets one refusal for all of them but `put_away`, since nobody watches it, and `put_away` is refused while the person has the browser |
+| `{"type": "wheel", "on", "line", "host"}` | agentd to every client | the row above the pill: `line` is `You have the browser` or `Yours: ` and the button. Sent at every change, and last in the greeting while it is on. Sent again, unchanged, when an ask from before the person had the browser starts, so that the bar goes on offering Continue |
 | `{"type": "wheel", "op": "done"}` | the bar to agentd | the person is done with the browser. Heard only from the person (`_persons`), so not from inside a turn |
+| `{"type": "open-result", "ok": false, "text"}` | agentd to the one client that asked | the answer to an `open_url`, or an `open` of kind `url`, from a turn, a job or a routine's command, when its page was not opened because the person has the browser. A link that opens has no answer. `bin/bombadil-browser` prints the text on its standard error and ends with 0 |
 
 ## agentd: proposals, the press and what is said
 
