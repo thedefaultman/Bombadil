@@ -615,8 +615,8 @@ ShellRoot {
                 stack: column; picture: cardHost; aside: recoveryCard
                 screenHeight: modelData.height
                 shrinks: !(cardHost.item && cardHost.item.boxed)
-                least: !(cardHost.item && cardHost.item.shown) ? 0
-                       : cardHost.item.boxed ? cardHost.item.implicitHeight : cardHost.item.least
+                // (while it fades out too: it is still drawn at its height, and the key card waits for it to be gone)
+                least: cardHost.item && (cardHost.item.shown || cardHost.item.opacity > 0) ? cardHost.item.least : 0
             }
 
             ColumnLayout {

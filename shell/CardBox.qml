@@ -25,6 +25,8 @@ FocusScope {
     property int minLines: multiline ? 3 : 1
     property bool loading: false
     readonly property real lineHeight: metrics.height
+    // How much taller it can still get: a short screen keeps room for that (CardHost.least).
+    readonly property real growth: readOnly ? 0 : maxLines * lineHeight + 3 * Kit.Theme.gapSmall - implicitHeight
 
     signal edited()
     signal escaped()

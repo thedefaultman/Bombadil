@@ -46,19 +46,25 @@ Rectangle {
     readonly property bool partial: !!(last && last.partial)
     // A card of the person's connections is about as wide as its words need (a diagram takes the width it is given).
     readonly property int preferredWidth: kind === "message" || kind === "task" || day ? 560 : kind === "list" ? 480 : 0
-    readonly property int bodyMax: Math.max(160, maxHeight - 120)
     // On a short screen (CardRoom.qml) a card with a box, which a person types into, is never made smaller: the
-    // recovery key card makes way instead. A list and a picture scroll, and the least one takes is all of itself
-    // where it is small, else 290 px, below which its body gets no smaller.
+    // recovery key card makes way instead. Once the keyboard is in the card that is settled with room for the box to
+    // grow, so that nothing moves under the person as they type. A list and a picture scroll: all but the title and
+    // the sentences is theirs, and the least one takes is all of itself where it is small, else `bodyLeast` of what
+    // scrolls.
     readonly property bool boxed: kind === "message" || kind === "task"
-    readonly property int least: Math.min(290, Math.ceil(chrome + natural))
+    readonly property int bodyLeast: 160
+    readonly property int bodyMax: Math.max(bodyLeast, maxHeight - (boxed ? 120 : Math.ceil(chrome + fixed)))
+    readonly property int least: !boxed ? Math.ceil(chrome + Math.min(natural, bodyLeast + fixed))
+        : Math.ceil(!keyed ? implicitHeight
+                    : Math.max(implicitHeight, Math.min(chrome + bodyMax, implicitHeight + (face.item && face.item.growth || 0))))
+    // Of a list's body, what does not scroll (its last line), and all of the body were there room.
+    readonly property real fixed: kind === "list" && face.item && face.item.fixed || 0
     readonly property real natural: kind !== "list" ? diagram.implicitHeight : face.item && face.item.natural || 0
     readonly property real chrome: {    // around the body: the margins, the title and the sentences
-        let h = 28
-        for (let i = 0; i < content.children.length; i++) {
-            const c = content.children[i]
-            if (c !== flick && c !== face && c.visible) h += c.implicitHeight + content.spacing
-        }
+        // (by what each is for, and not by `visible`, which is false of all of them while the card is still clear)
+        let h = 28 + heading.implicitHeight + content.spacing
+        if (day && freshness.text !== "") h += freshness.implicitHeight + freshness.Layout.topMargin + content.spacing
+        if (!day && sentence.text !== "") h += sentence.implicitHeight + content.spacing
         return h
     }
 
@@ -112,6 +118,7 @@ Rectangle {
         spacing: 10
 
         RowLayout {
+            id: heading
             Layout.fillWidth: true
             spacing: 10
 
@@ -162,6 +169,7 @@ Rectangle {
         }
 
         Text {
+            id: freshness
             objectName: "cardUnder"
             Layout.fillWidth: true
             Layout.topMargin: -8     // as close to the title as a second line of it
@@ -216,6 +224,7 @@ Rectangle {
         Component { id: listFace; ListFace { pill: host.pill; card: host.last; maxHeight: host.bodyMax } }
 
         Text {
+            id: sentence
             objectName: "cardSay"
             Layout.fillWidth: true
             visible: !host.day && !!(host.last && host.last.say)

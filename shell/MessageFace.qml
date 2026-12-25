@@ -37,6 +37,8 @@ FocusScope {
     function focusBox() { if (hasBox) box.focusEnd() }
 
     implicitHeight: column.implicitHeight
+    // How much taller the reply box can still get (CardHost.least).
+    readonly property real growth: hasBox ? box.growth : 0
     Keys.onEscapePressed: face.pill.dismissCard()
 
     Draft {

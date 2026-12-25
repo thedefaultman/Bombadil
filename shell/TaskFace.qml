@@ -57,6 +57,15 @@ FocusScope {
     }
 
     implicitHeight: column.implicitHeight
+    // How much taller its boxes can still get (CardHost.least).
+    readonly property real growth: {
+        let more = scroll.flick.contentHeight * 0     // (read so that boxes made anew are counted again)
+        for (let i = 0; i < fieldRepeater.count; i++) {
+            const it = fieldRepeater.itemAt(i)
+            if (it && it.box) more += it.box.growth
+        }
+        return more
+    }
     Keys.onEscapePressed: face.pill.dismissCard()
 
     Draft {

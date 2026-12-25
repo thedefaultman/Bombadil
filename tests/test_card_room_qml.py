@@ -19,6 +19,7 @@ QtCore = pytest.importorskip("PySide6.QtCore", exc_type=ImportError)
 QtGui = pytest.importorskip("PySide6.QtGui", exc_type=ImportError)
 QtQml = pytest.importorskip("PySide6.QtQml", exc_type=ImportError)
 QtQuick = pytest.importorskip("PySide6.QtQuick", exc_type=ImportError)
+QtTest = pytest.importorskip("PySide6.QtTest", exc_type=ImportError)
 
 from test_connect_cards_qml import NOW, STUBS, list_card, message_card, reply_block, task_card  # noqa: E402
 from test_today import DAY, LISBON, at, calendar, event  # noqa: E402
@@ -45,7 +46,7 @@ Window {
         stack: column; picture: cardHost; aside: recoveryCard
         screenHeight: w.height
         shrinks: !cardHost.boxed
-        least: !cardHost.shown ? 0 : cardHost.boxed ? cardHost.implicitHeight : cardHost.least
+        least: cardHost.shown || cardHost.opacity > 0 ? cardHost.least : 0
     }
     ColumnLayout {
         id: column
@@ -147,10 +148,10 @@ def bar_at(app, tmp_path):
         b.pump(0.05)
 
 
-def full_day():
+def full_day(now=None):
     events = [event(n, f"Design review {n}", at(9 + n), at(9 + n, 30)) for n in range(10)]
     tomorrow = [*events, event(20, "Roadmap review", at(9, 30, 1), at(10, 0, 1))]
-    made = today.day_card(events, [calendar()], DAY, at(8, 55), LISBON, after=tomorrow)
+    made = today.day_card(events, [calendar()], DAY, now or at(8, 55), LISBON, after=tomorrow)
     out, errors = cards.accept(made)
     assert out is not None and out.get("foot"), errors
     return out
@@ -254,12 +255,175 @@ def test_on_a_tall_screen_nothing_is_taken_from_either(bar_at):
     assert bar.warnings == []
 
 
+def items(bar, name):
+    """The items of this name, from the top of the window down."""
+    found, todo = [], [bar.win.contentItem()]
+    while todo:
+        it = todo.pop()
+        if it.objectName() == name and it.isVisible():
+            found.append(it)
+        todo.extend(it.childItems())
+    return sorted(found, key=lambda it: it.mapToScene(QtCore.QPointF(0, 0)).y())
+
+
+def in_view(row):
+    """Whether all of the row is inside the part of its list that shows."""
+    view = row.parentItem()
+    while view.property("contentY") is None:     # (up to the list's Flickable)
+        view = view.parentItem()
+    top = row.mapToItem(view, QtCore.QPointF(0, 0)).y()
+    return -1 <= top and top + row.height() <= view.height() + 1
+
+
+def unread(count):
+    rows = [{"id": f"msg:r{n}", "title": f"Priya Shah in #launch-{n}", "sub": "Can we lock the 14th?", "when": "11:04",
+             "state": "new", "actions": [], "opens": {"kind": "card", "value": f"msg:r{n}"}} for n in range(count)]
+    return list_card(rows=rows)
+
+
+def test_the_row_with_the_keyboard_stays_in_view_when_the_list_gets_shorter(bar_at):
+    bar = bar_at(768)
+    bar.card(unread(12))
+    last = [row for row in items(bar, "listRow") if in_view(row)][-1]
+    last.forceActiveFocus()
+    bar.pump()
+    before = bar.item("cardHost").property("maxHeight")
+    bar.key()
+    assert bar.key_up() and bar.item("cardHost").property("maxHeight") < before
+    assert last.hasActiveFocus() and in_view(last)
+    bar.meeting()                       # the line grows too
+    assert last.hasActiveFocus() and in_view(last)
+    assert bar.warnings == []
+
+
+def test_a_day_nobody_has_scrolled_still_shows_what_is_next_when_it_gets_shorter(bar_at):
+    bar = bar_at(768)
+    bar.card(full_day(at(17, 45)))
+
+    def next_row():
+        title = next(t for t in items(bar, "rowTitle") if t.property("text") == "Design review 9")
+        row = title.parentItem()
+        while row.objectName() != "listRow":
+            row = row.parentItem()
+        return row
+    assert in_view(next_row())
+    bar.key()
+    assert bar.key_up() and in_view(next_row())
+    bar.feed(type="recovery_key", key=None)
+    assert in_view(next_row())
+    assert bar.warnings == []
+
+
+@pytest.mark.parametrize("make", [lambda: unread(12), full_day])
+def test_a_list_that_scrolls_takes_all_it_is_given(bar_at, make):
+    bar = bar_at(768)
+    bar.meeting()
+    bar.card(make())
+    host = bar.item("cardHost")
+    assert host.property("implicitHeight") == pytest.approx(host.property("maxHeight"), abs=1)
+    bar.key()
+    assert bar.key_up() and host.property("implicitHeight") == pytest.approx(host.property("maxHeight"), abs=1)
+    assert bar.warnings == []
+
+
+def asked(bar):
+    bar.feed(type="event", kind="local", action="showkey", phase="done", ok=True,
+             text="Your recovery key is on the card.")
+
+
+def test_asked_for_by_words_the_key_card_takes_the_place_of_the_card_above_the_line(bar_at):
+    bar = bar_at(600)
+    bar.key()
+    bar.card(full_day())
+    assert not bar.key_up()
+    asked(bar)
+    assert bar.key_up() and not bar.item("cardHost").property("shown")
+    assert bar.warnings == []
+
+
+def test_asked_for_by_words_a_box_with_words_in_it_stays(bar_at):
+    bar = bar_at(600)
+    bar.key()
+    bar.card(message_card(reply=reply_block(by="agent", content="Yes, the 14th works.")))
+    asked(bar)
+    assert bar.item("cardHost").property("shown") and not bar.key_up()
+    bar.close_card()
+    assert bar.key_up()
+    assert bar.warnings == []
+
+
+def test_the_key_card_comes_back_once_a_closing_card_is_gone(bar_at):
+    bar = bar_at(768)
+    bar.key()
+    bar.meeting()
+    bar.card(message_card(thread=messages(6, 6)))
+    assert not bar.key_up()
+    bar.item("pill").metaObject().invokeMethod(bar.item("pill"), "dismissCard")
+    seen, end = [], time.monotonic() + 0.8
+    while time.monotonic() < end:
+        bar.app.processEvents()
+        seen.append((bar.item("cardHost").property("opacity"), bar.key_up(), bar.taken()))
+        time.sleep(0.005)
+    assert any(0 < faded < 1 for faded, _, _ in seen)
+    assert not any(up for faded, up, _ in seen if faded > 0)
+    assert max(tall for _, _, tall in seen) <= 768 + MARGIN
+    assert bar.key_up()
+    assert bar.warnings == []
+
+
+def write_lines(bar, count):
+    for n in range(count):
+        for ch in "yes":
+            QtTest.QTest.keyClick(bar.win, ch)
+        QtTest.QTest.keyClick(bar.win, QtCore.Qt.Key_Return)
+    bar.pump()
+
+
+def into_the_box(bar):
+    host = bar.item("cardHost")
+    host.metaObject().invokeMethod(host, "focusBox")
+    bar.pump()
+
+
+def test_with_the_keyboard_in_a_card_nothing_moves_as_the_box_grows(bar_at):
+    bar = bar_at(768)
+    bar.key()
+    bar.card(message_card(thread=messages(2)))
+    assert bar.key_up()                 # both, while the card only sits there
+    into_the_box(bar)
+    assert not bar.key_up()             # a box of eight lines would not sit with the key card, and that is known now
+    box = items(bar, "replyBox")[0]
+
+    def foot():
+        return box.mapToScene(QtCore.QPointF(0, box.height())).y()
+    at_first, short = foot(), box.height()
+    for _ in range(9):
+        write_lines(bar, 1)
+        assert not bar.key_up() and foot() == at_first and bar.taken() <= 768 + MARGIN
+    assert box.height() > short
+    assert bar.warnings == []
+
+
+@pytest.mark.parametrize("make", [message_card, task_card])
+def test_where_a_full_box_fits_the_key_card_stays_as_it_is_written_in(bar_at, make):
+    bar = bar_at(900)
+    bar.key()
+    bar.card(make())
+    into_the_box(bar)
+    assert bar.key_up()
+    for _ in range(9):
+        write_lines(bar, 1)
+        assert bar.key_up() and bar.taken() <= 900 + MARGIN
+    assert bar.warnings == []
+
+
 def test_the_bar_is_wired_this_way():
     shell = (SHELL / "shell.qml").read_text()
     assert re.search(r"CardRoom \{\s+id: cardRoom\s+stack: column; picture: cardHost; aside: recoveryCard\s+"
                      r"screenHeight: modelData.height\s+"
                      r"shrinks: !\(cardHost.item && cardHost.item.boxed\)\s+"
-                     r"least: !\(cardHost.item && cardHost.item.shown\) \? 0\s+"
-                     r": cardHost.item.boxed \? cardHost.item.implicitHeight : cardHost.item.least", shell)
+                     r"(//[^\n]*\s+)?"
+                     r"least: cardHost.item && \(cardHost.item.shown \|\| cardHost.item.opacity > 0\) "
+                     r"\? cardHost.item.least : 0", shell)
     assert 'Binding { target: cardHost.item; property: "maxHeight"; value: cardRoom.most;' in shell
     assert "crowded: cardRoom.crowded" in shell
