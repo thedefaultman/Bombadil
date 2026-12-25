@@ -387,16 +387,16 @@ What it does not do: install packages from the network (there is no `pacstrap`: 
 
 Any other value runs the common checks, the mail block and the notification and connection block, and none of the others. At `7d37bc5` a count of the `check` calls of the script, with each loop unrolled, with both example apps and the Brain app present and no provider chosen, gave 181 checks in `live` mode, 182 in `install` mode, 146 in `install-encrypted`, 146 in `refresh`, 150 on the first pass of `undo` (157 on an encrypted disk), 120 on the second and 165 on the first pass of `refreshed`; `install` and `install-encrypted` have one more where the stick is a USB disk, which `scripts/test-vm.sh` makes it. The 117 common checks of `7d37bc5` are the first twelve rows below, the idle-cost row included, and `picture-computer` came to them on 2026-12-25; the `package` row (35) and the `laptop` row (7) follow, which makes 160.
 
-Counted from the script again on 2026-12-25, by comparing its `check` calls with those of `7d37bc5`, with the driver sets on the image and no password on the account:
+Counted again on 2026-12-25 from the logs of whole runs on GitHub's machines, with the driver sets on the image and no password on the account (an image without the sets has two checks fewer in `live`):
 
 | Mode | Checks |
 |---|---|
-| `live` | 242 (240 on an image without the driver sets) |
-| `install`, and `install-update` | 239 |
-| `install-encrypted`, `refresh` | 189 each |
-| `undo` | 196 in the first pass (203 on an encrypted disk), 163 in the second |
-| `update` | 192 in the first pass, 165 in the second |
-| `refreshed` | 220 in the first pass |
+| `live` | 260 |
+| `install`, and `install-update` | 258 |
+| `install-encrypted` | 208 |
+| `undo` | 214 in the first pass (221 on an encrypted disk), 181 in the second |
+| `update` | 216 in the first pass, 183 in the second |
+| `refresh`, `refreshed` | 208, and 239 in the first pass: from the script and not from a run |
 
 The groups that run in every mode:
 
