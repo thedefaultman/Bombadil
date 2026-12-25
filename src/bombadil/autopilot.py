@@ -481,7 +481,7 @@ class Autopilot:
     def _rows(self, quote: bool = True) -> list[dict]:
         """Blocking: reads the units and asks systemd. Without `quote`, not what a routine's run said at the end: that
         is somebody else's words, and the list is for the agent."""
-        items = [i if quote else replace(i, result="") for i in self.standing.items() if not i.own or i.name in self._own]
+        items = [i if quote else replace(i, result="") for i in _items(self.standing, self._own)]
         held = self.standing.held()
         return rows_of(items, self.standing.next_times() if items else {}, self.jobs.snapshot()["jobs"],
                        self.standing.now(), self.upkeep.units(held and held["care"] or ()),
@@ -490,7 +490,7 @@ class Autopilot:
     def running(self) -> list[dict]:
         """Blocking: the list's rows for the holding card, without the machine's own timers (many slow reads) and
         without what a routine's run said (somebody else's words)."""
-        items = [replace(i, result="") for i in self.standing.items() if not i.own or i.name in self._own]
+        items = [replace(i, result="") for i in _items(self.standing, self._own)]
         held = self.standing.held()
         return rows_of(items, self.standing.next_times() if items else {}, self.jobs.snapshot()["jobs"],
                        self.standing.now(), held=held["at"] if held else None)
@@ -678,9 +678,15 @@ class Autopilot:
     def names(self) -> list[tuple[str, str]]:
         """(name, title) of what the words "pause", "resume" and "stop" can mean, jobs that run and the machine's care
         too. Blocking: it asks systemd, so it is called when one of those words was typed."""
-        return [(i.name, i.title) for i in self.standing.items() if not i.own or i.name in self._own] \
+        return [(i.name, i.title) for i in _items(self.standing, self._own)] \
             + [(f"job:{j['id']}", j["title"]) for j in self.jobs.snapshot()["jobs"] if j.get("state") == "running"] \
             + [(u.id, title) for u in _units(self.standing, self.upkeep) for title in _titles(u)]
+
+
+def _items(standing: Standing, own) -> list[Item]:
+    """What is in the list. One of Bombadil's `own` is there while it has a time ahead, or is paused: with no meeting to
+    come, nothing waits for one. Blocking."""
+    return [i for i in standing.items() if not i.own or (i.name in own and (i.times or i.paused))]
 
 
 def _yes(value) -> bool | None:

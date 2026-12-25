@@ -9,7 +9,8 @@ import Bombadil as Kit
 // When no turn or setup line has it, the newest notice (new mail, a draft that is ready) does, with
 // its chips on the right (under the words when the line is narrow, a window shares the stage). A warning
 // notice does not wait for a finished line or the setup line to go: only a turn that runs comes before it. Nor does
-// what the person asked to be told wait for a line that stays (PillState.noticeShown).
+// what the person asked to be told wait for a line that stays (PillState.noticeShown). Tab in the pill's empty field
+// goes to a notice's chips (focusNotice), on to its cross and back to the field.
 // The line that says the AI rests (out of plan or paused) is a plain step line: it fades like a
 // finished one, and never turns red.
 // A key that changes a level (the sound, the screen's light) borrows the line for a second and a half: the level is drawn
@@ -19,6 +20,7 @@ Rectangle {
     required property var pill       // a PillState
     // A welcome shows on one screen only, the one that had the focus when it arrived.
     property bool here: true
+    property Item field: null        // the pill's: the keyboard comes from it to a notice's chips, and goes back to it
     property var level: null         // a LevelState, where there is one
     property bool levelHere: true    // this is the screen that shows it
 
@@ -46,6 +48,55 @@ Rectangle {
     readonly property int seconds: pill.mode === "working" ? Math.max(0, Math.floor((now - pill.startedAt) / 1000)) : 0
     readonly property bool hovered: hover.hovered
     readonly property bool narrow: width < 520
+
+    // The keyboard on a notice: over its chips from the left, then its cross, whichever of the two rows they are in,
+    // and back to the field. When what has it goes, the field has it, and never the chip of the notice that comes next.
+    readonly property bool keyed: _stops().indexOf(Window.activeFocusItem) >= 0
+    onKeyedChanged: {
+        pill.noticeKeys = keyed
+        if (!keyed) _fromField = false
+    }
+    property bool _fromField: false     // (Shift+Tab on the first chip leads back to a card, for who came from there)
+    function _stops() { return (narrow ? under : tail).chips().concat([tail.cross]) }
+    // Tab in the pill's empty field, or Shift+Tab there (`last`: from the other end). False when there is no notice on
+    // the line, or a card stands between it and the field (the one that asks for a name) and is next on the way back.
+    function focusNotice(last) {
+        if (notice === null) return false
+        const stops = _stops()
+        if (last && stops.indexOf(field.nextItemInFocusChain(false)) < 0) return false
+        stops[last ? stops.length - 1 : 0].forceActiveFocus(last ? Qt.BacktabFocusReason : Qt.TabFocusReason)
+        _fromField = !last
+        return true
+    }
+    function toField(reason) {
+        _fromField = false
+        if (!field) return
+        field.forceActiveFocus(reason)
+        pill.typing()
+    }
+    function noticeKey(event, on) {
+        const stops = _stops(), at = stops.indexOf(on)
+        switch (event.key) {
+        case Qt.Key_Return: case Qt.Key_Enter: case Qt.Key_Space:
+            on.press()
+            break
+        case Qt.Key_Escape:
+            pill.dismissNotice(notice.id)
+            break
+        case Qt.Key_Tab:
+            if (at + 1 < stops.length) stops[at + 1].forceActiveFocus(Qt.TabFocusReason)
+            else toField(Qt.TabFocusReason)
+            break
+        case Qt.Key_Backtab:
+            if (at > 0) stops[at - 1].forceActiveFocus(Qt.BacktabFocusReason)
+            else if (_fromField) toField(Qt.BacktabFocusReason)
+            else return
+            break
+        default:
+            return
+        }
+        event.accepted = true
+    }
 
     // (a level over a tall line leaves it its height, so nothing jumps when the level goes)
     implicitHeight: !shown ? 0 : 20 + (said ? Math.max(content.implicitHeight, levelOn ? levelRow.implicitHeight : 0)
@@ -79,10 +130,13 @@ Rectangle {
         objectName: "lineTimer"
         interval: 250; repeat: true
         readonly property bool waits: bar.notice === null && !!bar.pill.notice && bar.pill.notice.keep && !bar.pill.lineRead
-        running: bar.said && (bar.notice === null || bar.pill.mode !== "idle")
-                 && !(bar.pill.pictureStays && bar.pill.mode !== "working" && bar.pill.flash === "" && !waits)
+        // A warning is read once, and then a meeting's line may have its place (PillState.readNotice).
+        readonly property bool unread: bar.notice !== null && bar.notice.tone === "error" && !bar.notice.read
+        running: bar.said && (unread || ((bar.notice === null || bar.pill.mode !== "idle")
+                 && !(bar.pill.pictureStays && bar.pill.mode !== "working" && bar.pill.flash === "" && !waits)))
         onTriggered: {
             bar.now = Date.now()
+            if (unread) bar.pill.readNotice(bar.now)
             if (bar.pill.flash && bar.now - bar.pill.flashAt > bar.pill.flashFor) bar.pill.flash = ""
             // The line shows on every screen; hovering it on any of them keeps it. A line that stays until
             // the next prompt (a turn that changed something, with Undo) gives way when a notice waits:
@@ -125,7 +179,10 @@ Rectangle {
             if (hovered) bar.pill.touched()
         }
     }
-    Component.onDestruction: if (hover.hovered) bar.pill.hovers = Math.max(0, bar.pill.hovers - 1)
+    Component.onDestruction: {
+        if (hover.hovered) bar.pill.hovers = Math.max(0, bar.pill.hovers - 1)
+        if (keyed) bar.pill.noticeKeys = false
+    }
     TapHandler {
         // A finished turn opens its details; anything else just stays while you read it.
         enabled: bar.pill.mode === "closing" && bar.notice === null && !bar.levelTop
@@ -186,9 +243,8 @@ Rectangle {
 
     ColumnLayout {
         id: content
-        // (under a level: not to be seen or clicked, and still what it was)
+        // (under a level: not to be seen or clicked, and still what it was, the keyboard on a chip with it)
         opacity: bar.levelTop ? 0 : 1
-        enabled: !bar.levelTop
         anchors { left: parent.left; right: parent.right; top: parent.top; margins: 10; leftMargin: 18; rightMargin: 14 }
         spacing: 4
 
@@ -226,8 +282,10 @@ Rectangle {
             }
 
             NoticeChips {
+                id: tail
                 objectName: "noticeTail"
                 visible: bar.notice !== null
+                line: bar
                 pill: bar.pill
                 notice: bar.notice
                 withChips: !bar.narrow
@@ -237,10 +295,13 @@ Rectangle {
 
         // The same chips under the words, when the line has no room beside them.
         NoticeChips {
+            id: under
             objectName: "noticeRow"
             visible: bar.notice !== null && bar.narrow && bar.notice.actions.length > 0
+            line: bar
             pill: bar.pill
             notice: bar.notice
+            withChips: bar.narrow
             withTail: false
             Layout.alignment: Qt.AlignRight
         }
@@ -400,5 +461,13 @@ Rectangle {
                 }
             }
         }
+    }
+
+    // No press goes through a level to what is under it. The line itself stays enabled, or a chip would lose the
+    // keyboard to nobody and Enter on Join would do nothing.
+    MouseArea {
+        anchors.fill: parent
+        visible: bar.levelTop
+        hoverEnabled: true
     }
 }

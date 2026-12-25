@@ -3,7 +3,8 @@
 bombadil-connect keeps connections to other people's services. The service itself (service.py) knows nothing
 about Slack or Linear: it owns the socket, the token store, the press check and the in-memory message ring,
 and asks a `Driver` for everything that is particular to a service. A driver for Slack is slack.py, the one
-for every service that speaks MCP is mcpconn.py, and tests/ has fakes of both servers and a `FakeDriver`.
+for every service that speaks MCP is mcpconn.py, the one for a calendar is caldriver.py, and tests/ has fakes of
+their servers and a `FakeDriver`.
 
 The rules a driver keeps:
 
@@ -20,7 +21,7 @@ from __future__ import annotations
 import abc
 import hashlib
 import json
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 # A connection's state, as the person sees it: ok (working), signin (waiting for the person to allow it on the
@@ -79,17 +80,20 @@ class Driver(abc.ABC):
     """One connection. The service builds it from the connection's record and calls `start()` once; `stop()` ends
     it. State changes and pushes go through `emit`."""
 
-    kind = ""        # "slack" or "mcp"
+    kind = ""        # "slack", "mcp" or "calendar"
     # The secrets the person's setup may hand over by name (`store_secret`), each with the prefix its value must
     # start with: {"app_token": "xapp-", "user_token": "xoxp-"} for Slack. A driver that gets its tokens some other
     # way (MCP: through its own sign-in) lists none, and the service refuses `store_secret` for it.
     secret_rules: dict[str, str] = {}
+    bad_secret = "That is not the kind of token I need. Copy it again."    # what is said of one that does not fit
 
-    def __init__(self, conn: dict, secrets: Secrets, emit: Callable[[dict], None],
+    def __init__(self, conn: dict, secrets: Secrets, emit: Callable[[dict], Awaitable | None],
                  clock: Callable[[], float]):
         """`conn` is the record: {"id", "kind", "service", "name", "state", "note", ...}. `emit(push)` takes one of
         {"push": "message", "message": Message}, {"push": "task", "item": Task} or {"push": "state", "state",
-        "note"} (a change of the connection's own state, which the service writes down and passes on)."""
+        "note"} (a change of the connection's own state, which the service writes down and passes on). A calendar's
+        driver also hands over its copy (caldriver.py), and its record has "as_of", when the copy that is kept was
+        read. For a copy `emit` gives back something to wait for, which ends when the copy is kept; else None."""
         self.conn, self.secrets, self.emit, self.clock = conn, secrets, emit, clock
         self.state = conn.get("state", "setup")
         self.note = conn.get("note", "")
@@ -108,6 +112,12 @@ class Driver(abc.ABC):
     async def secrets_changed(self) -> None:
         """The service stored a secret for this connection (`store_secret`): look again at what is there and, if
         it is now enough, connect. Called after every store, so it must be cheap when nothing new arrived."""
+
+    @classmethod
+    def clean_secret(cls, name: str, value: str) -> str:
+        """The value as it is to be stored, for a secret that is spelled more than one way. The service checks it
+        against `secret_rules` afterwards; "" is one that cannot be used."""
+        return value
 
     def owns(self, kind: str, target: str) -> bool:
         """Whether a `perform(kind, target, ...)` is for this connection: Slack owns the refs of its workspace, an
@@ -189,4 +199,27 @@ TASK_KEYS = {
     "due": "str|None, a date as the service gives it",
     "url": "str|None",
     "fields": "[{'key', 'label', 'value'}] a few more things worth a row on the card",
+}
+
+# One occurrence in the calendar copy (docs/CALENDAR.md, "An event"); `protocol.clean_event` cuts and strips it.
+EVENT_KEYS = {
+    "ref": "str, 'calendar:c1/<16 hex>', stable for one occurrence across looks",
+    "connection": "str, the connection's id",
+    "calendar": "str, the calendar's name",
+    "title": "str, at most 200 characters (other people's words)",
+    "start": "float, seconds since the epoch",
+    "end": "float, never before start; equal for a moment",
+    "all_day": "bool",
+    "first_day": "str|None, YYYY-MM-DD, for an all-day event",
+    "last_day": "str|None, YYYY-MM-DD, the last day it covers",
+    "due": "bool, something to hand in",
+    "place": "str, at most 200 characters, with no call address in it",
+    "people": "[str], at most 10 guests without the person, the organizer first",
+    "guests": "int, how many guests in all, without the person",
+    "answer": "str, 'yes'|'no'|'maybe'|'waiting'|''",
+    "free": "bool, it does not block the time",
+    "call": "{'service': 'meet'|'teams'|'zoom'|'webex'|'jitsi', 'url'}|None",
+    "url": "str|None, the event's own page",
+    "alarm": "int|None, minutes before the start the calendar itself reminds",
+    "notes": "str, at most 4000 characters; '' in a list",
 }

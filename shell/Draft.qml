@@ -30,7 +30,9 @@ Item {
     property bool boxFocus: false        // the person is in a box
     property int armDelay: 300
     property bool looked: false          // "I looked in Slack", after a press that may have gone
-    readonly property bool drawn: visible
+    // The person sees it: not the same card on a screen where they are not, nor one that fades there as they leave.
+    property bool here: true
+    readonly property bool drawn: visible && here
 
     // Puts a content into the boxes. Not an edit.
     signal write(var content)
@@ -140,8 +142,10 @@ Item {
             _sent = _key(_fromReply())
             if (carried) sendEdit()
             _owe()
-        } else if (!_typed && !hasText && _filled(_fromReply())) {
-            write(_boxes(_fromReply()))      // an answer that has words, for a box nobody has touched
+        } else if (!_typed && (!hasText || !drawn) && _filled(_fromReply())) {
+            // An answer that has words, for a box nobody has touched. On another screen it is what is typed on this
+            // one, as it goes: that card may be the next one they write in.
+            write(_boxes(_fromReply()))
             _sent = _key(_fromReply())
             _owe()
         } else if (_typed && phase === "open" && _wasCleaned()) {
@@ -231,7 +235,17 @@ Item {
     function flush() {
         if (editTimer.running) sendEdit()
     }
-    onDrawnChanged: if (drawn) { _owe(); _compose() }
+    // The card is on another screen now: what was typed in this face is what agentd has, or older than that.
+    onHereChanged: if (!here && !copy) _typed = false
+    onDrawnChanged: if (drawn) {
+        // (a box that was emptied on the other screen does not come here as an answer that has words)
+        if (card && reply && card.id === _card && proposalId === _proposal && !copy && !_typed && !matches) {
+            write(_boxes(_fromReply()))
+            _sent = _key(_fromReply())
+        }
+        _owe()
+        _compose()
+    }
 
     Timer { id: editTimer; interval: 150; onTriggered: draft.sendEdit() }
     Timer { id: shownTimer; interval: 200; onTriggered: draft._owe() }
@@ -247,11 +261,15 @@ Item {
     // Only the screen that draws the box says whether the person is in it: another screen's face holds a stale mirror
     // of the card, never has the focus, and would otherwise be heard last.
     function _compose() {
-        if (drawn && card && typeof card.id === "string") pill.compose(card.id, boxFocus, hasText)
+        if (drawn && card && typeof card.id === "string")
+            pill.compose(card.id, boxFocus, hasText, _typed && phase !== "sent")
     }
+    // The words went along with "Copy and open": they are no longer something the person is in the middle of.
+    function taken() { _typed = false }
+    on_TypedChanged: _compose()
     onBoxFocusChanged: _compose()
     onHasTextChanged: _compose()
-    Component.onDestruction: if (_card !== "") pill.compose(_card, false, false)
+    Component.onDestruction: if (_card !== "") pill.compose(_card, false, false, false)
 
     // -- the button --
 

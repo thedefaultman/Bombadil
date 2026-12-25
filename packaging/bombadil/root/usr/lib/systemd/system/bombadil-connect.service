@@ -1,5 +1,5 @@
 [Unit]
-Description=Bombadil connections: Slack and work tools, and the keys they need
+Description=Bombadil connections: Slack, work tools and calendars, and the keys they need
 Documentation=file:///usr/share/bombadil/src/bombadil/connect/service.py
 # Nothing depends on connections, so they are never given up on: without this, five quick failures
 # leave the service stopped until the next boot.
@@ -37,7 +37,12 @@ LockPersonality=yes
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 # Not ProtectProc, ProcSubset, PrivateUsers or PrivatePIDs: before it performs anything the service looks in
 # /proc/<pid> of the process that pressed, and reads its cgroup, to refuse a press from inside an agent's turn.
+# A calendar file is read in a child process, which needs nothing that is closed off above. Measured with two files at
+# the limit of 20 MB: 140 MB here and 56 MB in the child, which gives up by itself at 150 MB (connect/ics.py) and is one
+# at a time. If the kernel ever has to choose, it takes the child, and that costs one look: without OOMPolicy, systemd
+# would stop the service for it.
 MemoryMax=300M
+OOMPolicy=continue
 # A service that dies leaves the pill, cards and turns as they are: agentd's pokes (what the person has seen) give up
 # after 0.3 s, a read after a few seconds and a press after 25, and say "Connections are not running yet" until it
 # is back.

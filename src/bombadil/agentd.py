@@ -87,13 +87,13 @@ Client -> daemon:  {"type": "prompt", "text": "..."}   a turn, or a launcher wor
                                                         send whose outcome was unknown, pressed on purpose
                    {"type": "press", "kind": "slack_reply"|"task_create"|"task_comment", "id": proposal,
                     "fingerprint": fp}                  the same press for a reply, a new task or a comment
-                   {"type": "connect-tool", "id": s, "turn": n, "op": "unread"|"thread"|"tasks"|"connections"|
-                    "propose", ...}                     the os-mcp connection tools; answered with connect-result
+                   {"type": "connect-tool", "id": s, "turn": n, "op": "unread"|"thread"|"tasks"|"calendar"|
+                    "connections"|"propose", ...}                     the os-mcp connection tools; answered with connect-result
                    {"type": "proposal", "op": "open"|"edit"|"shown"|"discard", ...}
                                                         the box of a reply or a task on a card (proposals.py)
                    {"type": "card_action", "card": id, "row"?: id, "action": "open"|"disconnect"|"connect"|
-                    "copy_open"|"dismiss"|"pause"|"resume"|"stop"}
-                                                        a button on a card or on one of its rows
+                    "join"|"copy_open"|"dismiss"|"pause"|"resume"|"stop"}
+                                                         a button on a card or on one of its rows
                    {"type": "notification", "id": n, "app", "summary", "body", "urgency", "icon", "actions"}
                                                         from the bar's notification server (notifications.py)
                    {"type": "notice_action", "id": n, "action": "open"}  a chip on a notice
@@ -316,7 +316,7 @@ from collections import deque
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from . import (autopilot, browser, cards, config, dev, finder, greet, holding, homefix, hypr, launcher, narrate,
+from . import (agenda, autopilot, browser, cards, config, dev, finder, greet, holding, homefix, hypr, launcher, narrate,
                notifications, outbox, paths, persona, procs, providers, recovery_card, rest, routines, signin,
                snapshots, sysmap, version, voice, watch)
 from . import updates
@@ -324,6 +324,7 @@ from .autopilot import Autopilot
 from .awake import Awake, jobs_work, sessions_work
 from .away import Away
 from .brain import client as brain_client
+from .connect import calendar_setup
 from .connect import cardmake as connect_cards
 from .connect import tools as connect_tools
 from .connect import watch as connect_watch
@@ -377,7 +378,7 @@ CANNOT_WRITE = frozenset({"Read", "NotebookRead", "Grep", "Glob", "LS", "WebFetc
         "screenshot", "remember", "forget", "unfinished", "finished", "holding", "show_card", "system_map",
         "show_panel", "hide_panel", "desk", "asks", "list_snapshots", "snapshot", "notify", "list_apps",
         "app_guide", "app_status", "app_template", "mail_search", "mail_read", "mail_mark", "mail_draft", "mail_show",
-        "messages_unread", "message_thread", "tasks_waiting", "connections", "propose"))
+        "messages_unread", "message_thread", "tasks_waiting", "calendar", "connections", "propose"))
 # What the next turn is told for the brain's words, in place of the brain's own line.
 BRAIN_NOTES = {"brain": "opened the Brain", "whyhere": "the brain answered in the line"}
 # The CLI says nothing while it retries an unreachable provider. With no tool running and no event
@@ -409,6 +410,8 @@ JOBS_DEBOUNCE = 0.03
 JOBS_POLL = 2.0
 # A notice with a time to live is looked at this often (seconds), and only while one exists.
 NOTICE_POLL = 1.0
+# The wall's clock has moved against the machine's own by more than this: it was set, or the machine slept.
+CLOCK_MOVED = 60.0
 # The service's "show" push that follows our own request for the Mail window must not open it twice.
 MAIL_WINDOW_DEBOUNCE = 2.0
 DRAFT_CHECK_SECONDS = 1.0   # how long "send it" waits to learn whether a draft is waiting
@@ -427,7 +430,8 @@ CONNECT_PRESSED = {"slack_reply": "the person pressed Send on your reply",
                    "task_create": "the person pressed Create on your new task",
                    "task_comment": "the person pressed Comment on your comment"}
 # What a launcher word about messages or connections is told to the next turn as (never what it showed).
-CONNECT_NOTES = {"unread": "showed the unread messages", "connected": "showed what is connected"}
+CONNECT_NOTES = {"unread": "showed the unread messages", "connected": "showed what is connected",
+                 "today": "showed the day's meetings"}
 # What a click on a Machine row opens (vitals.py names the rows that open anything).
 VITALS_OPENS = {"disk": "disks"}
 # The desk's ops that the line above the pill answers for: the Widgets card's presses (and the Tips card's x).
@@ -512,6 +516,7 @@ class AgentD:
         self.notes: list[str] = []                 # what happened without the model since its last turn
         self.turn_logs: dict[int, Path] = {}
         self._entries_key = None
+        self._clock_gap = time.time() - time.monotonic()     # how far the two are apart while nothing moves the clock
         self._stopped_line = ""
         self._unit: str | None = None               # the running turn's systemd scope
         self._hold = 0                              # undo/restart/shutdown running: start no turn
@@ -558,6 +563,7 @@ class AgentD:
         self._seen: dict = {}
         self._resume_notes: dict[int, list[str]] = {}   # waiting turn -> what its cut-off tries had done
         self._cut: list[str] = []
+        self._ask_notes: dict[int, str] = {}        # waiting turn -> what whoever asked for it adds to its words
         self._turn_asked_by: str | None = None
         self._rest_cur: rest.Rest | None = None     # why the provider rests, while access is "resting"
         self._found: dict[int, list[finder.Match]] = {}   # what the finder offered for a waiting ask, by turn
@@ -597,8 +603,9 @@ class AgentD:
         self.outbox.proposals.on_change = self._proposal_changed
         self.connect_says = connect_watch.Says(self.notices, self.outbox, self._connect_card, self._connect_say,
                                                self.open_url, self._card_is_open)
-        self.connect = connect_tools.Broker(self.connect_says, mail=self.mail)
-        self._connect_watch = connect_watch.Watch(self.connect_says.push)
+        self.agenda = agenda.Agenda(self.connect_says, functools.partial(self._ask_as, "meetings"))  # docs/CALENDAR.md
+        self.connect = connect_tools.Broker(self.connect_says, mail=self.mail, show_day=self.agenda.show)
+        self._connect_watch = connect_watch.Watch(self._connect_push, joined=self.agenda.joined)
         self.notifier = notifications.Notifier(self.notices, self._enqueue_all, self._connect_card)
         self._open_card: dict | None = None         # the message, task or list card the bar was last given, as made
         # Promises and watchers (standing.py keeps them as systemd units): the lines they say, and the one list of
@@ -609,6 +616,9 @@ class AgentD:
             ask=functools.partial(self._ask_as, "autopilot"), open_path=functools.partial(self.open_thing, "path"),
             job=self._autopilot_job, stop_job=self._autopilot_stop_job, view=self._autopilot_view,
             why_job=self._jobs_why, steps=self._routine_steps, due=self._routines_soon)
+        # A time that went by while the lid was closed is brought too: whether its line is still owed, the copy says.
+        self.autopilot.own("meetings", "Meeting lines", self._meeting_due, note="before each meeting, no AI", late=True)
+        self.agenda.schedule = functools.partial(self.autopilot.schedule, "meetings")
         # Routines: the turns that are one (queued or running), what the last turn came to, and whether the person is
         # there, which the bar says (voice.py). A routine waits until they are not, unless they named its hour.
         self._routines: dict[int, Item] = {}
@@ -830,6 +840,12 @@ class AgentD:
             text = str(msg.get("text", "")).strip()
             if not text:
                 await self._send(writer, {"type": "event", "kind": "error", "text": "empty prompt"})
+                return
+            if calendar_setup.is_private_link(text):   # before anything counts, matches, logs or queues the words
+                typed = "" if msg.get("asked_by") or _app_of(text) else mail_tools.typed_words(text)
+                if typed != text:    # what the screen showed may have blank lines in it: the last words are the person's
+                    typed = typed.rpartition("\n\n")[2]
+                await self._calendar_link(calendar_setup.private_link(typed), writer)
                 return
             origin = _origin(msg, text)
             # (The loop's own ask, made on the person's tap, comes from inside agentd: there is no client to look at,
@@ -1091,10 +1107,12 @@ class AgentD:
 
     async def _watch_apps(self):
         """Tell the bar when an app, a project or a session name appears or goes, so it can
-        complete the new name."""
+        complete the new name. The clock is looked at as often: what was planned by a wrong one is planned anew."""
         while True:
             await asyncio.sleep(APPS_POLL)
             try:
+                if self._clock_moved():
+                    self.agenda.joined()
                 key = await asyncio.to_thread(lambda: (_apps_key(), _names_key(self.dev)))
                 if key != self._entries_key:
                     first = self._entries_key is None
@@ -1105,6 +1123,14 @@ class AgentD:
             except Exception as e:  # noqa: BLE001 - keep watching whatever one look found
                 print(f"agentd: watching apps: {type(e).__name__}: {e}", file=sys.stderr)
             self.signals.tick()   # never raises, and writes a few bytes at most
+
+    def _clock_moved(self) -> bool:
+        """Was the clock set, or did the machine sleep, since this was last so? The machine's own clock does neither."""
+        gap = time.time() - time.monotonic()
+        if abs(gap - self._clock_gap) <= CLOCK_MOVED:
+            return False
+        self._clock_gap = gap
+        return True
 
     async def _sender(self, writer: asyncio.StreamWriter, queue: asyncio.Queue):
         """Write one client's messages in order. Nothing else waits on this client."""
@@ -1961,15 +1987,18 @@ class AgentD:
         """What the next turn's prompt says happened without it."""
         self.notes = [*self.notes, note][-10:]
 
-    async def _ask_as(self, who: str, text: str, mends: str = ""):
+    async def _ask_as(self, who: str, text: str, mends: str = "", note: str = ""):
         """Queue a turn that a press asked for. Its words are agentd's and not typed by the person, and `who` says
         so (`asked_by`): nothing in it counts as their word for the desk or for an address. `mends` is the one item of
-        Autopilot that the turn may make again or resume, because Fix was pressed for it."""
+        Autopilot that the turn may make again or resume, because Fix was pressed for it. The note is for that turn
+        alone, however many wait before it, and holds what the sentence does not say."""
         self.next_id += 1
         turn_id = self.next_id
         self.asked_by[turn_id] = who
         if mends:
             self._mends[turn_id] = mends
+        if note:
+            self._ask_notes[turn_id] = note
         waits = not self._runnable(text)
         self.pending.append((turn_id, text))
         self._wake.set()
@@ -2226,7 +2255,9 @@ class AgentD:
             if action == update_card.UPDATE:
                 await self._queue_update()
         else:
-            await self.connect_says.card_action(card, row if isinstance(row, str) and row else None, action)
+            row = row if isinstance(row, str) and row else None
+            if not await self.agenda.card_action(card, row, action):
+                await self.connect_says.card_action(card, row, action)
 
     async def _notification(self, msg: dict, writer: asyncio.StreamWriter):
         """A notification from the bar's server. It is other programs' words, said as a notice; one from a process of
@@ -2237,7 +2268,10 @@ class AgentD:
     async def _connect_card(self, card: dict, refresh: bool = False) -> bool:
         """Show a message, task or list card (made by connect/cardmake.py): checked again here, kept for a bar that
         connects later, and sent to every client. True when somebody is there to draw it. `refresh`: it is the open
-        card with new rows, and a bar that has put it away meanwhile leaves it away."""
+        card with new rows, and a bar that has put it away meanwhile leaves it away. One that came while the rows were
+        asked for has its place, here as in the bar."""
+        if refresh and self._open_card is not None and not self._card_is_open(card.get("id")):
+            return False
         shown, errors = cards.accept(card)
         if shown is None:
             print(f"agentd: a connection card was refused: {(errors or ['?'])[0][:120]}", file=sys.stderr)
@@ -2266,23 +2300,61 @@ class AgentD:
         """One line in the pill about connections, from nobody's turn."""
         await self.event("local", turn=None, action="connections", phase="done", ok=ok, text=text)
 
+    async def _connect_push(self, msg: dict):
+        """What the connection service says unasked: messages and connections are Says's, the calendar is the agenda's."""
+        await self.connect_says.push(msg)
+        await self.agenda.push(msg)
+
+    async def _meeting_due(self, due: float, late: float):
+        """Autopilot: the time of a meeting line has come. It is not waited for, because the copy is asked first and
+        other lines may be due with it."""
+        self._background(self.agenda.meeting(due, late))
+
+    async def _calendar_link(self, link: str | None, writer: asyncio.StreamWriter):
+        """A private calendar link was typed or pasted into the pill. It is a key: it goes to the connection service
+        and not to the model, the log or another client. None is one that came inside an app's or a session's ask, or
+        with what is on the screen: it may be anybody's, so it goes nowhere, and neither does the ask that holds it."""
+        if writer is None or not await self._persons(writer):
+            await self._send(writer, {"type": "event", "kind": "error",
+                                      "text": "Connecting a calendar is yours to do. It cannot be done from an "
+                                              "agent's turn."})
+            return
+        await self._send(writer, {"type": "local", "action": "connect"})
+        if link is None:
+            await self.event("local", turn=None, action="connect", target="calendar", phase="done", ok=False,
+                             text="There is a calendar's private link in that, so I kept it from the AI. Paste it into "
+                                  "the pill yourself to connect it.")
+            return
+        self._background(self._take_calendar_link(link))
+
+    async def _take_calendar_link(self, link: str):
+        """The bar is waiting for its line to be answered, so it is, and what becomes of the link is a notice."""
+        await self.event("local", turn=None, action="connect", target="calendar", phase="done", ok=True,
+                         text="That is a calendar's private link. I kept it from the AI.")
+        await self.agenda.take_link(link)
+
     async def _connect_word(self, action: launcher.Action, typed: str, via: str = "typed"):
         """A launcher word about messages or connections ("slack", "what is connected", "connect linear"): a card or
         the start of a setup, with the connection service asked from a thread and never waited for."""
         await self.event("local", turn=None, action=action.kind, target=action.target, verb=action.verb,
                          phase="start", text=self.launcher.doing(action))
         try:
-            ok, text = await self.connect_says.word(action.kind, action.target)
+            words = self.agenda.word(action.kind, action.target, action.tool) \
+                if action.target in ("today", "calendar") else self.connect_says.word(action.kind, action.target)
+            ok, text = await words
         except Exception as e:  # noqa: BLE001 - one plain line, whatever broke
             print(f"agentd: {action.kind} word: {type(e).__name__}: {e}", file=sys.stderr)
             ok, text = False, f"{self.launcher.failed(action)}: {launcher._reason(e)}"
+        asks = self.agenda.asks(text)
         await self.event("local", turn=None, action=action.kind, target=action.target, verb=action.verb,
-                         phase="done", ok=ok, text=text)
+                         phase="done", ok=ok, text=text, **({"asks": asks} if asks else {}))
         if ok:
             said = f"started connecting {action.title}" if action.kind == "connect" else CONNECT_NOTES[action.target]
             self.notes = [*self.notes, f"{typed!r}: {said}"][-10:]
+        # The line for the day names a meeting, which is somebody else's words and is not kept.
+        kept = "Showed the day." if ok and action.target == "today" else text[:200]
         self._log_line({"t": time.time(), "kind": "local", "prompt": typed, "action": action.kind,
-                        "target": action.target, "result": text[:200], "ok": ok,
+                        "target": action.target, "result": kept, "ok": ok,
                         **_local_keys(action, action.kind, via)})
 
     # -- what it knows about you, and what it is holding (memory.py, holding.py) --
@@ -2352,7 +2424,9 @@ class AgentD:
         that waits from a coding session, is those words coming back: what it keeps from here needs the person's own."""
         if any(o.get("outside") for o in await asyncio.to_thread(self.memory.open_rows)):
             self._glimpse = self._glimpse or "a note made after reading"
-        if any(self.asked_by.get(i) for i, _ in self.pending):
+        # (what the button of a meeting's line queued is a fixed sentence; a client that calls itself that has no note)
+        if any((who := self.asked_by.get(i)) and not (who == "meetings" and i in self._ask_notes)
+               for i, _ in self.pending):
             self._glimpse = self._glimpse or "a coding session's ask"
 
     async def _remember(self, n: int, turn: int, text, source) -> str:
@@ -4069,6 +4143,7 @@ class AgentD:
         self.asked_by = {i: who for i, who in self.asked_by.items() if i > self.current or i in waiting}
         self._origins = {i: who for i, who in self._origins.items() if i > self.current or i in waiting}
         self._mends = {i: name for i, name in self._mends.items() if i >= self.current or i in waiting}
+        self._ask_notes = {i: note for i, note in self._ask_notes.items() if i >= self.current or i in waiting}
         self._facts = _Facts(log.stem, self.current, started,
                              routines.WHO if routine is not None else "session" if asked_by else origin, asked_by)
         # Something true on screen before snapper, which can take a second.
@@ -4146,12 +4221,14 @@ class AgentD:
             cmd = ["sh", "-c", prompt[1:]]
             source = providers.Shell()
         else:
+            if self.current in self._ask_notes:
+                turn.prompt = f"[{self._ask_notes[self.current]}]\n\n{prompt}"
             if routine is not None:
                 turn.prompt = routines.told(routine, time.time(), self._is_away())
             elif self.notes:
                 # Open, undo and the rest happened without the model; tell it before it acts.
                 turn.prompt = ("[Done by the user without you since your last turn: "
-                               + "; ".join(self.notes) + "]\n\n" + prompt)
+                               + "; ".join(self.notes) + "]\n\n" + turn.prompt)
                 self._turn_notes, self.notes = self.notes, []
             cut = self._resume_notes.pop(self.current, None)
             if cut:

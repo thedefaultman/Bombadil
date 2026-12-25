@@ -9,9 +9,10 @@ Why it is shaped this way:
 
 - Two exceptions and no others. `ConnectUnavailable` says the service was not there or stopped answering: its
   text is always "Connections are not running yet." and the technical reason is in `.detail`. `ConnectError` says the
-  service answered and said no: its text is the service's own sentence, and `.code` is one of the codes in
-  docs/CONNECT.md. A caller that needs to tell "never asked" from "asked, and then silence" (a send) relies on
-  the first being raised when connecting and the second when waiting: connecting is `Connection()`.
+  service answered and said no: its text is the service's own sentence, `.code` is one of the codes in
+  docs/CONNECT.md, and `.held` is the calendar that has the link already, when that is why. A caller that needs to
+  tell "never asked" from "asked, and then silence" (a send) relies on the first being raised when connecting and the
+  second when waiting: connecting is `Connection()`.
 - A call that times out closes its connection. The answer may still come, and on a connection that had gone
   on to something else it would be taken for the answer to that; a closed one cannot be mistaken.
 - One call at a time on a connection, so an answer is matched by its `id` alone. That is the call's own
@@ -46,11 +47,13 @@ class ConnectUnavailable(Exception):
 
 
 class ConnectError(Exception):
-    """The service answered, and the answer was no: str() is its sentence, `.code` says why."""
+    """The service answered, and the answer was no: str() is its sentence, `.code` says why. `held` is the id of the
+    calendar that has the link that was given already and is looked at again for it."""
 
-    def __init__(self, sentence: str, code: str = "error"):
+    def __init__(self, sentence: str, code: str = "error", held: str = ""):
         super().__init__(sentence)
         self.code = code
+        self.held = held
 
 
 def _encode(msg: dict) -> bytes:
@@ -121,7 +124,8 @@ class Connection:
                 raise ConnectUnavailable(f"{type(e).__name__}: {e}") from None
         if msg.get("ok") is True:
             return msg.get("result")
-        raise ConnectError(str(msg.get("error") or "Connections could not do that."), str(msg.get("code") or "error"))
+        raise ConnectError(str(msg.get("error") or "Connections could not do that."), str(msg.get("code") or "error"),
+                           str(msg.get("held") or ""))
 
     def push(self, timeout: float | None = None) -> dict | None:
         """The next push, waiting up to `timeout` seconds for one (None: no wait). None when there is none."""

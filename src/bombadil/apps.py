@@ -54,10 +54,10 @@ def builtin_dir() -> Path:
 # place Bombadil teaches from, and the agent never writes tips: the word "tips" and the desk card open this
 # window, not an app that happens to be called Tips.
 RESERVED = frozenset({"mail", "tips"})
-# Words the pill answers itself (docs/CONNECT.md, "Launcher words"): they open the unread messages, "Connected here" and
-# the list of what runs on its own before any app of yours, so an app made with one of these names could never be opened from the pill. They are not
-# built-in apps, so `app_dir` has nothing to point at; only `create` refuses them.
-CLAIMED = frozenset({"slack", "messages", "unread", "connections", "connected", "autopilot", "holding"})
+# Words the pill answers itself (docs/CONNECT.md, "Launcher words"): they open the unread messages, "Connected here", the
+# day and the list of what runs on its own before any app of yours, so an app made with one of these names could never be
+# opened from the pill. They are not built-in apps, so `app_dir` has nothing to point at; only `create` refuses them.
+CLAIMED = frozenset({"slack", "messages", "unread", "connections", "connected", "today", "autopilot", "holding"})
 
 
 def own_dir(name: str) -> Path:

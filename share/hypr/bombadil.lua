@@ -217,8 +217,22 @@ hl.window_rule({
     size = "(monitor_w*0.86) (monitor_h*0.8)",
 })
 
+-- A video call's window (calls.py: the panel's Chromium, started with --app) opens on the desktop the same way.
+-- Chromium names it after the page's address, never bombadil-browser, so the panel's rule below leaves it alone.
+hl.window_rule({
+    name = "bombadil-calls",
+    match = { class = "^(chrome-.*-Default)$" },
+    float = true,
+    center = true,
+    size = "(monitor_w*0.86) (monitor_h*0.8)",
+})
+
 -- Panel apps open straight into their panel; os-mcp (hypr.py) only launches and toggles.
-hl.window_rule({ name = "panel-browser", match = { class = "^(bombadil-browser)$" }, workspace = "special:browser silent" })
+-- A window of the browser itself has Chromium's name at the end of its title, in every language and from before it
+-- opens. What is left of the class is a small window a page opened, a call's picture-in-picture: it has the page's
+-- title, and stays on the desktop above the others, where the call is (hypr.BROWSER_TITLE is the same pattern).
+hl.window_rule({ name = "panel-browser", match = { class = "^(bombadil-browser)$", title = "^(.*Chromium.?)$" }, workspace = "special:browser silent" })
+hl.window_rule({ name = "page-floats", match = { class = "^(bombadil-browser)$", title = "negative:^(.*Chromium.?)$" }, float = true, pin = true })
 hl.window_rule({ name = "panel-terminal", match = { class = "^(bombadil-terminal)$" }, workspace = "special:terminal silent" })
 hl.window_rule({ name = "panel-files", match = { class = "^(org.gnome.Nautilus)$" }, workspace = "special:files silent" })
 -- The details drawer: a turn's commands and output (click the line above the pill), history, Wi-Fi.

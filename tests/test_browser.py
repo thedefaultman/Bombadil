@@ -127,8 +127,9 @@ class Hyprland:
         self.calls = []
         self.on_show = on_show
 
-    def panel(self, name, show, wait=None):
+    def panel(self, name, show, wait=None, launch=True):
         self.calls.append(show)
+        self.launched = launch
         if show and self.on_show:
             self.on_show()
 
@@ -183,8 +184,50 @@ def test_a_panel_that_slid_in_as_the_sign_in_was_called_off_slides_out_again(dev
     assert [t["id"] for t in devtools.tabs()] == ["Tother"]
 
 
+def test_a_page_that_has_its_tab_only_waits_for_the_window(devtools):
+    hypr = Hyprland()
+    assert browser.open_url("https://example.com/a", hyprland=hypr, devtools=devtools)["id"] == "T1"
+    assert hypr.calls == [True] and hypr.launched is False
+
+
+def test_a_page_whose_tab_is_not_known_leaves_starting_the_browser_to_the_panel(monkeypatch):
+    monkeypatch.setattr(browser, "running", lambda: False)
+    monkeypatch.setattr(browser.shutil, "which", lambda b: "/usr/bin/chromium")
+    hypr = Hyprland()
+    assert browser.open_url("https://example.com/a", hyprland=hypr, devtools=browser.DevTools(port=9),
+                            spawn=lambda *a, **k: None, wait=0.1) is None       # its port never came up
+    assert hypr.calls == [True] and hypr.launched is True
+
+
 def test_a_called_off_sign_in_does_not_even_start_opening(devtools):
     abandon = threading.Event()
     abandon.set()
     assert browser.open_url(SIGNIN, hyprland=NoHyprland(), devtools=devtools, abandon=abandon) is None
     assert devtools.tabs() == []
+
+
+# -- a window of its own (a video call: calls.py) --
+
+@pytest.mark.parametrize("url,name", [      # what Chromium called its windows under Wayland on 2026-12-25
+    ("https://meet.google.com/abc-defg-hij", "chrome-meet.google.com__abc-defg-hij-Default"),
+    ("https://meet.google.com/abc-defg-hij/", "chrome-meet.google.com__abc-defg-hij_-Default"),
+    ("https://Meet.Google.com:443/abc-defg-hij?authuser=1", "chrome-meet.google.com__abc-defg-hij-Default"),
+    ("https://teams.microsoft.com/l/meetup-join/19%3ameeting_YWJj%40thread.v2/0?context=%7b%7d",
+     "chrome-teams.microsoft.com__l_meetup-join_19%3ameeting_YWJj%40thread.v2_0-Default"),
+    ("https://teams.microsoft.com/l/meetup-join/19:meeting_x@thread.v2/0",
+     "chrome-teams.microsoft.com__l_meetup-join_19_meeting_x@thread.v2_0-Default"),
+    ("https://acme.webex.com/acme/j.php?MTID=m0a1b2", "chrome-acme.webex.com__acme_j.php-Default"),
+    ("https://meet.jit.si/Acme~Design_Review.v2", "chrome-meet.jit.si__Acme~Design_Review.v2-Default"),
+    ("https://meet.jit.si/a*b(c)", "chrome-meet.jit.si__a_b(c)-Default"),
+    ("https://meet.jit.si/Room%22x", "chrome-meet.jit.si__Room%22x-Default")])
+def test_the_name_of_a_window_that_shows_one_page(url, name):
+    assert browser.app_class(url) == name
+
+
+def test_one_page_in_a_window_is_the_panels_browser_with_its_profile_and_port(home):
+    url = "https://acme.zoom.us/j/9123456789?pwd=a%20b&x=[1]#frag"
+    cmd = browser.app_command(url)
+    assert cmd == [*browser.command(), f"--app={url}"]           # an address is passed on as it is
+    escaped = browser.app_command("https://meet.jit.si/Réunion d'équipe")[-1]
+    assert escaped == "--app=https://meet.jit.si/R%C3%A9union%20d'%C3%A9quipe" and escaped.isascii()
+    assert browser.app_class("https://meet.jit.si/Réunion") == "chrome-meet.jit.si__R%C3%A9union-Default"

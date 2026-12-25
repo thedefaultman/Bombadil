@@ -23,6 +23,7 @@ item in ~/.local/state/bombadil/standing/ keeps what the units themselves cannot
     run          the command that starts when it comes true, exactly as it was given; for a routine, what it does
     asked        (a routine) somebody asked for it now, so it does not wait until the person is away
     paused       the person paused it
+    half         its units are being written and systemd has not taken them yet: `schedule` hands them on again
     last.json    when it last spoke; for a routine, how its last run went and how many in a row have failed
 
 A check is a script and never the AI. `bin/bombadil-check` runs it as the unit's ExecCondition, so a check that
@@ -469,6 +470,12 @@ def _watched(item: "Item") -> str:
     return str(Path(item.path).parent) if is_pattern(Path(item.path).name) else item.path
 
 
+def _up_to(told: float, now: float) -> float:
+    """Up to when an own watcher's times were handed on. One that is still to come was written by a clock that was
+    ahead and has been set since, and then the times of the last minutes count."""
+    return told if told <= now else now - OWN_LATE
+
+
 def _script(text: str) -> str:
     """The agent's check as a file: a plain list of commands gets bash, a script keeps its own first line."""
     text = text.replace("\r\n", "\n").strip("\n") + "\n"
@@ -489,6 +496,7 @@ class Standing:
         self._unsaved: dict[str, int] = {}       # routine -> its failures in a row that a full disk did not take
         self._lock = threading.RLock()
         self._lines_lock = threading.Lock()      # its own: agentd's loop drops a line and must not wait for systemd
+        self._own_names: set[str] = set()        # taken, though an own watcher has no unit until it has a time
 
     @property
     def units(self) -> Path:
@@ -808,7 +816,7 @@ class Standing:
         slug = base = slug_of(title)
         n, waiting = 1, self.lines()         # (one that has been said and not put away still has its name)
         while self._unit(f"{kind}-{slug}", "service").exists() or self.folder(f"{kind}-{slug}").exists() \
-                or f"{kind}-{slug}" in waiting:
+                or f"{kind}-{slug}" in waiting or f"{kind}-{slug}" in self._own_names:
             n += 1
             slug = f"{base[:MAX_SLUG - 4].strip('-')}-{n}"
         return slug
@@ -935,8 +943,9 @@ class Standing:
 
     def _install(self, item: Item, start: bool = True):
         """Write the units and start waiting. Anything half made is the caller's to forget."""
-        texts = self.trigger_texts(item)
+        texts, half = self.trigger_texts(item), self.folder(item.name) / "half"
         try:
+            self._write(half, "", 0o600)
             if item.run:
                 self._write(self.folder(item.name) / "run", item.run, 0o600)
             self._write(self._unit(item.name, "service"), self.service_text(item))
@@ -952,6 +961,7 @@ class Standing:
             ok, why = self._systemctl("enable", "--now", *self._triggers(item.name))
         if not ok:
             raise StandingError(f"Could not keep it: {why}.")
+        half.unlink(missing_ok=True)
 
     def _forget(self, name: str):
         """Take an item away: its units, what systemd remembers of them, and its folder."""
@@ -1054,28 +1064,42 @@ class Standing:
     # -- what ships with Bombadil --
 
     def own(self, slug: str, title: str, note: str = "", late: bool = False) -> Item:
-        """What an own watcher is, before it has any times. Its file is written by `schedule`."""
+        """What an own watcher is, before it has any times. Its file is written by `schedule`; its name is its own from
+        here on, and a watcher of the person's with the same title gets another."""
         if not _SLUG_RE.fullmatch(slug) or len(slug) > MAX_SLUG:
             raise ValueError(f"not a slug: {slug!r}")
-        return Item(kind="watch", slug=slug, title=clean(title, MAX_TITLE), note=clean(note, MAX_TITLE), own=True,
+        item = Item(kind="watch", slug=slug, title=clean(title, MAX_TITLE), note=clean(note, MAX_TITLE), own=True,
                     late=late)
+        self._own_names.add(item.name)
+        return item
 
     def schedule(self, item: Item, times) -> Item:
         """Give an own watcher the times it fires at, instead of the ones it had. Doing it again with the same
-        times does nothing, and a pause stays a pause: new times are written and not started."""
+        times does nothing once systemd has them, and a pause stays a pause: new times are written and not started."""
         now = self.now()
         ahead = tuple(sorted({float(int(t)) for t in times if t > now})[:MAX_TIMES])
         with self._lock:
             before = self.get(item.name)
             if before is not None and not before.own:
                 raise StandingError(f"The user has a watcher of their own called {item.name}.")
+            if before is None and not ahead:
+                return item        # nothing to wait for yet, so no unit for it
             # A time that has just come may still be on its way to agentd, and stays until it is told.
             waiting = tuple(t for t in (before.times if before else ()) if now - OWN_LATE < t <= now
-                            and t > (before.spoke or 0))
+                            and t > _up_to(before.spoke or 0, now))
+            if before is not None and (before.spoke or 0) > now:
+                # By a clock that was ahead, it spoke at a time that is still to come, and `take` would let that time
+                # go by as told. It spoke just now, or before the first of those that are on their way.
+                try:
+                    self._write(self.folder(item.name) / "last.json",
+                                json.dumps({"at": min(waiting) - 1 if waiting else float(int(now))}), 0o600)
+                except OSError as e:             # the times are worth more
+                    print(f"standing: {item.name}: {e}", file=sys.stderr)
             new = replace(item, times=tuple(sorted({*waiting, *ahead})),
                           made=before.made if before else float(int(now)), paused=before.paused if before else False)
             if before is not None and before.times == new.times and self.service_text(
-                    replace(new, spoke=before.spoke)) == self._read_unit(new.name):
+                    replace(new, spoke=before.spoke)) == self._read_unit(new.name) \
+                    and not (self.folder(new.name) / "half").exists():
                 return before
             if before is not None and not before.paused and self._triggers(new.name):
                 self._systemctl(*(("stop",) if new.times else ("disable", "--now")), *self._triggers(new.name))
@@ -1308,7 +1332,7 @@ class Standing:
                     return None
             times = ()
             if item.own:
-                since = item.spoke or item.made
+                since = _up_to(item.spoke or item.made, at)
                 times = tuple(t for t in item.times if since < t <= at + 1 and (item.late or at - t <= OWN_LATE))
             broken = read("broken")
             return Firing(item, at, out=(read("said") or "").strip() if item.checked else "",

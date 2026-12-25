@@ -867,6 +867,100 @@ def test_a_time_that_has_just_come_is_not_lost_when_the_times_change(kept):
     assert kept.take("watch-meetings").times == (NOON + 60,)
 
 
+@pytest.mark.parametrize("spoke", [False, True])
+def test_a_clock_that_was_ahead_and_is_set_right_loses_no_time(kept, spoke):
+    meetings = kept.own("meetings", "Meeting lines", late=True)
+    kept.now.t = NOON + 7200                     # a machine that starts two hours ahead, until the network says
+    kept.schedule(meetings, [NOON + 7260])
+    if spoke:
+        kept.now.t = NOON + 7261
+        kept.mark_due("watch-meetings")
+        kept.done(kept.take("watch-meetings"))
+    kept.now.t = NOON
+    kept.schedule(meetings, [NOON + 60, NOON + 120])
+    kept.now.t = NOON + 61
+    kept.mark_due("watch-meetings")
+    kept.schedule(meetings, [NOON + 120])        # what is planned again before agentd took it does not lose it either
+    firing = kept.take("watch-meetings")
+    assert firing.times == (NOON + 60,)
+    kept.done(firing)
+    kept.now.t = NOON + 121
+    kept.mark_due("watch-meetings")
+    assert kept.take("watch-meetings").times == (NOON + 120,)       # and the first one is not handed on twice
+
+
+@pytest.mark.parametrize("ahead", [7200, 120, 3])
+def test_a_time_a_clock_that_was_ahead_has_handed_on_comes_again(kept, ahead):
+    meetings = kept.own("meetings", "Meeting lines", late=True)
+    kept.schedule(meetings, [NOON + 60])
+
+    def comes():
+        kept.mark_due("watch-meetings")
+        firing = kept.take("watch-meetings")
+        kept.done(firing)
+        return firing.times
+    kept.now.t = NOON + 60                       # in the second it is for, by the wrong clock and by the right one
+    assert comes() == (NOON + 60,)
+    kept.now.t -= ahead
+    kept.schedule(meetings, [NOON + 60])
+    assert kept.get("watch-meetings").spoke <= kept.now()        # nor does the list say that it spoke in an hour
+    kept.now.t = NOON + 60
+    assert comes() == (NOON + 60,)
+    kept.schedule(meetings, [NOON + 60])
+    assert comes() == ()                         # and once
+
+
+def test_a_time_on_its_way_is_not_lost_when_the_note_of_a_clock_ahead_is_put_right(kept):
+    meetings = kept.own("meetings", "Meeting lines", late=True)
+    kept.schedule(meetings, [NOON + 60, NOON + 7260])
+    kept.now.t = NOON + 7260
+    kept.mark_due("watch-meetings")
+    kept.done(kept.take("watch-meetings"))
+    kept.now.t = NOON + 60.4
+    kept.mark_due("watch-meetings")              # it has come, and agentd has not taken it yet
+    kept.now.t = NOON + 65
+    kept.schedule(meetings, [NOON + 7260])
+    firing = kept.take("watch-meetings")
+    assert firing.times == (NOON + 60,)
+    kept.done(firing)
+    kept.schedule(meetings, [NOON + 7260])
+    kept.now.t = NOON + 7260
+    kept.mark_due("watch-meetings")
+    assert kept.take("watch-meetings").times == (NOON + 7260,)
+
+
+def test_when_it_last_spoke_is_left_alone_on_a_clock_that_is_right(kept):
+    meetings = kept.own("meetings", "Meeting lines", late=True)
+    kept.schedule(meetings, [NOON + 60])
+    kept.now.t = NOON + 60.9
+    kept.mark_due("watch-meetings")
+    kept.done(kept.take("watch-meetings"))
+    note = kept.folder("watch-meetings") / "last.json"
+    before = note.read_bytes(), note.stat().st_mtime_ns
+    for later in (60.9, 61, 6000):
+        kept.now.t = NOON + later
+        kept.schedule(meetings, [NOON + 9000])
+        assert (note.read_bytes(), note.stat().st_mtime_ns) == before
+
+
+def test_a_note_that_cannot_be_put_right_keeps_no_times_back(kept, monkeypatch, capsys):
+    meetings = kept.own("meetings", "Meeting lines", late=True)
+    kept.schedule(meetings, [NOON + 60])
+    kept.now.t = NOON + 60
+    kept.mark_due("watch-meetings")
+    kept.done(kept.take("watch-meetings"))
+    write = kept._write
+
+    def full(path, *a, **kw):
+        if path.name == "last.json":
+            raise OSError(28, "No space left on device")
+        write(path, *a, **kw)
+    monkeypatch.setattr(kept, "_write", full)
+    kept.now.t = NOON
+    assert kept.schedule(meetings, [NOON + 60, NOON + 120]).times == (NOON + 60, NOON + 120)
+    assert "No space left" in capsys.readouterr().err
+
+
 def test_missed_times_are_let_go_unless_wanted(kept):
     for slug, late, want in (("a", False, ()), ("b", True, (NOON + 60,))):
         item = kept.own(slug, slug, late=late)
@@ -886,6 +980,42 @@ def test_a_pause_of_an_own_watcher_holds_over_new_times_and_a_stop_is_a_pause(ke
     assert f"@{int(NOON) + 120}" in unit(kept, "watch-meetings", "timer")
     kept.resume("watch-meetings")
     assert kept.sd.enabled == {"bombadil-watch-meetings.timer"}
+
+
+def test_times_systemd_did_not_take_are_given_to_it_again(kept):
+    meetings = kept.own("meetings", "Meeting lines")
+    kept.sd.refuse["enable"] = "Connection timed out"
+    with pytest.raises(StandingError):
+        kept.schedule(meetings, [NOON + 60])
+    kept.sd.refuse.clear()
+    kept = Standing(runner=kept.sd, clock_=kept.now)                # agentd was started again since
+    assert kept.schedule(meetings, [NOON + 60]).times == (NOON + 60,)
+    assert kept._run.enabled == {"bombadil-watch-meetings.timer"}
+    calls = len(kept._run.calls)
+    kept.schedule(meetings, [NOON + 60])
+    assert len(kept._run.calls) == calls         # it has them now: nothing to do
+
+
+def test_times_systemd_did_not_take_do_not_end_a_pause(kept):
+    meetings = kept.own("meetings", "Meeting lines")
+    kept.schedule(meetings, [NOON + 60])
+    kept.pause("watch-meetings")
+    kept.sd.refuse["daemon-reload"] = "Connection timed out"
+    with pytest.raises(StandingError):
+        kept.schedule(meetings, [NOON + 120])
+    kept.sd.refuse.clear()
+    kept.sd.calls.clear()
+    assert kept.schedule(meetings, [NOON + 120]).paused
+    assert kept.sd.verbs() == ["daemon-reload"] and kept.sd.enabled == set()
+
+
+def test_a_watcher_of_the_persons_does_not_take_the_name_of_an_own_one(kept):
+    meetings = kept.own("meetings", "Meeting lines")                # no calendar yet, so there is no unit of it
+    theirs = kept.add("watch", "Meetings", "A new one.", check="exit 1").item
+    assert theirs.name == "watch-meetings-2" and theirs.title == "Meetings"
+    kept.schedule(meetings, [NOON + 60])
+    assert [(i.name, i.own) for i in kept.items()] == [("watch-meetings-2", False), ("watch-meetings", True)]
+    assert kept.add("promise", "Meetings", "Look.", at="+1h").item.name == "promise-meetings"
 
 
 def test_an_own_watcher_with_no_times_stays_in_the_list(kept):
