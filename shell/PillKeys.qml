@@ -22,12 +22,20 @@ QtObject {
     readonly property int together: 400   // ms
     property double last: -1e9
     property var clock: () => Date.now()   // (a test has its own)
+    property var loop: null      // the LoopState that tells agentd a key was pressed here (it cannot see one)
 
     function tapped() {
         const at = clock()
         const again = at >= last && at - last < together   // (a clock set back never makes the keys deaf)
         last = at
-        if (!again) pill.summon("")
+        if (!again) summon()
+    }
+
+    // agentd hears of the key first, so that how long the keyboard took is counted from the press. It is one
+    // line on an open socket: nothing waits for it.
+    function summon() {
+        if (loop) loop.summonedHere()
+        pill.summon("")
     }
 
     // (A QtObject has no default property for children: each shortcut is a property.)

@@ -755,7 +755,7 @@ def test_shell_qml_has_the_card_open_only_while_the_pill_holds_the_keyboard():
     idle = code.split("id: idle", 1)[1].split("onTriggered", 1)[0]
     assert "running: win.summoned && !widgetsCard.shown" in idle
     # One card over the pill at a time.
-    assert "onAiOpenChanged: if (aiOpen) deskState.closeWidgets()" in code
+    assert "onAiOpenChanged: if (aiOpen) { deskState.closeWidgets(); loopState.closeCard() }" in code   # (and Noticed's)
     assert "pillState.closeAi()" in code.split("onWidgetsRequested:", 1)[1].split("\n        }", 1)[0]
 
 

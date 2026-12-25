@@ -470,7 +470,8 @@ async def test_a_tips_button_summons_the_pill_with_tip_true_and_unedited_words_t
     other_r, other_w = await _connect(d)
     await _events_until(other_r, _card)
     await _say(other_w, {"type": "summon", "text": "Set a 25 minute timer", "tip": True, "id": "timer"})
-    assert await _summoned(r) == {"type": "summon", "text": "Set a 25 minute timer", "tip": True}
+    # (id: agentd's own count of the summons, which the bar answers; never the tip's id)
+    assert await _summoned(r) == {"type": "summon", "id": 1, "text": "Set a 25 minute timer", "tip": True}
     await _ask(w, "Set a 25 minute timer for tea")                       # edited: the person's own ask
     await _read_until(r, "turn_end")
     assert d.tips.state.tried == []
@@ -478,11 +479,11 @@ async def test_a_tips_button_summons_the_pill_with_tip_true_and_unedited_words_t
     await _read_until(r, "turn_end")
     assert d.tips.state.tried == ["timer"]
     await _say(other_w, {"type": "summon", "text": "About ~/a.pdf: "})    # the Brain's: no tip, as it was
-    assert (await _summoned(r)) == {"type": "summon", "text": "About ~/a.pdf: "}
+    assert (await _summoned(r)) == {"type": "summon", "id": 2, "text": "About ~/a.pdf: "}
     await _say(other_w, {"type": "summon", "text": "x", "tip": "yes", "id": "bang"})   # only true is true
-    assert (await _summoned(r)) == {"type": "summon", "text": "x"}
+    assert (await _summoned(r)) == {"type": "summon", "id": 3, "text": "x"}
     await _say(other_w, {"type": "summon", "tip": True})
-    assert (await _summoned(r)) == {"type": "summon", "tip": True}
+    assert (await _summoned(r)) == {"type": "summon", "id": 4, "tip": True}
     other_w.close(), w.close()
     server.cancel()
 
@@ -523,7 +524,7 @@ async def test_with_tips_off_nothing_is_sent_and_nothing_is_kept(home, monkeypat
     # (what agentd says to every client on connecting, the coding sessions among it, is not what this is about)
     # A window that asks for the list is answered, with nothing in it: it must not be left waiting on a socket.
     assert [m for m in await _heard(r) if m["type"] in ("summon", "tips")] == [
-        {"type": "tips", "list": []}, {"type": "summon", "text": "hi", "tip": True}]
+        {"type": "tips", "list": []}, {"type": "summon", "id": 1, "text": "hi", "tip": True}]
     await _ask(w, "tell me a joke")
     await _read_until(r, "turn_end")
     assert not paths.tips_file().exists()

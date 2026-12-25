@@ -179,6 +179,9 @@ def test_an_app_that_never_loaded_shows_its_errors_until_fixed(home):
         write("main.qml", (d / "main.qml").read_text().replace("required property int count; ", ""))
         out["fixed"] = [wait_for(lambda: host.loaded), host.error_view is None, label(), reloads(),
                         host.window.width(), host.window.height()]
+        out["running"] = status()
+        host.close()
+        out["closed"] = status()
     """)
     loaded, view, visible, errors = out["start"]
     assert not loaded and view and visible
@@ -188,6 +191,9 @@ def test_an_app_that_never_loaded_shows_its_errors_until_fixed(home):
     assert out["required"] == [True, False, True]      # created, then refused: still the error list
     # The first good load takes the size the app asks for.
     assert out["fixed"] == [True, True, "hello v1 ", 1, 420, 300]
+    # Closed on purpose, and it says so: without that a probe would take it for an app that went by itself.
+    assert "closed" not in out["running"]
+    assert out["closed"]["closed"] is True and out["closed"]["showing"] == "current"
 
 
 def test_a_window_root_is_recreated_on_reload(home):

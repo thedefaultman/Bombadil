@@ -38,10 +38,13 @@ Window {
     property bool hyprland: true
     property var summons: []
     property double now: 1000   // the time the keys go by
+    property var order: []
     // What shell.qml does: summoned goes on to the screen's pill (root.summon).
     // (Not "pill": inside PillKeys { pill: ... } that name is its own property.)
-    PillState { id: pillState; onSummoned: text => w.summons = w.summons.concat([text]) }
-    Loader { id: keys; active: w.hyprland; sourceComponent: PillKeys { pill: pillState; clock: () => w.now } }
+    PillState { id: pillState; onSummoned: text => { w.summons = w.summons.concat([text]); w.order = w.order.concat(["pill"]) } }
+    // What the bar's own checks are told first (LoopState.summonedHere), so that the keyboard has a summon to answer.
+    QtObject { id: loopStandIn; function summonedHere() { w.order = w.order.concat(["told"]) } }
+    Loader { id: keys; active: w.hyprland; sourceComponent: PillKeys { pill: pillState; loop: loopStandIn; clock: () => w.now } }
     // The shortcuts the bar registered, as [appid:name].
     function shortcuts() { return keys.item ? [keys.item.tap, keys.item.key] : [] }
     function registered() { return shortcuts().map(s => s.appid + ":" + s.name) }
@@ -118,6 +121,14 @@ def test_alt_space_summons_the_pill_when_it_goes_down_and_not_a_second_time_when
     keys.fire("bombadil:pill-press", "pressed")
     keys.fire("bombadil:pill-press", "released")
     assert keys.summons == [""]
+
+
+def test_the_bars_checks_hear_of_each_key_before_the_pill_is_summoned(keys):
+    keys.fire("bombadil:pill-release", "released")
+    keys.win.setProperty("now", keys.win.property("now") + 500)
+    keys.fire("bombadil:pill-press", "pressed")
+    got = keys.win.property("order")
+    assert list(got.toVariant() if hasattr(got, "toVariant") else got) == ["told", "pill", "told", "pill"]
 
 
 def test_each_tap_is_one_summon_the_bar_toggles(keys):

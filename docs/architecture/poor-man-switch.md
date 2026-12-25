@@ -145,7 +145,7 @@ flowchart LR
 |---|---|---|
 | An app | its title and the description its builder wrote, among the apps in the person's apps directory | opens it, as its typed word does |
 | A panel, a widget, or a command that only shows something (`finder.SHOWS`: history, desk, brain, wifi, bluetooth, sound, brightness, battery) | the names the launcher knows it by (`launcher.entries`) | opens it, by its word or by "open" and its word |
-| A past ask of the person, "You asked: file the March invoice (3 Sep)" | its words and the closing line it was given, among the latest 400 successful ones in `turns.jsonl` (`PAST_ASKS`) | shows that turn's steps (the Details drawer) |
+| A past ask of the person, "You asked: file the March invoice (3 Sep)" | its words and the closing line it was given, among the latest 400 successful ones in `turns.jsonl` (`PAST_ASKS`) that the person asked: a row whose `origin` is an app, a coding session, a routine or a tap on Noticed is not one (`NOT_THEIRS`) | shows that turn's steps (the Details drawer) |
 
 Never offered: a command that changes something (undo, hide, lock, sleep, restart, sign in, the volume, the power), an app's own ask (`[from app notes] ...`), a `!` command, a past ask that was stopped, failed or is waiting for the limit, and anything that covers less than `MIN_SCORE` (0.25) of the sentence. agentd looks only for an ask the person typed in the pill, not for one an app, a coding session (`asked_by`) or an agent's own process sent (`AgentD.handle` starts `_find_for` only when no `asked_by` is set and the client is the person's), and not for the ask that hit the limit, whose line is the news.
 

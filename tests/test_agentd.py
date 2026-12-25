@@ -534,10 +534,10 @@ async def test_key_binds_reach_the_bar(home):
     bombadil = Path(__file__).resolve().parents[1] / "bin" / "bombadil"
     d = agentd.AgentD(providers.Fake("x"), agentd._NoSnapshots())
     server, r, w = await _start(d)
-    for _ in range(5):
+    for n in range(1, 6):
         proc = await asyncio.create_subprocess_exec(sys.executable, str(bombadil), "pill")
         assert await asyncio.wait_for(proc.wait(), 5) == 0
-        assert json.loads(await asyncio.wait_for(r.readline(), 5)) == {"type": "summon"}
+        assert json.loads(await asyncio.wait_for(r.readline(), 5)) == {"type": "summon", "id": n}   # ids count up
     w.close()
     server.cancel()
 
@@ -550,10 +550,12 @@ async def test_a_summon_can_carry_words_for_the_pill(home):
     other_r, other_w = await asyncio.open_unix_connection(str(paths.socket_path()))
     other_w.write(b'{"type": "summon", "text": "About ~/lease.pdf: "}\n')
     await other_w.drain()
-    assert json.loads(await asyncio.wait_for(r.readline(), 5)) == {"type": "summon", "text": "About ~/lease.pdf: "}
+    got = json.loads(await asyncio.wait_for(r.readline(), 5))
+    assert isinstance(got.pop("id"), int) and got == {"type": "summon", "text": "About ~/lease.pdf: "}
     other_w.write(b'{"type": "summon", "text": 7}\n')
     await other_w.drain()
-    assert json.loads(await asyncio.wait_for(r.readline(), 5)) == {"type": "summon"}
+    got = json.loads(await asyncio.wait_for(r.readline(), 5))
+    assert isinstance(got.pop("id"), int) and got == {"type": "summon"}
     other_w.close()
     w.close()
     server.cancel()
@@ -593,7 +595,7 @@ async def test_a_broken_app_folder_never_costs_a_client(home):
     bombadil = Path(__file__).resolve().parents[1] / "bin" / "bombadil"
     proc = await asyncio.create_subprocess_exec(sys.executable, str(bombadil), "pill")
     assert await asyncio.wait_for(proc.wait(), 5) == 0
-    assert json.loads(await asyncio.wait_for(r.readline(), 5)) == {"type": "summon"}
+    assert json.loads(await asyncio.wait_for(r.readline(), 5)) == {"type": "summon", "id": 1}
     w.close()
     server.cancel()
 
@@ -1729,7 +1731,7 @@ def test_a_row_cut_short_by_a_crash_does_not_swallow_the_next(home):
     assert d.turns == 2     # the brain may have heard of that turn: its number is not used again
     d._log_line({"n": 3, "prompt": "c"})
     lines = paths.turns_log().read_text().splitlines()
-    assert json.loads(lines[-1]) == {"n": 3, "prompt": "c"} and lines[1] == '{"t": 1, "prom'
+    assert json.loads(lines[-1]) == {"n": 3, "prompt": "c", "v": agentd.LEDGER_V} and lines[1] == '{"t": 1, "prom'
     assert agentd._last_turn(paths.turns_log()) == 3
 
 
@@ -2289,7 +2291,9 @@ async def test_when_a_job_ends_the_pill_says_so_and_the_next_turn_is_told(home, 
     text = (await _events_until(r, lambda m: m.get("kind") == "text"))[-1]["text"]
     assert f"[Done by the user without you since your last turn: background job {job_id}: {line['text']}]\n\nhello" in text
     log = [json.loads(x) for x in paths.turns_log().read_text().splitlines()]
-    assert [(x["prompt"], x["action"], x["target"], x["result"], x["ok"]) for x in log if x.get("kind") == "local"] == [
+    # (The stop above is a row of its own now: the ledger keeps every stop.)
+    assert [(x["prompt"], x["action"], x["target"], x["result"], x["ok"]) for x in log
+            if x.get("kind") == "local" and x["action"] != "stop"] == [
         ("background job", "job", "Ubuntu 26.04 ISO", line["text"], True)]
     await _stop(r, w, server, tool_w)
 
@@ -2657,6 +2661,7 @@ async def test_words_for_the_pill_are_one_printable_line(home):
         other_w.write((json.dumps({"type": "summon", "text": sent}) + "\n").encode())
         await other_w.drain()
         msg = json.loads(await asyncio.wait_for(r.readline(), 5))
+        assert isinstance(msg.pop("id"), int)           # the summon's id is the bar's to acknowledge
         assert msg == ({"type": "summon", "text": got} if got else {"type": "summon"})
     other_w.close()
     w.close()

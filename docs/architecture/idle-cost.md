@@ -71,10 +71,12 @@ The shell has a handful of timers and animations. Each one has a condition that 
 | `BusyIndicator`, indeterminate `ProgressBar` | `share/qml/Bombadil/Style/` | `running` (or `indeterminate`) and visible | either goes |
 | The pill's clock | `shell/shell.qml` | always; a timer sets the text every 30 s | it changes once a minute, so it is a frame a minute at most |
 | The bar's reconnect | `shell/shell.qml` | the bar has no connection to agentd, every 1.5 s | the connection is made |
+| The bar's sign of life | `shell/LoopState.qml` | the bar is connected, every 30 s; it writes one short line on the socket and changes nothing that is drawn, so it makes no frame. agentd writes `bar.json` once for it | the connection is lost |
+| The Noticed chip and its card | `shell/NoticedChip.qml`, `shell/NoticedCard.qml` | nothing moves: they come and go at once, and their two timers (250 and 300 ms) run once after the pointer moves | |
 | The Tips card | `shell/TipsCard.qml` | a tip turns, as a 200 ms crossfade; the card has no timer and no loop | the crossfade ends |
 | A tip's scene | `share/qml/Bombadil/TipScene.qml` | it plays once, on one `NumberAnimation` with no loops, and holds its last frame; the card's poster and reduced motion draw a still, and its `Kit.Stone` is created with `animate: false`, so no timer of the stone's runs either | the scene ends |
 
-agentd and the brain are measured with the bar by the watch below. This page does not list their loops, except the one that the laptop work added: `src/bombadil/awake.py` looks at the power every 5 s (`POWER_POLL`), and only while a turn, a job or a coding session works and agentd therefore keeps the computer from sleeping. With nothing at work there is no poll and no child process.
+agentd and the brain are measured with the bar by the watch below. This page does not list their loops, except the two that came with [the loop](loop.md) and one that came with the laptop. The loop's service in agentd looks at what is due every 15 s and does nothing when nothing is, and the prober (`bombadil-probe`, its own process, which the watch does not measure) sleeps on Hyprland's events and wakes once a minute when there are none. `src/bombadil/awake.py` looks at the power every 5 s (`POWER_POLL`), and only while a turn, a job or a coding session works and agentd therefore keeps the computer from sleeping. With nothing at work there is no poll and no child process.
 
 ### What runs beside the bar
 
