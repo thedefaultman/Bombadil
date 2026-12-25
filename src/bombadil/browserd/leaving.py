@@ -105,6 +105,7 @@ class Target:
     beyond: tuple[str, ...] = ()                # and those round them
     list_box: Box | None = None                 # the box whose list this is a line of
     deed: bool = False                          # a link with a script or a posted form behind it
+    popup: bool = False                         # the page says that it opens a menu or a dialog
     dialog: str = ""                            # the words of the dialog it is in
     near: str = ""                              # the words of the box round it
     asks: bool = False                          # there is a line to fill in there, or something to choose from
@@ -324,6 +325,7 @@ class _Words:
         self.after, self.about, self.turns, self.nots = (frozenset(w for p in phrases(k) for w in p)
                                                          for k in ("after", "about", "turns", "nots"))
         self.pages, self.wares, self.chosen = (frozenset(phrases(k)) for k in ("pages", "wares", "chosen"))
+        self.menus = frozenset(phrases("menus"))
         self.opened, self.money = _Phrases(phrases("opened")), _Phrases(phrases("money"))
         self.things, self.local = frozenset(phrases("things")), frozenset(phrases("local"))
         last = spec.get("last", ())
@@ -522,6 +524,7 @@ class _JoinedWords:
                                                re.compile(f"({first})(?!{after})"), re.compile(f"({first})"))
         self.pages, self.wares, self.chosen = (frozenset((w,) for w in words(k)) for k in ("pages", "wares", "chosen"))
         self.things: frozenset[Phrase] = frozenset()
+        self.menus: frozenset[Phrase] = frozenset()
         self._money = re.compile(one_of(words("money")))
         self._yes = re.compile(f"({one_of(words('yes'))})(?:{tails})?")
         self._quiet = re.compile(one_of(words("quiet")))
@@ -764,6 +767,8 @@ class _Look:
     # What the words round it make harmless, worked out when a word is found that it could matter for.
 
     def __contains__(self, p: Phrase) -> bool:
+        if self.t.popup and not self.t.submit and p in self._table._begins:
+            return True                  # "Share" that opens a menu or a dialog: what is in there is judged by itself
         return any(p in f.names and self._is_fine(f) for f in self._table._fine)
 
     def _is_fine(self, f: _Fine) -> bool:
@@ -796,6 +801,7 @@ class Table:
             codes |= mine
             self._langs.append((_JoinedWords if spec.get("joined") else _Words)(spec, mine))
         self._codes = frozenset(codes)
+        self._begins = frozenset(p for w in self._langs for p in w.pages | w.menus)
         spaced = [w for w in self._langs if isinstance(w, _Words)]
         self._english = [w for w in spaced if "en" in w.codes]
         self._confirms = frozenset(p for w in spaced for p in w.yes.all & w.inside.all)
@@ -1065,7 +1071,7 @@ class Table:
     def _pressed(self, t: Target, name: str, submit: bool) -> Stop | None:
         """A press on the button that Enter in this box presses."""
         stop = self.click(replace(t, role="button", tag="button", input_type="submit" if submit else "button",
-                                  name=name, ident="", href="", submit=submit, editable=False, multiline=False,
+                                  name=name, ident="", href="", submit=submit, editable=False, multiline=False, popup=False,
                                   typed=True))
         if stop and stop.why == "unreadable" and self._search_buttons.at_an_end(_parts(name)):
             return None
@@ -1140,9 +1146,9 @@ class _Wrong(Exception):
     """What is wrong with the table: one plain sentence."""
 
 
-_LISTS = ("acts", "inside", "dialog", "yes", "onward", "final", "makes", "own", "opens", "opened", "pages", "money", "wares", "chosen", "quiet", "after",
+_LISTS = ("acts", "inside", "dialog", "yes", "onward", "final", "makes", "own", "opens", "opened", "pages", "menus", "money", "wares", "chosen", "quiet", "after",
           "turns", "things", "about", "leads", "joins", "nots", "local", "objects", "tails", "codes")
-_ONLY_SPACED = ("onward", "final", "makes", "own", "opens", "opened", "objects", "things", "about", "turns", "leads", "nots", "local", "last")
+_ONLY_SPACED = ("onward", "final", "makes", "own", "opens", "opened", "menus", "objects", "things", "about", "turns", "leads", "nots", "local", "last")
 _HOST = re.compile(r"(?:\*\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*(?:\.\*)?")
 _CODE = re.compile(r"[a-z]{2,3}")
 _BOX_LISTS = ("signin", "signin_paths", "code", "code_alone", "pay", "search", "search_buttons", "search_submits",
@@ -1254,7 +1260,7 @@ def _checked(raw: dict, where: str) -> dict:
         if spec.get("last", "all") != "all":
             words(spec, at, "last")
         acting = {_phrase(w) for k in ("acts", "inside", "dialog") for w in spec.get(k, ())}
-        for key in ("things", "pages", "chosen", "makes", *(("last",) if spec.get("last", "all") != "all" else ())):
+        for key in ("things", "pages", "menus", "chosen", "makes", *(("last",) if spec.get("last", "all") != "all" else ())):
             for word in spec.get(key, ()):
                 if _phrase(word) not in acting:
                     bad(f"{at} {key} has {word!r}, which is not in acts, inside or dialog.")

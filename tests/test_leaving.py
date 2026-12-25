@@ -373,6 +373,13 @@ CLICKS = [
     (Target(**at(), role="checkbox", name="Subscribe to the newsletter"), NOTHING),
     (Target(**at(), role="radio", name="Pay by card"), NOTHING),
     (Target(**at(), role="switch", name="Share with everyone"), LEAVING),
+    # The page says these open a menu or a dialog, and what is in it is judged by itself.
+    *[(button(n, popup=True, **more), NOTHING) for more in ({}, {"typed": True}) for n in (
+        "Share", "Share...", "Invite", "Reserve", "Book now", "Create", "Assign", "Repost", "Call")],
+    *[(button(n, lang=lang, popup=True), NOTHING) for n, lang in (("Teilen", "de"), ("Partager", "fr"))],
+    *[(button(n, popup=True, **more), LEAVING) for n, more in (
+        ("Send", {}), ("Like", {}), ("Follow", {}), ("Post", {}), ("Place order", {}), ("Pay £20", {}), ("Submit", {}),
+        ("Save and send", {}), ("Share", {"submit": True, "form": True}), ("Share and publish", {}))],
     # A switch says what will be from now on, and nobody hears of these.
     *[(Target(**at(), role="switch", tag="button", name=n, **more), NOTHING) for more in ({}, {"typed": True}) for n in (
         "Allow notifications", "Send me a weekly summary", "Follow system theme", "Share usage data",
@@ -764,6 +771,8 @@ CLICKS = [
 ]
 
 ENTERS = [
+    # A box that opens a list says so in the same way, and that is no word on the button of its form.
+    (box("Name", form=True, form_button="Invite", popup=True), LEAVING),
     # On a button or a link it is a press.
     (button("Send"), LEAVING),
     (button("Next"), NOTHING),

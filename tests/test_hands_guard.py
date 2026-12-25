@@ -118,6 +118,10 @@ Share my profile with everyone</label></form>""",
 <button onclick="document.title = 'route'">Get directions</button></section></main>""",
     "/helpful": """<title>Helpful</title><main><section><h2>Was this page helpful?</h2><div role=group>
 <button onclick="document.title = 'thanks'">Yes</button> <button>No</button></div></section></main>""",
+    "/opener": f"""<title>Opener</title><h1>My photos</h1>
+<button aria-haspopup=dialog onclick="d.hidden = false">Share</button>
+<div role=dialog aria-label="Share the album" id=d hidden><button onclick="{SENT}">Share</button></div>""",
+
     # -- a form that asks one thing at a time --
     "/permit": """<title>Permit</title><main><form onsubmit="document.title = 'next'; return false">
 <fieldset><legend>Do you want to apply for a new permit?</legend>
@@ -441,6 +445,13 @@ def test_the_answer_to_an_invitation_is_the_persons_and_other_answers_are_not(st
     assert click(stage, 'button "Yes"')["done"] is True and title(stage) == "thanks"
     stage.open("/really")                   # the question stands outside the form with its two buttons
     yours(stage, click(stage, 'button "Yes"'), "Yes")
+
+
+def test_a_button_that_the_page_says_opens_a_dialog_is_pressed_and_the_one_in_it_is_not(stage):
+    stage.open("/opener")
+    assert click(stage, 'button "Share"')["done"] is True
+    inside = stage.look().partition("dialog")[2]
+    yours(stage, stage.hand("click", ref=stage.ref('button "Share"', inside)), "Share")
 
 
 @pytest.mark.parametrize("path, first", [("/permit", 'radio "Yes"'), ("/howmuch", "")])

@@ -972,6 +972,7 @@ ON["about"] = "function () {\n  " + _ROUND + r"""
     form_writes: mates.length > 0 || (!!form && String(form.method).toLowerCase() === 'post'),
     only_box: mates.length === 1 ? box(mates[0]) : null, list_box: owner && owner !== el ? box(owner) : null,
     beside: (pushes[0] || []).map(called), beyond: (pushes[1] || []).map(called), asks: asks(form || round),
+    popup: /^(true|menu|dialog|listbox|tree|grid)$/.test(el.getAttribute('aria-haspopup') || ''),
     deed: deed(link), written: boxes.full, blank: boxes.blank, box: editable ? known(el) : '',
     item: !!el.getAttribute('aria-activedescendant'),
     shown: editable || tag === 'select' ? '' : read(el), text: editable ? '' : called(el)};

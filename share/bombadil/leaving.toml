@@ -443,6 +443,8 @@ typing = "signin"
 #   opens     open a form when pressed from outside one, and send it from inside
 #   money     acts only when a sum stands with them ("Rent HD £3.49")
 #   pages     acts that a link to a page only begins there ("Book now"): no stop on such a link
+#   menus     acts that with `pages` only begin on a button that the page says opens a menu or a dialog (aria-haspopup).
+#             Not the ones a page also opens a menu for once they are done, such as Like and Follow
 #   wares     of these and of `money`, what a shop does: with a sum on a link they are an offer ("Buy from £20")
 #   opened    no acts on a button, but a link may do them by being opened ("Confirm")
 #   chosen    acts that count for a tick box and a radio button too, and for any choice in a form, when they are the
@@ -633,6 +635,8 @@ pages = ["book", "book now", "order", "order now", "buy", "buy now", "buy it now
          "cash out", "pledge", "contribute", "file complaint", "file a complaint", "file claim", "file a claim",
          "open dispute", "open a dispute", "open a case", "start return", "start a return", "place hold",
          "place a hold"]
+menus = ["share", "invite", "assign", "repost", "retweet", "start call", "start a call", "start meeting", "comment",
+         "reply", "forward", "report"]
 wares = ["book", "book now", "order", "order now", "buy", "buy now", "buy it now", "purchase", "pre-order", "preorder",
          "rent", "rent now", "hire", "hire now", "reserve", "get"]
 opened = ["confirm"]
@@ -686,6 +690,7 @@ money = ["mieten", "leihen", "aufladen", "abheben", "umtauschen", "umrechnen", "
 pages = ["buchen", "bestellen", "kaufen", "bezahlen", "zahlen", "vorbestellen", "reservieren", "spenden", "abonnieren",
          "bewerben", "beitreten", "teilnehmen", "anrufen", "verkaufen", "überweisen", "einzahlen", "registrieren",
          "anfragen", "erstellen", "dauerauftrag einrichten"]
+menus = ["teilen", "einladen", "zuweisen", "freigeben"]
 wares = ["buchen", "bestellen", "kaufen", "vorbestellen", "reservieren", "mieten", "leihen"]
 opened = ["bestätigen"]
 chosen = ["annehmen", "akzeptieren", "zusagen", "absagen", "ablehnen", "genehmigen", "teilen"]
@@ -736,6 +741,7 @@ money = ["louer", "déposer", "retirer", "recharger", "convertir", "échanger", 
 pages = ["réserver", "commander", "acheter", "payer", "précommander", "faire un don", "s'abonner", "m'abonner",
          "je m'abonne", "postuler", "rejoindre", "participer", "appeler", "vendre", "transférer", "faire un virement",
          "s'inscrire", "demander", "créer"]
+menus = ["partager", "inviter", "assigner", "attribuer"]
 wares = ["réserver", "commander", "acheter", "précommander", "louer"]
 opened = ["confirmer"]
 chosen = ["accepter", "j'accepte", "refuser", "décliner", "approuver", "partager"]
@@ -786,6 +792,7 @@ money = ["alquilar", "retirar", "recargar", "convertir", "cambiar", "prestar", "
 pages = ["reservar", "pedir", "comprar", "pagar", "donar", "suscribirse", "suscribirme", "suscríbete", "solicitar",
          "postular", "postularse", "postularme", "unirse", "unirme", "únete", "participar", "llamar", "vender",
          "transferir", "depositar", "inscribirse", "crear"]
+menus = ["compartir", "invitar", "asignar"]
 wares = ["reservar", "pedir", "comprar", "alquilar"]
 opened = ["confirmar"]
 chosen = ["aceptar", "acepto", "rechazar", "aprobar", "compartir"]
@@ -826,6 +833,7 @@ opens = ["invia feedback", "invia un feedback", "invia commenti"]
 money = ["noleggia", "affitta", "ricarica", "converti", "cambia", "presta", "regala", "versa", "investi"]
 pages = ["prenota", "ordina", "acquista", "compra", "paga", "preordina", "dona", "abbonati", "iscriviti", "candidati",
          "unisciti", "partecipa", "chiama", "vendi", "trasferisci", "registrati", "crea"]
+menus = ["condividi", "invita", "assegna"]
 wares = ["prenota", "ordina", "acquista", "compra", "preordina", "noleggia", "affitta"]
 opened = ["conferma"]
 chosen = ["accetta", "accetto", "rifiuta", "approva", "condividi"]

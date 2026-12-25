@@ -145,7 +145,7 @@ _REF = re.compile(r"e[1-9][0-9]{0,8}")
 _NOT_TYPED = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _TARGET = ("host", "lang", "role", "name", "above", "tag", "input_type", "autocomplete", "ident", "href",
            "submit", "form", "form_method", "form_password", "form_button", "form_writes", "beside", "beyond",
-           "deed", "dialog", "near", "asks", "editable", "multiline", "shown")
+           "deed", "popup", "dialog", "near", "asks", "editable", "multiline", "shown")
 
 
 def host_of(url: str) -> str:
