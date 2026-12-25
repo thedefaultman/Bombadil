@@ -487,6 +487,14 @@ class Autopilot:
                        self.standing.now(), self.upkeep.units(held and held["care"] or ()),
                        held["at"] if held else None)
 
+    def running(self) -> list[dict]:
+        """Blocking: the list's rows for the holding card, without the machine's own timers (many slow reads) and
+        without what a routine's run said (somebody else's words)."""
+        items = [replace(i, result="") for i in _items(self.standing, self._own)]
+        held = self.standing.held()
+        return rows_of(items, self.standing.next_times() if items else {}, self.jobs.snapshot()["jobs"],
+                       self.standing.now(), held=held["at"] if held else None)
+
     async def show(self) -> tuple[bool, str]:
         """The word "autopilot": the card, and what the pill says beside it."""
         rows = await asyncio.to_thread(self._rows)

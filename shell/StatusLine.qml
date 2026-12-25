@@ -142,7 +142,11 @@ Rectangle {
             // the next prompt (a turn that changed something, with Undo) gives way when a notice waits:
             // that is the one place the news and the warnings can be seen, and typing "undo" still works.
             const done = bar.pill.mode === "closing" || bar.pill.mode === "local" || bar.pill.mode === "resting"
-            const read = bar.pill.hovers === 0 && bar.now - bar.pill.lineAt > bar.pill.fadeAfter
+            // A line that waits for its answer ("Looking for updates") holds nothing back for longer than 15 s.
+            const waiting = bar.pill.notices.length > 0
+                          || (!bar.pill.ready && !bar.pill.resting && bar.pill.setupLine !== "")
+            const read = bar.pill.hovers === 0
+                       && bar.now - bar.pill.lineAt > (waiting ? Math.min(bar.pill.fadeAfter, 15000) : bar.pill.fadeAfter)
             if (done && read && (!bar.pill.sticky || bar.pill.notices.length > 0)) {
                 if (bar.pill.pictureStays) bar.pill.lineRead = true
                 else bar.pill.fade()
@@ -417,6 +421,43 @@ Rectangle {
                     visible: bar.pill.mode === "closing" && closingRow.buttons
                     label: "Details"
                     onClicked: bar.pill.details()
+                }
+            }
+        }
+
+        // What the turn learned about the person, forgot, or holds until they press Keep. A turn that forgot many
+        // facts gives each its own Put back, so past a height they scroll: the line stays on the screen.
+        CardScroll {
+            id: memoryScroll
+            objectName: "memoryScroll"
+            Layout.fillWidth: true
+            maxHeight: 300
+            visible: bar.notice === null && bar.pill.mode === "closing"
+                     && bar.pill.learned.length + bar.pill.forgot.length + bar.pill.held.length > 0
+            Flow {
+                id: memoryRow
+                objectName: "memoryRow"
+                Layout.fillWidth: true
+                spacing: 8
+                MemoryChip {
+                    pill: bar.pill
+                    kind: "learned"
+                    width: Math.min(implicitWidth, memoryRow.width)
+                }
+                MemoryChip {
+                    pill: bar.pill
+                    kind: "held"
+                    width: Math.min(implicitWidth, memoryRow.width)
+                }
+                Repeater {
+                    model: bar.pill.forgot
+                    MemoryChip {
+                        required property var modelData
+                        pill: bar.pill
+                        kind: "forgot"
+                        only: modelData
+                        width: Math.min(implicitWidth, memoryRow.width)
+                    }
                 }
             }
         }

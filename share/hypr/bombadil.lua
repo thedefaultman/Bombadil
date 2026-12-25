@@ -126,6 +126,9 @@ hl.config({
         -- A dark screen lights at a key, even if whatever turned it off (the lid, the idle timer) is not there to undo it.
         key_press_enables_dpms = true,
     },
+    -- Hyprland opens windows of its own: news after an update of it, and twice a year a request for a donation. What an
+    -- update changed is on Bombadil's line, and nothing pops up by itself.
+    ecosystem = { no_update_news = true, no_donation_nag = true },
     input = {
         kb_layout = "us",
         follow_mouse = 1,

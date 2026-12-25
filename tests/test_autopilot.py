@@ -341,8 +341,9 @@ async def test_an_own_watcher_is_in_the_list_while_it_waits_for_something(person
     assert d.autopilot.names() == [] and kept.items() == []          # nothing to wait for: no unit was made for it
     await d.autopilot.schedule("meetings", [NOON + 60])
     assert d.autopilot.names() == [("watch-meetings", "Meeting lines")] and len(d.autopilot._rows()) == 1
+    assert [r["title"] for r in d.autopilot.running()] == ["Meeting lines"]     # what the holding card lists
     await d.autopilot.schedule("meetings", [])
-    assert d.autopilot.names() == [] and d.autopilot._rows() == []
+    assert d.autopilot.names() == [] and d.autopilot._rows() == [] and d.autopilot.running() == []
     kept.pause("watch-meetings")                                     # what is paused is shown, or nobody could resume it
     assert d.autopilot.names() == [("watch-meetings", "Meeting lines")] and len(d.autopilot._rows()) == 1
 

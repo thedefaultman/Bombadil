@@ -517,8 +517,7 @@ calendar ("Calendar: Work") and each tool, one row each with what it reads (`rea
 comes first. A calendar that works and has something to say (how old its copy is) shows that in place of what it reads.
 The quiet row of the calendar ("Calendar", "Your meetings and what is due.") is there while no calendar is connected, and
 also while one is in `error`, even when another works; else another is connected by typing `connect calendar`. The list opens by its words
-(`connections`, `connected`, ...), or by Show on the warning notice of a connection in trouble, as a list card. A holding card that would list it is designed, and no such card
-exists in the code.
+(`connections`, `connected`, ...), or by Show on the warning notice of a connection in trouble, as a list card. The [holding card](architecture/memory.md) does not list it yet.
 
 ## Notifications (replacing mako)
 

@@ -789,6 +789,23 @@ def test_a_warning_is_read_over_a_closing_line_that_would_stay_for_good(bar):
     assert bar.text() == RECEIPT   # the receipt is next, not the Installed line that already went
 
 
+def test_an_answer_to_what_a_turn_wants_to_keep_leaves_a_meetings_join_on_the_line(bar):
+    held = {"id": "h-1", "text": "Likes green tea", "from": "a.example"}
+    bar.send(kind="turn_start", turn=4, prompt="read that page")
+    bar.send(kind="turn_end", turn=4, seconds=3, summary="Read it.", held=[held])
+    bar.feed(type="card", card={"type": "list", "id": "holding", "title": "What I am holding", "source": "holding",
+                                "say": "", "rows": [{"id": "h-1", "title": "From a.example", "sub": held["text"],
+                                                     "actions": [{"id": "keep", "label": "Keep"}]}]})
+    bar.pill.setProperty("fadeAfter", 200)
+    meeting(bar, 1)
+    bar.pump(0.8)                                                              # the closing line has its time first
+    assert bar.pill.property("sticky") and bar.pill.property("lineRead")
+    assert bar.text() == MEETING and bar.labels() == ["Join", "Brief me"]
+    bar.feed(type="memory", op="keep", id="h-1", ok=True)                      # Keep, on the card's row
+    assert bar.pill.property("sticky") is False
+    assert bar.text() == MEETING and bar.labels() == ["Join", "Brief me"] and bar.warnings == []
+
+
 def test_news_waits_behind_a_sticky_line_and_comes_when_it_gives_way(bar):
     changed_turn(bar)
     bar.notice(1, "Priya Shah: Launch date", actions=REPLY)

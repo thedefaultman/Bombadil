@@ -1021,9 +1021,8 @@ def test_a_box_that_cannot_take_typing_never_shows_words_the_draft_does_not_hold
     assert b.draft["body"] == b.draftFields["body"] == "The 14th works."
     b.editField("body", "Fine.")
     wait_until(lambda: lb.draft_of(d["id"])["body"] == "Fine.")
-    # nor while a press of this window is out
-    b.reportShown(b.draft["id"], b.draft["fingerprint"])
-    wait_until(lambda: b.canSend)
+    # nor while a press of this window is out (the service has the words before the window has its answer)
+    settle_box(b)
     b.press()
     assert b.pressState == "sending" and b.editable is False
     b.editField("subject", "Not now")
