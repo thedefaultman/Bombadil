@@ -1317,6 +1317,8 @@ plain = ["×", "✕", "✖", "✗", "✘", "+", "-", "−", "–", "—", "<", "
          "⟨", "⟩", "…", "⋯", "⋮", "☰", "≡", "▲", "▼", "◀", "▶", "◁", "▷", "▴", "▾", "◂", "▸", "△", "▽", "⏴", "⏵", "⏸",
          "⏹", "⌄", "⌃", ".", ",", "、", "。", "°", "′", "″", ":", ";", "·", "•", "*", "?", "!", "#", "%", "=", "/",
          "\\", "|", "(", ")", "[", "]", "÷", "±", "√", "⚙", "🔍", "🔎"]
+# A name that is only these is no name: somebody wrote what the thing is and not what it does.
+nameless = ["button", "btn", "icon", "svg", "undefined", "null"]
 
 
 # -- boxes in which some acts are none --

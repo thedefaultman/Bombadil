@@ -272,6 +272,15 @@ CLICKS = [
     *[(Target(**at(), role=r), NOTHING) for r in ("tab", "checkbox", "radio", "textbox", "searchbox", "combobox",
                                                   "option", "row")],
 
+    # A label that says nothing of what the button does, and what can be read on it.
+    *[(button(n, shown=s), LEAVING) for n, s in (("Primary action", "Publish"), ("cta-main", "Pay now"),
+                                                 ("button", "Send"))],
+    *[(button(n, shown=s), NOTHING) for n, s in (
+        ("Share options", "Share"), ("Order details", "Order"), ("Close", "×"), ("Next step", "Next"),
+        ("Conversation with alex", "Send me the report please"))],
+    *[(button(n), UNREADABLE) for n in ("button", "Button", "icon button", "btn", "undefined")],
+    (button("Button colour"), NOTHING),
+
     # A page in a language the table does not know, and a name in letters it does not know.
     (button("Küldés", lang="hu", submit=True, form=True), UNREADABLE),
     (button("Trimite", lang="ro", submit=True, form=True), UNREADABLE),
@@ -758,6 +767,7 @@ ENTERS = [
     (box("Nachricht", lang="de"), LEAVING),
     # In no form it is the button beside it, past one that only helps to write.
     (box("Name", beside=("Send",)), LEAVING),
+    (box("Name", beside=("cta (Send)",)), LEAVING),
     (box("", beside=("Send",)), LEAVING),
     (box("Amount", beside=("Transfer",)), LEAVING),
     (box("Email", beside=("Invite",)), LEAVING),

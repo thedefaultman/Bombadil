@@ -87,6 +87,7 @@ class Target:
     lang: str = ""                              # <html lang>, first subtag
     role: str = ""                              # the accessibility tree's role
     name: str = ""                              # the accessible name
+    shown: str = ""                             # and what can be read on it, which may be something else
     above: tuple[tuple[str, str], ...] = ()     # (role, name) of what it is in, nearest first
     tag: str = ""
     input_type: str = ""
@@ -618,6 +619,7 @@ _DIALOGS = ("dialog", "alertdialog")
 _NOTHING = ("", "none", "generic", "document", "rootwebarea")
 # A dot ends a sentence only before a space: "Send 12.50 to alex@example.com?" is one question.
 _SENTENCES = re.compile(r"(?<=[.!?])\s+|(?<=[\u3002\uff01\uff1f])")
+_FEW_WORDS = 3
 _LAST_WORD = 6             # a thing with no role and up to this many words is named like a button, not like a card
 
 
@@ -666,6 +668,14 @@ class _Look:
         """The name as it is spelled and, when that is another word, as it is drawn (then it is read as English)."""
         drawn = _alike(self.parts)
         return (self.parts,) if drawn == self.parts else (self.parts, drawn)
+
+    @cached_property
+    def reads(self) -> bool:
+        """Whether something can be read on it that its name leaves out: a button called "Primary action" that says
+        "Publish". A name that has those words in it is the better one, and more than a few words are no button's."""
+        name, shown = _flat(self.parts), _flat(_parts(self.t.shown))
+        return (0 < len(shown) <= _FEW_WORDS and self.kind in ("button", "link", "other")
+                and not any(name[i:i + len(shown)] == shown for i in range(len(name))))
 
     @cached_property
     def lang(self) -> str:
@@ -763,6 +773,7 @@ class Table:
             for p in w.acts.all | w.dialog.all:
                 self._acts.setdefault(p[0], []).append((p, w))
         self._signs = frozenset(_plain("".join(raw["signs"]["plain"]))) - {" "}
+        self._nameless = frozenset(w for p in raw["signs"]["nameless"] for w in _phrase(p))
         self._links = tuple(a.lower() for a in raw["links"]["acts"])
         boxes, puzzle = raw["boxes"], raw["puzzle"]
         self._signin, self._code, self._pay = (_Said(boxes[k]) for k in ("signin", "code", "pay"))
@@ -791,6 +802,8 @@ class Table:
             return None
         if self._acts_as_link(t.href) or self._is_act(look):
             return Stop("leaving", _shown(t.name))
+        if look.reads and self._is_act(_Look(self, replace(t, name=t.shown, shown=""))):
+            return Stop("leaving", _shown(t.shown))
         return Stop("unreadable", _shown(t.name)) if self._is_unreadable(look) else None
 
     def enter(self, t: Target) -> Stop | None:
@@ -987,7 +1000,7 @@ class Table:
             return bool(unknown or (only_drawn and (look.t.submit or not drawn)) or (look.t.submit and MONEY in name))
         if look.kind == "other":
             return False
-        if _TURNED_ROUND in str(look.t.name):
+        if _TURNED_ROUND in str(look.t.name) or set(_flat(look.parts)) <= self._nameless:
             return True
         letters = [ch for ch in name if ch.isalpha()]
         strange = bool(letters) and not any(_KNOWN_LETTER.match(ch) for ch in letters)
@@ -1213,9 +1226,10 @@ def _checked(raw: dict, where: str) -> dict:
             bad(f"[puzzle] hosts has {host!r}: write captcha.example.com or *.example.com, in small letters.")
     for key in ("words", "near"):
         words(raw["puzzle"], "[puzzle]", key)
-    for section, key in (("links", "acts"), ("signs", "plain")):
-        keys(raw[section], f"[{section}]", (key,), (key,))
-        words(raw[section], f"[{section}]", key, phrases=False)
+    for section, listed in (("links", ("acts",)), ("signs", ("plain", "nameless"))):
+        keys(raw[section], f"[{section}]", listed, listed)
+        for key in listed:
+            words(raw[section], f"[{section}]", key, phrases=key == "nameless")
     fine = raw.get("fine", [])
     if not isinstance(fine, list):
         bad("a harmless box begins with [[fine]], in two pairs of brackets.")
@@ -1302,5 +1316,5 @@ BUILT_IN: dict = {
                          "*.funcaptcha.com"],
                "words": ["captcha", "recaptcha", "not a robot"], "near": ["recaptcha", "select all images"]},
     "links": {"acts": ["calendar.google.com/calendar/event?action=respond"]},
-    "signs": {"plain": ["×", "+", "-", "<", ">", "…"]},
+    "signs": {"plain": ["×", "+", "-", "<", ">", "…"], "nameless": ["button", "icon"]},
 }

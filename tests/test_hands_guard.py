@@ -87,6 +87,14 @@ onclick="{SENT}">Delete event and tell guests</div></div>""",
     "/offers": """<title>Offers</title>
 <button onclick="document.title = 'chosen'">London to Rome £89 Select</button>""",
 
+    "/labels": f"""<title>Labels</title><textarea id=i aria-label=Message></textarea>
+<button aria-label="Primary action" onclick="{SENT}"><i>rocket</i><span>Publish</span></button>
+<button aria-label=button onclick="{SENT}"><svg width=20 height=20></svg></button>
+<button aria-label="Close the window" onclick="document.title = 'closed'"><i class=icon>send</i></button>
+<button aria-label="Show details of order 12" onclick="document.title = 'shown'">Order 12</button>
+<div><input id=n aria-label="Your answer" {ENTERS}><button aria-label=cta id=send onclick="{SENT}">Send</button>
+</div>""",
+
     # -- what is chosen --
     "/party": f"""<title>Party</title><h1>alex invites you</h1><form onsubmit="{SENT}; return false">
 <select aria-label="Will you come?" onchange="this.form.requestSubmit()">
@@ -361,6 +369,17 @@ def test_a_menu_line_that_tells_guests_is_the_persons_and_the_apply_of_a_filter_
     stage.open("/panel")
     stage.hand("type", ref=stage.ref('"Brand"'), text="Example")
     assert click(stage, '"Apply"')["done"] is True and title(stage) == "filtered"
+
+
+def test_what_can_be_read_on_a_button_counts_when_its_label_says_something_else(stage):
+    stage.open("/labels")
+    yours(stage, click(stage, "Primary action"), "Publish")
+    got = click(stage, 'button "button"')
+    assert (got["done"], got["stop"]["why"]) == (False, "unreadable")
+    yours(stage, stage.hand("type", ref=stage.ref("Your answer"), text="yes", enter=True), "cta (Send)")
+    points_at(stage, "#send")
+    for name, then in (("Close the window", "closed"), ("Show details of order 12", "shown")):
+        assert click(stage, name)["done"] is True and title(stage) == then
 
 
 # -- what is chosen --

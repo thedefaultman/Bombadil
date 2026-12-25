@@ -718,10 +718,24 @@ _ROUND = _UP + r"""
     var at = el.querySelector('img[alt]:not([alt=""]), svg[aria-label], svg > title');
     return at ? at.getAttribute('alt') || at.getAttribute('aria-label') || at.textContent : '';
   }
+  // What a button is called, with the few words that can be read on it when its label says something else.
   function called(el) {
-    return plain(labelled(el) || el.getAttribute('aria-label') || (el.localName === 'input' ? el.value ||
+    var by = plain(labelled(el) || el.getAttribute('aria-label'), 120), on = by && read(el);
+    if (by) return on && on.split(' ').length < 4 && by.toLowerCase().indexOf(on.toLowerCase()) < 0
+      ? by + ' (' + on + ')' : by;
+    return plain((el.localName === 'input' ? el.value ||
       (el.type === 'image' ? el.alt : el.type === 'submit' ? 'Submit' : '') : el.innerText || pictured(el)) ||
       el.title, 120);
+  }
+  // What can be read on a button. Its pictures are left out: some are drawn with a word that nobody sees.
+  function read(el) {
+    if (el.localName === 'input') return /^(submit|button|reset)$/.test(el.type) ? plain(el.value, 120) : '';
+    var walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), out = [], n;
+    while (out.length < 30 && (n = walk.nextNode())) {
+      var pic = n.parentElement && n.parentElement.closest('[aria-hidden=true], i, svg, style, script, [class*=icon]');
+      if (n.data.trim() && !(pic && pic !== el && el.contains(pic)) && seen(n.parentElement)) out.push(n.data);
+    }
+    return plain(out.join(' '), 120);
   }
   // Everything of a kind in a document or a part of one, the open shadow roots in it too.
   var left = 60000;
@@ -937,7 +951,7 @@ ON["about"] = "function () {\n  " + _ROUND + r"""
     beside: (pushes[0] || []).map(called), beyond: (pushes[1] || []).map(called),
     deed: deed(link), written: boxes.full, blank: boxes.blank, box: editable ? known(el) : '',
     item: !!el.getAttribute('aria-activedescendant'),
-    text: editable ? '' : called(el)};
+    shown: editable || tag === 'select' ? '' : read(el), text: editable ? '' : called(el)};
 }"""
 # The button beside a box in no form that has this name: what a script presses for Enter there.
 ON["beside"] = "function (name) {\n  " + _ROUND + """
