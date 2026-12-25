@@ -1366,6 +1366,7 @@ class Hand:
                 raise Refusal(PAGE, MOVED_ON)
             await tab.key(*KEYS["Backspace"])
         for piece in self._pieces(text):
+            began = self._now()
             if not await self._steady(on_it):
                 raise Refusal(PAGE, MOVED_ON)
             try:
@@ -1374,7 +1375,7 @@ class Hand:
                 if await self._dialog() is not None:
                     raise Refusal(TAKEN, IS_TAKEN) from None
             if not self.still:
-                await asyncio.sleep(CHUNK_S)
+                await asyncio.sleep(max(0.0, CHUNK_S - (self._now() - began)))      # (the looking is part of it)
         return handle, el, bool(await self._past_alerts(lambda: tab.on(handle, "changed", None, el.sid)))
 
     async def _past_alerts(self, ask):
