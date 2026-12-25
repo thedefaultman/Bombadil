@@ -108,7 +108,7 @@ FocusScope {
             _put = at > 0 ? rows.itemAt(at).y - Kit.Theme.pad : 0
         }
         scroll.flick.contentY = _within(_keep < 0 ? _put : _keep)
-        if (_keep < 0) _theirs = false
+        if (_keep < 0) _theirs = _scrolled = false
         _keep = -1
         _placed = _up ? _which() : ""
         if (_on !== null && _on.activeFocus) _show(_itemOf(_row))
@@ -118,9 +118,10 @@ FocusScope {
     // CardRoom.qml): the row with the keyboard stays in view, and a list the person has not been in starts where it
     // would in the new height.
     property bool _theirs: false    // the person has scrolled it, or been in it with the keyboard
+    property bool _scrolled: false  // ...and has scrolled by hand since the keyboard last went to a row
     Connections {
         target: scroll.flick
-        function onMovementStarted() { face._theirs = true }
+        function onMovementStarted() { face._theirs = true; face._scrolled = true }
         function onHeightChanged() { if (face._placed !== "") Qt.callLater(face._fit) }
     }
     // A call left for later can outlive the face, which goes when a card of another kind comes.
@@ -128,7 +129,7 @@ FocusScope {
     Component.onDestruction: _gone = true
     function _fit() {
         if (_gone || _keep >= 0) return     // (drawn again: _place is on its way)
-        if (_on !== null && _on.activeFocus) _show(_itemOf(_row))
+        if (_on !== null && _on.activeFocus) { if (!_scrolled) _show(_itemOf(_row)) }
         else if (!_theirs) _place()
     }
 
@@ -144,6 +145,7 @@ FocusScope {
     function _took(item, id, action, index, button) {
         _on = item; _row = id; _action = action; _back = null; _index = index; _button = button
         _theirs = true
+        _scrolled = false
         _show(_itemOf(id))
         face.pill.typing()          // (moving about in a list is no pause: the bar keeps the keyboard)
     }

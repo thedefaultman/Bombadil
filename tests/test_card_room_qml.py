@@ -203,13 +203,24 @@ def messages(n, words=1):
 
 
 @pytest.mark.parametrize("make", [message_card, task_card])
-def test_a_short_card_with_a_box_and_the_key_card_are_both_there(bar_at, make):
-    bar = bar_at(768)
+def test_on_a_tall_enough_screen_a_card_with_a_box_and_the_key_card_are_both_there(bar_at, make):
+    bar = bar_at(1080)
     bar.key()
-    bar.card(make(thread=messages(2)) if make is message_card else make())
+    bar.card(make())
     bar.snap(make.__name__)
     assert bar.key_up() and bar.item("cardHost").property("shown")
-    assert bar.taken() <= 768 + MARGIN
+    assert bar.taken() <= 1080 + MARGIN
+    assert bar.warnings == []
+
+
+@pytest.mark.parametrize("make", [message_card, task_card])
+def test_on_a_short_screen_the_key_card_waits_for_a_card_with_a_box_however_small(bar_at, make):
+    bar = bar_at(768)
+    bar.key()
+    bar.card(make())
+    assert not bar.key_up() and bar.item("cardHost").property("shown")
+    bar.close_card()
+    assert bar.key_up()
     assert bar.warnings == []
 
 
@@ -296,6 +307,28 @@ def test_the_row_with_the_keyboard_stays_in_view_when_the_list_gets_shorter(bar_
     assert bar.warnings == []
 
 
+def test_a_list_scrolled_by_hand_past_the_keyboard_s_row_is_left_where_it_is(bar_at):
+    bar = bar_at(768)
+    bar.card(unread(12))
+    rows = items(bar, "listRow")
+    rows[0].forceActiveFocus()
+    bar.pump()
+    view = rows[0].parentItem()
+    while view.property("contentY") is None:
+        view = view.parentItem()
+    middle = view.mapToScene(QtCore.QPointF(view.width() / 2, view.height() / 2))
+    wheel = QtGui.QWheelEvent(middle, bar.win.mapToGlobal(middle), QtCore.QPoint(), QtCore.QPoint(0, -360),
+                              QtCore.Qt.NoButton, QtCore.Qt.NoModifier, QtCore.Qt.NoScrollPhase, False)
+    QtGui.QGuiApplication.sendEvent(bar.win, wheel)
+    bar.pump(1.0)
+    at = view.property("contentY")
+    assert at > 0 and rows[0].hasActiveFocus()
+    bar.meeting()
+    bar.key()
+    assert view.property("contentY") == pytest.approx(at, abs=1)
+    assert bar.warnings == []
+
+
 def test_a_day_nobody_has_scrolled_still_shows_what_is_next_when_it_gets_shorter(bar_at):
     bar = bar_at(768)
     bar.card(full_day(at(17, 45)))
@@ -341,14 +374,25 @@ def test_asked_for_by_words_the_key_card_takes_the_place_of_the_card_above_the_l
     assert bar.warnings == []
 
 
-def test_asked_for_by_words_a_box_with_words_in_it_stays(bar_at):
+def test_asked_for_by_words_a_box_the_person_is_in_stays(bar_at):
     bar = bar_at(600)
     bar.key()
-    bar.card(message_card(reply=reply_block(by="agent", content="Yes, the 14th works.")))
+    bar.card(message_card())
+    into_the_box(bar)
+    write_lines(bar, 1)
     asked(bar)
     assert bar.item("cardHost").property("shown") and not bar.key_up()
     bar.close_card()
     assert bar.key_up()
+    assert bar.warnings == []
+
+
+def test_asked_for_by_words_a_draft_only_the_agent_wrote_makes_way(bar_at):
+    bar = bar_at(600)
+    bar.key()
+    bar.card(message_card(reply=reply_block(by="agent", content="Yes, the 14th works.")))
+    asked(bar)
+    assert bar.key_up() and not bar.item("cardHost").property("shown")
     assert bar.warnings == []
 
 
@@ -385,35 +429,34 @@ def into_the_box(bar):
     bar.pump()
 
 
-def test_with_the_keyboard_in_a_card_nothing_moves_as_the_box_grows(bar_at):
-    bar = bar_at(768)
-    bar.key()
-    bar.card(message_card(thread=messages(2)))
-    assert bar.key_up()                 # both, while the card only sits there
-    into_the_box(bar)
-    assert not bar.key_up()             # a box of eight lines would not sit with the key card, and that is known now
-    box = items(bar, "replyBox")[0]
-
-    def foot():
-        return box.mapToScene(QtCore.QPointF(0, box.height())).y()
-    at_first, short = foot(), box.height()
-    for _ in range(9):
-        write_lines(bar, 1)
-        assert not bar.key_up() and foot() == at_first and bar.taken() <= 768 + MARGIN
-    assert box.height() > short
-    assert bar.warnings == []
-
-
+@pytest.mark.parametrize("height", [768, 1080])
 @pytest.mark.parametrize("make", [message_card, task_card])
-def test_where_a_full_box_fits_the_key_card_stays_as_it_is_written_in(bar_at, make):
-    bar = bar_at(900)
+def test_nothing_moves_as_a_box_is_gone_into_written_in_and_sent(bar_at, make, height):
+    bar = bar_at(height)
     bar.key()
     bar.card(make())
+    was = bar.key_up()
+
+    def the_box():
+        boxes = items(bar, "replyBox" if make is message_card else "fieldBox")
+        return next((b for b in boxes if b.property("activeFocus")), boxes[0])
+
+    def foot():
+        box = the_box()
+        return box.mapToScene(QtCore.QPointF(0, box.height())).y()
+    before = bar.item("cardHost").mapToScene(QtCore.QPointF(0, 0)).y()
     into_the_box(bar)
-    assert bar.key_up()
+    assert bar.key_up() == was and bar.item("cardHost").mapToScene(QtCore.QPointF(0, 0)).y() == before
+    box, at_first = the_box(), foot()
+    short = box.height()
     for _ in range(9):
         write_lines(bar, 1)
-        assert bar.key_up() and bar.taken() <= 900 + MARGIN
+        assert bar.key_up() == was and foot() == at_first and bar.taken() <= height + MARGIN
+    if box.property("multiline"):
+        assert box.height() > short
+    box.setProperty("readOnly", True)    # what a send does to it
+    bar.pump()
+    assert bar.key_up() == was and foot() == at_first
     assert bar.warnings == []
 
 
