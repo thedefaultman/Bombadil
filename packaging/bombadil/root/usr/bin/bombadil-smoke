@@ -235,7 +235,10 @@ wait_for 240 calm || say "NOTE the machine was still busy when the keys went in"
 keys meta_l+ret
 check super-return-terminal wait_for 60 has_client 'c["class"]=="foot" and not c["workspace"]["name"].startswith("special:")'
 check super-return-puts-the-drawer-away wait_for 30 drawer_away browser
-as_user pkill -x foot
+# (That one only. `foot --server`, which the session starts for the coding sessions' windows, stays: the checks of the
+# sessions and of the mail engine's windows below open theirs on it, as the desktop does.)
+as_user pkill -xf foot
+check terminal-server-stays pgrep -u user -xf 'foot --server'
 as_user bombadil ask '!sleep 300' >/tmp/smoke.bang.log 2>&1 &
 check bang-turn-running wait_for 30 pgrep -f -x "sleep 300"
 shot pill-working
@@ -471,7 +474,8 @@ if [[ -z "$round_trip" ]]; then
   # starts or a compose window opens under someone typing: "silent" has to leave the keyboard where it is, and
   # the rest of the word has to reach the pill. The pill gives the keyboard back 20 s after the tap, and 60 s after
   # the last letter once there is one (shell.qml). So the word is begun first, the windows come from the foot server
-  # that runs already, since a slow machine needs a minute to start two terminals, and the times are printed.
+  # that runs already (terminal-server-stays), since a slow machine needs a minute to start two terminals, and the
+  # times are printed.
   before=$(launcher_done browser "Opened the browser")
   tap_at=$SECONDS
   KEYS_WAIT=4 keys meta_l
@@ -754,7 +758,13 @@ bar_alive_fresh() { python3 -c 'import json,sys,time; b=json.load(open(sys.argv[
 check loop-agentd-json wait_for 30 test -s "$loopdir/agentd.json"
 check loop-bar-hello wait_for 60 bash -c "grep -q '\"hello\"' $loopdir/signals.jsonl"
 check loop-bar-alive wait_for 60 bar_alive_fresh
-check coredump-handler bash -c 'sysctl -n kernel.core_pattern | grep -q systemd-coredump'
+# systemd takes a dump in one of two ways: the kernel starts systemd-coredump for each, or (from systemd 263, where
+# systemd-coredumpd.service is on, as systemd's own presets have it on the stick's first boot) writes to its socket.
+coredump_handler() {
+  local p; p=$(sysctl -n kernel.core_pattern 2>&1); echo "core_pattern: $p"
+  [[ "$p" == "|"*/systemd-coredump\ * || "$p" == @*/run/systemd/coredump* ]]
+}
+check coredump-handler coredump_handler
 # The prober runs (agentd starts its unit), what the commands say of the loop answers, and the
 # doctor's live look, which takes up to a minute, finds nothing wrong. The tool reads the counts.
 check loop-probe-unit-active wait_for 60 as_user systemctl --user is-active --quiet bombadil-probe.service
@@ -778,7 +788,19 @@ version_has_its_shape() {
   o=$(as_user bombadil version 2>&1); echo "$o"; [[ "$o" =~ $re ]]
 }
 repo_above_core() { awk '/^\[bombadil\]/ { b = NR } /^\[core\]/ { c = NR } END { exit !(b && c && b < c) }' /etc/pacman.conf; }
-repo_has_its_servers() { local o; o=$(pacman-conf -r bombadil Server 2>&1); echo "$o"; grep -qx 'file:///var/lib/bombadil/repo' <<<"$o"; }
+# The servers in the order pacman asks them: the host of the VM first (every image and update this script runs on is a test
+# build, and a test build lists it; a release never does), the copy on the image last, which a computer with no network falls
+# back to. The channel's server, when the build was given an address for releases, is between the two.
+repo_has_its_servers() {
+  local o; o=$(pacman-conf -r bombadil Server 2>&1); echo "$o"
+  [[ "$(head -n 1 <<<"$o")" == http://10.0.2.2:8123 && "$(tail -n 1 <<<"$o")" == file:///var/lib/bombadil/repo ]]
+}
+# What a signed image has: pacman is asked for the SigLevel of Bombadil's repository the way it reads the file, and wants a
+# signature on every package and on the database, with nothing optional and no key trusted merely for being there.
+repo_requires_signatures() {
+  local o; o=$(pacman-conf -r bombadil SigLevel 2>&1); echo "$o"
+  grep -qx PackageRequired <<<"$o" && grep -qx DatabaseRequired <<<"$o" && ! grep -Eq 'Optional|TrustAll' <<<"$o"
+}
 # Where the image was built is a path on another machine: nothing under /etc may still name it.
 no_build_path_in_etc() { local o; o=$(grep -rIl /tmp/bombadil-work /etc 2>/dev/null); echo "${o:-none}"; [[ -z "$o" ]]; }
 # pacman reads the copy on the image as the user alpm, which has to get through every directory on the way.
@@ -786,6 +808,102 @@ repo_db_readable_by_everyone() {
   local m; m=$(stat -L -c %a /var/lib/bombadil/repo/bombadil.db 2>&1); echo "mode $m"
   [[ "$m" =~ ^[0-7]+$ ]] && (( m % 10 >= 4 )) && as_user test -r /var/lib/bombadil/repo/bombadil.db
 }
+# `bombadil-channel` says which releases this computer takes: a build made with no address for releases (the test builds
+# are) has no server in the channel file and says so; one that has a server says its last word, stable or testing.
+channel_answers() {
+  local o rc line chan=/etc/pacman.d/bombadil-channel
+  o=$(bombadil-channel 2>&1); rc=$?; echo "$o"
+  (( rc == 0 )) || return 1
+  line=$(grep -E '^[[:space:]]*Server[[:space:]]*=' "$chan" | head -n 1)
+  if [[ -z "$line" ]]; then grep -q 'no releases from the internet' <<<"$o"
+  else [[ "$o" == "${line##*/}" ]]; fi
+}
+# The signing. Bombadil's repository is signed, and pacman is told to require it (SigLevel in /etc/pacman.d/bombadil.conf), so
+# the machine has to hold the key. The keyring package carries it, and the stick's pacman-init.service and the installer both
+# run `pacman-key --populate`, which loads every keyring in /usr/share/pacman/keyrings into pacman's own.
+keyring_dir=/usr/share/pacman/keyrings
+owned_by_keyring() { local o; o=$(pacman -Qoq "$1" 2>/dev/null); echo "$1: $o"; [[ "$o" == bombadil-keyring ]]; }
+keyring_owns_its_files() { local f; for f in bombadil.gpg bombadil-trusted bombadil-revoked; do owned_by_keyring "$keyring_dir/$f" || return 1; done; }
+keyring_complete() { local o rc; o=$(pacman -Qk bombadil-keyring 2>&1); rc=$?; echo "$o"; (( rc == 0 )) && grep -q ' 0 missing files' <<<"$o"; }
+# Every key the keyring trusts (a line FINGERPRINT:4: in bombadil-trusted) is in pacman's keyring, and valid there: a key that
+# is only there is not enough, pacman takes a signature from a key it holds with full validity (the key signed locally by the
+# keyring's master key, which `pacman-key --populate` does) and from no other.
+keyring_is_loaded() {
+  local trusted="$keyring_dir/bombadil-trusted" fpr gpgdir v n=0
+  [[ -s "$trusted" ]] || { echo "no $trusted"; return 1; }
+  gpgdir=$(pacman-conf GPGDir)
+  while IFS=: read -r fpr _; do
+    [[ -n "$fpr" ]] || continue
+    n=$((n + 1))
+    pacman-key --list-keys "$fpr" >/dev/null 2>&1 || { echo "$fpr is not in pacman's keyring: run pacman-key --populate bombadil"; return 1; }
+    v=$(gpg --homedir "$gpgdir" --batch --with-colons --list-keys "$fpr" 2>/dev/null | awk -F: '$1 == "pub" { print $2; exit }')
+    echo "$fpr: validity ${v:-unknown} (f is full, u is ultimate)"
+    [[ "$v" == f || "$v" == u ]] || return 1
+  done <"$trusted"
+  (( n > 0 ))
+}
+# The copy of the repository on the image is signed, and the machine's own keyring agrees: every package and both databases have a
+# signature that `pacman-key --verify` accepts. The names are the ones pacman reads (bombadil.db and bombadil.files are links to
+# the files that end in .tar.zst). A few seconds at most: it hashes the packages once.
+signed_copy_verifies() {
+  local repo=/var/lib/bombadil/repo f n=0 keyring=0 other=0
+  for f in "$repo"/*.pkg.tar.* "$repo/bombadil.db" "$repo/bombadil.files"; do
+    [[ "$f" == *.sig || ! -e "$f" ]] && continue
+    n=$((n + 1))
+    case "${f##*/}" in bombadil-keyring-*.pkg.tar.*) keyring=1 ;; *.pkg.tar.*) other=1 ;; esac
+    [[ -s "$f.sig" ]] || { echo "${f##*/} has no signature"; return 1; }
+    pacman-key --verify "$f.sig" >/dev/null 2>&1 || { echo "the signature of ${f##*/} does not verify:"; pacman-key --verify "$f.sig" 2>&1 | tail -n 4; return 1; }
+  done
+  echo "$n files of $repo have a signature that verifies"
+  (( keyring && other )) && [[ -e "$repo/bombadil.db" && -e "$repo/bombadil.files" ]]
+}
+# What pacman does with what is not signed, in a scratch repository of the same kind as the copy on the image (its database and
+# the keyring package, the two smallest files) and read with the machine's own rules: the SigLevel of Bombadil's repository file and
+# the keys in pacman's keyring. pacman -U would not do: LocalFileSigLevel lets it take an unsigned file. A control comes first,
+# the copy as it is, so that a refusal is the signature's and not the scratch repository's. All of it takes a fraction of a
+# second where it is run natively; the NOTE after the check says how long it took here. Over ten seconds, leave it to
+# tests/repo/e2e.sh, which does the same against a repository of its own.
+scratch=/tmp/smoke-signatures
+scratch_pac() { pacman --config "$scratch/pacman.conf" --dbpath "$scratch/db" --cachedir "$scratch/cache" --logfile "$scratch/pacman.log" --noconfirm "$@"; }
+scratch_repo() {
+  local repo=/var/lib/bombadil/repo
+  rm -rf "$scratch"; mkdir -p "$scratch/repo" "$scratch/db" "$scratch/cache" || return 1
+  chmod 755 "$scratch" "$scratch/repo"; chmod 777 "$scratch/cache"   # pacman downloads as its own user (DownloadUser)
+  cp -L "$repo/bombadil.db" "$repo/bombadil.db.sig" "$scratch/repo/" && cp "$repo"/bombadil-keyring-*.pkg.tar.* "$scratch/repo/" || return 1
+  # Bombadil's repository file with its own servers swapped for the scratch one: its SigLevel is what is tried.
+  grep -vE '^[[:space:]]*(Server|Include)[[:space:]]*=' /etc/pacman.d/bombadil.conf >"$scratch/bombadil.conf" \
+    && echo "Server = file://$scratch/repo" >>"$scratch/bombadil.conf" || return 1
+  { awk '/^\[/ { options = ($0 == "[options]") } options' /etc/pacman.conf; printf '\n[bombadil]\nInclude = %s\n' "$scratch/bombadil.conf"; } >"$scratch/pacman.conf"
+}
+refusals() {
+  local t0=$SECONDS repo=/var/lib/bombadil/repo home="$scratch/foreign"
+  scratch_repo || { echo "could not make the scratch repository"; return 1; }
+  if ! { scratch_pac -Sy && scratch_pac -Sw bombadil-keyring; } >"$scratch/control.log" 2>&1; then
+    echo "the control, the signed copy as it is, was refused:"; tail -n 6 "$scratch/control.log"; return 1
+  fi
+  echo "control: the signed copy is read, and its package is taken"
+  # A package with no signature.
+  rm -f "$scratch/cache"/* "$scratch"/repo/bombadil-keyring-*.sig
+  if scratch_pac -Sw bombadil-keyring >"$scratch/unsigned-package.log" 2>&1; then echo "a package with no signature was taken"; return 1; fi
+  echo "a package with no signature is refused: $(grep -m1 '^error' "$scratch/unsigned-package.log")"
+  # A database with no signature.
+  cp "$repo"/bombadil-keyring-*.pkg.tar.*.sig "$scratch/repo/"
+  rm -rf "$scratch/db/sync" "$scratch/repo/bombadil.db.sig"
+  if scratch_pac -Sy >"$scratch/unsigned-db.log" 2>&1; then echo "a database with no signature was read"; return 1; fi
+  echo "a database with no signature is refused: $(grep -m1 '^error' "$scratch/unsigned-db.log")"
+  # A signature by a key this machine does not hold. pacman itself would go and look the key up on a keyserver, which this has
+  # no business with, so the machine's keyring is asked directly.
+  mkdir -m 700 "$home"
+  GNUPGHOME="$home" gpg --batch --quiet --passphrase '' --pinentry-mode loopback --quick-generate-key "Somebody else" ed25519 cert,sign never 2>/dev/null \
+    && cp "$repo"/bombadil-keyring-*.pkg.tar.zst "$scratch/foreign.pkg" \
+    && GNUPGHOME="$home" gpg --batch --yes --quiet --detach-sign --output "$scratch/foreign.pkg.sig" "$scratch/foreign.pkg" 2>/dev/null
+  gpgconf --homedir "$home" --kill gpg-agent 2>/dev/null
+  [[ -s "$scratch/foreign.pkg.sig" ]] || { echo "could not make a signature by another key"; return 1; }
+  if pacman-key --verify "$scratch/foreign.pkg.sig" >/dev/null 2>&1; then echo "a signature by a key the machine does not hold verified"; return 1; fi
+  echo "a signature by a key this machine does not hold is refused"
+  echo "took $((SECONDS - t0)) s"
+}
+unsigned_is_refused() { local rc; refusals; rc=$?; rm -rf "$scratch"; return $rc; }
 # The units the package turns on once (usr/share/bombadil/enable.system and enable.user), and the ledger that says it did.
 ledger=/var/lib/bombadil/enabled-units
 listed_units=("system bombadil-brain-watch.service" "system bombadil-connect.service" "system bombadil-smoke.service"
@@ -831,8 +949,19 @@ check package-nothing-loose-in-local-bin nothing_loose_in_local_bin
 check package-version-line version_has_its_shape
 check package-repo-above-core repo_above_core
 check package-repo-has-its-servers repo_has_its_servers
+check package-repo-requires-signatures repo_requires_signatures
 check package-no-build-path-in-etc no_build_path_in_etc
 check package-repo-db-readable-by-everyone repo_db_readable_by_everyone
+check package-owns-channel owned_by_bombadil /etc/pacman.d/bombadil-channel
+check package-channel-answers channel_answers
+# The keys, which the host reads from the NOTE line: the update it serves has to be signed by one of them (scripts/test-vm.sh).
+check package-keyring-owns-its-files keyring_owns_its_files
+check package-keyring-no-missing-files keyring_complete
+check package-keyring-is-loaded keyring_is_loaded
+say "NOTE the image trusts $(cut -d: -f1 "$keyring_dir/bombadil-trusted" 2>/dev/null | tr '\n' ' ')"
+check package-signed-copy-verifies signed_copy_verifies
+check package-unsigned-is-refused unsigned_is_refused
+say "NOTE $(tr '\n' ' ' </tmp/smoke.package-unsigned-is-refused.log)"
 unit_checks package
 check package-ledger-has-the-listed-units ledger_has_the_listed
 check package-greetd-runs-the-packages-config greetd_runs_the_packages_config
@@ -1123,8 +1252,10 @@ fi
 
 # The update (docs/contributing/vm-testing.md). The host serves a newer build of the package at 10.0.2.2:8123 (scripts/test-vm.sh),
 # and pacman installs it as the machine's own update does. The VM has no route to the Arch mirrors, so this run's
-# pacman.conf holds the [options] of the real one and only the [bombadil] section. The restore point comes first and the
-# unit is turned off after it, so the undo that ends the run takes both back. The second boot checks that the old
+# pacman.conf holds the [options] of the real one and only the [bombadil] section, whose SigLevel (Required, from
+# /etc/pacman.d/bombadil.conf) is the machine's own: the package the host serves is signed with the development key the
+# image was built with, which the image trusts, and an update that installs has been checked against it. The restore point comes
+# first and the unit is turned off after it, so the undo that ends the run takes both back. The second boot checks that the old
 # build is back; what the first boot saw is kept in the home folder for it, which the undo does not roll back.
 if [[ "$mode" == "update" ]]; then
   update_conf=/tmp/update-pacman.conf
@@ -1134,11 +1265,32 @@ if [[ "$mode" == "update" ]]; then
   version_now() { as_user bombadil version 2>&1; }
   same_as() { echo "now: $1"; echo "was: $2"; [[ "$1" == "$2" ]]; }
   host_serves_the_package() { python3 -c 'import urllib.request as u; u.build_opener(u.ProxyHandler({})).open("http://10.0.2.2:8123/bombadil.db", timeout=30).read(1)'; }
+  # The database comes with its signature, or pacman, which requires one, would never take what the host serves.
+  host_serves_a_signature() { python3 -c 'import urllib.request as u; u.build_opener(u.ProxyHandler({})).open("http://10.0.2.2:8123/bombadil.db.sig", timeout=30).read(1)'; }
   write_update_conf() {
     awk '/^\[/ { options = ($0 == "[options]") } options' /etc/pacman.conf >"$update_conf" && grep -q '^\[options\]' "$update_conf" \
       && printf '\n[bombadil]\nInclude = /etc/pacman.d/bombadil.conf\n' >>"$update_conf"
   }
-  update_package() { local rc; pacman --config "$update_conf" -Syu --noconfirm >/tmp/update-pacman.log 2>&1; rc=$?; tail -n 25 /tmp/update-pacman.log; return $rc; }
+  # What pacman says when it does not trust a signature. An update that fails with one of these says whose fault it probably is:
+  # a package signed by a key the image does not hold (the build that served it used another development key than the image's).
+  signature_trouble='unknown trust|invalid or corrupted|PGP signature|missing from keyring|required key|is unknown|could not be looked up|failed retrieving file .*[.]sig'
+  update_package() {
+    local rc
+    pacman --config "$update_conf" -Syu --noconfirm >/tmp/update-pacman.log 2>&1; rc=$?
+    tail -n 25 /tmp/update-pacman.log
+    if (( rc != 0 )) && grep -Eiq "$signature_trouble" /tmp/update-pacman.log; then
+      echo "pacman refused a signature: what the host serves must be signed with the development key the image was built with (out/dev-signing)"
+    fi
+    return $rc
+  }
+  # The log of that update shows pacman checked what it installed: the bombadil repository is in it, it went through "checking
+  # package integrity" (which, with SigLevel Required, is where the signature is verified), and it says nothing of trust.
+  signature_was_checked() {
+    local log=/tmp/update-pacman.log
+    grep -Eq '^[[:space:]]*bombadil[[:space:]]' "$log" || { echo "the log never names the bombadil repository"; return 1; }
+    grep -q 'checking package integrity' "$log" || { echo "pacman did not check the package it installed"; return 1; }
+    ! grep -Eiq "$signature_trouble" "$log" || { grep -Ei "$signature_trouble" "$log" | head -n 3; return 1; }
+  }
   # The commit of the served build ends in +update (scripts/test-vm.sh names it so).
   version_is_the_served_build() { local o; o=$(version_now); echo "now: $o"; echo "was: $was_version"; [[ "$o" != "$was_version" && "$o" == *"+update)"* ]]; }
   package_version_changed() { local o; o=$(pacman -Q bombadil 2>/dev/null); echo "now: $o"; echo "was: $was_package"; [[ "$o" != "$was_package" ]]; }
@@ -1154,13 +1306,19 @@ if [[ "$mode" == "update" ]]; then
     check update-turn-a-unit-off systemctl --global disable "$off_unit"
     check update-unit-is-off prints disabled as_user systemctl --user is-enabled "$off_unit"
     check update-host-serves-the-package host_serves_the_package
+    check update-host-serves-a-signature host_serves_a_signature
     check update-conf-written write_update_conf
     log_lines=0; [[ -f "$migrate_log" ]] && log_lines=$(wc -l <"$migrate_log")
     check update-pacman-runs update_package
+    check update-signature-was-checked signature_was_checked
     check update-version-is-the-served-build version_is_the_served_build
     check update-package-version-changed package_version_changed
     check update-package-owns-agentd owned_by_bombadil /usr/bin/agentd
     check update-package-no-missing-files package_complete
+    # The new package carries the repository file too, and the keys stay: an update must not loosen what a computer requires.
+    check update-repo-requires-signatures repo_requires_signatures
+    check update-repo-has-its-servers repo_has_its_servers
+    check update-keyring-is-loaded keyring_is_loaded
     check update-agentd-is-a-link test -L /usr/bin/agentd
     check update-migrate-log-clean migrate_log_clean "$log_lines"
     check update-hyprland-runs pgrep -x Hyprland

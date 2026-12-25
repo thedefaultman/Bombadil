@@ -181,8 +181,10 @@ def test_the_image_build_packs_the_sets_just_before_the_image_and_checks_them_af
     text = BUILD_ISO.read_text()
     pack = text.index('WORK="$work" "$root/scripts/driver-sets.sh" "$profile"')
     # After the profile has its final pacman.conf and list of packages, which is what a set is worked out against.
-    assert text.index('echo bombadil >> "$profile/packages.x86_64"') < pack < text.index("mkarchiso -v")
+    assert text.index('echo "$pkg" >> "$profile/packages.x86_64"') < pack < text.index("mkarchiso -v")
     assert text.index("mkarchiso -v") < text.index("\nverify_drivers\n") < text.index("\nverify_image\n")
+    # What is downloaded comes after the packages are signed and checked, never between the key and what it signs.
+    assert text.index('"$root/scripts/build-package.sh" "$work/repo"') < pack
 
 
 def package(path: Path, *names: str) -> None:

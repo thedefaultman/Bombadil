@@ -98,3 +98,27 @@ def test_a_pending_undo_stays_and_covers_the_empty_point_so_it_adds_no_extra_pre
     assert lx.undo_marker() == {**before, "covered": 4}
     ok, text = lx.run(launcher.Action("undo"))
     assert ok and "Already undone" not in text and s.rolled == [3, 2]
+
+
+def test_a_turn_nobody_took_back_is_not_hidden_by_an_empty_point_after_it(home, monkeypatch):
+    monkeypatch.setattr(launcher, "_boot_id", lambda: "boot-1")
+    s = Snaps(3)
+    lx = launcher.Launcher(snaps=s)
+    lx.run(launcher.Action("undo"))        # turn 3 taken back, waiting for the restart
+    s.n = 4                                # the person's next turn changes something
+    before = lx.undo_marker()
+    s.n = 5                                # and the one after it is refused
+    lx.skip_restore_point(5, before)
+    ok, text = lx.run(launcher.Action("undo"))
+    assert ok and text.startswith("Already undone") and s.rolled == [3]
+
+
+def test_what_began_while_a_turn_ran_is_what_undo_takes_back(home):
+    s = Snaps(2)
+    lx = launcher.Launcher(snaps=s)
+    before = lx.undo_marker()
+    s.n = 3                                # "turn: remote: ..." of a coding session, while turn 2 ran and was refused
+    lx.skip_restore_point(2, before)
+    assert lx.undo_marker() is None
+    lx.run(launcher.Action("undo"))
+    assert s.rolled == [3]

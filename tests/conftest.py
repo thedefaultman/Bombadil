@@ -1,3 +1,4 @@
+import functools
 import os
 from pathlib import Path
 
@@ -19,6 +20,18 @@ def no_vitals(monkeypatch):
 def no_tips(monkeypatch):
     """agentd sends every client the Tips card on connect; a test that wants Tips passes `tips=`."""
     monkeypatch.setenv("BOMBADIL_TIPS", "0")
+
+
+@pytest.fixture(autouse=True)
+def no_timers_of_this_machine(monkeypatch):
+    """The Autopilot list reads the machine's own timers, and "hold everything" stops them. A test that wants some passes
+    an `Upkeep` with a stand-in for systemctl."""
+    from bombadil import upkeep
+
+    def none(argv, **kw):
+        raise OSError("a test does not ask this machine")
+    monkeypatch.setattr(upkeep.Upkeep, "__init__", functools.partialmethod(upkeep.Upkeep.__init__, runner=none,
+                                                                           which=lambda name: None))
 
 
 @pytest.fixture

@@ -1,5 +1,7 @@
 # Bombadil itself: its units, commands, desktop config and the tree under /usr/share/bombadil
 bombadil
+# the key that Bombadil's packages are signed with, which pacman checks (the package above depends on it)
+bombadil-keyring
 # base system
 base
 linux

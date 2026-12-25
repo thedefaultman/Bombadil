@@ -16,6 +16,7 @@ The CLI flags live only here, so a CLI change is a one-file fix.
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -68,8 +69,9 @@ def base_prompt() -> str:
         "something of the person with one short why, then mail_show needs_reply. "
         "Nothing wakes you after this turn, so never say you will let the user know, remind them or keep an eye on "
         "something in words alone: call promise for once (a time, or when something becomes true), set_watcher for "
-        "every time, and for a command you start yourself job, which says when it ends. The user's list of these is "
-        "called Autopilot. "
+        "every time, set_routine for work to do again and again (\"every night, do this\"), and for a command you start "
+        "yourself job, which says when it ends. Make no timer or crontab for these yourself. The user's list of them "
+        "is called Autopilot. "
         "The user sees your work on screen and your final reply as at most four lines above the "
         "bar: one or two plain sentences saying what you did, no markdown, no lists. "
         "When a request takes three or more steps, write the plan first with your task tool, in short plain "
@@ -85,6 +87,11 @@ def system_prompt() -> str:
     where to change it."""
     return base_prompt() + ("\n\n" + n if (n := persona.note()) else "")
 
+
+# A turn that ends on "I'll let you know" with nothing kept is asked to keep it or to say it will not. Codex has the same
+# one in packaging/bombadil/root/etc/codex/requirements.toml.
+PROMISE_HOOK = {"hooks": {"Stop": [{"hooks": [
+    {"type": "command", "command": shlex.quote(paths.own_command("bombadil-promise-check")), "timeout": 10}]}]}}
 
 DIAGNOSTIC = "[ede_diagnostic]"   # what the CLI prints when a turn was cut short
 
@@ -299,6 +306,9 @@ class Claude(Provider):
     # The sign-in page is claude.com's; the code is exchanged at platform.claude.com.
     signin_host = ("platform.claude.com", 443)
 
+    LATER_TOOLS = ("CronCreate", "CronDelete", "CronList", "ScheduleWakeup", "Monitor", "RemoteTrigger",
+                   "PushNotification")
+
     def command(self, turn: Turn, workdir: Path) -> list[str]:
         cmd = [self.binary, "-p",
                "--output-format", "stream-json", "--verbose", "--include-partial-messages",
@@ -307,7 +317,10 @@ class Claude(Provider):
                # Only Bombadil's own tools: the account's claude.ai connectors (Gmail, Drive) would
                # load too and end replies with notices to authorize them.
                "--strict-mcp-config",
-               "--append-system-prompt", system_prompt()]
+               "--append-system-prompt", system_prompt(),
+               # Claude Code's own ways to come back later end with the turn's process: a promise made with one is lost.
+               "--disallowedTools", ",".join(self.LATER_TOOLS),
+               "--settings", json.dumps(PROMISE_HOOK)]
         if self.model:
             cmd += ["--model", self.model]
         if turn.session_id:

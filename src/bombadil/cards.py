@@ -271,7 +271,8 @@ MAX_WHERE = 80
 MAX_ROW_TITLE = 80
 MAX_SECTION = 40
 
-_ITEM_ID_RE = re.compile(r"^[A-Za-z0-9_.:@/+=-]{1,200}$")   # a card or a row: as a diagram's id, long enough for a ref
+# A card or a row: as a diagram's id, long enough for a ref, and with the escapes in the name of a systemd unit.
+_ITEM_ID_RE = re.compile(r"^[A-Za-z0-9_.:@/+=\\-]{1,200}$")
 _REF_RE = re.compile(r"^[a-z]{2,12}:[A-Za-z0-9_.:@/+=-]{1,187}$")
 _PROPOSAL_RE = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
 _KEY_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{0,39}$")

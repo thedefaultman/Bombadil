@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""bombadil-promise-check: a Stop hook of the machine's own agent. "I'll let you know" with nothing behind it is caught
+before the turn ends.
+
+Nothing wakes the agent after its turn, so a promise in words alone is one nobody keeps. When the last message makes
+one, and agentd says that this turn has kept no promise, no watcher and no routine and has started no background job,
+the agent is told once and goes on: it keeps it, or it says plainly that it will not. The hook's event comes as JSON
+on stdin; {"decision": "block", "reason": ...} on stdout is how both Claude Code and Codex are told to go on.
+
+It never asks twice in one turn (stop_hook_active), and when anything is not as expected (no agentd, no message, not
+the machine's own agent) it says nothing and the turn ends. Standard library only, and nothing from Bombadil: it runs at
+the end of every turn.
+"""
+import json
+import os
+import re
+import socket
+import sys
+
+SAY = ("You told the user you would follow up, but nothing will wake you after this turn. Call promise, set_watcher or "
+       "job now so that it really happens, or say plainly that you will not. Then give your whole closing message "
+       "again, as the user sees only the last one.")
+WAIT = 3.0
+
+# What only somebody who comes back later can do. "Let me know" is the user's to do, and "I can't remind you" is honest.
+_WILL = r"\b(?:i['’]?ll|i will|i['’]?m going to|i am going to|we['’]?ll|we will)(?: (?:also|then|still|be|be sure to|make sure to))*"
+_LATER = (r"(?:let(?:ting)? you know|tell(?:ing)? you (?:when|once|as soon|if|the moment)|remind(?:ing)? you|"
+          r"notify(?:ing)? you|alert(?:ing)? you|ping(?:ing)? you|updat(?:e|ing) you|keep(?:ing)? you (?:posted|updated)|"
+          r"keep(?:ing)? an eye|keep(?:ing)? (?:watch|watching|monitoring|checking)|watch(?:ing)? (?:for|it|this|that)|"
+          r"monitor(?:ing)?|follow(?:ing)? up|check(?:ing)? back|report(?:ing)? back|get(?:ting)? back to you|"
+          r"come back (?:to you|when|once|with))")
+PROMISE = re.compile(_WILL + " " + _LATER + r"|\byou['’]?ll hear from me\b", re.IGNORECASE)
+_QUOTED = re.compile(r"```.*?```|`[^`\n]*`|“[^”\n]*”|\"[^\"\n]*\"|^>.*$", re.DOTALL | re.MULTILINE)
+
+
+def promises(text):
+    """Does this message say that its writer will come back?"""
+    return PROMISE.search(_QUOTED.sub(" ", text)) is not None
+
+
+def followed(turn):
+    """Whether this turn has made anything that will wake somebody, as agentd knows it. No answer: yes."""
+    path = os.environ.get("BOMBADIL_SOCKET") or os.path.join(
+        os.environ.get("BOMBADIL_RUNTIME") or os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "bombadil"),
+        "agentd.sock")
+    ask = {"type": "standing-tool", "op": "followed", "id": "promise-check", "turn": turn}
+    with socket.socket(socket.AF_UNIX) as s:
+        s.settimeout(WAIT)
+        s.connect(path)
+        s.sendall((json.dumps(ask) + "\n").encode())
+        with s.makefile("rb") as f:
+            for line in f:                  # agentd greets every client first
+                m = json.loads(line)
+                if m.get("type") == "standing-result" and m.get("id") == ask["id"]:
+                    return m.get("ok") is not False
+    return True
+
+
+def main():
+    turn = os.environ.get("BOMBADIL_TURN", "")
+    if os.environ.get("BOMBADIL_OS") != "1" or not turn.isdigit():
+        return
+    event = json.loads(sys.stdin.buffer.read())
+    if event.get("stop_hook_active"):
+        return
+    text = event.get("last_assistant_message")
+    if isinstance(text, str) and promises(text) and not followed(int(turn)):
+        print(json.dumps({"decision": "block", "reason": SAY}))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception:  # noqa: BLE001 - a hook that fails must not hold up the end of a turn
+        pass
