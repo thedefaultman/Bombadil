@@ -181,7 +181,7 @@ class HandTab:
         self.held = False                   # the overlay is to be on the page
         self.quiet = False                  # the person has it: only what they press is of interest
         self.gone = False
-        self.stuck = False                  # the last question had no answer in time
+        self.stuck: set[str | None] = set()     # the sessions whose last question had no answer in time
         self.url = self.title = ""
         self.dialog: dict | None = None
         self.touched = False                # something was pressed, typed or turned (hands.py sets it back)
@@ -243,7 +243,7 @@ class HandTab:
                       {"autoAttach": True, "waitForDebuggerOnStart": True, "flatten": True,
                        "filter": [{"type": "iframe"}]}))
         for answer in self.s.burst(calls, sid):
-            await self._first(answer, CALL_S)
+            await self._first(answer, CALL_S, sid)
 
     @staticmethod
     def _script(source: str) -> tuple[str, dict]:
@@ -255,9 +255,9 @@ class HandTab:
             if info.get("type") == "iframe":
                 self.parents[sid] = (parent, str(info.get("targetId")))
                 await self._frames(sid)
-        finally:            # always, or the frame would never load
+        finally:            # always, or the frame would never load; and never waited for, since it may hang
             with contextlib.suppress(cdp.CdpError):
-                await self.s.call("Runtime.runIfWaitingForDebugger", {}, CALL_S, sid)
+                self.s.burst([("Runtime.runIfWaitingForDebugger", {})], sid)
 
     async def frames(self) -> list[tuple[str | None, str]]:
         """(session, frame) of every frame, the page's own first."""
@@ -315,6 +315,7 @@ class HandTab:
             self._spawn(self._child(str(p.get("sessionId")), p.get("targetInfo") or {}, sid))
         elif method == "Target.detachedFromTarget":
             _parent, inside = self.parents.pop(p.get("sessionId"), (None, None))
+            self.stuck.discard(p.get("sessionId"))
             self._world(p.get("sessionId"), "Runtime.executionContextsCleared", p)
             if inside is not None:
                 self.tell(self, "left", inside)
@@ -500,7 +501,7 @@ class HandTab:
 
     # -- asking the page --
 
-    async def _first(self, answer: asyncio.Future, timeout: float) -> dict:
+    async def _first(self, answer: asyncio.Future, timeout: float, sid: str | None = None) -> dict:
         """The answer to a command, unless a dialog opens first (then nothing is answered) or time runs
         out."""
         if not answer.done():
@@ -510,11 +511,11 @@ class HandTab:
             finally:
                 asked.cancel()
         if answer.done():
-            self.stuck = False
+            self.stuck.discard(sid)
             return cdp.Session._result(answer.result())
         if self._asked.is_set():
             raise Asked
-        self.stuck = True
+        self.stuck.add(sid)
         raise cdp.Timeout("no answer")
 
     async def ask(self, method: str, params: dict | None = None, sid: str | None = None,
@@ -523,7 +524,7 @@ class HandTab:
         if self._asked.is_set():
             raise Asked
         return await self._first(self.s.burst([(method, params or {})], sid)[0],
-                                 min(timeout, STUCK_S) if self.stuck else timeout)
+                                 min(timeout, STUCK_S) if sid in self.stuck else timeout, sid)
 
     async def _evaluate(self, expression: str, world: int, sid: str | None, wait: bool = False,
                         timeout: float = CALL_S):
@@ -997,7 +998,7 @@ class HandTab:
     async def insert(self, text: str) -> None:
         """Words into whatever has the keyboard. No key is pressed, so there is nothing to mark."""
         answer = (await self._put("words", [("Input.insertText", {"text": text})]))[0]
-        await self._first(answer, min(CALL_S, STUCK_S) if self.stuck else CALL_S)
+        await self._first(answer, min(CALL_S, STUCK_S) if None in self.stuck else CALL_S)
 
     async def navigate(self, url: str) -> dict:
         if self.clear is not None:

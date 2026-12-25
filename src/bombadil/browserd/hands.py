@@ -1098,8 +1098,13 @@ class Hand:
             raise Refusal(REFUSED, "Opening that address answers somebody, so it is the user's to open.")
         self._do("open", host=one_line(host_of(url), 200))
         tab = self.tab
-        if tab is not None and tab.own and not tab.gone:
-            await self._ready()
+        ours = tab is not None and tab.own and not tab.gone
+        if ours:
+            try:
+                await self._ready()
+            except cdp.Timeout:
+                ours = False        # a page that hangs goes nowhere: another tab does
+        if ours:
             tab.begin()
             got = await tab.navigate(url)
             if got.get("isDownload"):

@@ -70,6 +70,7 @@ addEventListener('keydown', function (e) { if (e.key === 'Enter' && e.ctrlKey) {
              + "<button onclick=\"document.title = 'pressed'\">Hello</button><input id=i aria-label=Box>",
     "/busy": """<title>Busy</title><button>Quiet</button><script>function hang(ms) { setTimeout(function () {
 var t = performance.now(); while (performance.now() - t < ms); }, 20); }</script>""",
+    "/hangs": "<p>words</p><script>while (true);</script>",
     "/opens": """<title>Opens</title><a href="/two" target=_blank>In a new tab</a>""",
     # Send stands 20 px above the foot of the window, in a page, in a box, in a frame, fixed, and at the very end
     "/low": """<title>Low</title><body style="margin:0"><div style="height:calc(100vh - 60px)"></div>
@@ -534,6 +535,36 @@ def test_a_page_that_is_busy_as_the_hands_end_loses_the_frame_when_it_is_free(st
     stage.hand("end")
     assert time.monotonic() - began < 2.8           # nobody waits for the page
     assert p.evaluate(HOSTS) == 0, tab
+
+
+def test_a_frame_that_hangs_holds_up_nobody(stage):
+    """A frame of another site is a process of its own. One that never answers costs its own answers and no more: not
+    the end of the hands (the next ones have five seconds to begin), nor every question about the rest of the page."""
+    stage.open("/busy")
+    stage.js(f"document.body.append(Object.assign(document.createElement('iframe'), {{src: '{stage.other}/hangs'}}))")
+    until(lambda: stage.runner.call(lambda: stage.service.hands.hand.tab.parents), 3, "the hands to know of the frame")
+    time.sleep(0.5)
+    began = time.monotonic()
+    stage.hand("end")
+    assert time.monotonic() - began < 2.8
+    stage.begin()
+    stage.look()
+    for op in ("look", "read"):
+        began = time.monotonic()
+        stage.hand(op)
+        assert time.monotonic() - began < 7
+
+
+def test_the_hands_get_away_from_a_page_that_hangs(stage):
+    stage.open("/busy")
+    hung = stage.tab
+    stage.js("hang(3e6)")
+    time.sleep(0.2)
+    stage.runner.call(lambda: stage.service.hands.hand.tab.stuck.add(None))     # (or finding out takes ten seconds)
+    assert stage.refused("click", ref="e1").code == "stale" and stage.refused("look").code == "page"
+    got = stage.hand("open", url=stage.site.base + "/two")
+    assert got["page"]["title"] == "Two" and stage.tab != hung
+    assert stage.hand("click", ref=stage.ref("Show all"))["page"]["title"] == "PRESSED"
 
 
 def test_a_takeover_in_the_middle_of_a_change_of_tabs_closes_the_old_one_all_the_same(stage, monkeypatch):
