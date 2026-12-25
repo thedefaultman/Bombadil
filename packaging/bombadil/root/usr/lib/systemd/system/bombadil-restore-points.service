@@ -1,0 +1,10 @@
+[Unit]
+Description=Bombadil: the restore points the boot menu offers
+ConditionPathIsMountPoint=/efi
+RequiresMountsFor=/efi /.snapshots
+# Turns can come quickly; no start limit, or a burst would stop the path unit that keeps the menu current.
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/bombadil-boot note

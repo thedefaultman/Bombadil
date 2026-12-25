@@ -28,6 +28,7 @@ Everything about how Bombadil is designed, how it is built and how to build on i
 | The browser panel and signing in | Partly shipped | [browser and sign-in](architecture/browser-and-signin.md) |
 | Diagrams and reasons above the pill | Partly shipped | [cards and pictures](architecture/cards-and-pictures.md) |
 | Undo | Partly shipped | [restore points](architecture/restore-points.md) |
+| A start that fails goes back by itself, and the disk's recovery key on a card | Shipped | [a start that fails](architecture/recovery.md) |
 | The image, the installer, boot | Shipped | [ISO and install](architecture/iso-and-install.md) |
 | How Bombadil's updates are signed and reach an installed computer: the key, the testing and stable channels, and the install image's release | Partly shipped | [releases](architecture/releases.md) |
 | What keeps the session alive | Partly shipped | [session services](architecture/session-services.md) |
@@ -49,7 +50,7 @@ A row that names a contract has a flat page in `docs/` that holds the exact wire
 ## I want to know how it should look and feel
 
 - [The interaction model](ux/README.md): the surfaces, the stone's states, one conversation, and a gallery of screens.
-- [Flows](ux/flows.md): first boot, sign-in, a turn, undo, building an app, coding sessions, the Away card, a message and its reply, connecting a service, keeping a widget on the desk, locking and closing the lid, "this computer", headphones, a screen that stays black, and what the person sees when something fails.
+- [Flows](ux/flows.md): first boot, sign-in, a turn, undo, building an app, coding sessions, the Away card, a message and its reply, connecting a service, keeping a widget on the desk, locking and closing the lid, "this computer", headphones, a screen that stays black, a start that does not work, the recovery key, and what the person sees when something fails.
 - [Keys, timings and limits](ux/keys-and-timings.md): every key, duration and limit, with where it is defined.
 - [The design system](design-system/README.md): colour, type, shape, motion, icons and the tokens that carry them.
 - [Brand assets](brand/README.md): the mark and its files.
@@ -69,6 +70,6 @@ A row that names a contract has a flat page in `docs/` that holds the exact wire
 - [The security model](security-model.md): what the agent can do, who can reach what, and what undo covers and does not.
 - [Documenting your piece](contributing/documenting.md): where things go, the shape of a page, diagrams, what must never be committed, and the checker.
 - [Writing a design brief](contributing/design-briefs.md).
-- [Testing the whole system in a VM](contributing/vm-testing.md): the smoke test that boots the real image, its modes (live, install, refresh, update), what it covers and its traps.
+- [Testing the whole system in a VM](contributing/vm-testing.md): the smoke test that boots the real image, its modes (live, install, refresh, update, recover), what it covers and its traps.
 - [The Mail contract](MAIL.md), [the brain contract](BRAIN.md), [the Tips contract](TIPS.md), [the tip scenes contract](TIP-SCENES.md), [the messages and connections contract](CONNECT.md), [Motion, and reduced motion](MOTION.md) and [what the desktop costs when nothing is happening](IDLE-COST.md): the exact wire formats, states and rules that comments in the code point to. The pages for [Mail](architecture/mail.md), [the brain](architecture/brain.md), [Tips](architecture/tips.md), [messages and connections](architecture/connect.md) and [idle cost](architecture/idle-cost.md) say how each piece works; these say what it promises.
 - `docs/screens/` and `docs/mail/screens/`: the screenshots the pages show. `docs/tools/check_docs.py`: the docs checker (`python3 docs/tools/check_docs.py --mermaid`).

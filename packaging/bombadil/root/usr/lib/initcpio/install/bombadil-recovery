@@ -1,0 +1,25 @@
+#!/bin/bash
+# The half of the way back that runs before the system is mounted (docs/architecture/recovery.md): a unit that
+# swaps @ for the restore point named by bombadil.rollback=N on the kernel line, with bombadil-rollback. It does
+# nothing on a start without that argument.
+
+build() {
+    # Only a systemd initramfs runs units (the live stick's is not one).
+    declare -F add_systemd_unit >/dev/null || return 0
+
+    add_binary /usr/bin/bash
+    add_binary /usr/bin/btrfs
+    # busybox's mv has no --exchange, which makes the swap one step: coreutils' is put first on the script's PATH.
+    add_binary /usr/bin/mv /usr/lib/bombadil/bin/mv
+    add_file /usr/bin/bombadil-rollback /usr/lib/bombadil/bombadil-rollback 755
+    add_file /usr/lib/initcpio/bombadil/recover /usr/lib/bombadil/recover 755
+    add_file /usr/lib/initcpio/bombadil/bombadil-rollback.service /usr/lib/systemd/system/bombadil-rollback.service 644
+    add_symlink /usr/lib/systemd/system/initrd.target.wants/bombadil-rollback.service ../bombadil-rollback.service
+}
+
+help() {
+    cat <<HELPEOF
+Puts a Bombadil restore point back before the system is mounted, when the boot menu's "go back" entry asks
+for it with bombadil.rollback=N.
+HELPEOF
+}

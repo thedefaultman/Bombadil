@@ -136,7 +136,7 @@ The shell's surfaces float over windows: `panel` at a set opacity. Apps are opaq
 | `glassPill` | `#f01a1d21` | `#1a1d21f0` | 94% | The prompt bar; the default `ground` of the stone; the peek over a session's dot. |
 | `glassLine` | `#e61a1d21` | `#1a1d21e6` | 90% | The line above the pill, the picture above it, the AI card and the Widgets card (`StatusLine`, `CardHost`, `AiCard`, `WidgetsCard`). |
 | `glassChip` | `#d91a1d21` | `#1a1d21d9` | 85% | Queued prompts, running-app chips, quiet setup chips, found chips, quiet notice chips, a project's chip of coding sessions and the chip that folds them. |
-| `glassCard` | `#f51a1d21` | `#1a1d21f5` | 96% | The desk's cards, through `DeskTheme.panel`. |
+| `glassCard` | `#f51a1d21` | `#1a1d21f5` | 96% | The desk's cards, through `DeskTheme.panel`, and the recovery key's card. |
 | `glassStrip` | `#f21a1d21` | `#1a1d21f2` | 95% | The desk's strips, through `DeskTheme.strip`. |
 | `glassRaised` | `#f022262b` | `#22262bf0` | 94% of `raised` | A chosen chip: the app chip whose window is shown, big and primary setup chips, a primary notice chip. |
 
@@ -445,7 +445,7 @@ The set is [Lucide](https://lucide.dev) (ISC licence, `lucide-static` 0.544.0, t
 
 ## Light-page use
 
-The OS has one dark ground and no theme switch. Three tokens exist for the places that have a light ground: the README, the design pages and print.
+The OS has one dark ground and no theme switch. Three tokens exist for the places that have a light ground: the README, the design pages, print and the QR code on the recovery key's card, which a phone reads best dark on light.
 
 | Token | Value | For |
 |---|---|---|
