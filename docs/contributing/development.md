@@ -1579,7 +1579,7 @@ Each of these was verified in the files named. Defects of the product are in
 - The repository has no pre-commit file. The Packages workflow (`.github/workflows/packages.yml`) runs the packaging
   and release tests, `tests/repo/run.sh` and `docs/tools/check_docs.py` on every pull request and every push to `main`,
   and the whole pytest suite beside them in a job that does not stop a build; the Image workflow, which is started by
-  hand from GitHub, boots a test image in the `live`, `install` and `update` modes of `scripts/test-vm.sh`. Nothing
+  hand from GitHub, boots a test image in the `live`, `install`, `install-encrypted` and `update` modes of `scripts/test-vm.sh`. Nothing
   runs ruff, the desktop test or the btrfs kernel VM except by hand, and a fork that wants more has to add it. Nothing
   pins the ruff version either, and the count of findings depends on it.
 - No test loads `shell/shell.qml`, `shell/DeskRails.qml`, `shell/HyprCover.qml` or `shell/Wallpaper.qml`
