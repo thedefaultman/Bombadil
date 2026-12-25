@@ -1139,7 +1139,7 @@ def test_the_button_in_a_box_that_is_called_after_an_own_thing_is_not_theirs_to_
                 assert TABLE.click(button(name, lang=lang, typed=True, **more)) is None, (box_, name, more)
     for box_, name in (("New event", "Create"), ("New issue", "Create"), ("New folder", "Create and share"),
                        ("New folder", "Send"), ("New document request", "Create"), ("Folder for alex", "Create"),
-                       ("Your reply", "Done"), ("New folder", "Create event"), ("New group", "Create")):
+                       ("Your reply", "Done"), ("Add your name", "Confirm"), ("New folder", "Create event"), ("New group", "Create")):
         assert TABLE.click(button(name, typed=True, dialog=box_, above=(("dialog", box_),))), (box_, name)
 
 

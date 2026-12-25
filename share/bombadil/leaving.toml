@@ -587,7 +587,7 @@ makes = ["create", "update", "confirm", "done", "finish"]
 own = ["token", "tokens", "access token", "personal access token", "api token", "auth token", "fine-grained token",
        "app token", "key", "api key", "access key", "secret key", "ssh key", "gpg key", "deploy key", "secret",
        "client secret", "app password", "password", "passphrase", "passkey", "account", "profile", "profile picture",
-       "profile photo", "picture", "photo", "avatar", "bio", "name", "display name", "username", "email", "email address",
+       "profile photo", "picture", "photo", "avatar", "bio", "display name", "username", "email", "email address",
        "address", "delivery address", "shipping address", "billing address", "phone", "phone number", "mobile number",
        "personal details", "contact details", "account details", "personal information", "contact information",
        "payment method", "list", "to-do list", "shopping list", "wish list", "wishlist", "reading list", "watchlist",
