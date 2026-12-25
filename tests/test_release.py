@@ -1896,6 +1896,107 @@ def test_the_release_scripts_and_the_keyring_scriptlet_pass_shellcheck():
     assert r.returncode == 0, r.stdout + r.stderr
 
 
+# -- scripts/release/export-signing-secret.sh: the secret made again from the master key's backup -----------------------
+
+EXPORT = RELEASE_DIR / "export-signing-secret.sh"
+
+
+def export_env(made_key, **extra) -> dict:
+    return {"BOMBADIL_KEYRING_ASC": str(made_key["out"] / "bombadil-signing-public.asc"),
+            "BOMBADIL_KEY_PASSPHRASE": PASSPHRASE, **extra}
+
+
+def secret_listing(work: Path, name: str, value: str) -> tuple:
+    """What a secret holds: its primary key (fingerprint and whether the secret part is missing) and its secret subkeys."""
+    import base64
+    home = make_home(work, f"list-{name}")
+    gpg(home, "--import", input=base64.b64decode(value.strip()).decode())
+    rows = colons(gpg(home, "--with-colons", "--list-secret-keys").stdout)
+    primary = [(r2[0], r2[14]) for r2 in rows if r2[0] == "sec"]
+    fprs = [r2[9] for r2 in rows if r2[0] == "fpr"]
+    subs = [r2 for r2 in rows if r2[0] == "ssb"]
+    stop_agents(home)
+    return primary[0], tuple(fprs), len(subs)
+
+
+def fake_program(folder: Path, name: str, record: Path) -> None:
+    """A program that writes what it was given (its arguments, then its input) to a file, and says nothing."""
+    folder.mkdir(exist_ok=True)
+    f = folder / name
+    f.write_text(f'#!/bin/sh\necho "$*" > "{record}.args"\ncat > "{record}"\n')
+    f.chmod(0o755)
+
+
+@needs_gpg
+def test_the_export_makes_the_secret_make_signing_key_wrote_and_prints_none_of_it(made_key, work):
+    backup = made_key["out"] / "master-key-backup.asc.gpg"
+    original = (made_key["out"] / "github-secret-BOMBADIL_SIGNING_KEY.txt").read_text()
+    dest = work / "secret.txt"
+    r = run([EXPORT, backup, "--file", dest], env=export_env(made_key), stdin=subprocess.DEVNULL)
+    assert r.returncode == 0, r.stderr
+    # The same key as the maker wrote (GnuPG may order the packets of a key it has read again otherwise, so the bytes are not
+    # compared): the master key's secret part is not in it, and the signing subkey is.
+    assert secret_listing(work, "made", original) == secret_listing(work, "again", dest.read_text())
+    assert secret_listing(work, "made2", original)[0][1] == "#" and secret_listing(work, "made3", original)[1]
+    assert stat.S_IMODE(dest.stat().st_mode) == 0o600
+    assert original.strip() not in r.stdout + r.stderr
+    # It ran the check the workflows run, and says so.
+    assert "signs, and the repository's key verifies it" in r.stderr
+    # A file that is there is not overwritten.
+    r = run([EXPORT, backup, "--file", dest], env=export_env(made_key), stdin=subprocess.DEVNULL)
+    assert r.returncode == 1 and "exists already" in r.stderr and dest.read_text() == original
+
+
+@needs_gpg
+def test_the_export_puts_the_secret_on_the_clipboard_or_into_the_environments_secret_and_nowhere_else(made_key, work):
+    backup = made_key["out"] / "master-key-backup.asc.gpg"
+    original = (made_key["out"] / "github-secret-BOMBADIL_SIGNING_KEY.txt").read_text().strip()
+    fakes = work / "fakes"
+    clip, gh = work / "clip.got", work / "gh.got"
+    fake_program(fakes, "clip.exe", clip)
+    fake_program(fakes, "gh", gh)
+    env = export_env(made_key, PATH=f"{fakes}:{TOOLS}")
+    r = run([EXPORT, backup], env=env, stdin=subprocess.DEVNULL)
+    assert r.returncode == 0, r.stderr
+    assert clip.read_text() == original, "the one line, with no newline, is what the clipboard got"
+    assert original not in r.stdout + r.stderr and "Environments" in r.stderr
+    r = run([EXPORT, backup, "--github", "acme/bombadil"], env=env, stdin=subprocess.DEVNULL)
+    assert r.returncode == 0, r.stderr
+    assert gh.read_text() == original
+    assert Path(f"{gh}.args").read_text().strip() == "secret set BOMBADIL_SIGNING_KEY --repo acme/bombadil --env release"
+    assert original not in r.stdout + r.stderr
+    r = run([EXPORT, backup, "--github", "acme/bombadil", "staging"], env=env, stdin=subprocess.DEVNULL)
+    assert r.returncode == 0 and Path(f"{gh}.args").read_text().strip().endswith("--env staging")
+
+
+@needs_gpg
+def test_the_export_does_nothing_when_the_passphrase_is_wrong_or_the_key_is_not_the_one_the_repository_trusts(made_key, work):
+    backup = made_key["out"] / "master-key-backup.asc.gpg"
+    dest = work / "secret.txt"
+    r = run([EXPORT, backup, "--file", dest], env=export_env(made_key, BOMBADIL_KEY_PASSPHRASE="not the passphrase"),
+            stdin=subprocess.DEVNULL)
+    assert r.returncode == 1 and "did not open" in r.stderr and not dest.exists()
+    # A key made for another repository: its secret does not pass the check the workflows run, so it goes nowhere.
+    other = split_key(work, "another")
+    r = run([EXPORT, backup, "--file", dest], env={**export_env(made_key), "BOMBADIL_KEYRING_ASC": str(other.asc)},
+            stdin=subprocess.DEVNULL)
+    assert r.returncode == 1 and "did not pass the check" in r.stderr and not dest.exists()
+    assert run([EXPORT, work / "nothing.gpg", "--file", dest], env=export_env(made_key)).returncode == 1
+    assert run([EXPORT], env=export_env(made_key)).returncode == 1
+    assert run([EXPORT, backup, "--sideways"], env=export_env(made_key)).returncode == 1
+    assert run([EXPORT, backup, "--github", "nobody"], env=export_env(made_key)).returncode == 1
+
+
+@needs_gpg
+def test_the_export_leaves_no_folder_and_no_agent_behind(made_key, work):
+    backup = made_key["out"] / "master-key-backup.asc.gpg"
+    tmp = work / "tmp"
+    tmp.mkdir()
+    r = run([EXPORT, backup, "--file", work / "s.txt"], env=export_env(made_key, TMPDIR=str(tmp)), stdin=subprocess.DEVNULL)
+    assert r.returncode == 0, r.stderr
+    assert list(tmp.iterdir()) == []
+
+
 # -- scripts/release/ci-signing-key.sh: the secret a workflow was given is the key the repository trusts -----------------
 
 CI_KEY = RELEASE_DIR / "ci-signing-key.sh"
