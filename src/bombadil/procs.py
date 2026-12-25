@@ -11,12 +11,15 @@ SIGKILL. Processes owned by root cannot be signalled by the user, so those witho
 to relay go through `sudo -n kill`; the agent has passwordless sudo on Bombadil.
 
 pacman is the exception. Killed mid-package it leaves files on disk that its database
-does not know about, and the next install fails. On SIGINT it finishes the package it is
-extracting and then stops cleanly, so Stop freezes the rest of the turn (so the agent
-cannot start it again), interrupts pacman alone, waits for it however long that takes, and
-only then stops everything else. pacman and its hooks never get SIGTERM or SIGKILL. If
-pacman left its lock behind, it is removed so the next install does not fail with "unable
-to lock database".
+does not know about, and the next install fails. While it is still looking or downloading,
+it gets SIGINT alone: Stop freezes the rest of the turn (so the agent cannot start it
+again), interrupts pacman, waits for it, and only then stops everything else. Once it has
+started installing (pacman.log shows a hook or the transaction) it is not interrupted at
+all: the hooks before an install already remove files, the kernel image among them, that
+only the hooks after it make again, so stopping there can leave a computer that does not
+start. Stop waits for it to finish, then stops the rest. pacman and its hooks never get
+SIGINT during an install, nor SIGTERM or SIGKILL at any time. If pacman left its lock
+behind, it is removed so the next install does not fail with "unable to lock database".
 """
 
 import os
@@ -24,6 +27,7 @@ import signal
 import subprocess
 import time
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 PROC = Path("/proc")
@@ -32,6 +36,8 @@ CGROUP_ROOT = Path("/sys/fs/cgroup")
 # arguments, so a script that merely mentions one of them is not spared.
 PROTECTED_ARGS = ("--class=bombadil-browser", "--app-id=bombadil-terminal", "--app-id=bombadil-details")
 PACMAN_LOCK = Path("/var/lib/pacman/db.lck")
+SHELLS = ("sh", "bash", "dash", "zsh", "fish")
+PACMAN_LOG = Path("/var/log/pacman.log")
 
 
 @dataclass
@@ -45,11 +51,12 @@ class Proc:
     pgrp: int = 0      # process group
 
 
-def read(pid: int) -> Proc | None:
+def read(pid: int, root: Path | None = None) -> Proc | None:
+    d = (root or PROC) / str(pid)
     try:
-        stat = (PROC / str(pid) / "stat").read_text()
-        cmd = (PROC / str(pid) / "cmdline").read_bytes().rstrip(b"\0").decode(errors="replace")
-        status = (PROC / str(pid) / "status").read_text()
+        stat = (d / "stat").read_text()
+        cmd = (d / "cmdline").read_bytes().rstrip(b"\0").decode(errors="replace")
+        status = (d / "status").read_text()
     except (OSError, ValueError):
         return None
     # comm is in parentheses and may itself contain spaces and parentheses.
@@ -59,11 +66,11 @@ def read(pid: int) -> Proc | None:
     return Proc(pid, int(fields[1]), uid, int(fields[19]), comm, cmd, int(fields[2]))
 
 
-def all_procs() -> dict[int, Proc]:
+def all_procs(root: Path | None = None) -> dict[int, Proc]:
     out = {}
-    for d in PROC.iterdir():
+    for d in (root or PROC).iterdir():
         if d.name.isdigit():
-            p = read(int(d.name))
+            p = read(int(d.name), root)
             if p is not None:
                 out[p.pid] = p
     return out
@@ -89,6 +96,74 @@ def descendants(root: int, procs: dict[int, Proc]) -> set[int]:
 # pill) is refused to a process in any of them.
 AGENT_SCOPES = ("bombadil-turn-", "bombadil-dev-", "bombadil-job-", "bombadil-timer-", "bombadil-promise-",
                 "bombadil-watch-", "bombadil-routine-")
+
+
+def started_at(p: Proc) -> float:
+    """When the process started, as a clock time."""
+    try:
+        boot = next(int(line.split()[1]) for line in (PROC / "stat").read_text().splitlines()
+                    if line.startswith("btime "))
+    except (OSError, StopIteration, ValueError, IndexError):
+        return time.time()
+    return boot + p.start / os.sysconf("SC_CLK_TCK")
+
+
+def _downloads_only(p: Proc) -> bool:
+    return any(a in ("-w", "--downloadonly") or (a.startswith("-S") and "w" in a) for a in p.cmdline.split("\0"))
+
+
+def _last_run(path: Path) -> list[str]:
+    """pacman.log from its last "Running" line on, however long that run has been (all of it, when there is none)."""
+    with open(path, "rb") as f:
+        position, tail = f.seek(0, os.SEEK_END), b""
+        while position > 0 and b"] [PACMAN] Running " not in tail:
+            step = min(65536, position)
+            position -= step
+            f.seek(position)
+            tail = f.read(step) + tail
+    return tail.decode(errors="replace").splitlines()
+
+
+def _stamp(line: str) -> float | None:
+    try:
+        return datetime.fromisoformat(line[1:line.index("]")]).timestamp()
+    except ValueError:
+        return None
+
+
+def installing(pacmen: list[Proc], log: Path | None = None) -> bool:
+    """Has pacman begun to change the system? Its own log says so: a hook or a transaction line since it wrote that it
+    was running. A log that says nothing of this run (another log file, or a download only) is not taken for one."""
+    pacmen = [p for p in pacmen if not _downloads_only(p)]
+    if not pacmen:
+        return False
+    try:
+        lines = _last_run(log or PACMAN_LOG)
+    except OSError:
+        return False
+    since = min(started_at(p) for p in pacmen) - 5
+    for i in range(len(lines) - 1, -1, -1):
+        if "] [PACMAN] Running " in lines[i]:
+            at = _stamp(lines[i])          # an earlier run's lines say nothing of this one
+            return at is not None and at >= since and any("] [ALPM] " in line for line in lines[i + 1:])
+    # No line says which run this is: a transaction written since this pacman started is taken for its own.
+    return any("] [ALPM] " in line and (_stamp(line) or 0) >= since for line in lines)
+
+
+def _reads_a_pipe(pid: int) -> bool:
+    """Is this process reading a pipe other than its own input, as a shell does for "$(...)"? Holding it still could
+    stall whoever writes there. What cannot be looked at counts as reading."""
+    base = PROC / str(pid)
+    try:
+        for fd in os.listdir(base / "fd"):
+            if int(fd) > 2 and os.readlink(base / "fd" / fd).startswith("pipe:"):
+                flags = next(int(line.split()[1], 8) for line in (base / "fdinfo" / fd).read_text().splitlines()
+                             if line.startswith("flags:"))
+                if flags & os.O_ACCMODE == os.O_RDONLY:
+                    return True
+    except (OSError, ValueError, StopIteration):
+        return True
+    return False
 
 
 def cgroup_of(pid: int) -> Path | None:
@@ -249,9 +324,11 @@ class Stopper:
         return alive
 
     @staticmethod
-    def _pacman_tree(members: dict[int, Proc]) -> tuple[dict[int, Proc], dict[int, Proc]]:
+    def _pacman_tree(members: dict[int, Proc],
+                     pacmen: dict[int, Proc] | None = None) -> tuple[dict[int, Proc], dict[int, Proc]]:
         """(pacman and the sudo above it, pacman's hooks and scriptlets) among the members."""
-        pacmen = {pid: p for pid, p in members.items() if p.comm == "pacman"}
+        if pacmen is None:
+            pacmen = {pid: p for pid, p in members.items() if p.comm == "pacman"}
         if not pacmen:
             return {}, {}
         top = dict(pacmen)
@@ -267,6 +344,41 @@ class Stopper:
         hooks = {pid: members.get(pid) or procs[pid] for pid in below if pid in procs and pid not in top}
         return top, hooks
 
+    @staticmethod
+    def _installers(members: dict[int, Proc]) -> dict[int, Proc]:
+        """The pacmans among these that are changing the system now. (One that has ended and waits for a held shell
+        to notice is not.)"""
+        return {pid: p for pid, p in members.items() if p.comm == "pacman" and not _zombie(pid) and installing([p])}
+
+    def _spared(self, members: dict[int, Proc]) -> set[int]:
+        """An installing pacman, what it started and the sudo above it: Stop never signals these."""
+        top, hooks = self._pacman_tree(members, self._installers(members))
+        return set(top) | set(hooks)
+
+    @staticmethod
+    def _shells_above(members: dict[int, Proc], pacman: dict[int, Proc]) -> dict[int, Proc]:
+        """The shells that wait for an installing pacman and would run the next command of their line when it ends.
+        They are held still until it has, and then killed while still held."""
+        out = {}
+        for p in pacman.values():
+            parent = members.get(p.ppid) if p.comm == "pacman" else None
+            while parent is not None:
+                if parent.comm in SHELLS and not _reads_a_pipe(parent.pid):
+                    out[parent.pid] = parent
+                parent = members.get(parent.ppid)
+        return out
+
+    def _wait_install(self, root: int, cg: Path | None, seen: dict[int, Proc], seconds: float) -> dict[int, Proc]:
+        """Wait until no pacman of the turn is changing the system, the next one of a chain of them too. Returns the
+        ones still at it after `seconds`."""
+        deadline = time.monotonic() + seconds
+        while busy := self._installers(self.members(root, cg, root, roots=seen)):
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return busy
+            self._wait(busy, min(left, 1.0))
+        return {}
+
     def stop(self, root: int, unit: str | None = None, notify=None) -> dict:
         """End the turn rooted at `root` (its scope is `unit`, when it has one). `notify(text)`
         is told when Stop has to wait for something. Returns what it did, for the log."""
@@ -278,7 +390,21 @@ class Stopper:
         pacman, hooks = self._pacman_tree(first)
         busy = {}   # pacman still running after its long grace: left alone for good
         interrupted: set[int] = set()
-        if pacman:
+        if pacman and installing([p for p in pacman.values() if p.comm == "pacman"]):
+            # Not interrupted, and no reader is frozen: that would stall pacman's output.
+            held = self._shells_above(first, pacman)
+            self._signal(held, signal.SIGSTOP)
+            try:
+                if notify is not None:
+                    notify("Finishing the install first")
+                t0 = time.monotonic()
+                busy = self._wait_install(root, cg, first, self.pacman_grace)
+                out["waited"] = round(time.monotonic() - t0, 1)
+            finally:
+                # Killed, not interrupted: bash ignores a SIGINT once the command it waited for has ended well,
+                # and would go on to the next one of its line.
+                self._signal(held, signal.SIGKILL)
+        elif pacman:
             frozen = {pid: p for pid, p in first.items() if pid not in pacman and pid not in hooks}
             self._signal(frozen, signal.SIGSTOP)
             try:
@@ -296,13 +422,17 @@ class Stopper:
         spare = set(busy)
         if busy:
             spare |= set(pacman) | set(hooks)
-        targets = {pid: p for pid, p in self.members(root, cg, root, roots=first).items() if pid not in spare}
+        found = self.members(root, cg, root, roots=first)
+        spare |= self._spared(found)      # one that began meanwhile
+        targets = {pid: p for pid, p in found.items() if pid not in spare}
         # 1. SIGINT: the CLI saves its conversation, sudo relays it.
         self._signal({pid: p for pid, p in targets.items() if pid not in interrupted}, signal.SIGINT, relayed=True)
         left = self._wait(targets, self.grace)
         # Anything that started meanwhile belongs to the turn too, even if its parent is gone.
         now = self.members(root, cg, root, roots=list(first) + list(targets))
-        left.update({pid: p for pid, p in now.items() if pid not in targets and pid not in spare})
+        spare |= self._spared(now)
+        left.update({pid: p for pid, p in now.items() if pid not in targets})
+        left = {pid: p for pid, p in left.items() if pid not in spare}
         # 2. SIGTERM, then 3. SIGKILL for whatever is still there.
         killed = {}
         if left:

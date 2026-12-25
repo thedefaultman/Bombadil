@@ -66,6 +66,10 @@ def has_install_section(path: Path) -> bool:
     return bool(re.search(r"^\[Install\]", path.read_text(), re.M))
 
 
+# Listed to be turned on, and shipped by a package Bombadil depends on.
+OUTSIDE_UNITS = {"linux-modules-cleanup.service": "kernel-modules-hook"}
+
+
 def enable_list(kind: str) -> list[str]:
     lines = (PAYLOAD / f"usr/share/bombadil/enable.{kind}").read_text().splitlines()
     return [ln.strip() for ln in lines if ln.strip() and not ln.startswith("#")]
@@ -372,7 +376,10 @@ def test_the_enable_lists_name_units_that_exist_have_an_install_section_and_leav
         names = enable_list(kind)
         assert names and len(names) == len(set(names)), kind
         for name in names:
-            assert re.fullmatch(r"[\w@.-]+\.service", name), name
+            assert re.fullmatch(r"[\w@.-]+\.(service|timer)", name), name
+            if name in OUTSIDE_UNITS:
+                assert OUTSIDE_UNITS[name] in pkgbuild_depends(), name
+                continue
             unit = UNITS / kind / name
             assert unit.is_file(), f"{name} is listed but there is no {kind} unit of that name"
             assert has_install_section(unit), f"{name} has no [Install] section, so enabling it does nothing"
@@ -382,8 +389,9 @@ def test_the_enable_lists_name_units_that_exist_have_an_install_section_and_leav
     assert not [n for n in ("bombadil-agentd", "bombadil-shell") if has_install_section(UNITS / "user" / f"{n}.service")]
     # And the other way round: a unit with an [Install] section that nobody lists would never be turned on.
     for kind in ("system", "user"):
-        wanted = sorted(p.name for p in (UNITS / kind).glob("*.service") if has_install_section(p))
-        assert wanted == sorted(enable_list(kind)), kind
+        wanted = sorted(p.name for unit in ("*.service", "*.timer") for p in (UNITS / kind).glob(unit)
+                        if has_install_section(p))
+        assert wanted == sorted(set(enable_list(kind)) - set(OUTSIDE_UNITS)), kind
     # The image keeps only its own two units and their links; none of the package's.
     assert not [p for p in (AIROOTFS / "etc/systemd").rglob("bombadil-*") if p.name not in ("bombadil-live.service",)]
 
@@ -804,7 +812,7 @@ def test_a_unit_that_would_not_enable_stays_out_of_the_ledger_and_the_transactio
     assert r.stdout.strip() == "rc=0"
     assert r.stderr.strip().splitlines() == ["bombadil: could not enable bombadil-mail.service (user); it stays off"]
     ledger = (root / "var/lib/bombadil/enabled-units").read_text().splitlines()
-    assert "user bombadil-mail.service" not in ledger and len(ledger) == 5
+    assert "user bombadil-mail.service" not in ledger and len(ledger) == 7
     # The others were not held up by it, and the next upgrade tries it again.
     assert "--global enable bombadil-browserd.service" in calls(tmp_path)
     env["SYSTEMCTL_FAIL"] = ""

@@ -32,7 +32,7 @@ The only bind file on `main` is `share/hypr/bombadil.lua`, and it has no `hl.bin
 | `Enter` | The pill's field | `pillState.submit(text)`. When it returns true the field is cleared and the keyboard goes back. A blank line, or one typed while the bar is not connected, sends nothing: the field and the keyboard stay, and the second case says `Not connected to the agent yet.`. A blank line also puts a greeting away (`dismissWelcome`). With the name card up, a line that is sent first skips the card (`personaSkip`: agentd keeps the defaults it saved) | `shell/shell.qml:775-782`, `shell/PillState.qml:805-842` |
 | `Esc` with the Widgets card up, before any other `Esc` row | The pill's field | `closeWidgets()` puts the card away and `release()` gives the keyboard back. It does not stop a turn: the words `widgets` do not wait for a turn, so the card can be up while one runs, and a second `Esc` stops it | `shell/shell.qml:806` |
 | `Esc` with a Noticed card a click kept up, before stopping a turn | The pill's field | Puts that card away and does nothing else with the press. The keyboard goes back when the field is empty, and stays with the field when text is typed. A card the pointer only peeks is not the pill's: it goes when the pointer leaves | `shell/shell.qml` (`onEscapePressed`), `shell/LoopState.qml` (`esc`) |
-| `Esc` while a turn runs, from the moment `Enter` shows `On it`, or while a sign-in is under way | The pill's field | `pillState.stop()` sends `stop`; the line reads `Stopping` and the pill keeps the keyboard | `shell/shell.qml:805, 807`, `shell/PillState.qml:131, 877-881` |
+| `Esc` while a turn runs, from the moment `Enter` shows `On it`, or while a sign-in is under way | The pill's field | `pillState.stop()` sends `stop`; the line reads `Stopping` and the pill keeps the keyboard. While an update installs, the line says it finishes the install first and the update goes on ([updates](../architecture/updates.md#stop-cannot-reach-the-install)) | `shell/shell.qml:805, 807`, `shell/PillState.qml:131, 877-881` |
 | `Esc` with nothing to stop and the AI card open | The pill's field | `closeAi()` puts the card away and `release()` gives the keyboard back. Typing in the field puts the card away too | `shell/shell.qml:786, 808`, `shell/PillState.qml:923` |
 | `Esc` with text typed, nothing to stop and no AI card | The pill's field | Clears the text | `shell/shell.qml:809` |
 | `Esc` with an empty field, nothing to stop and no AI card | The pill's field | `dismiss()` puts the line and the picture or card away, `dismissWelcome()` puts a greeting away, `closeDetails()` sends `close_details` so the drawer closes, and `release()` gives the keyboard back | `shell/shell.qml:810`, `shell/PillState.qml:569-571, 945, 964-967` |
@@ -680,14 +680,15 @@ agentd answers these without a model. A typed line is lowercased, its whitespace
 7. `pause` or `resume` and a provider name or `the ai` (400-405).
 8. A core command (406-410).
 9. A coding-session word: a project, a session, `claude|codex|shell <project> [role]`, `end ...`, or a phrase that lists the sessions. Tried only when agentd hands over its sessions (`dev.Dev`), and not when the text is one of Bombadil's own fixed words (a model word, a brain word, a Tips word, a Mail word or a panel word, with or without an open, close or hide verb: `_fixed_word`, 356-366) (411-414).
-10. A model word (415-417).
-11. A brain word (418-420).
-12. A Tips word, the whole line and no other: `tips`, `the tips`, `open tips`, `show tips`, `open the tips`, `show the tips`, `what can you do`, `what can I ask` or `help` (421-423, the words at 76-84).
-13. An Autopilot word, the whole line: `autopilot`, `what are you watching`, `what runs on its own`, `promises`, `reminders`, `watchers` and their variants (`AUTOPILOT_COMMANDS`). Before it, right after the core commands of step 8, comes `pause`, `resume`, `stop`, `forget`, `cancel` or `stop watching` with the whole name of a promise or a watcher (`_kept_action`).
-14. The words of messages and connections: `connect <service>`, and the words that open the unread messages or `Connected here`, bare, with `the` before them or after an open verb (`_connect_action`, 450-463) (424-426).
-15. Each of the open, close and hide verbs, then no verb (427-446). For each, the Mail words come first, then an app, then a panel, then (open only) a utility command, then `noticed` (open and hide, not close).
-16. A widget with a verb: `open`, `show` or `bring up`, `close`, `hide` or `put away`, or `keep`. A line that ends in `?` skips this step (447). The `open` verbs skip `tips`, whose open words are step 12's (`APP_WIDGETS`, 170-174, 495).
-17. A word the person made from an offer in Noticed (`words.toml`), the whole line and no other. It comes last, so a word can never take a name the launcher already knows (`_word_action`).
+10. An update word, the whole line and no other: `update`, `update now`, `update everything`, `update all`, or `updates`, `check for updates`, `check updates`, `show updates`, `any updates`, unless an app has exactly that title. `update?` goes to the agent (`UPDATE_WORDS`, `src/bombadil/launcher.py`).
+11. A model word (415-417).
+12. A brain word (418-420).
+13. A Tips word, the whole line and no other: `tips`, `the tips`, `open tips`, `show tips`, `open the tips`, `show the tips`, `what can you do`, `what can I ask` or `help` (421-423, the words at 76-84).
+14. An Autopilot word, the whole line: `autopilot`, `what are you watching`, `what runs on its own`, `promises`, `reminders`, `watchers` and their variants (`AUTOPILOT_COMMANDS`). Before it, right after the core commands of step 8, comes `pause`, `resume`, `stop`, `forget`, `cancel` or `stop watching` with the whole name of a promise or a watcher (`_kept_action`).
+15. The words of messages and connections: `connect <service>`, and the words that open the unread messages or `Connected here`, bare, with `the` before them or after an open verb (`_connect_action`, 450-463) (424-426).
+16. Each of the open, close and hide verbs, then no verb (427-446). For each, the Mail words come first, then an app, then a panel, then (open only) a utility command, then `noticed` (open and hide, not close).
+17. A widget with a verb: `open`, `show` or `bring up`, `close`, `hide` or `put away`, or `keep`. A line that ends in `?` skips this step (447). The `open` verbs skip `tips`, whose open words are step 12's (`APP_WIDGETS`, 170-174, 495).
+18. A word the person made from an offer in Noticed (`words.toml`), the whole line and no other. It comes last, so a word can never take a name the launcher already knows (`_word_action`).
 
 Core commands, checked before app names:
 
@@ -703,6 +704,8 @@ Core commands, checked before app names:
 | `lock`, `lock screen`, `lock the screen` | Runs `hyprlock`, or says it is not installed | `src/bombadil/launcher.py:58, 1129-1134` |
 | `restart`, `reboot`, `restart the computer` | `systemctl reboot`, after ending the running turn and holding the queue. `restart?` goes to the agent | `src/bombadil/launcher.py:59, 408-409, 1136-1138` |
 | `shut down`, `shutdown`, `power off`, `poweroff` | `systemctl poweroff`, handled as `restart` is. `shutdown?` goes to the agent | `src/bombadil/launcher.py:60, 408-409, 1140-1142` |
+| `update`, `update now`, `update everything`, `update all` | Starts the update as a turn, with no model ([updates](../architecture/updates.md)); a second one says `An update is already running.` | `src/bombadil/launcher.py`, `src/bombadil/agentd.py` |
+| `updates`, `check for updates`, `check updates`, `show updates`, `any updates` | Draws the card of what waits to be updated, from the last quiet look; a look over an hour old is made again first (`Looking for updates`) | `src/bombadil/launcher.py`, `src/bombadil/agentd.py` (`_updates_card`) |
 
 Other words, in the order they are tried:
 

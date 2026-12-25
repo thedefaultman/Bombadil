@@ -453,7 +453,7 @@ Every mode runs the common checks. The catalogue, with every check name, is in
   `pacman -U` takes an unsigned local file under Arch's default `LocalFileSigLevel`, and it takes a fraction of a second where it
   was run in a container, so it is in every mode, the stick's included; the check's comment says to leave it to `tests/repo/e2e.sh`
   if a VM ever shows it taking over ten seconds). The smoke prints two `NOTE` lines for them: the keys the image trusts, and what the
-  refusal check saw, with how long it took. The six units the
+  refusal check saw, with how long it took. The eight units the
   package turns on are in the ledger and enabled (the two that Hyprland starts read `static`), greetd runs the config the
   package owns, os-release has `LOGO=bombadil`, `/etc/environment` points `BROWSER` at `/usr/bin`, the sudoers file is mode
   0440, and the home's `hyprland.lua` loads Bombadil's part, Hyprland has its binds and reports no config errors.
@@ -590,7 +590,7 @@ Every mode runs the common checks. The catalogue, with every check name, is in
   leaves the link in `/etc/systemd/user` where it is and says so, so it would not test that an update leaves a turned-off
   unit off.
 - **The restore point comes before the turn-off.** The undo then brings the unit back on, and the second boot's
-  `package-*` checks find all six units enabled again.
+  `package-*` checks find all eight units enabled again.
 
 > **Warning: entries 03, 04 and 06 erase a disk without asking, and entry 05 replaces a system.** Entries 03 and 06 run
 > `bombadil-install /dev/vda --yes` and entry 04 `bombadil-install --plan` on `/dev/vda`: each wipes and formats the

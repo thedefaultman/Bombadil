@@ -3,3 +3,7 @@
 bombadil-brain-watch.service
 bombadil-connect.service
 bombadil-smoke.service
+# Looks for updates and fetches them; installs nothing (docs/architecture/updates.md).
+bombadil-updates-check.timer
+# kernel-modules-hook's: clears the modules it keeps for the running kernel after an update, at the next start.
+linux-modules-cleanup.service
