@@ -11,6 +11,7 @@ import os
 import shutil
 import subprocess
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 SNAPPER_CONFIGS = Path("/etc/snapper/configs")
@@ -20,6 +21,7 @@ SNAPPER_CONFIGS = Path("/etc/snapper/configs")
 class Snapshot:
     number: int
     description: str
+    at: float | None = None      # when it was taken, when snapper says
 
 
 def label_from_hook(text: str, where: str = "remote") -> str:
@@ -31,6 +33,14 @@ def label_from_hook(text: str, where: str = "remote") -> str:
         prompt = ""
     prompt = " ".join(prompt.split())
     return f"turn: {where}: {prompt[:60]}".rstrip(": ") if prompt else f"turn: {where}"
+
+
+def _when(date) -> float | None:
+    """snapper's date, which is this machine's time: "2026-12-24 22:00:07"."""
+    try:
+        return datetime.fromisoformat(date).timestamp()
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
 
 
 class Snapshots:
@@ -62,7 +72,7 @@ class Snapshots:
             return []
         data = json.loads(self._snapper("list"))
         rows = data.get(self.config_name, [])
-        snaps = [Snapshot(r["number"], r.get("description", "")) for r in rows if r["number"] != 0]
+        snaps = [Snapshot(r["number"], r.get("description", ""), _when(r.get("date"))) for r in rows if r["number"] != 0]
         return snaps[-limit:]
 
     def rollback(self, number: int) -> bool:

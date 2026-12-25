@@ -21,9 +21,11 @@
   bombadil dev next                    bring the next session waiting for you to the front
   bombadil dev why <key>               the last screen of a session that stopped
   bombadil dev run <key> [--resume]    (inside a session's pane) run its tool
-  bombadil autopilot [list]            what runs on its own: promises, watchers and background jobs
+  bombadil autopilot [list]            what runs on its own: routines, promises, watchers, background jobs, upkeep
   bombadil autopilot show NAME         what one of them does: your words, its check, and what that last found
   bombadil autopilot pause|resume|stop NAME
+  bombadil autopilot run NAME          run a routine now
+  bombadil autopilot hold|release      no routine and no upkeep starts until release
   bombadil autopilot fire NAME         (its systemd unit runs this) it came true: tell agentd
   bombadil brain [status]              what the brain knows, and whether it sees every save
   bombadil brain why PATH              who made a file, and when
@@ -830,6 +832,7 @@ def autopilot(args: list[str]) -> int:
     from bombadil import autopilot as pilot
     from bombadil.jobs import Jobs
     from bombadil.standing import Standing, StandingError
+    from bombadil.upkeep import Upkeep, UpkeepError, is_unit
     sub, rest = (args[0], " ".join(args[1:])) if args else ("list", "")
     kept = Standing()
     if sub == "fire" and rest:
@@ -839,26 +842,51 @@ def autopilot(args: list[str]) -> int:
         send({"type": "standing-fire"})   # agentd not running is no failure: it reads the folders when it starts
         return 0
     if sub == "list" and not rest:
-        print(pilot.as_text(pilot.rows_of(kept.items(), kept.next_times(), Jobs().snapshot()["jobs"], time.time())))
+        held = kept.held()
+        print(pilot.as_text(pilot.rows_of(kept.items(), kept.next_times(), Jobs().snapshot()["jobs"], time.time(),
+                                          Upkeep().units(held and held["care"] or ()), held["at"] if held else None)))
         return 0
-    if sub not in ("show", "pause", "resume", "stop") or not rest:
+    if sub in ("hold", "release") and not rest:
+        ok, text = pilot.hold(kept, Upkeep(), sub == "hold")
+        print(text)
+        send({"type": "standing-fire"})
+        return 0 if ok else 1
+    if sub not in ("show", "pause", "resume", "stop", "run") or not rest:
         print(__doc__)
         return 2
-    found = kept.find(rest)
+    found = pilot.find(kept, Upkeep(), rest)
     if len(found) != 1:
-        print("Which one: " + ", ".join(i.name for i in found) + "?" if found else
+        print("Which one: " + ", ".join(found) + "?" if found else
               f"Nothing in Autopilot is called {rest}.", file=sys.stderr)
         return 1
+    name = found[0]
     if sub == "show":
-        print(pilot.details(kept, found[0], time.time()))
+        print(pilot.upkeep_details(Upkeep(), name) if is_unit(name) else
+              pilot.details(kept, kept.get(name), time.time()))
         watch.wait_for_key()
         return 0
+    if sub == "run":
+        try:
+            item = kept.ask_now(name)
+        except StandingError as e:
+            print(e, file=sys.stderr)
+            return 1
+        if item is None:
+            print("Only a routine can be run.", file=sys.stderr)
+            return 1
+        send({"type": "standing-fire"})
+        print(pilot.runs_now(item))
+        return 0
     try:
-        {"pause": kept.pause, "resume": kept.resume, "stop": kept.remove}[sub](found[0].name)
-    except StandingError as e:
+        if is_unit(name):
+            print(pilot.act_unit(kept, Upkeep(), name, sub))
+            return 0
+        item = {"pause": kept.pause, "resume": kept.resume, "stop": kept.remove}[sub](name)
+    except (StandingError, UpkeepError) as e:
         print(e, file=sys.stderr)
         return 1
-    print({"pause": "Paused", "resume": "Resumed", "stop": "Stopped"}[sub] + f": {found[0].title}.")
+    send({"type": "standing-fire"})       # what agentd says about it may be over
+    print({"pause": "Paused", "resume": "Resumed", "stop": "Stopped"}[sub] + f": {item.title if item else name}.")
     return 0
 
 

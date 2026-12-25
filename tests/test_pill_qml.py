@@ -226,6 +226,96 @@ def test_a_turn_streams_its_steps_and_closes_with_undo(bar):
     bar.snap("3-closing-with-undo")
 
 
+KEPT = {"name": "routine-clear-old-installers", "title": "Clear old installers", "when": "Every night at 22:00"}
+
+
+def _kept(bar, *kept, **extra):
+    bar.send(kind="turn_start", turn=1, prompt="every night, clear old installers")
+    bar.send(kind="result", turn=1, ok=True, text="Two went to the trash. I'll do this every night at 22:00.")
+    feed(bar, type="event", kind="turn_end", turn=1, seconds=9, stopped=False, kept=list(kept), **extra)
+
+
+def test_what_a_turn_kept_is_a_chip_beside_its_last_line(bar):
+    _kept(bar, KEPT)
+    assert bar.shown("keptChip") and bar.text("keptWords") == "Clear old installers · Every night at 22:00"
+    assert not bar.shown("undoButton") and not bar.shown("detailsButton")       # nothing to take back
+    bar.snap("closing-with-kept")
+    bar.click("keptStop")
+    assert bar.sent[-1] == {"type": "card_action", "card": "autopilot", "row": KEPT["name"], "action": "stop"}
+    assert not bar.shown("keptChip") and not bar.shown("closingRow")
+    _kept(bar, KEPT, changed=True, summary="Changed it.")
+    assert bar.shown("keptChip") and bar.shown("undoButton") and bar.shown("detailsButton")
+    bar.snap("closing-with-kept-and-undo")
+    bar.click("undoButton")                     # undoing the turn takes what it kept back as well
+    assert not bar.shown("keptChip")
+
+
+def test_the_chip_slides_into_the_dot_and_is_gone(bar):
+    _kept(bar, KEPT, None, {"name": 3}, "x")
+    assert len(bar.items("keptChip")) == 1
+    bar.pill.setProperty("keptAt", time.time() * 1000 - 60_000)
+    bar.pump(0.7)
+    assert not bar.shown("keptChip") and not bar.shown("closingRow") and "every night" in bar.text()
+    _kept(bar, KEPT)
+    bar.send(kind="turn_start", turn=2, prompt="next")
+    assert not bar.shown("keptChip")
+
+
+TEA = {"name": "promise-the-iso-is-done", "title": "The ISO is done", "when": "Once it is so"}
+
+
+LONG = {**KEPT, "title": "Clear old installers out of the folder Downloads"}
+
+
+@pytest.mark.parametrize("width", [380, 421, 480, 560, 640, 720, 820])
+@pytest.mark.parametrize("item", [KEPT, LONG])
+def test_a_chip_leaves_room_for_undo_and_details_and_the_warning(bar, width, item):
+    bar.win.setProperty("width", width)
+    _kept(bar, item, changed=True, irreversible=True, summary="Deleted 3 files.")
+    bar.pump(0.1)
+    line = bar.item("statusLine")
+    for b in [*bar.items("keptStop"), *bar.items("undoButton"), *bar.items("detailsButton")]:
+        x = b.mapToItem(line, QtCore.QPointF(0, 0)).x()
+        assert x + b.width() <= line.width() - 10
+    assert bar.items("keptWords")[0].width() > 60
+
+
+@pytest.mark.parametrize("width, changed", [(820, True), (380, True), (380, False), (820, False)])
+def test_two_chips_and_the_buttons_all_stay_in_the_pill(bar, width, changed):
+    bar.win.setProperty("width", width)
+    _kept(bar, KEPT, TEA, changed=changed, summary="Changed it." if changed else "")
+    bar.pump(0.1)
+    line = bar.item("statusLine")
+    inside = [*bar.items("keptStop"), *bar.items("undoButton"), *bar.items("detailsButton")]
+    assert len(inside) == (4 if changed else 2)
+    boxes = []
+    for b in inside:
+        at = b.mapToItem(line, QtCore.QPointF(0, 0))
+        assert at.x() >= 0 and at.x() + b.width() <= line.width() - 10 and at.y() + b.height() <= line.height() + 0.5
+        boxes.append(QtCore.QRectF(at.x(), at.y(), b.width(), b.height()))
+    assert not any(a.intersects(b) for i, a in enumerate(boxes) for b in boxes[i + 1:])
+    assert all(w.width() > 60 for w in bar.items("keptWords"))
+    bar.snap(f"closing-with-two-kept-{width}{'-and-undo' if changed else ''}")
+
+
+def test_two_chips_leave_together_and_do_not_come_back(bar):
+    _kept(bar, KEPT, TEA)
+    assert len(bar.items("keptChip")) == 2
+    bar.pill.setProperty("keptAt", time.time() * 1000 - 60_000)
+    bar.pump(0.2)
+    seen = []
+    for _ in range(40):
+        bar.pump(0.02)
+        seen.append([c.opacity() for c in bar.items("keptChip")])
+    assert seen[-1] == []
+    # Only ever less of them, and never one that is back after the other went.
+    sums = [sum(s) for s in seen]
+    assert sums == sorted(sums, reverse=True) and not any(len(s) == 1 for s in seen)
+    _kept(bar, KEPT, TEA)
+    bar.click("keptStop")                        # one that is stopped leaves the other where it is
+    assert len(bar.items("keptChip")) == 1
+
+
 def test_the_bars_text_is_set_in_the_themes_family(bar):
     # Every Text the bar draws, in every state that shows one: the theme's family, not whatever
     # fontconfig calls "sans". (The source check is tests/test_theme.py.)

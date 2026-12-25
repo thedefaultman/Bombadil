@@ -1735,7 +1735,8 @@ inject({"type": "away", "since": time.time() - 3600, "count": 7, "why": "since 0
              "tone": "sessions", "button": "Open"},
             {"key": "job:0a0b0c", "kind": "dot", "title": "Build the image", "sub": "no network", "tone": "red",
              "button": "Why?"},
-            {"key": "turn:5", "kind": "dot", "title": "tidy the notes", "sub": "at 09:05", "tone": "ok", "button": ""},
+            {"key": "turn:5", "kind": "dot", "title": "Clear old installers", "sub": "Removed 3 old packages.",
+             "tone": "machine", "button": "Undo"},
             {"key": "more", "kind": "plain", "title": "and 3 more", "sub": "", "tone": "you", "button": ""}]})
 time.sleep(1.5)
 st = desk_state()
@@ -1747,14 +1748,73 @@ check("a card of five rows is drawn in full, and its chip would say seven things
       and aw["strip"]["text"] == "back · 7 things", (st.get("faces"), slot, aw.get("strip")))
 box = (slot.get("x", 0), slot.get("y", 0), slot.get("w", 0), slot.get("h", 0))
 dots = {name: region_pixels("49-desk-away-rows", box, colour) for name, colour in
-        (("red", "#d05555"), ("blue", "#5b9bd5"), ("green", "#5fb36b"))}
-check("it draws a dot in each colour, and a button on the two rows that have one",
-      dots["red"] > 100 and dots["blue"] > 40 and dots["green"] > 20, dots)
+        (("red", "#d05555"), ("blue", "#5b9bd5"), ("orange", "#d97757"))}
+check("it draws a dot in each colour, and a button on the three rows that have one",
+      dots["red"] > 100 and dots["blue"] > 40 and dots["orange"] > 20
+      and [r["button"] for r in aw["rows"]] == ["", "Open", "Why?", "Undo", ""], (dots, aw.get("rows")))
 inject({"type": "away", "since": 0, "count": 0, "why": "", "rows": []})
 time.sleep(0.8)
 st = desk_state()
 check("and agentd saying there is none takes it away", st["faces"]["away"] == "hidden" and st.get("away") is None,
       st.get("faces"))
+
+# 13b. A routine: its unit and folder are what the set_routine tool leaves (there is no systemd here, so its time does
+# not come by itself: "run <name>" makes it due). The real agentd runs it as a turn, the Away card says how it went,
+# the word "autopilot" lists it, and the chip of something a turn kept (injected) slides away by itself.
+sys.path.insert(0, str(REPO / "src"))
+from bombadil.standing import Standing  # noqa: E402
+
+
+def no_systemd(argv, **kw):
+    """systemctl that does as it is told, and systemd-analyze for every night at ten."""
+    days = "".join(f"  Iter. #{n}: Thu 2026-01-{n:02} 22:00:00 UTC\n" for n in range(1, 13))
+    return subprocess.CompletedProcess(argv, 0, f"Normalized form: *-*-* 22:00:00\n{days}"
+                                       if argv[0] == "systemd-analyze" else "", "")
+
+
+registry = Standing(runner=no_systemd)
+registry.add_routine("Tidy the downloads", "*-*-* 22:00", run="echo gone > ~/tidied; echo Threw away 3 installers.",
+                     words="every night, throw away old installers")
+before = api_requests()
+summon()
+typ("run tidy the downloads")
+n = mark()
+key("Return")
+began = wait(ev("turn_start"), 15, n)
+ended = wait(ev("turn_end"), 30, n)
+key("Escape")
+check("run and a routine's name runs it as a turn called by its title, with no model", began and ended
+      and began.get("prompt") == "Tidy the downloads" and not ended.get("stopped") and api_requests() == before
+      and (Path.home() / "tidied").read_text() == "gone\n", (began, ended))
+until(lambda: registry.get("routine-tidy-the-downloads").ok is not None, 10)
+row = registry.get("routine-tidy-the-downloads")
+check("how it went is kept beside it, and it waits for its next time", row.ok is True and not row.fails
+      and "routine-tidy-the-downloads" not in registry.due(), row)
+summon()
+typ("show away")
+n = mark()
+key("Return")
+wait(ev("local", phase="done"), 10, n)
+key("Escape")
+time.sleep(1.5)
+st = desk_state()
+shot("49b-desk-away-routine")
+rows = (st.get("away") or {}).get("rows", [])
+check("the Away card names the routine and says how it ended", any(
+    r["title"] == "Tidy the downloads" and r["sub"] for r in rows), rows)
+summon()
+typ("autopilot")
+n = mark()
+key("Return")
+listed = wait(lambda m: m.get("type") == "card" and (m.get("card") or {}).get("id") == "autopilot", 15, n)
+time.sleep(1.5)
+shot("49c-autopilot-list")
+first = next(iter(((listed or {}).get("card") or {}).get("rows", [])), {})
+check("autopilot lists it under Routines, with Pause and Stop", first.get("title") == "Tidy the downloads"
+      and first.get("section") == "Routines" and [a["label"] for a in first.get("actions", [])] == ["Pause", "Stop"], first)
+key("Escape")
+registry.remove("routine-tidy-the-downloads")
+time.sleep(0.5)
 
 # 14. your desk: Keep, When needed, Off. A widget is kept on the desk at rest, comes up only with something to say
 # (the default) or is put away; agentd says which of the three each can be and keeps the choice in desk.toml, and the
@@ -1989,6 +2049,22 @@ for nid in (901, 902, 903):
     inject({"type": "notice_end", "id": nid})
 st = until_state(lambda st: not st.get("notices"))
 check("agentd ending them clears the line", not st.get("notices") and not st.get("noticeShown"), st.get("notices"))
+
+# What a turn kept in Autopilot stands beside its closing line, with Stop, and slides away by itself.
+inject({"type": "event", "kind": "turn_start", "turn": 990, "prompt": "every night, throw away old installers"})
+inject({"type": "event", "kind": "result", "turn": 990, "ok": True, "text": "Done. I'll do this every night at 22:00."})
+inject({"type": "event", "kind": "turn_end", "turn": 990, "seconds": 4.0, "summary": "", "changed": False,
+        "irreversible": False, "stopped": False, "line": "Done. I'll do this every night at 22:00.", "read": [],
+        "kept": [{"name": "routine-tidy", "title": "Throw away old installers", "when": "Every night at 22:00"}]})
+st = until_state(lambda st: st.get("kept"))
+time.sleep(0.8)
+shot("28b-what-a-turn-kept")
+check("what a turn kept is a chip beside its closing line", st.get("mode") == "closing"
+      and [k["name"] for k in st.get("kept", [])] == ["routine-tidy"], st)
+st = until_state(lambda st: st.get("kept") == [], 20)
+check("and it slides away by itself", st.get("kept") == [], st)
+key("Escape")
+until_state(lambda st: st.get("mode") == "idle", 15)
 
 # The fake's drip says Leo, Priya, then two senders nobody knows (no notice), and agentd's watch starts a few
 # seconds after the service: whichever of the two known senders comes first is the first notice.
