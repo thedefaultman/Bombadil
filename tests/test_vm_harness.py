@@ -1442,15 +1442,323 @@ def test_wsl_vm_builds_serves_and_refreshes_the_way_the_laptop_flow_is_documente
 
 def test_the_isos_key_names_every_script_that_the_iso_build_runs():
     # A commit that changes a script the ISO build runs must not reuse the last ISO. The scripts are the ones build-iso.sh
-    # (and build-package.sh, which it runs) call from scripts/, comments left out.
-    key = re.search(r"^iso_key\(\) \{.*\}$", WSL_VM.read_text(), re.M).group(0)
-    keyed = set(re.findall(r"\bHEAD:(scripts/[\w.-]+\.sh)\b", key))
+    # (and build-package.sh, which it runs) call from scripts/, in folders of it too, comments left out.
+    key = re.search(r"^iso_key\(\) \{.*\}$", WSL_VM.read_text(), re.MULTILINE).group(0)
+    keyed = set(re.findall(r"\bHEAD:([\w./-]+)", key))
     called = {"scripts/build-iso.sh"}
     for script in (BUILD_ISO, ROOT / "scripts/build-package.sh"):
         code = [ln for ln in script.read_text().splitlines() if not ln.lstrip().startswith("#")]
-        called |= set(re.findall(r"\$root/(scripts/[\w.-]+\.sh)\b", "\n".join(code)))
-    assert {"scripts/build-package.sh", "scripts/pacman-conf-with-repo.sh"} <= called, called
-    assert called - keyed == set(), sorted(called - keyed)
+        called |= set(re.findall(r"\$root/(scripts/[\w./-]+\.sh)\b", "\n".join(code)))
+    assert {
+        "scripts/build-package.sh",
+        "scripts/pacman-conf-with-repo.sh",
+        "scripts/release/dev-key.sh",
+        "scripts/release/verify-repo.sh",
+    } <= called, called
+    # A name in the key covers what is under it: scripts/release is the folder of the signing scripts.
+    uncovered = {c for c in called if not any(c == k or c.startswith(k + "/") for k in keyed)}
+    assert uncovered == set(), sorted(uncovered)
+
+
+def test_the_isos_key_covers_what_the_two_packages_and_their_signing_are_made_from():
+    key = re.search(r"^iso_key\(\) \{.*\}$", WSL_VM.read_text(), re.MULTILINE).group(0)
+    keyed = set(re.findall(r"\bHEAD:([\w./-]+)", key))
+    for path in (
+        "bin",
+        "src",
+        "shell",
+        "share",
+        "iso",
+        "install",
+        "scripts/build-package.sh",
+        "scripts/build-iso.sh",
+        "scripts/pacman-conf-with-repo.sh",
+        "scripts/release/make-signing-key.sh",
+        "scripts/release/dev-key.sh",
+        "scripts/release/verify-repo.sh",
+        "packaging/bombadil/PKGBUILD",
+        "packaging/bombadil-keyring/PKGBUILD",
+        "packaging/bombadil-keyring/bombadil-keyring.install",
+        "packaging/bombadil-keyring/revoked",
+    ):
+        assert (ROOT / path).exists(), path
+        assert any(path == k or path.startswith(k + "/") for k in keyed), path
+
+
+def wsl_function(name: str) -> str:
+    """One function of scripts/wsl-vm.sh as written: a one-liner, or up to the closing brace in the first column."""
+    lines = WSL_VM.read_text().splitlines()
+    for i, line in enumerate(lines):
+        if not line.startswith(f"{name}() {{"):
+            continue
+        if line.rstrip().endswith("}"):
+            return line + "\n"
+        end = lines.index("}", i)
+        return "\n".join(lines[i : end + 1]) + "\n"
+    raise AssertionError(f"no function {name} in scripts/wsl-vm.sh")
+
+
+STUB_DEV_KEY = r"""#!/usr/bin/env bash
+# Stands in for scripts/release/dev-key.sh: makes DIR/fingerprint once, and prints it.
+mkdir -p "$1"
+[[ -s "$1/fingerprint" ]] || head -c 20 /dev/urandom | od -An -tx1 | tr -d ' \n' | tr a-f A-F > "$1/fingerprint"
+cat "$1/fingerprint"
+"""
+STUB_BUILD_ISO = r"""#!/usr/bin/env bash
+# Stands in for scripts/build-iso.sh: says what it was given, and whether the key was there already.
+[[ -s "${BOMBADIL_DEV_KEY_DIR:-/none}/fingerprint" ]] && present=yes || present=no
+echo "key_dir=${BOMBADIL_DEV_KEY_DIR:-} key_present=$present test_entries=${BOMBADIL_TEST_ENTRIES:-} dev_server=${BOMBADIL_DEV_SERVER:-}" >> "$STUB/build-iso.calls"
+mkdir -p out; touch out/bombadil-2026.01.02-x86_64.iso
+"""
+STUB_BUILD_PACKAGE = r"""#!/usr/bin/env bash
+echo "repo=$1 key_dir=${BOMBADIL_DEV_KEY_DIR:-} dev_server=${BOMBADIL_DEV_SERVER:-}" >> "$STUB/build-package.calls"
+"""
+
+
+class WslTree:
+    """A git checkout with the paths scripts/wsl-vm.sh keys the ISO on, stand-ins for the scripts the builds run and an out/."""
+
+    def __init__(self, tmp_path: Path):
+        self.root = tmp_path
+        self.tree = tmp_path / "tree"
+        self.out = self.tree / "out"
+        self.signing = self.out / "dev-signing"
+        self.stub = tmp_path / "stub"
+        self.stub.mkdir()
+        for path in (
+            "bin/agentd",
+            "src/bombadil/x.py",
+            "shell/Bar.qml",
+            "share/a",
+            "iso/packages.x86_64",
+            "install/carry.list",
+            "packaging/bombadil/PKGBUILD",
+            "packaging/bombadil-keyring/PKGBUILD",
+            "packaging/bombadil-keyring/revoked",
+            "scripts/build-package.sh",
+            "scripts/pacman-conf-with-repo.sh",
+            "scripts/release/verify-repo.sh",
+            "docs/page.md",
+        ):
+            self.write(path, "first\n")
+        self.write("scripts/build-iso.sh", STUB_BUILD_ISO)
+        self.write("scripts/release/dev-key.sh", STUB_DEV_KEY, executable=True)
+        (self.tree / "scripts/build-iso.sh").chmod(0o755)
+        self.git("init", "-q")
+        self.commit("first")
+
+    def write(self, path: str, text: str, *, executable: bool = False):
+        f = self.tree / path
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(text)
+        if executable:
+            f.chmod(0o755)
+
+    def git(self, *args: str) -> str:
+        r = subprocess.run(
+            ["git", "-C", str(self.tree), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return r.stdout
+
+    def commit(self, message: str):
+        self.git("add", "-A", ":!out")
+        self.git("commit", "-q", "--allow-empty", "-m", message)
+
+    def run(self, functions: list[str], call: str, *, replace: dict[str, str] | None = None):
+        """The named functions of wsl-vm.sh, then CALL, in bash set as the script sets it, with the script's own variables."""
+        body = "".join(wsl_function(n) for n in functions)
+        for old, new in (replace or {}).items():
+            assert old in body, old
+            body = body.replace(old, new)
+        script = f"""set -euo pipefail
+tree={self.tree}; out=$tree/out; vm=$out/vm; disk=$out/bombadil.qcow2; signing=$out/dev-signing
+export BOMBADIL_DEV_KEY_DIR="$signing" STUB={self.stub}
+{body}
+{call}
+"""
+        return subprocess.run(
+            ["bash", "-c", script], capture_output=True, text=True, env=dict(os.environ), check=False
+        )
+
+    def builds(self) -> list[str]:
+        f = self.stub / "build-iso.calls"
+        return f.read_text().splitlines() if f.exists() else []
+
+    def build(self):
+        return self.run(
+            ["iso_key", "dev_key", "build"],
+            "build",
+            replace={"/var/tmp/bombadil-work": str(self.root / "work")},
+        )
+
+
+def test_the_iso_is_built_after_the_key_with_the_key_folder_and_reused_only_while_both_are_the_same(tmp_path):
+    t = WslTree(tmp_path)
+    r = t.build()
+    assert r.returncode == 0, r.stdout + r.stderr
+    fpr = (t.signing / "fingerprint").read_text().strip()
+    # The key was made before the image, in out/dev-signing, which the build is told (BOMBADIL_DEV_KEY_DIR) as the one place,
+    # and the image is a test one that lists the host of the VM.
+    assert t.builds() == [f"key_dir={t.signing} key_present=yes test_entries=1 dev_server=1"]
+    assert f"signed with the development key {fpr}" in r.stdout
+    assert (t.out / ".iso-signing").read_text().strip() == fpr and (t.out / ".iso-key").is_file()
+    # Nothing changed: the ISO is reused.
+    assert t.build().returncode == 0 and len(t.builds()) == 1
+    # A commit that touches only a page of the docs: reused. One that touches what the image or the signing is made of: not.
+    t.write("docs/page.md", "second\n")
+    t.commit("docs")
+    assert t.build().returncode == 0 and len(t.builds()) == 1
+    for n, path in enumerate(
+        (
+            "scripts/release/dev-key.sh",
+            "scripts/release/verify-repo.sh",
+            "scripts/build-package.sh",
+            "packaging/bombadil-keyring/PKGBUILD",
+            "packaging/bombadil-keyring/revoked",
+            "packaging/bombadil/PKGBUILD",
+            "scripts/build-iso.sh",
+            "scripts/pacman-conf-with-repo.sh",
+        ),
+        start=2,
+    ):
+        if path == "scripts/release/dev-key.sh":
+            t.write(path, STUB_DEV_KEY + f"# change {n}\n", executable=True)
+        elif path == "scripts/build-iso.sh":
+            t.write(path, STUB_BUILD_ISO + f"# change {n}\n")
+            (t.tree / path).chmod(0o755)
+        else:
+            t.write(path, f"change {n}\n")
+        t.commit(path)
+        assert t.build().returncode == 0 and len(t.builds()) == n, path
+    assert (t.signing / "fingerprint").read_text().strip() == fpr  # the key stayed through all of that
+
+
+def test_a_key_folder_that_was_removed_makes_a_new_key_and_the_iso_built_with_the_old_one_is_built_again(
+    tmp_path,
+):
+    t = WslTree(tmp_path)
+    assert t.build().returncode == 0
+    first = (t.signing / "fingerprint").read_text().strip()
+    shutil.rmtree(t.signing)
+    assert t.build().returncode == 0
+    second = (t.signing / "fingerprint").read_text().strip()
+    assert second != first and len(t.builds()) == 2
+    assert (t.out / ".iso-signing").read_text().strip() == second
+    # An ISO from before the key was recorded has no .iso-signing: it is built again too.
+    (t.out / ".iso-signing").unlink()
+    assert t.build().returncode == 0 and len(t.builds()) == 3
+
+
+def signing_problem_in(t: WslTree) -> subprocess.CompletedProcess:
+    return t.run(["signing_problem"], "signing_problem")
+
+
+def test_the_update_says_in_one_line_why_a_disk_would_refuse_it(tmp_path):
+    t = WslTree(tmp_path)
+    t.out.mkdir(exist_ok=True)
+    key = "A" * 40
+    # A disk installed before the repository was signed has no record of a key.
+    r = signing_problem_in(t)
+    assert r.returncode == 0 and r.stdout.count("\n") == 1 and "before the repository was signed" in r.stdout
+    assert "'refresh'" in r.stdout
+    # The disk trusts a key, and the folder that holds it was removed since: said so, and the disk's key is named.
+    (t.out / ".installed-signing").write_text(key + "\n")
+    r = signing_problem_in(t)
+    assert r.stdout.count("\n") == 1 and "removed" in r.stdout and key in r.stdout and "'refresh'" in r.stdout
+    # The folder is there with another key.
+    t.signing.mkdir()
+    (t.signing / "fingerprint").write_text("B" * 40 + "\n")
+    r = signing_problem_in(t)
+    assert r.stdout.count("\n") == 1 and "B" * 40 in r.stdout and key in r.stdout and "'refresh'" in r.stdout
+    # The same key: nothing to say.
+    (t.signing / "fingerprint").write_text(key + "\n")
+    r = signing_problem_in(t)
+    assert r.returncode == 0 and r.stdout == ""
+
+
+def update_in(t: WslTree) -> subprocess.CompletedProcess:
+    """update() of wsl-vm.sh on an installed disk (stand-ins for the VM, the web server and the window)."""
+    t.write("scripts/build-package.sh", STUB_BUILD_PACKAGE, executable=True)
+    t.commit("stand-in")
+    t.out.mkdir(exist_ok=True)
+    for name in (".installed", ".installed-packaged", "bombadil.qcow2"):
+        (t.out / name).write_text("x\n")
+    return t.run(
+        ["iso_key", "signing_problem", "update"],
+        'vm_running() { return 1; }\nrun() { echo "run $*"; }\npython3() { sleep 3; }\nupdate',
+        replace={"/var/tmp/bombadil-pkg-work": str(t.root / "pkgwork")},
+    )
+
+
+def test_update_signs_with_the_disks_key_or_stops_before_it_builds(tmp_path):
+    t = WslTree(tmp_path)
+    key = "C" * 40
+    t.signing.mkdir(parents=True)
+    (t.signing / "fingerprint").write_text(key + "\n")
+    # The disk's image was built with the key in the folder: the package is built with BOMBADIL_DEV_KEY_DIR at that folder,
+    # as a package for a test VM, and served.
+    (t.out).mkdir(exist_ok=True)
+    (t.out / ".installed-signing").write_text(key + "\n")
+    r = update_in(t)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert f"signed with the development key {key}" in r.stdout and "run --installed" in r.stdout
+    assert (t.stub / "build-package.calls").read_text().splitlines() == [
+        f"repo={t.out}/repo key_dir={t.signing} dev_server=1"
+    ]
+    # The key folder was removed since: one line, exit 1, nothing built.
+    (t.stub / "build-package.calls").unlink()
+    shutil.rmtree(t.signing)
+    r = update_in(t)
+    assert (
+        r.returncode == 1 and "removed" in r.stderr and "'refresh'" in r.stderr and r.stderr.count("\n") == 1
+    )
+    assert not (t.stub / "build-package.calls").exists() and "run" not in r.stdout
+    # A disk with no record of a key (installed before the repository was signed): the same.
+    t.signing.mkdir()
+    (t.signing / "fingerprint").write_text(key + "\n")
+    (t.out / ".installed-signing").unlink()
+    r = update_in(t)
+    assert r.returncode == 1 and "before the repository was signed" in r.stderr
+    assert not (t.stub / "build-package.calls").exists()
+
+
+def test_wsl_vm_keeps_one_development_key_for_the_image_and_for_the_packages_after_it():
+    text = WSL_VM.read_text()
+    code = "\n".join(ln for ln in text.splitlines() if not ln.lstrip().startswith("#"))
+    # The folder is under the checkout's out/, which a later checkout of a commit leaves, and every build here reads it from one place.
+    assert 'signing="$out/dev-signing"' in code and 'export BOMBADIL_DEV_KEY_DIR="$signing"' in code
+    # A release's settings in the shell do not sign a VM's builds.
+    unset = re.search(r"^unset (.*)$", code, re.MULTILINE).group(1).split()
+    assert {"BOMBADIL_RELEASE", "BOMBADIL_SIGN_KEY", "BOMBADIL_GNUPGHOME", "BOMBADIL_KEYRING_ASC"} <= set(
+        unset
+    )
+    # The key is made before the image is built, and the image's key is written down when it has been.
+    build = text[text.index("\nbuild() {") : text.index("\n}\n", text.index("\nbuild() {"))]
+    assert (
+        build.index("fpr=$(dev_key)")
+        < build.index("scripts/build-iso.sh")
+        < build.index('echo "$fpr" > "$out/.iso-signing"')
+    )
+    assert '"$(cat "$out/.iso-signing" 2>/dev/null)" == "$fpr"' in build
+    # Install and refresh record the key of the image they put on the disk; install forgets the old one first.
+    install = text[text.index("\ninstall() {") : text.index("\n}\n", text.index("\ninstall() {"))]
+    refresh = text[text.index("\nrefresh() {") : text.index("\n}\n", text.index("\nrefresh() {"))]
+    assert 'rm -f "$out/.installed" "$out/.installed-packaged" "$out/.installed-signing"' in install
+    for fn in (install, refresh):
+        assert 'cp "$out/.iso-signing" "$out/.installed-signing"' in fn
+    # update checks before it builds, and says it signs with the key.
+    update = text[text.index("\nupdate() {") : text.index("\n}\n", text.index("\nupdate() {"))]
+    assert update.index("signing_problem") < update.index("scripts/build-package.sh")
+    assert 'signed with the development key $(cat "$signing/fingerprint")' in update
+    # A plain start tells a person whose disk cannot take the update.
+    assert 'elif [[ -n "$(signing_problem)" ]]; then' in text
+    # No comment still says the old thing.
+    assert "trusted without a signature" not in text and "TrustAll" not in text
+    header = text.split("set -euo pipefail")[0]
+    assert "out/dev-signing" in header and "refresh" in header
 
 
 def test_the_installs_monitor_pin_is_a_line_of_the_persons_under_the_stub():
