@@ -122,6 +122,17 @@ Share my profile with everyone</label></form>""",
 <button aria-haspopup=dialog onclick="d.hidden = false">Share</button>
 <div role=dialog aria-label="Share the album" id=d hidden><button onclick="{SENT}">Share</button></div>""",
 
+    "/token": """<title>Token</title><h1>Tokens</h1><button onclick="d.hidden = false">New token</button>
+<div role=dialog aria-label="New token" id=d hidden><label>Note <input id=i></label>
+<button onclick="document.title = 'made'; e.textContent = 'example-token'">Create</button><p id=e></p>
+<button onclick="document.title = 'done'; d.hidden = true">Done</button></div>""",
+    "/poll": f"""<title>Poll</title><div role=dialog aria-label="New poll"><label>Question <input id=i></label>
+<button onclick="{SENT}">Create</button></div>""",
+    "/review": f"""<title>Review</title><form onsubmit="{SENT}; return false"><h2>Finish your review</h2>
+<textarea id=i aria-label=Summary></textarea><label><input type=radio name=r> Comment</label>
+<label><input type=radio name=r onchange="document.title = 'approve'"> Approve</label>
+<button>Submit review</button></form>""",
+
     # -- a form that asks one thing at a time --
     "/permit": """<title>Permit</title><main><form onsubmit="document.title = 'next'; return false">
 <fieldset><legend>Do you want to apply for a new permit?</legend>
@@ -452,6 +463,24 @@ def test_a_button_that_the_page_says_opens_a_dialog_is_pressed_and_the_one_in_it
     assert click(stage, 'button "Share"')["done"] is True
     inside = stage.look().partition("dialog")[2]
     yours(stage, stage.hand("click", ref=stage.ref('button "Share"', inside)), "Share")
+
+
+def test_a_token_is_made_from_start_to_end_and_a_poll_is_not(stage):
+    stage.open("/token")
+    click(stage, "New token")
+    write(stage, "for the backup")
+    assert click(stage, 'button "Create"')["done"] is True and title(stage) == "made"
+    assert click(stage, 'button "Done"')["done"] is True and title(stage) == "done"
+    stage.open("/poll")
+    write(stage, "Lunch on Friday")
+    yours(stage, click(stage, 'button "Create"'), "Create")
+
+
+def test_approve_is_ticked_over_a_button_that_is_the_persons(stage):
+    stage.open("/review")
+    write(stage, "Looks good")
+    assert click(stage, 'radio "Approve"')["done"] is True and title(stage) == "approve"
+    yours(stage, click(stage, 'button "Submit review"'), "Submit review")
 
 
 @pytest.mark.parametrize("path, first", [("/permit", 'radio "Yes"'), ("/howmuch", "")])

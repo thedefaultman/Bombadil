@@ -451,7 +451,8 @@ typing = "signin"
 #             whole name. One of more than one word counts also when the name goes on ("Share with my team").
 #   quiet     begin like an act and are none ("Sign in"). "post #" is Post with only a number after it.
 #   makes     acts that are none when what they make or change is one of `own`, the person's own things that nobody
-#             else hears of ("Create a new token", "Update my address")
+#             else hears of ("Create a new token", "Update my address"), or in a box that is called so: "New folder", and
+#             in it "Create". `new` is what may stand before the thing in the name of such a box.
 #   after     words that make a thing of the act before them when the name ends there ("Publish history")
 #   things    acts that are things too, and `about` what is said of a thing ("Order details", "Post title")
 #   turns     turn the act right before them round ("Dela inte")
@@ -512,11 +513,11 @@ acts = [
   "close with comment", "reopen pull request", "reopen merge request", "reopen issue", "reopen ticket",
   "reopen case", "resolve ticket", "resolve case", "escalate", "mark as resolved", "mark as solved",
   "attempt quiz", "re-attempt quiz", "start attempt", "start exam", "start the exam", "begin exam",
-  "begin the exam", "place hold", "place a hold",
+  "begin the exam", "post reply", "post a reply", "post comment", "post a comment",
 ]
 inside = [
-  "create", "reply", "respond", "comment", "add comment", "add a comment", "add reply", "save comment", "post reply",
-  "save and close", "save and exit", "update", "confirm", "done", "finish", "register", "enroll", "enrol", "request",
+  "create", "reply", "respond", "comment", "add comment", "add a comment", "add reply", "save comment",
+  "save and close", "update", "confirm", "done", "finish", "register", "enroll", "enrol", "request",
   "contact", "contact us", "get in touch", "enquire", "inquire", "ask", "ask a question", "report", "react",
   "forward", "start free trial", "start my free trial", "start your free trial", "start trial", "complete",
   "finalize", "finalise", "remind", "email", "message", "tip", "release", "claim", "schedule", "redeem",
@@ -536,11 +537,12 @@ yes = ["yes", "yep", "ok", "okay", "sure", "confirm", "continue", "proceed", "go
 onward = ["ok", "okay", "continue", "proceed"]
 final = ["submit", "resubmit", "publish", "transmit", "deploy", "delete", "erase", "send it", "send this", "send the",
          "send your", "send my", "pay it", "pay this", "sign it", "sign this", "sign the", "transfer it",
-         "transfer this", "share it", "share this", "post it", "post this", "book it", "book this", "order it",
+         "transfer this", "share it", "post it", "post this", "book it", "book this", "order it",
          "order this", "buy it", "buy this", "are you sure"]
 opens = ["send feedback", "submit feedback", "share feedback", "send us feedback", "submit a request", "submit request",
          "submit a ticket", "post a job", "post a question", "post an ad", "apply for a job", "share your feedback",
-         "share your thoughts", "submit a bug", "submit an issue"]
+         "share your thoughts", "submit a bug", "submit an issue", "pay someone new", "pay someone else",
+         "pay a new person", "pay a new payee", "pay new payee"]
 quiet = [
   "sign in", "sign up", "sign out", "sign on", "sign off", "sign into", "sign with google", "sign language", "order by",
   "order from oldest", "order from newest", "order of", "order #", "order form", "order again soon", "post by",
@@ -571,7 +573,7 @@ quiet = [
   "confirm selection", "confirm choice", "confirm choices", "confirm my choices", "confirm dates", "confirm filters",
   "done editing", "finish editing", "finish setup", "complete setup", "finish tour",
 ]
-makes = ["create", "update"]
+makes = ["create", "update", "confirm", "done", "finish"]
 own = ["token", "tokens", "access token", "personal access token", "api token", "auth token", "fine-grained token",
        "app token", "key", "api key", "access key", "secret key", "ssh key", "gpg key", "deploy key", "secret",
        "client secret", "app password", "password", "passphrase", "passkey", "account", "profile", "profile picture",
@@ -583,6 +585,7 @@ own = ["token", "tokens", "access token", "personal access token", "api token", 
        "duplicate", "spreadsheet", "presentation", "label", "tag", "category", "filter", "rule", "template",
        "signature", "shortcut", "bookmark", "collection", "view", "backup", "reminder", "alarm", "alert", "price alert",
        "job alert", "search alert"]
+new = ["create", "new", "add", "make", "generate", "edit", "change", "update", "rename", "save"]
 after = ["settings", "setting", "preferences", "history", "date", "options", "count", "counts", "stats", "statistics",
          "menu", "tracking", "tracker", "guidelines", "policy", "faq", "logo", "logos"]
 things = ["post", "order", "purchase", "book", "transfer", "call", "bid", "vote", "reserve", "comment", "message",
@@ -633,8 +636,8 @@ pages = ["book", "book now", "order", "order now", "buy", "buy now", "buy it now
          "make a transfer", "move money", "set up standing order", "set up a standing order", "set up direct debit",
          "set up a direct debit", "set up recurring payment", "set up a recurring payment", "reschedule", "rebook",
          "cash out", "pledge", "contribute", "file complaint", "file a complaint", "file claim", "file a claim",
-         "open dispute", "open a dispute", "open a case", "start return", "start a return", "place hold",
-         "place a hold"]
+         "open dispute", "open a dispute", "open a case", "start return", "start a return", "post reply",
+         "post a reply", "post comment", "post a comment"]
 menus = ["share", "invite", "assign", "repost", "retweet", "start call", "start a call", "start meeting", "comment",
          "reply", "forward", "report"]
 wares = ["book", "book now", "order", "order now", "buy", "buy now", "buy it now", "purchase", "pre-order", "preorder",
@@ -667,11 +670,12 @@ inside = ["erstellen", "anlegen", "antworten", "kommentieren", "kommentar hinzuf
 dialog = ["löschen", "entfernen"]
 yes = ["ja", "ok", "okay", "bestätigen", "weiter", "fortfahren"]
 onward = ["ok", "okay", "weiter", "fortfahren"]
-makes = ["erstellen", "anlegen", "aktualisieren"]
+makes = ["erstellen", "anlegen", "aktualisieren", "bestätigen", "fertig"]
 own = ["token", "zugriffstoken", "api-token", "schlüssel", "api-schlüssel", "ssh-schlüssel", "passwort", "kennwort",
        "konto", "profil", "profilbild", "adresse", "lieferadresse", "e-mail-adresse", "telefonnummer", "liste",
        "merkliste", "einkaufsliste", "playlist", "ordner", "unterordner", "datei", "dokument", "notiz", "entwurf",
        "kopie", "label", "tag", "filter", "regel", "vorlage", "signatur", "lesezeichen", "sammlung", "erinnerung"]
+new = ["neu", "neue", "neuer", "neues", "neuen", "erstellen", "anlegen", "bearbeiten"]
 final = ["absenden", "abschicken", "einreichen", "übermitteln", "veröffentlichen", "jetzt senden", "jetzt bezahlen",
          "jetzt zahlen", "jetzt kaufen", "jetzt bestellen", "jetzt überweisen", "löschen", "wirklich", "sicher"]
 quiet = ["teilen durch", "folgen #", "senden rückgängig", "ordnen nach", "speicherplatz freigeben",
@@ -719,11 +723,12 @@ inside = ["créer", "répondre", "commenter", "ajouter un commentaire", "enregis
 dialog = ["supprimer", "retirer", "effacer"]
 yes = ["oui", "ok", "d'accord", "confirmer", "continuer", "valider"]
 onward = ["ok", "continuer"]
-makes = ["créer", "mettre à jour"]
+makes = ["créer", "mettre à jour", "confirmer", "terminer", "valider"]
 own = ["jeton", "jeton d'accès", "clé", "clé api", "clé ssh", "mot de passe", "compte", "profil", "photo de profil",
        "adresse", "adresse e-mail", "numéro de téléphone", "liste", "liste d'envies", "playlist", "dossier",
        "sous-dossier", "fichier", "document", "note", "brouillon", "copie", "libellé", "étiquette", "filtre", "règle",
        "modèle", "signature", "favori", "collection", "rappel", "alerte"]
+new = ["nouveau", "nouvelle", "créer", "ajouter", "modifier"]
 final = ["soumettre", "publier", "envoyer maintenant", "envoyer votre", "envoyer la", "envoyer le", "envoyer ce",
          "envoyer cette", "l'envoyer", "payer maintenant", "supprimer", "sûr", "sûre", "vraiment"]
 quiet = ["suivre ma commande", "suivre mon colis", "suivre la commande", "suivre le colis", "suivre un colis",
@@ -769,11 +774,12 @@ inside = ["crear", "responder", "comentar", "añadir comentario", "guardar y cer
 dialog = ["eliminar", "borrar", "quitar"]
 yes = ["sí", "ok", "vale", "de acuerdo", "confirmar", "continuar", "aceptar"]
 onward = ["ok", "vale", "continuar"]
-makes = ["crear", "actualizar"]
+makes = ["crear", "actualizar", "confirmar", "listo"]
 own = ["token", "token de acceso", "clave", "clave api", "clave de api", "clave ssh", "contraseña", "cuenta", "perfil",
        "foto de perfil", "dirección", "correo electrónico", "número de teléfono", "lista", "lista de deseos",
        "lista de reproducción", "carpeta", "subcarpeta", "archivo", "documento", "nota", "borrador", "copia", "etiqueta",
        "filtro", "regla", "plantilla", "firma", "marcador", "colección", "recordatorio", "alerta"]
+new = ["nuevo", "nueva", "crear", "añadir", "editar"]
 final = ["publicar", "entregar", "enviar ahora", "enviarlo", "enviarla", "enviar su", "enviar tu", "enviar la",
          "enviar el", "enviar este", "enviar esta", "pagar ahora", "eliminar", "borrar", "seguro", "segura"]
 quiet = ["seguir comprando", "seguir leyendo", "seguir viendo", "seguir sin", "seguir editando", "seguir navegando",
@@ -1568,7 +1574,8 @@ without = ["job", "jobs", "resume", "cv", "application", "vacancy", "send", "pub
 [[fine]]
 what = "a panel that picks dates or a price"
 names = ["apply", "done", "ok", "update"]
-words = ["price range", "date range", "check-in", "check-out", "departure", "departing", "depart", "return date",
+words = ["price range", "date range", "choose dates", "choose your dates", "choose a date", "select dates",
+         "select your dates", "select a date", "pick dates", "pick a date", "check-in", "check-out", "departure", "departing", "depart", "return date",
          "travellers", "travelers", "passengers", "guests and rooms", "january", "february", "march", "april", "june",
          "july", "august", "september", "october", "november", "december"]
 without = ["job", "jobs", "resume", "cv", "application", "vacancy", "send", "publish", "post", "invite", "pay",
@@ -1587,6 +1594,7 @@ without = ["job", "jobs", "resume", "cv", "vacancy", "loan", "leave", "manager"]
 what = "how a page looks or reads"
 names = ["apply", "done", "ok"]
 words = ["appearance", "font size", "text size", "dark mode", "colour scheme", "color scheme", "display settings",
+         "display language", "interface language", "language and region", "language", "time zone", "theme",
          "view settings", "display options", "view options", "playback speed", "subtitles"]
 without = ["job", "jobs", "resume", "cv", "vacancy", "application", "loan", "leave", "manager", "send", "publish",
            "post", "invite", "share", "public", "visibility", "pay", "payment"]

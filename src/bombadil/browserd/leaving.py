@@ -319,7 +319,7 @@ class _Words:
         self.acts, self.inside, self.dialog = (_Phrases(phrases(k)) for k in ("acts", "inside", "dialog"))
         self.yes, self.leads, self.quiet = (_Phrases(phrases(k)) for k in ("yes", "leads", "quiet"))
         self.final = _Phrases(phrases("final"))
-        self.makes, self.own = frozenset(phrases("makes")), frozenset(phrases("own"))
+        self.makes, self.own, self.new = frozenset(phrases("makes")), _Phrases(phrases("own")), _Phrases(phrases("new"))
         self.opens, self.objects = _Phrases(phrases("opens")), _Phrases(phrases("objects"))
         self.numbered = frozenset(_phrase(p[:-1]) for p in spec.get("quiet", ()) if p.endswith("#"))
         self.after, self.about, self.turns, self.nots = (frozenset(w for p in phrases(k) for w in p)
@@ -355,7 +355,7 @@ class _Words:
         n = self.quiet.longest(words, i)
         if not where.inside:
             n = max(n, self.opens.longest(words, i))
-        if n < len(p) and p in self.makes:
+        if n < len(p) and p in self.makes and not where.page:
             n = self._is_own(words, i, p)
         if n >= len(p):
             return n
@@ -381,7 +381,17 @@ class _Words:
             thing = thing[len(thing) - thing[::-1].index(AND):] if AND in thing else thing
         while thing and thing[0] in _NEW:
             thing = thing[1:]
-        return (len(p) + len(rest)) * (thing in self.own)
+        return (len(p) + len(rest)) * (thing in self.own.all)
+
+    def names_own(self, parts: Parts, whole: bool) -> bool:
+        """Whether a box that is called this, or begins with it, is for one of the person's own things: "New folder",
+        "Edit your profile". "New file request" is not."""
+        words, i = self._and(parts[0]) if parts else (), 0
+        while i < len(words) and (n := self.new.longest(words, i) or (i > 0 and words[i] in _NEW)):
+            i += n
+        n = self.own.longest(words, i) if 0 < i < len(words) else 0
+        rest = words[i + n:]
+        return n > 0 and not (rest and (whole or rest[:1] in self.things))
 
     def _is_thing(self, p: Phrase, rest: Phrase) -> bool:
         """Whether what is after an act, to the end of the name, makes a thing of it: "Order history", "Post title"."""
@@ -769,6 +779,8 @@ class _Look:
     def __contains__(self, p: Phrase) -> bool:
         if self.t.popup and not self.t.submit and p in self._table._begins:
             return True                  # "Share" that opens a menu or a dialog: what is in there is judged by itself
+        if self.parts == (p,) and self.of_own is not None and p in self.of_own.makes:
+            return True                  # "Create" in a box called "New folder"
         return any(p in f.names and self._is_fine(f) for f in self._table._fine)
 
     def _is_fine(self, f: _Fine) -> bool:
@@ -776,6 +788,13 @@ class _Look:
         if f not in known:
             known[f] = f.is_here(self.around)
         return known[f]
+
+    @cached_property
+    def of_own(self) -> _Words | None:
+        """The language in which the box it is in is called after one of the person's own things."""
+        names = [str(n) for r, n in self.t.above if str(r).lower() in _DIALOGS and n]
+        called = _parts(names[0] if names else str(self.t.dialog or "").strip() or str(self.t.near or ""))
+        return next((w for w in self._table._langs if isinstance(w, _Words) and w.names_own(called, bool(names))), None)
 
     @cached_property
     def around(self) -> Parts:
@@ -977,6 +996,8 @@ class Table:
             return False
         if self._terms.anywhere(parts) or (t.list_box is not None and self._only_suggests(look)):
             return False
+        if ticked and t.form_button and self._pressed(t, t.form_button, submit=True):
+            return False                 # "Approve" over a "Submit review": that one is the person's
         where = replace(look.where, inside=False)
         for lang in langs:
             if any(len(p) > 1 and name[:len(p)] == p and lang._here(p, where) for p in lang.chosen):
@@ -1146,9 +1167,9 @@ class _Wrong(Exception):
     """What is wrong with the table: one plain sentence."""
 
 
-_LISTS = ("acts", "inside", "dialog", "yes", "onward", "final", "makes", "own", "opens", "opened", "pages", "menus", "money", "wares", "chosen", "quiet", "after",
+_LISTS = ("acts", "inside", "dialog", "yes", "onward", "final", "makes", "own", "new", "opens", "opened", "pages", "menus", "money", "wares", "chosen", "quiet", "after",
           "turns", "things", "about", "leads", "joins", "nots", "local", "objects", "tails", "codes")
-_ONLY_SPACED = ("onward", "final", "makes", "own", "opens", "opened", "menus", "objects", "things", "about", "turns", "leads", "nots", "local", "last")
+_ONLY_SPACED = ("onward", "final", "makes", "own", "new", "opens", "opened", "menus", "objects", "things", "about", "turns", "leads", "nots", "local", "last")
 _HOST = re.compile(r"(?:\*\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*(?:\.\*)?")
 _CODE = re.compile(r"[a-z]{2,3}")
 _BOX_LISTS = ("signin", "signin_paths", "code", "code_alone", "pay", "search", "search_buttons", "search_submits",

@@ -441,6 +441,11 @@ CLICKS = [
         ("Yes", "Do you want to apply for a new permit? Yes No", True),
         ("Confirm", "Do you want to apply for a new permit? Yes No", True),
         ("Continue", "Do you want to apply for a new permit? Continue Cancel", False))],
+    # A calendar and a card of settings that say no more than what they are, and a button that opens a form.
+    (button("Done", above=(("dialog", "Choose dates"), ("form", "")), dialog="> 3 5 Done", form=True), NOTHING),
+    (button("Apply", near="Language English Apply"), NOTHING),
+    (button("Save and exit", form=True, submit=True, form_writes=True, typed=True), NOTHING),
+    (button("Pay someone new"), NOTHING), (button("Pay someone new", form=True, submit=True), LEAVING),
     # A dot in a sum or an address ends no question, and the act is before it.
     (button("Yes", near="Send £12.50 to alex? Yes No"), LEAVING),
     (button("Yes", near="Forward or send this to alex@example.com? Yes No"), LEAVING),
@@ -744,6 +749,10 @@ CLICKS = [
     # A form with a button of its own waits for that. An answer in a list may still be sent by itself.
     (option("Send invoice to customer", form=True, form_button="Next"), NOTHING),
     (option("Decline", form=True, form_button="Next"), LEAVING),
+    # What is ticked over a button that is the person's waits for that button.
+    (tick("Approve", "radio", form=True, form_button="Submit review"), NOTHING),
+    (tick("Approve", "radio", form=True, form_button="Next"), LEAVING),
+    (option("Decline", form=True, form_button="Submit"), LEAVING),
     # What a box for searching suggests is looked for, unless it is a list of commands.
     (option("Send invoice", list_box=SEARCHES), NOTHING),
     (option("Accept", list_box=SEARCHES), NOTHING),
@@ -1114,6 +1123,20 @@ def test_what_a_person_makes_for_themselves_is_not_theirs_to_press():
             assert [n for n in _names(names) if not TABLE.click(button(n, lang=lang, **more))] == [], lang
 
 
+def test_the_button_in_a_box_that_is_called_after_an_own_thing_is_not_theirs_to_press():
+    for lang, box_, names in (("en", "New folder", ("Create", "Done", "OK")), ("en", "Edit your profile", ("Update",)),
+                              ("en", "Create a new token", ("Create", "Done", "Confirm")),
+                              ("de", "Neuer Ordner", ("Erstellen",)), ("fr", "Nouvelle liste", ("Créer",))):
+        for name in names:
+            for more in ({"dialog": f"{box_} Name Cancel {name}"}, {"above": (("dialog", box_),), "dialog": "Name"},
+                         {"near": f"{box_} Name", "form": True, "submit": True, "form_writes": True}):
+                assert TABLE.click(button(name, lang=lang, typed=True, **more)) is None, (box_, name, more)
+    for box_, name in (("New event", "Create"), ("New issue", "Create"), ("New folder", "Create and share"),
+                       ("New folder", "Send"), ("New document request", "Create"), ("Folder for alex", "Create"),
+                       ("Your reply", "Done"), ("New folder", "Create event"), ("New group", "Create")):
+        assert TABLE.click(button(name, typed=True, dialog=box_, above=(("dialog", box_),))), (box_, name)
+
+
 def test_a_page_with_words_in_it_makes_more_buttons_the_persons():
     names = _names(WITH_WORDS)
     assert [n for n in names if TABLE.click(button(n))] == []
@@ -1135,7 +1158,7 @@ def test_a_program_on_an_address_of_its_own_is_known_by_its_paths():
 
 
 def test_a_link_to_the_page_where_money_is_moved_only_opens_it():
-    names = ("Make a transfer", "Move money", "Set up a standing order", "File a claim", "Start a return",
+    names = ("Make a transfer", "Move money", "Post a reply", "Post reply", "Set up a standing order", "File a claim", "Start a return",
              "Merge pull request #12 from alex/readme", "Resolve conflicts")
     assert [n for n in names if TABLE.click(link(n, typed=True))] == []
 
