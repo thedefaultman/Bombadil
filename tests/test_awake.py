@@ -287,6 +287,24 @@ def test_external_power_and_bombadil_sleep_reads_it_the_same_way(tmp_path, suppl
     assert bool(slept(machine)) is not external
 
 
+@pytest.mark.parametrize("supplies, left", [
+    ({}, None),
+    ({"AC": {"type": "Mains", "online": 1}}, None),
+    ({"BAT0": {"type": "Battery", "capacity": 6}}, 6),
+    ({"BAT0": {"type": "Battery", "status": "Discharging"}}, None),
+    ({"mouse": {"type": "Battery", "scope": "Device", "capacity": 3}}, None),
+    # Two are one to the person: a full small one beside an empty large one is not half full.
+    ({"BAT0": {"type": "Battery", "capacity": 100, "energy_now": 20, "energy_full": 20},
+      "BAT1": {"type": "Battery", "capacity": 0, "energy_now": 0, "energy_full": 80}}, 20),
+    ({"BAT0": {"type": "Battery", "capacity": 30}, "BAT1": {"type": "Battery", "capacity": 10}}, 20),
+])
+def test_how_full_the_batteries_are(tmp_path, supplies, left):
+    machine = Machine(tmp_path)
+    for name, values in supplies.items():
+        machine.supply(name, **values)
+    assert awake.battery_left(machine.sys) == left
+
+
 # -- what works --------------------------------------------------------------------------------------------------------
 
 def row(kind="job", state="running", deadline=None):

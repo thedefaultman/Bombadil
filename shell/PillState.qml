@@ -559,7 +559,9 @@ QtObject {
                 undoMsg = ev.undo_msg && typeof ev.undo_msg === "object" ? ev.undo_msg : null
                 sticky = undoMsg !== null
                 // Undo says what it covered, and a picture brings its own words: give people time to read them.
-                fadeAfter = ev.action === "undo" && ev.phase === "done" ? 15000
+                // "Looking for updates" stands until its answer comes; agentd gives the look 180 s.
+                fadeAfter = ev.action === "updates" && ev.phase === "start" ? 185000
+                          : ev.action === "undo" && ev.phase === "done" ? 15000
                           : ev.action === "picture" && ev.phase === "done" ? 8000 : 5000
                 // The answer to "pause claude" is the resting line itself. It stays the resting line, with its
                 // button, whichever of the two (this answer, agentd's setup) comes first.
@@ -1130,7 +1132,7 @@ QtObject {
         const k = _key(rest)
         const title = _title(rest)
         if (!k && !title) return ""
-        // A question about the desk ("desk?", "show machine?") goes to the agent, not the launcher.
+        // A question about the desk or an update ("desk?", "show machine?", "update?") goes to the agent, not the launcher.
         const asks = /\?\s*$/.test(String(text || ""))
         for (const e of entries) {
             // Only the widgets on the card are kept, and nothing else by that word.
@@ -1139,7 +1141,7 @@ QtObject {
             if (!k || (s.verb && e.kind === "command")) continue
             if (e.kind === "widget" && (asks || !_opens(e, s.verb)
                     || (s.verb !== "keep " && _widgetVerbs.indexOf(s.verb) < 0))) continue
-            if (asks && e.name === "desk") continue
+            if (asks && ["desk", "widgets", "update"].indexOf(e.name) >= 0) continue
             for (const w of (e.words || []).concat([e.name, String(e.title || "").toLowerCase()])) {
                 if (_key(w) === k) return e.title || e.name
             }

@@ -22,9 +22,12 @@ Typing "update" updates the computer and shows it happening as one plain line: w
 | Esc while apps from Flatpak update | "Stopped before the apps from Flatpak finished. The system itself is updated." with [Restart] when one is wanted, and [Finish it] |
 | A failure | "The update failed after 84 of 214: ...". Undo and [Restart and go back] take it back; [Finish it] tries again |
 | A setup step failed (pacman still ends well) | "... 1 setup step failed (Updating linux initcpios): see Details before you restart." The restart is not asked for; [Restart and go back] comes first |
+| A driver that is built on this computer (`dkms`) does not build for the new kernel | The same line: "... 1 setup step failed (Install DKMS modules): see Details before you restart." |
+| The battery is under 20% and nothing is plugged in | "The battery is at 6%. Plug this computer in, then update." Nothing is installed |
 | Arch asks for a step | "... Doing it.", then a turn for the step, then the update, which ends "Arch's step was done first." |
 | The AI is resting, signed out or offline and there is a step or something left for it | "... waits until Claude is signed in.", with [Update anyway] for a step |
 | A click on the clock, or "updates" | A card: "214 updates, 4 of them security fixes", what is ready downloaded, Arch's notes, programs from the AUR and [Update now]. Typed words look again first when the last look is over an hour old, and say how old the answer is when they cannot |
+| The same on the live stick | "This is the live system. Install Bombadil to disk to get updates.", and no card |
 | "keep it updated every Sunday night" | A routine that runs `bombadil-update` ([Autopilot](autopilot.md)) |
 
 ## How it works
@@ -62,14 +65,17 @@ The program (`updates/run.py`) does these in order:
 
 `pacman` stopped in the middle of an install can leave a computer that does not start. Real `pacman` 7.1 in an Arch container showed why: stopped during the hooks that run before the packages, it had already removed the kernel image from `/boot`, and the hooks that make it again never ran; stopped after the kernel was unpacked, a second run found nothing to do and `/boot` stayed empty; stopped after `openssl`, every later run failed on a file that the package database did not know. Stopping during the download ends with status 130 and changes nothing.
 
-So the install is not a child of the turn. It runs in its own system unit (`systemd-run --wait`), where Stop has no process to signal, with `systemd-inhibit` against shutdown, sleep and the power keys, and with `KillSignal=SIGCONT` so that a shutdown that gets through waits for it. It writes its output to `/var/log/bombadil/update.log`, which the program follows, and its exit status to `update.status`. While it runs:
+So the install is not a child of the turn. It runs in its own system unit (`systemd-run --wait`), where Stop has no process to signal, with `systemd-inhibit` against shutdown, sleep, the power button, the sleep key and the lid, and with `KillSignal=SIGCONT` so that a shutdown that gets through waits for it. It writes its output to `/var/log/bombadil/update.log`, which the program follows, and its exit status to `update.status`. While it runs:
 
 - Esc and "stop" say why the update goes on, and the closing line offers to go back.
+- The word "sleep" and the sleep key do nothing (`bombadil-sleep` says why), a press of the power button does nothing, and a laptop that is closed stays awake until the packages are in, on battery too.
 - "undo", "restart" and "shut down" say that a package is installing and do nothing, for any `pacman` that has begun to install, not only the update's.
 - Stop on a turn that is not the update (an agent that ran `bombadil-update` itself) ends the turn and says the update it started is still installing.
 - Stop of any `pacman` that has begun to install, in any turn, waits for it (`procs.installing()` reads `pacman`'s own log, however long the run). A shell waiting for that `pacman` is held still and then killed, so that the next command of its line (`&& reboot`) never starts, and a second install that a program starts is waited for too. A shell that is reading what `pacman` writes, as in `$(...)`, is left running.
 
 Arch's signing keys are the one install that can be followed by more work, so Stop pressed during them is kept and applied before the download starts.
+
+A battery that runs out in the middle is the one thing that would still stop it. So with less than 20% left (`LOW_BATTERY`) and no cable nothing is installed: the update looks before Arch's step and the keys, and again after the download. The two batteries of one laptop count together (`awake.battery_left`), and a computer that does not say how full its battery is goes on.
 
 If the program that follows the install dies (the turn is lost, `agentd` restarts), the install goes on; the next `bombadil-update` finds the unit and follows it to the end.
 
@@ -77,7 +83,7 @@ If the program that follows the install dies (the turn is lost, `agentd` restart
 
 The news feed is read only to find a note whose headline asks for a step (for example "requires manual intervention") about a package on this computer, or about none in particular, and dated after the last update. A note that only says to update, or names a package that is not installed, does not stop anything.
 
-"The last update" is the mark the update leaves in `/var/lib/bombadil/updated.json`, which is inside the restore point. `pacman.log` is not, so after an undo it still tells of the upgrade that is gone; the log is read only when there is no mark, and the quiet look writes the first one while the log still says when the system was made.
+"The last update" is the mark the update leaves in `/var/lib/bombadil/updated.json`, which is inside the restore point. `pacman.log` is not, so after an undo it still tells of the upgrade that is gone; the log is read only when there is no mark. The installer writes the first mark, with the day the image was made and not the day of the install: a note from between the two is about packages that this computer still has as they were (`record` in `bombadil-install`).
 
 ```mermaid
 sequenceDiagram
@@ -108,7 +114,7 @@ Firmware is never part of an update. The agent runs `fwupdmgr` only when asked f
 
 ### The quiet look
 
-`bombadil-updates-check.timer` runs a few minutes after a start and every six hours. It does not run on battery or on the live stick; on a metered link it counts without downloading. It downloads ahead into `pacman`'s cache with private lists (root's are in `/var/cache/bombadil/checkup-db`, the person's in `~/.cache/bombadil/checkup-db`, never under a name in `/tmp` that another account could make first), counts packages, security fixes (`arch-audit`), Flatpaks, AUR programs and Arch notes, and writes `/var/lib/bombadil/updates.json`. A look that cannot reach the servers leaves the last answer. It installs nothing. The clock's card and the welcome line read the file; "hold everything" stops the timer with the others ([Autopilot](autopilot.md)).
+`bombadil-updates-check.timer` runs a few minutes after a start and every six hours. It does not run on battery or on the live stick; on a metered link it counts without downloading. It downloads ahead into `pacman`'s cache with private lists (root's are in `/var/cache/bombadil/checkup-db`, the person's in `~/.cache/bombadil/checkup-db`, never under a name in `/tmp` that another account could make first), counts packages, security fixes (`arch-audit`), Flatpaks, AUR programs and Arch notes, and writes `/var/lib/bombadil/updates.json`. A look that a sleeping laptop missed runs as it wakes, so it first waits up to a minute for the network (`nm-online`). A look that cannot reach the servers leaves the last answer. It installs nothing. The clock's card and the welcome line read the file; "hold everything" stops the timer with the others ([Autopilot](autopilot.md)).
 
 ## Interfaces other pieces depend on
 
@@ -145,6 +151,7 @@ The variables `BOMBADIL_UPDATE_LOG_DIR`, `BOMBADIL_PACMAN_LOG`, `BOMBADIL_PACMAN
 
 ## Extending it
 
+- **A setup step that fails without `pacman` saying so:** match its line in `Update._line` in `updates/run.py`, as `DKMS_FAILED` does for a driver that does not build for the new kernel. Arch's `dkms` hook ends well either way.
 - **A new restart reason:** add the package and its words to `RESTARTS` in `updates/run.py`. The first two that match are said.
 - **A plain name for a package without a desktop file:** add it to `NAMES` in `updates/pacman.py`.
 - **A new source of updates** (another package manager): list it in `updates/waiting.py`, count it in `check.py`, and run it in `run.py` after `pacman`. Anything that must not be interrupted goes in a unit of its own, as `pacman` does.
@@ -153,7 +160,7 @@ The variables `BOMBADIL_UPDATE_LOG_DIR`, `BOMBADIL_PACMAN_LOG`, `BOMBADIL_PACMAN
 
 ## Tests
 
-`tests/test_updates.py` covers the reading of `pacman`'s lines, Arch's news, the card, the closing line, the narrator's words, the program end to end against stand-in `pacman`, `checkupdates`, `arch-audit`, `sudo`, `systemctl`, `busctl` and `vercmp`, the quiet look, the AUR diff and build, and `agentd`: the turn, Stop at each phase, the news chain, the follow-up, "Restart and go back" and the clock card. `tests/test_pill_qml.py` covers the buttons and the clock, `tests/test_procs.py` when `pacman` counts as installing, and `tests/test_packaging.py` and `tests/test_vm_harness.py` the units.
+`tests/test_updates.py` covers the reading of `pacman`'s lines, Arch's news, the card, the closing line, the narrator's words, the battery, a driver that does not build, the program end to end against stand-in `pacman`, `checkupdates`, `arch-audit`, `sudo`, `systemctl`, `busctl` and `vercmp`, the quiet look, the AUR diff and build, and `agentd`: the turn, Stop at each phase, the news chain, the follow-up, "Restart and go back" and the clock card. `tests/test_pill_qml.py` covers the buttons and the clock, `tests/test_procs.py` when `pacman` counts as installing, and `tests/test_packaging.py` and `tests/test_vm_harness.py` the units.
 
 ```sh
 pytest tests/test_updates.py tests/test_procs.py

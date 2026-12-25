@@ -13,6 +13,9 @@ After=network-online.target
 
 [Service]
 Type=oneshot
+# A look that a sleeping laptop missed runs as it wakes, before the Wi-Fi is back, and the next one is hours away. (The
+# network's target above is only for the start of the computer: it stays reached through a sleep.)
+ExecStartPre=-/usr/bin/nm-online -q -t 60
 ExecStart=/usr/bin/bombadil-updates-check
 Environment=CHECKUPDATES_DB=/var/cache/bombadil/checkup-db
 CacheDirectory=bombadil

@@ -567,6 +567,30 @@ def test_a_widgets_name_is_a_launcher_word_only_after_a_verb_that_puts_a_thing_o
     assert bar.call("exact", "desk?") == "" and bar.call("exact", "show machine?") == ""
 
 
+def test_a_question_that_the_launcher_leaves_to_the_agent_has_no_hint(bar):
+    """The hint and the launcher read every word it knows alike, with a question mark and without."""
+    bar.send(type="entries", entries=launcher.entries([]))
+    for entry in launcher.entries([]):
+        for word in [*entry.get("words", []), entry["name"]]:
+            for text in (word, word + "?"):
+                if bar.call("exact", text):
+                    assert launcher.match(text, []) is not None, text
+    assert bar.call("exact", "update") == "Update" and bar.call("exact", "update?") == ""
+
+
+def test_looking_for_updates_stands_until_its_answer_comes(bar):
+    bar.send(kind="local", action="updates", phase="start", text="Looking for updates")
+    assert bar.pill.property("fadeAfter") > 180_000        # as long as agentd gives the look
+    bar.send(kind="local", action="updates", phase="done", ok=True, text="Everything is up to date.")
+    assert bar.text() == "Everything is up to date." and bar.pill.property("fadeAfter") == 5000
+
+
+def test_the_clock_is_no_button_beside_a_full_screen_window():
+    # Cards wait while a window is full screen, so the one a click asks for would appear long after it.
+    clock = (SHELL / "shell.qml").read_text().split("id: clock", 1)[1].split("Timer {", 1)[0]
+    assert "HoverHandler { enabled: !win.capsule;" in clock and "TapHandler { enabled: !win.capsule;" in clock
+
+
 def test_keep_is_a_launcher_word_of_the_widgets_on_the_card_and_of_nothing_else(bar):
     # "keep machine" and "keep machine on the desk" hint, complete and count as launcher words like "show machine".
     for word in ("keep machine", "keep machine on the desk", "keep machine on my desk", "keep machine.",

@@ -369,7 +369,7 @@ sudo bombadil-channel stable      # a merge three days after it was signed, when
 
 It installs nothing: the next `sudo pacman -Syu` takes what the channel has. If the installed Bombadil is newer than `stable` after a switch back, pacman keeps the installed one until `stable` catches up; it does not go back. `testing` can hold a build that does not boot, because a build reaches it after the tests and before any virtual machine has booted it; follow it only if you want that, and take a restore point first.
 
-**What an update does to what is running.** Nothing restarts. The new Bombadil starts at the next sign-in for the agent, the bar, Mail and the browser service, and at the next boot for the rest. If the update replaced the kernel, restart: until then the computer cannot load kernel modules. [Installed OS](architecture/installed-os.md#what-an-update-does-to-running-programs) says what old and new code can do to each other until then.
+**What an update does to what is running.** Nothing restarts. The new Bombadil starts at the next sign-in for the agent, the bar, Mail and the browser service, and at the next boot for the rest. If the update replaced the kernel, restart to use the new one; until then the old one goes on and can still load its modules. [Installed OS](architecture/installed-os.md#what-an-update-does-to-running-programs) says what old and new code can do to each other until then.
 
 ### When the server cannot be reached
 

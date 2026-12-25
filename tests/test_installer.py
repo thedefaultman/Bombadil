@@ -578,6 +578,20 @@ def test_the_record_names_the_drivers_the_installer_added(tmp_path):
     assert rec["drivers"] == ["nvidia", "broadcom"]
 
 
+def test_the_first_mark_of_an_update_is_the_day_the_image_was_made(tmp_path):
+    """Arch's notes since that day count at the first update, however late the install is."""
+    _, target = record(tmp_path)
+    mark = target / "var/lib/bombadil/updated.json"
+    assert not mark.exists()                       # no package says when it came: the update looks at the log instead
+    desc = target / "var/lib/pacman/local/filesystem-2026.08.01-1/desc"
+    desc.parent.mkdir(parents=True)
+    desc.write_text("%NAME%\nfilesystem\n\n%BUILDDATE%\n1785542400\n\n%INSTALLDATE%\n1788220800\n\n%SIZE%\n1\n")
+    record(tmp_path, drivers="nvidia")
+    assert json.loads(mark.read_text()) == {"updated": 1788220800} and stat.S_IMODE(mark.stat().st_mode) == 0o644
+    desc.write_text("%NAME%\nfilesystem\n\n%INSTALLDATE%\n")
+    record(tmp_path)                               # a record that says nothing is no reason for an install to fail
+
+
 OLD_ROOT = "@.before-refresh-20261001-120000"
 
 

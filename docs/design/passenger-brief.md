@@ -134,7 +134,7 @@ Where each piece stands, checked against `main` at `7d17600` on 2026-11-11:
 
 ## A day riding along
 
-This is how a day should feel once the six pieces and the best of the rest are built. Most of it does not exist yet: on `main` at `7d17600`, pieces 1 and 2 cover the scenes "A VPN" and "Slow internet", apart from the parts the reading note lists, and the other scenes need pieces 3 to 6. The welcome line and the Away card of the "Morning" scene are on `main`, but nothing writes the update count the line says or a row for a night's routine.
+This is how a day should feel once the six pieces and the best of the rest are built. Most of it does not exist yet: on `main` at `7d17600`, pieces 1 and 2 cover the scenes "A VPN" and "Slow internet", apart from the parts the reading note lists, and the other scenes need pieces 3 to 6. The welcome line and the Away card of the "Morning" scene are on `main`, and so are the update count the line says and a night's routine (checked 2026-12-25).
 
 **Morning.** The welcome line (its words belong to [Bombadil's voice](voice-brief.md)) counts "214 updates, 4 security fixes", and the desk's Away card has one row from the night: Tidy Downloads ran at 03:04 and moved six installers to the Trash, with Undo.
 
