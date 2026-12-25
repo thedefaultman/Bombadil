@@ -239,6 +239,9 @@ def test_shell_qml_places_the_card_and_keeps_its_clicks():
     shell = (SHELL / "shell.qml").read_text()
     assert "RecoveryCard {" in shell and "recoveryCard.visible ? recoveryCard : null" in shell
     assert "suppressed: win.capsule || widgetsCard.shown" in shell
+    # Above the line, never between it and its choices: at the first start the line asks which AI to use.
+    order = [shell.index(f"id: {name}\n") for name in ("cardHost", "recoveryCard", "statusLine", "setupChips", "chips")]
+    assert order == sorted(order)
 
 
 def test_the_code_on_the_card_is_the_one_agentd_sent_square_for_square(bar):

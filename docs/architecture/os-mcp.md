@@ -109,7 +109,7 @@ The executable is `bin/bombadil-os-mcp`; the `bombadil` package links it as `/us
 ### What the machine must provide
 
 - **Python 3.11 or newer, and nothing from outside the standard library.** `pyproject.toml` has `requires-python = ">=3.11"` and `dependencies = []`; `apps.py` imports `tomllib`, which Python added in 3.11. Qt is needed only inside the `bombadil-app` subprocess, never in the server.
-- **Hyprland with its Lua configuration, for panels and app windows.** The tools use Lua dispatchers and rules (`hl.dsp.*`, `hl.window_rule`, `eval` over the socket), which `hypr.py:155` dates to 0.55; the review of the first milestone checked 0.56.2, and the package ships `share/hypr/bombadil.lua`.
+- **Hyprland with its Lua configuration, for panels and app windows.** The tools use Lua dispatchers and rules (`hl.dsp.*`, `hl.window_rule`, `eval` over the socket), which `hypr.py:193` dates to 0.55; the review of the first milestone checked 0.56.2, and the package ships `share/hypr/bombadil.lua`.
 - Everything else is per tool and listed under `Needs` below: a tool whose part is missing answers in words or with an error and the server carries on.
 
 ### The protocol the server speaks

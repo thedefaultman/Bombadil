@@ -17,7 +17,7 @@ This page lists the decisions in Bombadil's design briefs, one row each, grouped
 | [Identity and design system](identity-and-design-system.md) | 86 | D-1033 to D-1111, D-1762 to D-1768 |
 | [Installed OS and updates](installed-os-and-updates.md) | 201 | D-1112 to D-1283, D-1769, D-1770, D-1780 to D-1800, D-1804 to D-1805, D-1810 to D-1813 |
 | [Everyday work](everyday-work.md) | 154 | D-1284 to D-1418, D-1827, D-1834, D-1840 to D-1852, D-1860 to D-1863 |
-| [Limits and recovery](limits-and-recovery.md) | 194 | D-1419 to D-1596, D-1801 to D-1803, D-1806 to D-1807, D-1809, D-1828 to D-1831, D-1821 to D-1826 |
+| [Limits and recovery](limits-and-recovery.md) | 195 | D-1419 to D-1596, D-1801 to D-1803, D-1806 to D-1809, D-1828 to D-1831, D-1821 to D-1826 |
 | [Self-improvement](self-improvement.md) | 173 | D-1597 to D-1760, D-1771 to D-1779 |
 
 A decision belongs to the area of the brief that owns it. IDs run across the whole log, so an area that gained rows later lists more than one range. The file for an ID is the one in this table, or the one the link from the row that mentions it points to.
