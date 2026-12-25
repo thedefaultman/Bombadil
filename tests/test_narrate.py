@@ -1113,3 +1113,159 @@ def test_with_restore_points_of_home_only_what_undo_cannot_bring_back_is_irrever
                     'rm -rf "$HOME/$X"', "rm ~/.cache/x", "find ~ -name '*.log' -delete",
                     "sudo sh -c 'rm -rf /home/u/Projects'"]:
         assert narrate.shell_step(command, covered=True).risk == narrate.IRREVERSIBLE, command
+
+
+# -- where the shell is --
+
+@pytest.fixture
+def house(monkeypatch, tmp_path):
+    """A home with folders undo reaches and ones it does not, and symlinks between them."""
+    home, elsewhere = tmp_path / "home" / "u", tmp_path / "elsewhere"
+    for folder in ("Documents/drafts", "Downloads", "Projects/old", "disk"):
+        (home / folder).mkdir(parents=True)
+    (elsewhere / "stuff").mkdir(parents=True)
+    (home / "code").symlink_to(home / "Projects")
+    (home / "out").symlink_to(elsewhere)
+    (home / "papers").symlink_to(home / "Documents")
+    (tmp_path / "into").symlink_to(home / "Projects")
+    monkeypatch.setenv("HOME", str(home))
+    return home
+
+
+def _for_good(command, covered=True):
+    return narrate.shell_step(command.replace("TMP", str(Path.home().parents[1])), covered=covered).risk == IRREVERSIBLE
+
+
+@pytest.mark.parametrize("command", [
+    "(cd ~/Projects && rm -rf x)", "( cd ~/Projects; rm -rf x )", "{ cd ~/Projects; rm -rf x; }",
+    "pushd ~/Projects; rm -rf x", "builtin cd ~/Projects && rm -rf x", "command cd -- ~/Projects && rm -rf x",
+    "cd Projects && rm -rf x", "if true; then cd ~/Projects; fi; rm -rf x", "if cd ~/Projects; then rm -rf x; fi",
+    "for d in a b; do cd ~/Projects; rm -rf x; done", "if [ -d x ]; then rm -rf ~/Projects/x; fi",
+    "(\n  cd ~/Projects\n  rm -rf x\n)", "(cd ~/Projects && rm -rf x) 2>/dev/null", "(rm -rf ~/Projects)",
+    "bash -c 'cd ~/Projects && rm -rf x'", "cd ~/Projects && bash -c 'rm -rf x'", "cd ~/Projects && sudo sh -c 'rm -rf x'",
+    "env -C ~/Projects rm -rf x", "env --chdir=$HOME/Projects rm -rf x", "env --chdir ~/Projects rm -rf x",
+    "sudo -D ~/Projects rm -rf x", "eval 'cd ~/Projects' && rm -rf x", "eval rm -rf ~/Projects/x",
+    'cd ~/Projects && rm -rf "$PWD"', 'cd ~/Projects && rm -rf "$(pwd)/x"', "cd ~/Documents && find -L ~/Projects -delete",
+    "cd ~/Proj* && rm -rf x",
+    # What comes after a `bash -c` is read too.
+    "bash -c 'cd /tmp' && rm -rf ~/Projects/x", "bash -c 'ls'; rm -rf ~/Projects",
+])
+def test_a_delete_after_any_kind_of_cd_is_still_marked(house, command):
+    assert _for_good(command)
+
+
+@pytest.mark.parametrize("command", [
+    'cd "$DIR" && rm -rf x', 'cd "$(mktemp -d)" && rm -rf x', "cd - && rm x", "popd; rm x", "pushd; rm x",
+    "pushd +1; rm x", "pushd ~/Projects; pushd /tmp; popd; rm x", "cd ~nobody-here && rm x",
+    'cd "$DIR" && find . -delete', 'env -C "$DIR" rm x',
+])
+def test_a_relative_delete_in_a_folder_that_cannot_be_followed_is_marked(house, command):
+    assert _for_good(command)
+    # A path that says where it is does not depend on the folder.
+    assert not _for_good(command.replace("rm x", "rm ~/Downloads/x").replace("rm -rf x", "rm -rf ~/Downloads/x")
+                         .replace("find .", "find ~/Downloads"))
+
+
+@pytest.mark.parametrize("command", [
+    "rm old.txt", "cd ~/Documents && rm old.txt", "cd ~/Documents && rm -rf *", "cd ~/Documents; (rm -r drafts)",
+    "cd /tmp && rm -rf build", "pushd /tmp; popd; rm old.txt", "(cd ~/Projects && ls); rm old.txt",
+    "(cd /tmp && ls) && rm -rf ~/Downloads/a", "bash -c 'cd ~/Projects'; rm old.txt",
+    "env -C ~/Projects ls && rm old.txt", 'rm -rf "$HOME/Documents/a (1)"', '(rm "notes (final)")',
+    "cd ~/Documents && find . \\( -name '*.tmp' \\) -delete", "echo $(date) && cd ~/Documents && rm old.txt",
+    "if [ -d ~/Documents ]; then cd ~/Documents && rm -rf drafts; fi", "rm -rf $SOMEDIR/x",
+])
+def test_ordinary_deletes_that_undo_brings_back_are_not_marked(house, command):
+    assert not _for_good(command)
+
+
+@pytest.mark.parametrize("command", [
+    "rm ~/code/old", "rm -rf ~/code/", "rm -rf ~/code/*", "cd ~/code && rm -rf old", "cd ~/code && rm -rf *",
+    "cd ~/code && find . -delete", "find ~/code/ -delete", "find -H ~/code -delete", "rm -rf ~/out/stuff",
+    "cd ~/out && rm -rf stuff", "rm -rf TMP/into/old", "cd TMP/into && rm -rf old", "rm -rf TMP/into/*",
+])
+def test_a_delete_through_a_link_to_where_undo_does_not_reach_is_marked(house, command):
+    assert _for_good(command)
+
+
+@pytest.mark.parametrize("command", [
+    "rm ~/code", "rm ~/out", "find ~/code -delete",     # the link itself, not what it points at
+    "rm ~/papers/drafts/a", "cd ~/papers && rm -rf drafts", "rm -rf ~/Documents/nothing/*",
+])
+def test_a_link_that_stays_where_undo_reaches_is_not_marked(house, command):
+    assert not _for_good(command)
+
+
+def test_without_restore_points_links_and_the_folder_still_decide_what_is_in_home(house):
+    for command in ("rm old.txt", "rm -rf TMP/into/old", "(cd ~/Documents && rm a)", 'cd "$D" && rm a'):
+        assert _for_good(command, covered=False), command
+    for command in ("cd /tmp && rm -rf build", "rm -rf /tmp/x", "env -C /tmp rm x"):
+        assert not _for_good(command, covered=False), command
+
+
+def test_another_volume_inside_home_is_not_brought_back(house, monkeypatch):
+    real = narrate.os.lstat
+
+    def lstat(path, *args, **kwargs):
+        st = real(path, *args, **kwargs)
+        if str(path).startswith(str(house / "disk")):
+            values = list(st)
+            values[2] += 1      # st_dev
+            return narrate.os.stat_result(values)
+        return st
+
+    monkeypatch.setattr(narrate.os, "lstat", lstat)
+    for command in ("rm -rf ~/disk", "rm ~/disk/photo.jpg", "cd ~/disk && rm -rf *"):
+        assert _for_good(command), command
+    assert not _for_good("rm -rf ~/Downloads/a")
+
+
+def _risk_of_the_last(*commands, **event):
+    n = narrate.Narrator()
+    n.files_undone = True
+    for command in commands:
+        n.irreversible = False
+        n.on_event({"kind": "tool", "name": "Bash", "input": {"command": command}, **event})
+    return n.irreversible
+
+
+@pytest.mark.parametrize("commands", [
+    ("cd ~/Projects", "rm -rf x"),
+    ("cd ~/Projects && ls", "ls", "rm old.txt"),
+    ("cd Projects", "cd old", "rm -rf x"),
+    ("pushd ~/Projects", "rm -rf x"),
+    ('cd "$DIR"', "rm old.txt"),
+    ("pushd ~/Projects", "popd", "rm old.txt"),
+    ("cd ~/code", "rm -rf old"),
+    ("cd /tmp", "rm -rf *"),            # outside home the shell may be back where it started
+    ("cd /tmp", "rm -rf Projects"),
+])
+def test_a_cd_holds_for_the_turns_next_commands(house, commands):
+    assert _risk_of_the_last(*commands)
+
+
+@pytest.mark.parametrize("commands", [
+    ("cd ~/Documents", "rm old.txt"),
+    ("cd ~/Documents", "rm -rf *"),
+    ("cd /tmp", "rm -rf build"),
+    ('cd "$DIR"', "cd ~/Documents && rm old.txt"),
+    ('cd "$DIR"', "rm ~/Downloads/a"),
+    ("(cd ~/Projects && ls)", "rm old.txt"),
+    ("bash -lc 'cd ~/Projects && ls'", "rm old.txt"),      # a shell of its own, as each of Codex's commands is
+])
+def test_a_cd_that_does_not_reach_the_next_command_leaves_it_alone(house, commands):
+    assert not _risk_of_the_last(*commands)
+
+
+def test_a_subagents_shell_and_the_next_turns_are_their_own(house):
+    n = narrate.Narrator()
+    n.files_undone = True
+    n.on_event({"kind": "tool", "name": "Bash", "input": {"command": "cd ~/Projects"}, "parent": "task-1"})
+    n.on_event({"kind": "tool", "name": "Bash", "input": {"command": "rm old.txt"}})
+    assert not n.irreversible
+    assert not _risk_of_the_last("rm old.txt")
+
+
+def test_many_maybe_cds_and_odd_paths_never_raise(house):
+    assert _for_good("; ".join(f"if x; then cd d{i}; fi" for i in range(40)) + "; rm x")
+    for command in ("rm -rf 'a\x00b'", "cd 'a\x00b' && rm x", "rm " + "a/" * 3000, "rm )", "( ( rm", "cd a b; rm x"):
+        narrate.shell_step(command, covered=True)

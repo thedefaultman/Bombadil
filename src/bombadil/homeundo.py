@@ -29,7 +29,10 @@ class Outcome:
     left: dict[str, str] = field(default_factory=dict)  # not touched, and why
     failed: dict[str, str] = field(default_factory=dict)
     error: str = ""                         # the whole thing did not happen
+    unsure: bool = False                    # the Brain could not say all that was written meanwhile
     removed: list[str] = field(default_factory=list)    # taken away
+    written: list[str] = field(default_factory=list)    # put back
+    trashed: list[str] = field(default_factory=list)    # taken away into the Trash
     moved: dict[str, list[int]] = field(default_factory=dict)   # path -> [restore point for "redo", what undo left]
 
     def add(self, report: dict, want: int, expect: int) -> None:
@@ -37,6 +40,8 @@ class Outcome:
         self.left.update(report.get("left", {}))
         self.failed.update(report.get("failed", {}))
         self.removed += [p for p in report.get("removed", []) if p not in self.removed]
+        self.written += [p for p in report.get("written", []) if p not in self.written]
+        self.trashed += [p for p in report.get("trashed", []) if p not in self.trashed]
         for path in [*report.get("written", []), *report.get("removed", [])]:
             if path in self.moved:
                 self.moved[path][1] = want      # an earlier turn of the same restore point took it further back
@@ -78,17 +83,47 @@ class HomeUndo:
     def after(self, pre: int, description: str) -> None:
         self.snaps.create(description, kind="post", pre=pre)
 
+    def mark(self, root: int) -> bool:
+        """A restore point in the middle of a turn that undid something (the agent, asked to): what the undo put back
+        is not that turn's to take back, only what the turn does after it. False when none could be taken."""
+        if not self.available:
+            return False
+        try:
+            return self.snaps.create("undone inside this turn", data={"bombadil_mid": root}) is not None
+        except (OSError, ValueError, subprocess.SubprocessError) as e:
+            print(f"undo: /home restore point: {type(e).__name__}: {e}", file=sys.stderr)
+            return False
+
     # -- putting back --
 
     def pairs(self, root: snapshots.Snapshot) -> list[tuple[snapshots.Snapshot, snapshots.Snapshot]]:
-        """The pre and post of each turn that ran on system restore point `root`, newest first."""
+        """The pre and post of each turn that ran on system restore point `root`, newest first. A turn that undid
+        something counts from that moment (mark), not from its beginning."""
         rows = self.snaps.list(limit=100_000)
         posts = {s.pre: s for s in rows if s.kind == "post"}
-        return [(s, posts[s.number]) for s in reversed(rows)
-                if s.kind == "pre" and s.number in posts and str((s.data or {}).get("bombadil_root")) == str(root.number)
-                # A home restore point older than the system one is from before a reinstall, which starts the
-                # numbers again.
-                and (root.at is None or s.at is None or s.at >= root.at - 60)]
+        marks = [s.number for s in rows if str((s.data or {}).get("bombadil_mid")) == str(root.number)]
+        out = []
+        for pre in reversed(rows):
+            if not (pre.kind == "pre" and pre.number in posts
+                    and str((pre.data or {}).get("bombadil_root")) == str(root.number)
+                    # A home restore point older than the system one is from before a reinstall, which starts the
+                    # numbers again.
+                    and (root.at is None or pre.at is None or pre.at >= root.at - 60)):
+                continue
+            post = posts[pre.number]
+            mid = max((n for n in marks if pre.number < n < post.number), default=None)
+            out.append((pre if mid is None else next(s for s in rows if s.number == mid), post))
+        return out
+
+    def changed(self, root: snapshots.Snapshot) -> bool:
+        """Did the turns that ran on `root` change any of the user's files? True when that cannot be told."""
+        if not self.available:
+            return False
+        try:
+            return any(self._call("changes", pre.number, post.number, {}) for pre, post in self.pairs(root))
+        except (OSError, ValueError, TypeError, subprocess.SubprocessError) as e:
+            print(f"undo: files: {type(e).__name__}: {e}", file=sys.stderr)
+            return True
 
     def put_back(self, root: snapshots.Snapshot) -> Outcome:
         """Put back the files of the turns that ran on `root`. Never raises: undoing the system does not depend
@@ -100,8 +135,10 @@ class HomeUndo:
             pairs = self.pairs(root)
             out.found = bool(pairs)
             for pre, post in pairs:
-                report = self._helper("put", pre.number, post.number, {"leave": self._written(pre, post)})
+                leave, covered = self._written(pre, post)
+                report = self._helper("put", pre.number, post.number, {"leave": leave})
                 out.add(report, want=pre.number, expect=post.number)
+                out.unsure = out.unsure or (not covered and bool(report.get("files")))
         except (OSError, ValueError, TypeError, subprocess.SubprocessError) as e:
             print(f"undo: files: {type(e).__name__}: {e}", file=sys.stderr)
             out.error = _why(e)
@@ -137,23 +174,27 @@ class HomeUndo:
         except (OSError, subprocess.SubprocessError) as e:
             print(f"undo: systemd: {type(e).__name__}: {e}", file=sys.stderr)
 
-    def _helper(self, command: str, a: int, b: int, asked: dict) -> dict:
+    def _call(self, command: str, a: int, b: int, asked: dict):
         done = self._run(["sudo", "-n", HELPER, command, str(a), str(b)], input=json.dumps(asked), check=True,
                          capture_output=True, text=True, timeout=HELPER_SECONDS)
-        report = json.loads(done.stdout)
+        return json.loads(done.stdout)
+
+    def _helper(self, command: str, a: int, b: int, asked: dict) -> dict:
+        report = self._call(command, a, b, asked)
         if not isinstance(report, dict):
-            raise ValueError("an answer that was not understood")
+            raise TypeError("an answer that was not understood")
         return report
 
-    def _written(self, pre: snapshots.Snapshot, post: snapshots.Snapshot) -> list[str]:
-        """What someone other than the turn wrote while it ran, as the Brain saw it, as paths from /home. Without
-        the Brain nothing is named: a file changed since the turn still stays."""
+    def _written(self, pre: snapshots.Snapshot, post: snapshots.Snapshot) -> tuple[list[str], bool]:
+        """What someone other than the turn wrote while it ran, as the Brain saw it, as paths from /home, and
+        whether it watched the whole while. Without the Brain nothing is named (a file changed since the turn still
+        stays) and it is not sure."""
         if pre.at is None or post.at is None:
-            return []
+            return [], False
         try:
             answer = self._brain("written", since=pre.at, until=post.at + 1, timeout=10.0)
-            paths = answer.get("paths", [])
+            paths, covered = answer.get("paths", []), answer.get("covered") is True
         except (brain_client.BrainUnavailable, brain_client.BrainError, AttributeError) as e:
             print(f"undo: the brain did not say who wrote what: {type(e).__name__}: {e}", file=sys.stderr)
-            return []
-        return [p.removeprefix("/home/") for p in paths if isinstance(p, str) and p.startswith("/home/")]
+            return [], False
+        return [p.removeprefix("/home/") for p in paths if isinstance(p, str) and p.startswith("/home/")], covered

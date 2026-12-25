@@ -790,6 +790,27 @@ def test_redo_before_the_restart_puts_the_running_root_back(tmp_path):
     assert [(p / "marker").read_text() for p in kept] == ["older", "snapshot 12"]
 
 
+def test_redo_can_name_the_root_it_puts_back(tmp_path):
+    top, shims = rollback_fixture(tmp_path)
+    for stamp, marker in (("20261224-120000", "was running"), ("20261225-010000", "another undo's")):
+        (top / f"@.undone-{stamp}/boot").mkdir(parents=True)
+        (top / f"@.undone-{stamp}/boot/vmlinuz-linux").write_text("kernel")
+        (top / f"@.undone-{stamp}/marker").write_text(marker)
+    r, after = run_rollback(tmp_path, top, shims, "undone", "@.undone-20261224-120000")
+    assert r.returncode == 0, r.stderr
+    assert (after / "@/marker").read_text() == "was running"
+    r, after = run_rollback(tmp_path, top, shims, "undone", "@.undone-nothing")
+    assert r.returncode == 1 and "no root kept" in r.stderr
+
+
+def test_undo_says_where_it_kept_the_root_it_replaced_and_never_over_an_earlier_one(tmp_path):
+    top, shims = rollback_fixture(tmp_path)
+    r, after = run_rollback(tmp_path, top, shims, "12")
+    assert r.returncode == 0, r.stderr
+    kept = [p.name for p in after.iterdir() if p.name.startswith("@.undone-")]
+    assert f"the previous root is kept as {kept[0]}" in r.stdout
+
+
 def test_redo_with_nothing_undone_changes_nothing(tmp_path):
     top, shims = rollback_fixture(tmp_path)
     r, after = run_rollback(tmp_path, top, shims, "undone")

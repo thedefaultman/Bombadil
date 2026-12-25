@@ -443,6 +443,19 @@ def test_an_undo_that_can_be_taken_back_has_a_redo_button(bar):
     assert bar.text() == "Redone." and not bar.shown("redoButton") and not bar.shown("closingRow")
 
 
+def test_what_undo_says_is_never_cut_short(bar):
+    text = ("Undone: Documents/plan.txt, notes.md, budget.ods and 4 more are as they were before “tidy the folders”. "
+            "System files follow when you restart. Left draft.txt alone: changed since. Left a.db and b.db alone: "
+            "a program has them open. Left todo.txt alone: you or an app wrote it meanwhile. "
+            "Could not put back photos.zip. Gone from Autopilot: Morning mail.") * 2
+    bar.send(kind="local", turn=None, action="undo", phase="done", ok=True, redo=True, text=text)
+    bar.pump(0.3)
+    bar.snap("undone-long")
+    line = bar.item("line")
+    assert line.property("lineCount") > 4 and not line.property("truncated")
+    assert bar.shown("redoButton")
+
+
 def test_an_undo_with_nothing_to_take_back_has_no_redo_button(bar):
     bar.send(kind="local", turn=None, action="undo", phase="done", ok=True, text="Already undone.")
     assert not bar.shown("redoButton") and not bar.shown("closingRow")

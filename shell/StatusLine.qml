@@ -139,7 +139,7 @@ Rectangle {
                 // Working: one line. The agent's own words show their newest end.
                 wrapMode: bar.pill.mode === "working" && bar.pill.flash === "" ? Text.NoWrap : Text.Wrap
                 // A flash (the answer to "why") may take two lines; the working line is one.
-                maximumLineCount: bar.pill.flash !== "" ? 2 : bar.pill.mode === "working" ? 1 : 4
+                maximumLineCount: bar.pill.flash !== "" ? 2 : bar.pill.mode === "working" ? 1 : bar.pill.isAccount ? 14 : 4
                 elide: bar.pill.mode === "working" && bar.pill.source === "agent" ? Text.ElideLeft : Text.ElideRight
             }
 

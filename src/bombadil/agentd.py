@@ -2283,6 +2283,12 @@ class AgentD:
             await self.event("local", turn=None, action=action.kind, phase="done", ok=False,
                              text=update_turn.INSTALLING)
             return
+        if action.kind == "redo" and self.current is not None:
+            # "redo" takes an undo back; it never ends the turn that is running to do it.
+            text = "Redo waits until this turn ends (or say stop)." \
+                if await asyncio.to_thread(self.launcher.can_redo) else "Nothing to redo."
+            await self.event("local", turn=None, action="redo", phase="done", ok=False, text=text)
+            return
         if action.kind in ("undo", "redo", "restart", "shutdown"):
             # Undo takes back the turn that is running too, so end it first, and start no
             # queued turn until the undo is done: it would take that turn's snapshot instead.
@@ -2328,11 +2334,12 @@ class AgentD:
             gone = await self.autopilot.undone(self.launcher.undone_turns())
             if gone:
                 text += f" Gone from Autopilot: {', '.join(gone)}."
-            if await asyncio.to_thread(self.launcher.can_redo):
-                extra["redo"] = True      # the pill puts a Redo button on the line
-        if ok and action.kind in ("undo", "redo"):
-            if self.away.up and self.away.undoes(await asyncio.to_thread(self.launcher.undoes)):
-                await self.broadcast(self.away.message())
+                await asyncio.to_thread(self.launcher.note_gone, gone)
+        if action.kind in ("undo", "redo") and await asyncio.to_thread(self.launcher.can_redo):
+            extra["redo"] = True      # the pill puts a Redo button on the line (also after one that went wrong)
+        if (ok and action.kind in ("undo", "redo") and self.away.up
+                and self.away.undoes(await asyncio.to_thread(self.launcher.undoes))):
+            await self.broadcast(self.away.message())
         if ok and bye:
             text = bye
         await self.event("local", turn=None, action=action.kind, target=action.target, verb=action.verb,

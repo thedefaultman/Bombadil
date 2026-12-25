@@ -260,7 +260,7 @@ It makes its own units, state folder and socket, and removes them.
 
 - **The promise check knows English** and a table of phrases. What it does not know is only forbidden by the prompt. It has not been tried with a real Codex.
 - **"Away" is the bar's word.** With no bar connected nobody can say that the person is gone, and routines wait. A film that keeps the screen awake counts as somebody being there.
-- **Redo does not bring back** what undoing a turn took out of the list.
+- **Redo does not bring back** what undoing a turn took out of the list; its line names what stays gone.
 - **The Away card does not mention what a promise or a watcher said** while the person was away. The line itself waits above the pill.
 - **A watcher is not told about a change that came and went between two looks.** Only a path is noticed at once.
 - **A file another machine writes to a share** counts as whole two seconds after the last bytes: nobody here can see who has it open.

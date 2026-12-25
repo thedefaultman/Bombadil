@@ -8,6 +8,7 @@ no-ops that report `available = False`.
 
 import json
 import os
+import re
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -51,6 +52,7 @@ class Snapshots:
         self.config_name = config_name
         self._run = runner
         self._configs_dir = configs_dir
+        self.kept = ""      # where the last rollback kept the root it replaced
 
     @property
     def available(self) -> bool:
@@ -94,14 +96,18 @@ class Snapshots:
         if not self.available:
             return False
         # Captured: this runs inside the MCP server, whose stdout is the JSON-RPC transport.
-        self._run(["sudo", "bombadil-rollback", str(number)], check=True, capture_output=True, text=True)
+        done = self._run(["sudo", "bombadil-rollback", str(number)], check=True, capture_output=True, text=True)
+        kept = re.search(r"kept as (@\.undone-[\w.-]+)", str(getattr(done, "stdout", "") or ""))
+        self.kept = kept[1] if kept else ""     # the root it replaced, for "redo"
         return True
 
-    def cancel_rollback(self) -> bool:
-        """Before the restart that would apply a rollback: the root that is running starts next time after all."""
+    def cancel_rollback(self, kept: str = "") -> bool:
+        """Before the restart that would apply a rollback: the root it replaced (`kept`, else the newest one kept)
+        starts next time after all."""
         if not self.available:
             return False
-        self._run(["sudo", "bombadil-rollback", "undone"], check=True, capture_output=True, text=True)
+        which = [kept] if kept else []
+        self._run(["sudo", "bombadil-rollback", "undone", *which], check=True, capture_output=True, text=True)
         return True
 
     def undo_last_turn(self, before: int | None = None) -> Snapshot | None:

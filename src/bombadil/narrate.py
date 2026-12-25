@@ -10,8 +10,9 @@ folder) is marked "irreversible". Nothing here pauses or asks: the marks are onl
 The narrator also keeps the plan the agent writes for itself (Claude's task list, Codex's plan)
 as one table for the desk, and counts what the turn has changed so far.
 
-Pure functions over the events, no I/O except checking whether an app folder exists and reading
-a job's title by its id, so the rule table is cheap to test and to extend.
+Pure functions over the events, no I/O except checking whether an app folder exists, reading
+a job's title by its id and following the symlinks on the way to what a command deletes, so the
+rule table is cheap to test and to extend.
 """
 
 import json
@@ -242,23 +243,48 @@ def _split(command: str) -> list[str]:
     return [p.strip() for p in parts if p.strip()]
 
 
+def _words(part: str) -> list[str]:
+    try:
+        return shlex.split(part, comments=True)
+    except ValueError:
+        return part.split()
+
+
 def _segments(command: str) -> list[list[str]]:
-    out = []
-    for part in _split(command.strip()):
-        if not part:
-            continue
-        try:
-            argv = shlex.split(part, comments=True)
-        except ValueError:
-            argv = part.split()
-        if argv:
-            out.append(argv)
-    return out
+    return [argv for argv in map(_words, _split(command.strip())) if argv]
 
 
-def _strip_wrappers(argv: list[str]) -> tuple[list[str], bool]:
-    """Drop sudo/env/timeout and VAR=value prefixes; say whether sudo was one of them."""
+# The shell's own words before a command: `(cd x`, `{ cd x`, `then rm y`.
+_SHELL_LEAD_RE = re.compile(r"(?:\s|\(|[{}!](?!\S)|(?:if|then|elif|else|while|until|do|done|fi)(?![^\s(]))*")
+# Group 1 is a parenthesis the shell reads: not an escaped one, nor one in quotes or a comment.
+_PAREN_RE = re.compile(r"""\\.|'[^']*'|"(?:\\.|[^"\\])*"|(?<!\S)#.*|([()])""", re.DOTALL)
+
+
+def _scope(part: str) -> tuple[str, int, int, bool]:
+    """A simple command without the shell's words around it, how many subshells open before it and close
+    after it, and whether it may not run at all (it follows `then`, `do`, `else`)."""
+    lead = _SHELL_LEAD_RE.match(part).group(0)
+    rest = part[len(lead):]
+    depth, ends = 0, []
+    for m in _PAREN_RE.finditer(rest):
+        if m.group(1) == "(":
+            depth += 1
+        elif m.group(1) == ")":
+            if depth:
+                depth -= 1
+            else:
+                ends.append(m.start(1))
+    for i in ends:
+        rest = rest[:i] + " " + rest[i + 1:]
+    unsure = re.search(r"\b(?:if|then|elif|else|while|until|do)\b", lead) is not None
+    return rest, lead.count("("), len(ends), unsure
+
+
+def _strip_wrappers(argv: list[str]) -> tuple[list[str], bool, str | None]:
+    """Drop sudo/env/timeout and VAR=value prefixes; say whether sudo was one of them, and the folder
+    `env -C` or `sudo -D` runs the command in."""
     sudo = False
+    chdir = None
     i = 0
     while i < len(argv):
         a = argv[i]
@@ -270,6 +296,14 @@ def _strip_wrappers(argv: list[str]) -> tuple[list[str], bool]:
             i += 1
             # skip the wrapper's own options (sudo -u root, timeout 30, env -i, nice -n 5)
             while i < len(argv) and (argv[i].startswith("-") or (base == "timeout" and re.match(r"^\d", argv[i]))):
+                flag = {"env": "-C", "sudo": "-D"}.get(base)
+                if flag and argv[i] in (flag, "--chdir") and i + 1 < len(argv):
+                    i += 1
+                    chdir = argv[i]
+                elif flag and argv[i].startswith("--chdir="):
+                    chdir = argv[i].split("=", 1)[1]
+                elif flag and argv[i].startswith(flag):
+                    chdir = argv[i][2:] or chdir
                 if base == "sudo" and argv[i] in ("-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-U"):
                     i += 1
                 if base == "nice" and argv[i] == "-n":
@@ -277,7 +311,7 @@ def _strip_wrappers(argv: list[str]) -> tuple[list[str], bool]:
                 i += 1
         else:
             break
-    return argv[i:], sudo
+    return argv[i:], sudo, chdir
 
 
 def _args(argv: list[str]) -> list[str]:
@@ -443,29 +477,103 @@ def _find_paths(argv: list[str]) -> list[str]:
     """find's starting points: the arguments before its first test or action."""
     out = []
     for a in argv[1:]:
+        if a in ("-H", "-L", "-P") and not out:
+            continue
         if a.startswith(("-", "(", "!")) or a == ")":
             break
         out.append(a)
     return out or ["."]
 
 
-def _undo_brings_back(target: str, cwd: str | None, recursive: bool) -> bool:
-    """Can "undo" bring back what deleting `target` takes? Only what the restore points of /home hold and put back
-    (homefiles.py): a file or folder of your own, not caches, databases, secrets, apps' data or the Projects folder.
-    Where it cannot tell (a variable, a pattern over the whole home), no."""
-    home = str(paths.home())
-    p = _expand_home(target)
-    if p.startswith("~") or any(c in p for c in "$`{"):
+def _within(path: str, folder: str) -> bool:
+    return path == folder or path.startswith(folder + "/")
+
+
+def _either(*places: str | None) -> tuple[str | None, ...]:
+    """The folders a shell may be in; too many to keep track of is one nobody knows."""
+    out = tuple(dict.fromkeys(places))
+    return out if len(out) <= 8 else (None,)
+
+
+@dataclass
+class Cwd:
+    """The folder the agent's shell is in, as far as its commands show: it outlives the command."""
+    # () until something changes directory: where it started, home. Then each folder it may be in; None among
+    # them is one the narrator could not follow.
+    at: tuple[str | None, ...] = ()
+
+    def new_call(self) -> None:
+        """A shell that ended a command outside home may be back where it started."""
+        home = str(paths.home())
+        if any(p is not None and not _within(p, home) for p in self.at):
+            self.at = _either(*self.at, home)
+
+
+_PWD_RE = re.compile(r"\$\{PWD\}|\$PWD(?!\w)|\$\(pwd\)")
+
+
+def _moved(at: tuple[str | None, ...], to: str | None) -> tuple[str | None, ...]:
+    """Where a shell that may be in `at` is after changing to the folder `to`; None, or one that cannot be
+    read from the words, leaves it in a folder nobody can name."""
+    to = None if to is None else _expand_home(_PWD_RE.sub(".", to))
+    if to is None or to.startswith(("$", "~", "`")):
+        return (None,)
+    return _either(*(os.path.normpath(os.path.join(base or "/", to)) if base or to.startswith("/") else None
+                     for base in at or (str(paths.home()),)))
+
+
+def _cd_target(argv: list[str]) -> str | None:
+    """The folder `cd` or `pushd` names; None when the words do not say (`cd -`, `pushd +1`, and a bare
+    `pushd`, which swaps two folders)."""
+    args = [a for a in argv[1:] if a not in ("-L", "-P", "-e", "-@", "--")]
+    if not args:
+        return "~" if PurePosixPath(argv[0]).name == "cd" else None
+    return args[0] if len(args) == 1 and not args[0].startswith(("-", "+")) else None
+
+
+def _lands(path: str, follow: bool) -> tuple[str, list[str]]:
+    """Where an absolute path leads once the symlinks on the way are followed: the part before any pattern,
+    and the pattern's parts. The last name stays as it is (removing a link removes only the link) unless
+    `follow`, a trailing slash or a pattern goes through it."""
+    parts = path.split("/")
+    cut = next((i for i, part in enumerate(parts) if any(c in part for c in "*?[")), len(parts))
+    head, pattern = "/".join(parts[:cut]) or "/", parts[cut:]
+    folder, name = os.path.split(head)
+    try:
+        if follow or pattern or name in ("", ".", ".."):
+            return os.path.realpath(head), pattern
+        return os.path.join(os.path.realpath(folder), name), pattern
+    except (OSError, ValueError):
+        return os.path.normpath(head), pattern
+
+
+def _on_volume_of(path: str, home: str) -> bool:
+    """Is `path` (or the nearest folder above it that is there) on home's own volume? The restore points of
+    /home hold nothing of another disk, a mount or a subvolume inside it."""
+    try:
+        volume = os.stat(home).st_dev
+    except OSError:
+        return True
+    while path != os.path.dirname(path):
+        try:
+            return os.lstat(path).st_dev == volume
+        except (OSError, ValueError):
+            path = os.path.dirname(path)
+    return True
+
+
+def _undo_brings_back(real: str, pattern: list[str], recursive: bool) -> bool:
+    """Can "undo" bring back what deleting there takes (`real` and `pattern` as _lands gives them)? Only what
+    the restore points of /home hold and put back (homefiles.py): a file or folder of your own, not caches,
+    databases, secrets, apps' data or the Projects folder. Where it cannot tell (a variable, a pattern over
+    the whole home), no."""
+    home = os.path.realpath(paths.home())
+    if any(c in os.path.join(real, *pattern) for c in "$`{") or ".." in pattern:
         return False
-    p = os.path.normpath(p if p.startswith("/") else os.path.join(cwd or home, p))
-    if not p.startswith(home + "/"):
-        return False
-    parts = p[len(home) + 1:].split("/")
-    pattern = next((i for i, part in enumerate(parts) if any(c in part for c in "*?[")), None)
-    if pattern == 0:
-        return False    # `~/*` reaches Projects and the apps' data too
-    if pattern is not None:
-        parts, recursive = parts[:pattern], True    # anything in that folder the pattern takes, folders too
+    if not real.startswith(home + "/") or not _on_volume_of(real, home):
+        return False    # out of home, another volume, or home itself (`~/*` reaches Projects too)
+    parts = real[len(home) + 1:].split("/")
+    recursive = recursive or bool(pattern)      # anything in that folder the pattern takes, folders too
     if any(part.startswith(".") for part in parts):
         if recursive:
             return False    # a hidden folder holds caches and databases, which are not put back
@@ -474,7 +582,28 @@ def _undo_brings_back(target: str, cwd: str | None, recursive: bool) -> bool:
     return not homefiles.skipped("u/" + "/".join(parts), recursive)
 
 
-def _irreversible(prog: str, argv: list[str], segment: str, cwd: str | None = None, covered: bool = False) -> bool:
+def _gone_for_good(target: str, cwd: str | None, recursive: bool, covered: bool, follow: bool) -> bool:
+    """Does deleting `target` from the folder `cwd` take something of home's for good? `cwd` None is a folder
+    the narrator could not follow: what a relative path names there is not known to come back. `covered`:
+    there are restore points of /home."""
+    target = _PWD_RE.sub(".", target)
+    p = _expand_home(target)
+    if p.startswith("$"):
+        return False    # $VAR is anyone's guess
+    if p.startswith("~"):
+        return True     # someone's home
+    if not p.startswith("/"):
+        if cwd is None:
+            return True
+        p = os.path.join(cwd, p)
+    real, pattern = _lands(p, follow)
+    if not (_is_home_path(target, cwd) or _is_home_path(os.path.join(real, *pattern))):
+        return False    # neither as written nor where the links lead is it in home
+    return not (covered and _undo_brings_back(real, pattern, recursive))
+
+
+def _irreversible(prog: str, argv: list[str], segment: str, at: tuple[str | None, ...] = (),
+                  covered: bool = False) -> bool:
     if prog.startswith("mkfs") or prog in ("blkdiscard", "shred", "mkswap"):
         return True
     # No restore point takes a firmware write back.
@@ -502,10 +631,10 @@ def _irreversible(prog: str, argv: list[str], segment: str, cwd: str | None = No
             a in ("-exec", "-execdir", "-ok", "-okdir") and PurePosixPath(argv[i + 1] if i + 1 < len(argv) else "").name == "rm"
             for i, a in enumerate(argv)))):
         targets = _args(argv) if prog == "rm" else _find_paths(argv)
-        if not covered:     # no restore points of /home: deleting there cannot be undone
-            return any(_is_home_path(t, cwd) for t in targets)
         recursive = prog == "find" or any(a == "--recursive" or _short(a, "r") or _short(a, "R") for a in argv[1:])
-        return any(_is_home_path(t, cwd) and not _undo_brings_back(t, cwd, recursive) for t in targets)
+        follow = prog == "find" and any(a in ("-H", "-L", "-follow") for a in argv[1:])
+        return any(_gone_for_good(t, cwd, recursive, covered, follow)
+                   for t in targets for cwd in at or (str(paths.home()),))
     if prog == "git":
         sub, rest = _git_sub(argv)
         if sub == "push":
@@ -823,33 +952,48 @@ def _touched_files(prog: str, argv: list[str]) -> list[str]:
     return [p for p in found if not p.startswith("/dev/")]
 
 
-def shell_step(command: str, description: str | None = None, covered: bool = False) -> Step:
-    """The step for a shell command, from the main command in it. `covered`: undo can put your files back."""
-    inner = _unwrap(command)
+def shell_step(command: str, description: str | None = None, covered: bool = False,
+               shell: Cwd | None = None) -> Step:
+    """The step for a shell command, from the main command in it. `covered`: undo can put your files back.
+    `shell`: the folder the agent's shell is in, which a `cd` here changes for its next command."""
+    # Only a command that is one `bash -c` and nothing else: what follows one must be read too.
+    inner = _unwrap(command) if len(_split(command.strip())) == 1 else command
+    shell = Cwd() if shell is None else shell
     best: Step | None = None
     sudo_any = False
     system = False
     irreversible = False
     touched: dict[str, list[str]] = {}   # every segment's, not only the one the line names
-    cwd: str | None = None      # after a `cd`, where relative paths point
+    at = shell.at                           # where relative paths point (Cwd.at)
+    outside: list[tuple[str | None, ...]] = []   # `at` as it was outside each `(` still open
+    pushed: list[tuple[str | None, ...]] = []    # pushd's stack
+    closing = 0
     talk = False                # a plain edit of persona.toml
-    for segment_argv in _segments(inner):
+    for part in _split(inner.strip()):
+        while closing and outside:      # the `)` after the command before: its `cd` ends with the subshell
+            at, closing = outside.pop(), closing - 1
+        part, opening, closing, unsure = _scope(part)
+        outside += [at] * opening
+        segment_argv = _words(part)
         words, writes = _strip_redirects(segment_argv)
-        argv, sudo = _strip_wrappers(words)
+        argv, sudo, chdir = _strip_wrappers(words)
         sudo_any = sudo_any or sudo
         if not argv:
             continue
         prog = PurePosixPath(argv[0]).name
         segment = " ".join(segment_argv)
-        if prog == "cd":
-            to = _expand_home(argv[1]) if len(argv) > 1 else str(paths.home())
-            if to.startswith("/"):
-                cwd = os.path.normpath(to)
-            elif cwd and not to.startswith(("$", "-", "~")):
-                cwd = os.path.normpath(os.path.join(cwd, to))
+        if prog in ("cd", "pushd", "popd"):
+            if prog == "popd":
+                to = pushed.pop() if pushed and len(argv) == 1 else (None,)
             else:
-                cwd = None
+                if prog == "pushd":
+                    pushed.append(at)
+                to = _moved(at, _cd_target(argv))
+            # After `then` or `do` it may not run: either folder, then.
+            at = _either(*(at or (str(paths.home()),)), *to) if unsure else to
             continue
+        here = at if chdir is None else _moved(at, chdir)
+        cwd = here[0] if len(here) == 1 else None
         if prog in _PERSONA_PROGS:
             targets = _shell_targets(prog, argv, writes)
             mine = [t for t in targets if _is_persona(t, cwd, tmp=True)]
@@ -862,7 +1006,7 @@ def shell_step(command: str, description: str | None = None, covered: bool = Fal
                 writes = [w for w in writes if w not in mine]
                 if prog in ("tee", "sed"):
                     argv = [a for a in argv if a not in mine]
-        if _irreversible(prog, argv, segment, cwd, covered):
+        if _irreversible(prog, argv, segment, here, covered):
             irreversible = True
         if prog in _PKG and any(a.startswith(("-S", "-R", "-U", "--sync", "--remove", "--upgrade"))
                                 and not re.match(r"^-S[si]", a) for a in argv[1:]):
@@ -874,12 +1018,16 @@ def shell_step(command: str, description: str | None = None, covered: bool = Fal
         files = [w for w in writes if not w.startswith("/dev/")]
         if prog in _TRIVIAL and best is None and not (files and prog in ("echo", "printf")):
             continue
-        script = _shell_script(argv)
+        script = " ".join(argv[1:]) if prog == "eval" else _shell_script(argv)
         if script is not None:
-            # `sudo sh -c '...'`: read the script inside.
-            step = shell_step(script, description, covered)
+            # `sudo sh -c '...'`: read the script inside. It starts in this folder.
+            child = Cwd(here)
+            step = shell_step(script, description, covered, child)
             irreversible = irreversible or step.risk == IRREVERSIBLE
             system = system or step.risk == SYSTEM
+            if prog == "eval":
+                at = child.at       # eval runs in this shell: its `cd` stays
+                step = step if step.changes else None
         else:
             step = _command_step(argv, segment, description)
             if step is not None and step.changes and "file" not in step.touched:
@@ -897,6 +1045,10 @@ def shell_step(command: str, description: str | None = None, covered: bool = Fal
             best = step
             if step.risk == SYSTEM:
                 system = True
+    while closing and outside:
+        at, closing = outside.pop(), closing - 1
+    if inner == command:    # `bash -c` is a shell of its own: its `cd` does not outlive it
+        shell.at = at
     if talk and (best is None or not best.changes) and not (irreversible or system or sudo_any):
         return Step(PERSONA_STEP)
     said = from_description(description) if description else None
@@ -906,8 +1058,9 @@ def shell_step(command: str, description: str | None = None, covered: bool = Fal
         best = Step(said, None, best.risk)
     if best is None:
         text = said
-        prog = next((PurePosixPath(a[0]).name for a in (_strip_wrappers(_strip_redirects(s)[0])[0]
-                                                          for s in _segments(inner)) if a), "a command")
+        prog = next((PurePosixPath(a[0]).name
+                     for a in (_strip_wrappers(_strip_redirects(_words(_scope(p)[0]))[0])[0]
+                               for p in _split(inner.strip())) if a), "a command")
         best = Step(text or f"Running {prog}")
     if irreversible:
         best.risk = IRREVERSIBLE
@@ -1132,7 +1285,7 @@ def _shell_targets(prog: str, argv: list[str], writes: list[str]) -> list[str]:
     return [p for p in writes + found if p not in _DEV_SAFE]
 
 
-def tool_step(name: str, a: dict | None, covered: bool = False) -> Step | None:
+def tool_step(name: str, a: dict | None, covered: bool = False, shell: Cwd | None = None) -> Step | None:
     """The step for a tool call, or None for tools that are not worth a line (ToolSearch)."""
     a = a if isinstance(a, dict) else {}
     name = str(name or "")
@@ -1142,7 +1295,7 @@ def tool_step(name: str, a: dict | None, covered: bool = False) -> Step | None:
             return _os_tool(tool, a) or Step("Working on it")
         return Step(f"Using {server.replace('-', ' ')}" if server else "Working on it")
     if name == "Bash":
-        return shell_step(str(a.get("command", "")), a.get("description"), covered)
+        return shell_step(str(a.get("command", "")), a.get("description"), covered, shell)
     if name in ("Read", "NotebookRead"):
         return Step(f"Reading {_name(a.get('file_path') or a.get('notebook_path') or 'a file')}")
     if name == "Write":
@@ -1322,7 +1475,7 @@ def _touch_unit(unit: str) -> list[tuple[str, str]]:
 
 def _touch_segment(argv: list[str]) -> list[tuple[str, str]]:
     words, redirects = _strip_redirects(argv)
-    words, _sudo = _strip_wrappers(words)
+    words = _strip_wrappers(words)[0]
     out: list[tuple[str, str]] = []
     for r in redirects:
         out += _touch_path(r)
@@ -1545,7 +1698,7 @@ def command_reads(command: str) -> list[Read]:
     out: list[Read] = []
     for argv in _segments(_unwrap(command)):
         words, _ = _strip_redirects(argv)
-        words, _sudo = _strip_wrappers(words)
+        words = _strip_wrappers(words)[0]
         if not words:
             continue
         prog = PurePosixPath(words[0]).name
@@ -1674,6 +1827,7 @@ class Narrator:
         self.irreversible = False
         self.system = False
         self.files_undone = False   # this turn has restore points of /home, so undo can put your files back
+        self.shell = Cwd()          # where the agent's shell is: a `cd` in one command holds for the next
         self.touched: dict[str, set[str]] = {}   # what the turn has changed, by kind
         self.said = ""           # the agent's words in the current text block
         self._partial: dict[int, dict] = {}
@@ -1929,7 +2083,11 @@ class Narrator:
                 if row is not None:
                     self.said = ""
                     return self._set(Step(row.active or row.subject))
-            step = tool_step(ev.get("name", ""), ev.get("input"), self.files_undone)
+            shell = None
+            if ev.get("name") == "Bash" and not ev.get("parent"):   # a subagent's shell is its own
+                shell = self.shell
+                shell.new_call()
+            step = tool_step(ev.get("name", ""), ev.get("input"), self.files_undone, shell)
             if step is None:
                 return None
             self.said = ""

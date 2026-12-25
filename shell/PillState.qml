@@ -92,6 +92,9 @@ QtObject {
     // The line of an undo that can be taken back: it carries a Redo button while it is what is on screen.
     property string redoLine: ""
     readonly property bool canRedo: mode === "local" && redoLine !== "" && line === redoLine
+    // What undo and redo did: several files and reasons, so the line may run longer than the others.
+    property string accountLine: ""
+    readonly property bool isAccount: mode === "local" && accountLine !== "" && line === accountLine
     // What the turn kept in Autopilot ({name, title, when}): a chip beside its closing line, for a while.
     property var kept: []
     property var offers: []          // the buttons under an update's closing line (agentd's turn_end)
@@ -561,9 +564,11 @@ QtObject {
                 // Undo, like a turn that changed something, and its Undo sends that message.
                 undoMsg = ev.undo_msg && typeof ev.undo_msg === "object" ? ev.undo_msg : null
                 sticky = undoMsg !== null
-                redoLine = ev.action === "undo" && ev.phase === "done" && ev.redo === true ? line : ""
+                var undoes = (ev.action === "undo" || ev.action === "redo") && ev.phase === "done"
+                redoLine = undoes && ev.redo === true ? line : ""
+                accountLine = undoes ? line : ""
                 // Undo says what it covered, and a picture brings its own words: give people time to read them.
-                fadeAfter = ev.action === "undo" && ev.phase === "done" ? 15000
+                fadeAfter = undoes ? 15000
                           : ev.action === "picture" && ev.phase === "done" ? 8000 : 5000
                 // The answer to "pause claude" is the resting line itself. It stays the resting line, with its
                 // button, whichever of the two (this answer, agentd's setup) comes first.

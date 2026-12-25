@@ -662,7 +662,7 @@ class RecordingSnaps(agentd._NoSnapshots):
         self.log.append(("rollback", number))
         return True
 
-    def cancel_rollback(self):
+    def cancel_rollback(self, kept=""):
         self.log.append(("cancel",))
         return True
 
@@ -732,6 +732,26 @@ async def test_every_turn_gets_a_restore_point_of_home_before_and_after_and_undo
     msgs = await _events_until(r, lambda m: m.get("kind") == "local" and m.get("phase") == "done")
     assert msgs[-1]["ok"] is True and msgs[-1]["action"] == "redo" and "redo" not in msgs[-1]
     assert snaps.log[3:] == [("rollback", 1), ("put_back", 1), ("cancel",), ("redo", 102, 101)]
+    w.close()
+    server.cancel()
+
+
+@pytest.mark.asyncio
+async def test_redo_waits_for_a_running_turn_and_never_stops_it(home):
+    d = agentd.AgentD(providers.Fake("x"), RecordingSnaps())
+    server, r, w = await _start(d)
+    await _ask(w, "!sleep 30")
+    await _events_until(r, lambda m: m.get("kind") == "tool")
+    await _ask(w, "redo")
+    msgs = await _events_until(r, lambda m: m.get("kind") == "local" and m.get("phase") == "done")
+    assert msgs[-1]["ok"] is False and msgs[-1]["text"] == "Nothing to redo."
+    assert d.current is not None and not d.stopping
+    d.launcher._write_redo({"snapshot": 1, "system": True, "files": []})
+    await _ask(w, "redo")
+    msgs = await _events_until(r, lambda m: m.get("kind") == "local" and m.get("phase") == "done")
+    assert msgs[-1]["text"] == "Redo waits until this turn ends (or say stop)." and d.current is not None
+    await _ask(w, "stop")
+    await _read_until(r, "turn_end")
     w.close()
     server.cancel()
 

@@ -18,6 +18,7 @@ rebuild of brain.db.
 
 import hashlib
 import json
+import math
 import os
 import re
 import time
@@ -151,6 +152,27 @@ class Ingest:
             self.deleted(path, t, who)
         elif op in ("create", "write", "offline"):
             self.saw(path, op, t, who, bool(ev.get("dir")), size=ev.get("size"), ino=ev.get("ino"))
+
+    def written(self, events: list[dict]) -> list[tuple]:
+        """(t, path, old path, all of a folder) for each save, create, move and removal by you, a coding session or
+        an app, a thing or not: "undo" leaves these as they are (service.py, "written")."""
+        rows = []
+        for ev in events:
+            op, path = ev.get("op"), ev.get("path")
+            if op not in ("create", "write", "rename", "delete") or not isinstance(path, str):
+                continue
+            try:
+                t = float(ev.get("t") or 0)
+                if not math.isfinite(t) or t <= 0:
+                    t = time.time()
+                if self.actor_of(ev, t).kind not in ("you", "session", "app"):
+                    continue
+                old = ev.get("old") if op == "rename" else None
+                rows.append((t, os.fsencode(path), os.fsencode(old) if isinstance(old, str) else None,
+                             int(op in ("rename", "delete") and bool(ev.get("dir")))))
+            except (KeyError, IndexError, TypeError, ValueError, AttributeError):
+                continue   # one malformed line never costs the batch
+        return rows
 
     # -- who --
 

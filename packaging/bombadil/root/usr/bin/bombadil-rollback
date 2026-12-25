@@ -7,7 +7,9 @@
 #   bombadil-rollback --device DEV N          from another system (the USB stick): DEV is the btrfs
 #                                             device, already unlocked if the disk is encrypted
 #   bombadil-rollback --device DEV refresh    put back the system that a refresh moved aside
-#   bombadil-rollback [--device DEV] undone   put back the root the last undo took away ("redo", before the restart)
+#   bombadil-rollback [--device DEV] undone [NAME]
+#                                             put back the root an undo took away ("redo", before the restart): the
+#                                             one kept as NAME (@.undone-...), else the newest
 set -euo pipefail
 dev=""
 while [[ "${1:-}" == --* ]]; do
@@ -16,7 +18,7 @@ while [[ "${1:-}" == --* ]]; do
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
-n="${1:?usage: bombadil-rollback [--device DEV] SNAPSHOT_NUMBER|refresh|undone}"
+n="${1:?usage: bombadil-rollback [--device DEV] SNAPSHOT_NUMBER|refresh|undone [NAME]}"
 [[ -n "$dev" ]] || dev="$(findmnt -no SOURCE / | sed 's/\[.*\]$//')"
 [[ -e "$dev" ]] || { echo "$dev is not a device" >&2; exit 1; }
 top="$(mktemp -d)"
@@ -55,11 +57,16 @@ if [[ "$n" == refresh ]]; then
 fi
 
 if [[ "$n" == undone ]]; then
-  # The newest root an undo kept (the names carry the time, so the last in order is it).
   old=""
-  for d in "$top"/@.undone-*; do
-    [[ -d "$d" ]] && old="${d##*/}"
-  done
+  if [[ -n "${2:-}" ]]; then
+    [[ "$2" == @.undone-* && "$2" != */* && -d "$top/$2" ]] || { echo "no root kept as $2 on $dev" >&2; exit 1; }
+    old="$2"
+  else
+    # The newest root an undo kept (the names carry the time, so the last in order is it).
+    for d in "$top"/@.undone-*; do
+      [[ -d "$d" ]] && old="${d##*/}"
+    done
+  fi
   [[ -n "$old" ]] || { echo "nothing was undone on $dev" >&2; exit 1; }
   if [[ -f "$top/@/boot/vmlinuz-linux" && ! -f "$top/$old/boot/vmlinuz-linux" ]]; then
     echo "the root kept as $old has no kernel to start" >&2; exit 1
@@ -80,6 +87,8 @@ if [[ -f "$top/@/boot/vmlinuz-linux" && ! -f "$src/boot/vmlinuz-linux" ]]; then
 fi
 # The snapshot is made beside @ first, so a failure leaves @ as it was.
 new="@.new-$stamp"
+aside="@.undone-$stamp"
+while [[ -e "$top/$aside" ]]; do aside="$aside-1"; done     # two undos in one second keep two
 btrfs subvolume snapshot "$src" "$top/$new" >/dev/null
-swap_in @ "$new" "@.undone-$stamp"
-echo "root is snapshot $n from the next boot; the previous root is kept as @.undone-$stamp"
+swap_in @ "$new" "$aside"
+echo "root is snapshot $n from the next boot; the previous root is kept as $aside"

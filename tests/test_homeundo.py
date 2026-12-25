@@ -33,7 +33,7 @@ class Root(snapshots.Snapshots):
         self.rolled.append(number)
         return True
 
-    def cancel_rollback(self):
+    def cancel_rollback(self, kept=""):
         self.cancelled += 1
         return True
 
@@ -41,16 +41,24 @@ class Root(snapshots.Snapshots):
 class Files:
     """What homeundo would say: `changed` is restore point number -> the files its turns changed."""
 
-    def __init__(self, changed=None, left=None, error=""):
-        self.changed, self.left, self.error = changed or {}, left or {}, error
-        self.asked, self.redone = [], []
+    def __init__(self, changed=None, left=None, error="", changed_files=()):
+        self.changed_files = set(changed_files)
+        self.changed_by, self.left, self.error = changed or {}, left or {}, error
+        self.asked, self.redone, self.marked = [], [], []
 
     available = True
 
+    def mark(self, root):
+        self.marked.append(root)
+        return True
+
+    def changed(self, root):
+        return root.number in self.changed_files
+
     def put_back(self, snap):
         self.asked.append(snap.number)
-        files = [f"u/{f}" for f in self.changed.get(snap.number, [])]
-        out = homeundo.Outcome(found=snap.number in self.changed or snap.number in self.left, files=files,
+        files = [f"u/{f}" for f in self.changed_by.get(snap.number, [])]
+        out = homeundo.Outcome(found=snap.number in self.changed_by or snap.number in self.left, files=files,
                                left={f"u/{f}": why for f, why in self.left.get(snap.number, {}).items()},
                                error=self.error)
         out.moved = {f: [snap.number * 10 + 1, snap.number * 10] for f in files}
@@ -89,13 +97,13 @@ def test_undo_says_what_it_left_and_why(home):
 
 
 def test_undo_of_a_turn_that_changed_no_files_says_that(home):
-    ok, text = undo(launcher.Launcher(snaps=Root(1), files=Files({1: []})))
+    _, text = undo(launcher.Launcher(snaps=Root(1), files=Files({1: []})))
     assert text == ("Undone. System files go back to before “prompt 1” when you restart. "
-                    "It changed none of your files.")
+                    "No file of yours needed putting back; projects and apps’ data are never put back.")
 
 
 def test_without_restore_points_of_home_the_line_is_the_old_one(home):
-    ok, text = undo(launcher.Launcher(snaps=Root(1), files=Files()))
+    _, text = undo(launcher.Launcher(snaps=Root(1), files=Files()))
     assert text == ("Undone. System files go back to before “prompt 1” when you restart. "
                     "Your home folder and apps stay as they are.")
 
@@ -189,6 +197,170 @@ def test_undo_said_to_the_agent_leaves_its_own_turn_alone(home, monkeypatch):
     assert s.rolled == [2, 1]
 
 
+def test_what_went_to_the_trash_is_said_apart_from_what_went_back(home):
+    class Trashing(Files):
+        def put_back(self, snap):
+            out = super().put_back(snap)
+            out.trashed, out.written = ["u/new.txt"], ["u/a.txt"]
+            return out
+
+    lx = launcher.Launcher(snaps=Root(1), files=Trashing({1: ["a.txt", "new.txt"]}))
+    _, text = undo(lx)
+    assert text == ("Undone: a.txt is as it was before “prompt 1”, and new.txt, which it made, is in the Trash. "
+                    "System files follow when you restart.")
+    lx = launcher.Launcher(snaps=Root(2), files=Trashing({2: ["new.txt"]}))
+    _, text = undo(lx)
+    assert text.startswith("new.txt, which “prompt 2” made, is in the Trash. Its system changes go")
+
+
+def test_each_reason_has_its_own_sentence_and_agrees_in_number(home):
+    f = Files({1: ["a.txt"]}, left={1: {"b.txt": "changed since", "c.txt": "a program has it open",
+                                        "d.txt": "a program has it open"}})
+    _, text = undo(launcher.Launcher(snaps=Root(1), files=f))
+    assert text.endswith(" Left b.txt alone: changed since. Left c.txt and d.txt alone: a program has them open.")
+
+
+class Broken(Files):
+    """Whose helper fails, until it is told to work."""
+
+    broken = True
+
+    def put_back(self, snap):
+        out = super().put_back(snap)
+        if self.broken:
+            out.files, out.moved, out.error = [], {}, "it took too long"
+        return out
+
+    def redo(self, record):
+        out = super().redo(record)
+        if self.broken:
+            out.files, out.error = [], "it took too long"
+        return out
+
+
+def test_a_redo_that_went_wrong_is_kept_to_be_tried_again(home):
+    s, f = Root(2), Broken({2: ["a.txt"]})
+    f.broken = False
+    lx = launcher.Launcher(snaps=s, files=f)
+    undo(lx)
+    f.broken = True
+    ok, text = redo(lx)
+    assert not ok and s.cancelled == 1
+    assert text == ("Could not redo your files; say redo to try again. Nothing changes at restart now. "
+                    "Your files were not put back: it took too long.")
+    assert lx.can_redo()
+    f.broken = False
+    ok, text = redo(lx)
+    assert ok and s.cancelled == 1                  # the system part is not cancelled twice
+    assert text == "Redone: a.txt is as “prompt 2” left it."
+    assert not lx.can_redo()
+
+
+def test_a_step_back_redone_says_the_system_still_goes_back_to_the_undo_before_it(home):
+    s, f = Root(2), Files({1: ["one.txt"], 2: ["two.txt"]})
+    lx = launcher.Launcher(snaps=s, files=f)
+    undo(lx)
+    undo(lx)
+    ok, text = redo(lx)
+    assert ok and text == ("Redone: one.txt is as “prompt 1” left it. The system still goes back to before "
+                           "“prompt 2” when you restart.")
+
+
+def test_repeated_undos_go_one_turn_further_back_each_time(home):
+    s = Root(4)
+    lx = launcher.Launcher(snaps=s)
+    said = [undo(lx)[1] for _ in range(5)]
+    assert s.rolled == [4, 3, 2, 1] and said[-1] == "Nothing to undo yet."
+
+
+def test_redo_names_the_root_the_undo_put_aside(home):
+    class Named(Root):
+        def rollback(self, number):
+            self.kept = "@.undone-x"
+            return super().rollback(number)
+
+        def cancel_rollback(self, kept=""):
+            self.named = kept
+            return super().cancel_rollback()
+
+    s = Named(1)
+    lx = launcher.Launcher(snaps=s)
+    undo(lx)
+    redo(lx)
+    assert s.named == "@.undone-x"
+
+
+def test_redo_says_what_an_undo_stopped_on_the_autopilot_list(home):
+    lx = launcher.Launcher(snaps=Root(1))
+    undo(lx)
+    lx.note_gone(["Morning mail"])
+    _, text = redo(lx)
+    assert text.endswith(" Still gone from Autopilot: Morning mail. Ask again to set it up.")
+
+
+def test_a_new_turn_ends_redo_unless_the_undo_still_waits(home, monkeypatch):
+    lx = launcher.Launcher(snaps=Root(1))
+    undo(lx)
+    lx.clear_undo()
+    assert lx.can_redo()                            # the restart has not happened: redo can still cancel it
+    monkeypatch.setattr(launcher, "_boot_id", lambda: "boot-2")
+    lx.clear_undo()
+    assert not lx.can_redo() and lx.undo_marker() is None
+
+
+def test_files_that_could_not_be_put_back_are_tried_again_and_nothing_older_goes_first(home):
+    s, f = Root(2), Broken({1: ["one.txt"], 3: ["three.txt"]})
+    f.broken = False
+    lx = launcher.Launcher(snaps=s, files=f)
+    undo(lx)                                        # turn 2
+    lx.clear_undo()
+    s.n = 3
+    f.broken = True
+    ok, text = undo(lx)
+    assert ok and text == ("Nothing of “prompt 3” was put back; say undo to try again. "
+                           "Your files were not put back: it took too long.")
+    assert s.rolled == [2]
+    f.broken = False
+    ok, text = undo(lx)
+    assert text.startswith("three.txt is as it was before “prompt 3”.") and s.rolled == [2]
+
+
+def test_an_undo_asked_of_the_agent_leaves_what_its_turn_did_after_to_be_undone(home, monkeypatch):
+    monkeypatch.setenv("BOMBADIL_TURN_SNAPSHOT", "3")
+    s, f = Root(3), Files({2: ["a.txt"], 3: ["after.txt"]})
+    lx = launcher.Launcher(snaps=s, files=f)
+    undo(lx)                                        # "undo that and write it again" is turn 3
+    assert f.marked == [3] and lx.undo_marker()["asked"] == [3]
+    monkeypatch.delenv("BOMBADIL_TURN_SNAPSHOT")
+    ok, text = undo(lx)
+    assert ok and text.startswith("after.txt is as it was before “prompt 3”.") and s.rolled == [2]
+    undo(lx)                                        # and then one turn further back
+    assert s.rolled == [2, 1]
+
+
+def test_after_the_restart_the_files_of_turns_since_the_undo_go_back_first(home, monkeypatch):
+    s, f = Root(2), Files({1: ["one.txt"], 3: ["three.txt"]})
+    lx = launcher.Launcher(snaps=s, files=f)
+    undo(lx)
+    lx.clear_undo()
+    s.n = 3
+    monkeypatch.setattr(launcher, "_boot_id", lambda: "boot-2")
+    ok, text = undo(lx)
+    assert ok and text == "three.txt is as it was before “prompt 3”." and s.rolled == [2]
+
+
+def test_a_turn_that_changed_only_files_is_not_skipped_as_empty(home):
+    f = Files(changed_files={2})
+    lx = launcher.Launcher(snaps=Root(2), files=f)
+    lx.skip_restore_point(2, None)
+    assert lx.undo_marker() is None                 # undo takes it back
+    lx.skip_restore_point(1, None)
+    assert lx.undo_marker() is None                 # a newer turn stands: nothing to say
+    lx = launcher.Launcher(snaps=Root(1), files=Files())
+    lx.skip_restore_point(1, None)
+    assert lx.undo_marker()["snapshot"] == 1
+
+
 # -- the restore points of /home, and the helper --------------------------------------------------------------
 
 class Home(snapshots.Snapshots):
@@ -230,7 +402,7 @@ class Helper:
 
 
 def nobody(op, **args):
-    return {"paths": []}
+    return {"paths": [], "covered": True}
 
 
 def made(*paths):
@@ -258,6 +430,30 @@ def test_the_pairs_of_a_restore_point_are_put_back_newest_first():
         {"want": 4, "expect": 3, "paths": ["u/b"]}, {"want": 6, "expect": 3, "paths": ["u/a"]}]
 
 
+def test_a_turn_that_undid_something_counts_from_that_moment_on():
+    rows = pair(1, 41)
+    rows[1].number = 6
+    rows.insert(1, snapshots.Snapshot(3, "undone inside this turn", at=1010.0, data={"bombadil_mid": "41"}))
+    rows.insert(2, snapshots.Snapshot(4, "undone inside this turn", at=1020.0, data={"bombadil_mid": "41"}))
+    run = Helper()
+    homeundo.HomeUndo(snaps=Home(rows), runner=run, brain=nobody).put_back(
+        snapshots.Snapshot(41, "turn:2: x", at=990.0))
+    assert [(w, e) for w, e, _ in run.calls] == [(4, 6)]
+    s = Home([])
+    assert homeundo.HomeUndo(snaps=s).mark(41)
+    assert s.made == [("undone inside this turn", "single", None, {"bombadil_mid": 41})]
+
+
+@pytest.mark.parametrize("answer, changed", [("[]", False), ('[{"path": "u/a"}]', True), ("nonsense", True)])
+def test_whether_a_turn_changed_files(answer, changed):
+    def run(cmd, **kw):
+        assert cmd[3] == "changes"
+        return subprocess.CompletedProcess(cmd, 0, answer, "")
+
+    u = homeundo.HomeUndo(snaps=Home(pair(1, 41)), runner=run)
+    assert u.changed(snapshots.Snapshot(41, "turn:2: x", at=990.0)) is changed
+
+
 def test_a_pair_from_before_a_reinstall_is_not_taken_for_this_restore_point():
     run = Helper()
     u = homeundo.HomeUndo(snaps=Home(pair(1, 41, at=1000.0)), runner=run, brain=nobody)
@@ -270,7 +466,7 @@ def test_what_you_and_your_apps_wrote_during_the_turn_is_left():
 
     def brain(op, **args):
         asked.append((op, args["since"], args["until"]))
-        return {"paths": ["/home/u/mine.txt", "/home/u/dir/", "/etc/hosts"]}
+        return {"paths": ["/home/u/mine.txt", "/home/u/dir/", "/etc/hosts"], "covered": True}
 
     run = Helper()
     homeundo.HomeUndo(snaps=Home(pair(1, 41)), runner=run, brain=brain).put_back(
@@ -286,7 +482,19 @@ def test_without_the_brain_the_files_still_go_back():
     run = Helper({(1, 2): made("u/a")})
     out = homeundo.HomeUndo(snaps=Home(pair(1, 41)), runner=run, brain=brain).put_back(
         snapshots.Snapshot(41, "turn:2: x", at=990.0))
-    assert out.files == ["u/a"] and run.calls[0][2] == {"leave": []}
+    assert out.files == ["u/a"] and run.calls[0][2] == {"leave": []} and out.unsure
+
+
+def test_an_undo_the_brain_could_not_vouch_for_says_so(home):
+    class Unsure(Files):
+        def put_back(self, snap):
+            out = super().put_back(snap)
+            out.unsure = True
+            return out
+
+    _, text = undo(launcher.Launcher(snaps=Root(1), files=Unsure({1: ["a.txt"]})))
+    assert text.endswith(" The Brain did not see everything written during that turn, so something you saved then "
+                         "may have gone back too; redo brings it back.")
 
 
 def test_a_helper_that_fails_is_one_line_not_an_exception():

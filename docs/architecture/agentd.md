@@ -429,7 +429,7 @@ These are handled by `launcher.match` and never reach the model. A line is compa
 |---|---|---|---|
 | Stop | `stop`, `cancel`, `stop it`, `stop that` | `stop` | `AgentD.stop()`; answers "Stopping." or "Nothing is running." |
 | Undo | `undo`, `undo that`, `undo it`, `undo the last change` | `undo` | ends the running turn, then `Launcher._undo` rolls the system back to the restore point saved before the latest turn, and one turn further back on each repeat, and puts the turn's files under home back at once. It says what it covered; the system applies at the next restart (see below) |
-| Redo | `redo`, `redo that`, `redo it`, `redo the last change` | `redo` | ends the running turn, then `Launcher._redo` takes the last undo back ([undo for your own files](home-undo.md#redo)) |
+| Redo | `redo`, `redo that`, `redo it`, `redo the last change` | `redo` | while a turn runs, says to wait and leaves it; otherwise `Launcher._redo` takes the last undo back ([undo for your own files](home-undo.md#redo)) |
 | History | `history`, `rewind` | `history` | `bombadil history` in the details drawer |
 | Put away | `hide`, `hide it`, `hide that`, `hide everything`, `put it away`, `put that away` | `hide` | puts away every panel or app drawer that is showing |
 | Desk | `desk` | `desk` | folds or unfolds the desk. With a `?` at the end the line goes to the agent |
@@ -643,7 +643,7 @@ Notes go out from a thread, in order (each waits for the one before it), and no 
 | Turn event logs | `<state dir>/turns/<unix ms>-<turn id>.jsonl` | never pruned |
 | Claude's MCP config | `<state dir>/claude-mcp.json` | written again at each Claude turn |
 | Undo marker | `<state dir>/undo.json` | written by the `undo` word, kept until a restart has applied the undo |
-| Redo record | `<state dir>/redo.json` | written by `undo`, removed by `redo`; a new turn keeps it |
+| Redo record | `<state dir>/redo.json` | written by `undo`, removed by a `redo` that worked and by a new turn (not while an undo waits for its restart) |
 | Conversation and model | `<runtime dir>/agentd-state.json` | `{"provider", "session_id", "model"}` (the model is `opus`, `sonnet` or null), written through a `.tmp` file after a result that worked, when a dead conversation is cleared and after `use opus` or `use sonnet`; read at start, and ignored when it names another provider. The runtime dir is cleared by a reboot and a new login, so the conversation survives a restart of agentd and not those |
 | Limit and pause | `<state dir>/rest.json` | `providers` (a limit, per provider) and `hand` (a pause, per provider), written before the `rest` event goes out, so a restart finds a limit or a pause still in force. A limit past its time plus `RESET_GRACE` is never read (`rest.py`) |
 | Presses | `<state dir>/presses.jsonl` (or `$BOMBADIL_PRESS_LOG`), `<state dir>/told.json` | one row per press on a Send, Create or Comment button, never with the words of a mail or a message, private and rotated at a size; `told.json` keeps the sentences said once in a person's life with the machine ([mail.md](mail.md)) |

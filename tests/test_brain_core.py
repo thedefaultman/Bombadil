@@ -7,6 +7,7 @@ import time
 import pytest
 
 from bombadil.brain import actors, rules, words
+from bombadil.brain import store as storemod
 from bombadil.brain.ingest import Ingest, Who, fingerprint_url
 from bombadil.brain.store import Store
 
@@ -97,6 +98,32 @@ def test_store_rolls_back_a_failed_transaction():
         s.add("file", "", path="/h/a")
         raise RuntimeError
     assert s.by_path("/h/a") is None
+
+
+def test_store_record_of_saves_folds_bursts_and_answers_for_a_time():
+    s = Store()
+    env = (b"/h/.env", None, 0)
+    for t in (100, 130, 180):          # one burst: one row, stretched
+        s.add_written([(t, *env)], now=200)
+    s.add_written([(500, *env), (500, b"/h/new", b"/h/old", 1)], now=600)
+    assert s.one("SELECT COUNT(*) AS n FROM written")["n"] == 3
+    assert [r["path"] for r in s.written(150, 160)] == [b"/h/.env"]
+    assert s.written(250, 400) == []   # nothing was saved then
+    assert sorted((r["path"], r["old"], r["whole"]) for r in s.written(499, 501)) == [
+        (b"/h/.env", None, 0), (b"/h/new", b"/h/old", 1)]
+
+
+def test_store_record_of_saves_is_bounded_in_rows_and_age(monkeypatch):
+    monkeypatch.setattr(storemod, "WRITTEN_KEEP", 100)
+    s = Store()
+    count = lambda: s.one("SELECT COUNT(*) AS n FROM written")["n"]
+    assert s.add_written([(1000.0 + i, f"/h/{i}".encode(), None, 0) for i in range(100)], now=1100) == 0.0
+    cut = max(s.add_written([(1100.0 + i, f"/h/{100 + i}".encode(), None, 0)], now=2000) for i in range(900))
+    assert 100 <= count() <= 110
+    assert cut >= 1880 and s.written(0, cut) == []          # the oldest went, and it says up to when
+    assert s.written(1999, 1999)[0]["path"] == b"/h/999"    # the newest stayed
+    s.add_written([(5_000_000.0, b"/h/late", None, 0)], now=5_000_000.0)
+    assert count() == 1                                     # the rest were older than the record goes back
 
 
 # -- rules --

@@ -124,13 +124,16 @@ class OsTools:
             return [{"number": s.number, "description": s.description} for s in self.snaps.list()]
 
         @t("rollback", "Undo: without a number, takes back the last agent turn, putting back the user's files it "
-           "changed now and the system at the next restart (say what the result says). With a number, rolls the "
-           "system back to that restore point (takes effect on reboot). `bombadil redo` takes an undo back.",
+           "changed now and the system at the next restart (say what the result says). With a number, rolls only "
+           "the system back to that restore point (takes effect on reboot). `bombadil redo` takes an undo back.",
            {"number": {"type": "integer"}})
         def rollback(a):
-            if "number" in a:
-                return "rolled back, reboot to apply" if self.snaps.rollback(a["number"]) else "snapshots unavailable"
             lx = launcher.Launcher(hyprland=self.hypr, snaps=self.snaps, files=self.files)
+            if "number" in a:
+                if not self.snaps.available:
+                    return "snapshots unavailable"
+                ok, text = lx.go_back(int(a["number"]))
+                return f"{text} (your files stay as they are)" if ok else text
             ok, text = lx.run(launcher.Action("undo"))
             if not ok:
                 return text

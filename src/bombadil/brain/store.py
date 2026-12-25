@@ -31,6 +31,9 @@ BUSY_MS = 5000
 # A burst of saves by the same writer is one change: events on the same thing by the same
 # actor closer together than this are folded into one row (t_end and n grow).
 COALESCE_S = 60.0
+# The record of saves that "undo" asks about ("written"): bounded in rows and in age.
+WRITTEN_KEEP = 100_000
+WRITTEN_KEEP_S = 30 * 86400.0
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
@@ -109,6 +112,19 @@ CREATE TABLE IF NOT EXISTS descriptions(
   model TEXT
 );
 CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(title, name, path, tokenize='trigram');
+-- Not part of the index, and not made again by a rebuild: what you, a coding session or an app saved, moved or
+-- removed lately, things or not. `whole` is a folder that moved or went, with all in it. Paths are bytes, as some
+-- are not UTF-8.
+CREATE TABLE IF NOT EXISTS written(
+  id INTEGER PRIMARY KEY,
+  t REAL NOT NULL,
+  t_end REAL NOT NULL,
+  path BLOB NOT NULL,
+  old BLOB,
+  whole INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS written_path ON written(path, t_end);
+CREATE INDEX IF NOT EXISTS written_t_end ON written(t_end);
 """
 
 THING_FIELDS = ("kind", "key", "path", "url", "title", "area", "parent", "created", "changed", "touched",
@@ -150,6 +166,7 @@ class Store:
         self.db.row_factory = sqlite3.Row
         self._lock = threading.RLock()
         self._depth = 0
+        self._written_rows: int | None = None   # about how many rows `written` has; counted at the first save
         self.db.execute(f"PRAGMA busy_timeout={BUSY_MS}")
         if self.path != ":memory:":
             self.db.execute("PRAGMA journal_mode=WAL")
@@ -495,6 +512,38 @@ class Store:
 
     def events_by(self, actor_thing: int, limit: int = 200) -> list[dict]:
         return self.q("SELECT * FROM events WHERE actor_thing = ? ORDER BY t DESC LIMIT ?", (actor_thing, limit))
+
+    # -- what was written --
+
+    def add_written(self, rows: list[tuple], now: float) -> float:
+        """Keep (t, path, old, whole) rows. A path saved again within COALESCE_S only stretches its row, so a program
+        that rewrites a file all day costs one row. Rows older than WRITTEN_KEEP_S are dropped, and the oldest beyond
+        WRITTEN_KEEP (a tenth over at most). Returns the newest time dropped to make room, 0.0 when none was: up to
+        then the record is not whole."""
+        dropped = 0.0
+        with self.tx():
+            n = self._written_rows
+            if n is None:
+                n = self.one("SELECT COUNT(*) AS n FROM written")["n"]
+            for t, path, old, whole in rows:
+                if not self.x("UPDATE written SET t_end = MAX(t_end, ?) WHERE path = ? AND old IS ? AND whole = ? "
+                              "AND t <= ? AND t_end >= ?", (t, path, old, whole, t, t - COALESCE_S)).rowcount:
+                    self.x("INSERT INTO written(t, t_end, path, old, whole) VALUES(?, ?, ?, ?, ?)",
+                           (t, t, path, old, whole))
+                    n += 1
+            n -= self.x("DELETE FROM written WHERE t_end < ?", (now - WRITTEN_KEEP_S,)).rowcount
+            if n > WRITTEN_KEEP + WRITTEN_KEEP // 10:
+                n = self.one("SELECT COUNT(*) AS n FROM written")["n"]
+                if n > WRITTEN_KEEP:
+                    oldest = "SELECT id, t_end FROM written ORDER BY t_end, id LIMIT ?"
+                    dropped = self.one(f"SELECT MAX(t_end) AS t FROM ({oldest})", (n - WRITTEN_KEEP,))["t"]
+                    self.x(f"DELETE FROM written WHERE id IN (SELECT id FROM ({oldest}))", (n - WRITTEN_KEEP,))
+                    n = WRITTEN_KEEP
+        self._written_rows = n   # only once it is written: a rolled back save is not counted
+        return dropped
+
+    def written(self, since: float, until: float) -> list[dict]:
+        return self.q("SELECT path, old, whole FROM written WHERE t_end >= ? AND t <= ?", (since, until))
 
     # -- links --
 

@@ -230,7 +230,7 @@ Under reduced motion (`BOMBADIL_REDUCE_MOTION=1`, read once when the shell start
 | `200` (`Theme.normal`), `120` (`Theme.fast`) | The AI card's opacity and its height (`OutCubic`), and the switch's colour and its knob's slide | `shell/AiCard.qml:25-26, 77, 84` |
 | `12000` | How long a closing line stays after `turn_end` (`fadeAfter`), unless it is sticky. The resting line and the line of what was found stay `12000` too | `shell/PillState.qml:87, 510, 613, 621` |
 | `15000` or more | A closing line when a receipt picture arrives: both start their time again and `fadeAfter` is raised to at least this | `shell/PillState.qml:207` |
-| `15000` | The answer to a finished `undo` (with its `Redo` button) | `shell/PillState.qml:528` |
+| `15000` | The answer to a finished `undo` or `redo`, shown in full (with its `Redo` button when there is one) | `shell/PillState.qml:528` |
 | `8000` | The answer to a finished picture word, the `Signed in` news line, and `Lost touch with the agent. Reconnecting.` | `shell/PillState.qml:529, 694, 863` |
 | `5000` | Any other launcher or local answer (a `local` event) | `shell/PillState.qml:529` |
 | `4000` | `Not connected to the agent yet.`, after `Enter` while disconnected | `shell/PillState.qml:808-812` |
@@ -697,7 +697,7 @@ Core commands, checked before app names:
 |---|---|---|
 | `stop`, `cancel`, `stop it`, `stop that` | Ends the running turn and what it started. The line says `Stopping.` or `Nothing is running.` | `src/bombadil/launcher.py:51`, `src/bombadil/agentd.py:1815-1820` |
 | `undo`, `undo that`, `undo it`, `undo the last change` | Takes back the last turn: your files at once, the system at the next restart; each further `undo` goes one turn further back until another turn runs. It ends a running turn first and holds the queue | `src/bombadil/launcher.py`, `src/bombadil/agentd.py` |
-| `redo`, `redo that`, `redo it`, `redo the last change` | Takes the last undo back, files and, before the restart, system. It also ends a running turn first and holds the queue | `src/bombadil/launcher.py`, `src/bombadil/agentd.py` |
+| `redo`, `redo that`, `redo it`, `redo the last change` | Takes the last undo back, files and, before the restart, system. While a turn runs it says to wait and leaves the turn alone | `src/bombadil/launcher.py`, `src/bombadil/agentd.py` |
 | `history`, `rewind` | Opens the history in the details drawer | `src/bombadil/launcher.py:53, 1054-1056` |
 | `hide`, `hide it`, `hide that`, `hide everything`, `put it away`, `put that away` | Slides away every special workspace shown on any screen: panels, app drawers and the details drawer | `src/bombadil/launcher.py:54, 744-755` |
 | `desk` | Folds every desk card to its strip, and back. `desk?` goes to the agent | `src/bombadil/launcher.py:55, 408-409, 735-736` |

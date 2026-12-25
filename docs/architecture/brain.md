@@ -88,7 +88,7 @@ The window's app is the last process before the session's root (`Hyprland`, `sys
 
 **Things, events, links.** `things` are files, folders, projects, apps, pages, sites, turns, sessions, packages, `fact` lines of `memory.md` and `system`. Files are found by `path` and the rest by `key` (`turn:41`, `app:<name>`, `url:<page>`, `package:<name>`, `site:<host>`, `system`). A thing is not deleted when its file goes: `deleted` says when it went. The one exception is scaffolding, a file made and removed within 30 seconds (`EPHEMERAL_S`) by one writer, with no link pointing at it, which leaves no trace (`Ingest.purge`). Identity follows the file: a rename or move keeps the thing (matched by inode on a walk), an editor's save by rename keeps the old one, and a delete and write within 10 seconds revives it. `events` (`create`, `change`, `move`, `delete`, `trash`, `download`, `visit`, `install`, `upgrade`, `remove`) carry the `actor`: `you`, `turn`, `session`, `app`, `system` or `unknown` (written while nobody watched). A thing's `made_by` can also be `before`: it was there before the brain. `change` events on one thing by one actor and program within 60 seconds fold into one row (`COALESCE_S`). `links` hold the strong edges, each with first time, last time, a count and the event behind it: `made_by`, `changed_by` and `came_from` are created, `asked_about` only from a `this` field that `agentd` never writes, and `mentions` is never created. The weak relations are worked out when Focus asks, so they cannot go stale: **Read with** is a page open in the 20 minutes before a change (unless closed more than a minute before it started), and **Used with** is a thing changed on the same occasion at least twice (a turn, or a run of one actor's saves no more than 20 minutes apart), plus what was made from this one: a thing whose `came_from` link points here (`made from this in turn 41`, and `downloaded from this` when the thing in the middle is a page).
 
-**The tables.** `brain.db` is one SQLite file with seven tables, described by `SCHEMA` (`src/bombadil/brain/store.py:35-112`). `Store.__init__` (`store.py:144-162`) sets WAL mode (not for an in-memory test database), `synchronous=NORMAL` and a 5 second busy timeout (`BUSY_MS`), and `SCHEMA_VERSION` is 1 (see [Known gaps](#known-gaps)).
+**The tables.** `brain.db` is one SQLite file with eight tables, described by `SCHEMA` (`src/bombadil/brain/store.py`). `Store.__init__` (`store.py:144-162`) sets WAL mode (not for an in-memory test database), `synchronous=NORMAL` and a 5 second busy timeout (`BUSY_MS`), and `SCHEMA_VERSION` is 1 (see [Known gaps](#known-gaps)).
 
 | Table | One row is | Keys and indexes | Columns a contributor meets |
 |---|---|---|---|
@@ -99,6 +99,7 @@ The window's app is the last process before the session's root (`Hyprland`, `sys
 | `descriptions` | the one-sentence description of a thing | `thing` is the primary key | `text`, `fingerprint`, `t`, `model` |
 | `meta` | a setting or a place read to | `key` is the primary key | `schema`, `brain.run`, `indexed`, `reconciled`, `turns.legacy`; `turns.offset`, `turns.head`, `pacman.offset` and `pacman.head` for the two logs read with `_Tail`; and, for each Chromium profile folder, `history.<folder>.visit`, `.visit_t`, `.follow`, `.download`, `.download_t` and `.download_waiting`. `Memory` keeps no place: it reads its file whole each time |
 | `search` | what a thing can be found by | an FTS5 table with the `trigram` tokenizer; its rowid is the thing's id | `title`, `name` (the file name, or the address of a page) and `path` |
+| `written` | a save, create, move or removal by you, a coding session or an app, thing or not, for [undo](home-undo.md#what-you-did-while-the-turn-ran) | `id`; indexes on `(path, t_end)` and `t_end` | `t`, `t_end`, `path` and `old` (bytes), `whole` (a folder that moved or went). At most about 100,000 rows and 30 days; `rebuild` keeps it |
 
 **What gets in.** `rules.classify` decides, without touching the disk. Caches, most dot-folders (an allow list keeps `.bashrc`, `.config/hypr`, `.ssh`...), build output, and editors' swap and temp files stay out. Git-ignored files are taken out in a second step by `rules.GitIgnore`, which asks git (one `check-ignore` per repository, answers kept for 10 minutes) and is called by `Ingest` and by the walk. A move into `~/.local/share/Trash` is recorded as a `trash` event (the thing is marked gone and a move back restores it), and nothing inside the Trash is a thing. Writes under `~/Apps/<name>/data/` count as the app changing. A **private** thing is known by name only and its contents are never read, previewed or described: `~/.ssh`, `~/.gnupg`, password stores, keyrings, key and certificate suffixes (`.pem`, `.key`, `.kdbx`...), names with `password`, `passwd`, `secret`, `credential` or `.env`, SSH key names such as `id_ed25519` and `id_ed25519.pub`, `.netrc`, and under `/etc` `shadow`, `sudoers*`, `ssh_host_*` and the folders of VPN, Wi-Fi and TLS keys. A link that leads to a private path is private too (`describe.private_path`).
 
@@ -139,6 +140,7 @@ JSON lines. A request `{"id", "op", ...}` gets `{"id", "ok": true, "result"}` or
 | `describe` | `ref` | `{text, stale, pending}` or null |
 | `note` | `kind` `turn_start` (`n`, `unit`, `prompt`, `t`) or `turn_end` (`n`) | `{noted: kind, n}` for `turn_start`, `{noted: kind}` for `turn_end` |
 | `subscribe` | none | `{subscribed: true}`, then the connection gets pushes |
+| `written` | `since`, `until` (times) | `{paths, covered}`: what you, a coding session or an app saved, moved or removed then, and whether the Brain watched the whole while |
 | `rebuild` | none | `{text}`; refused while one runs |
 
 Pushes, after `subscribe`: `{"push": "changed", "things": [ids], "t"}` (at most four a second), `{"push": "show", "ref", "seq", "title", "id"}` and `{"push": "status", ...}` (at most once a second while a walk counts). A line is at most 1 MiB, and a client that falls 4 MiB behind is dropped.
@@ -206,7 +208,7 @@ A replacement must keep this and nothing else. `tests/test_brain_watch.py::test_
 
 | What | Where | Notes |
 |---|---|---|
-| The index | `brain.db` (and `-wal`, `-shm`) at `paths.brain_db()`: `~/.local/state/bombadil/brain.db`. The seven tables are under [How it works](#how-it-works) | A cache. No mode is set on it. `rebuild` empties every table, and every `meta` key except `schema` and `brain.run` |
+| The index | `brain.db` (and `-wal`, `-shm`) at `paths.brain_db()`: `~/.local/state/bombadil/brain.db`. The eight tables are under [How it works](#how-it-works) | A cache. No mode is set on it. `rebuild` empties every table, and every `meta` key except `schema` and `brain.run` |
 | Where each log was read to | `meta` keys `turns.offset`, `turns.head`, `pacman.offset` and `pacman.head` (`_Tail`), and `history.<folder>.visit`, `.visit_t`, `.follow`, `.download`, `.download_t` and `.download_waiting` for each Chromium profile folder; none for `memory.md` | A log read with `_Tail` that shrank or starts differently is read again from the top. A witness with its own database cannot use `_Tail`, as `History` does not |
 | One brain per database | `brain.db.lock`, mode 0600 | `flock` held while running |
 | The service's socket | `<runtime dir>/brain.sock`, mode 0600 | Set with `chmod` after the bind, so there is a short gap inside the runtime folder |
@@ -268,11 +270,11 @@ BOMBADIL_BRAIN_SOCKET=/tmp/brain.sock bin/bombadil-app check brain --screenshot 
 
 | File | Covers |
 |---|---|
-| `tests/test_brain_core.py` (78) | `brain.db`, `rules`, `actors`, `words`, and how events become things and links |
+| `tests/test_brain_core.py` (80) | `brain.db`, `rules`, `actors`, `words`, and how events become things and links |
 | `tests/test_brain_index.py` (18) | The first index, reconcile (renames by inode, deletions), the cap, priority per worker, the `made_by` xattr |
 | `tests/test_brain_witnesses.py` (33) | `turns.jsonl`, Chromium's `History`, `pacman.log`, `memory.md` |
 | `tests/test_brain_watch.py` (42), `tests/test_brain_fanotify.py` (10), `tests/test_brain_forks.py` (7) | The watcher: mountinfo and path mapping, routing by uid, spools, batches, the fanotify and netlink parsers, and the end-to-end run of the real program |
-| `tests/test_brain_service.py` (32), `tests/test_brain_client.py` (8) | The service over a fake watcher, the ops, the client, a note that never waits |
+| `tests/test_brain_service.py` (43), `tests/test_brain_client.py` (8) | The service over a fake watcher, the ops, the client, a note that never waits |
 | `tests/test_brain_focus.py` (46), `tests/test_brain_this.py` (19), `tests/test_brain_describe.py` (18) | Focus and `why`, "this" over a fake `/proc`, descriptions (never from a real CLI) |
 | `tests/test_brain_app.py` | The Brain window's backend against a fake brain. Skipped as a whole when `PySide6` is not installed |
 | `tests/test_launcher.py` (322) | The brain's words and what they answer, with the rest of the launcher |
