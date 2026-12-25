@@ -78,6 +78,8 @@ stage_tree() {  # stage_tree DEST VERSION_LINE
   channel="$stage/etc/pacman.d/bombadil-channel"
   if [[ -n "${BOMBADIL_RELEASES_URL:-}" ]]; then
     case "$BOMBADIL_RELEASES_URL" in
+      # A space, a quote, a backslash, & or | would end in a Server line that is not an address: sed takes some for its own.
+      *[!A-Za-z0-9._~:@%+=,/-]*) echo "Error: BOMBADIL_RELEASES_URL must be an https address with no slash at the end, not $BOMBADIL_RELEASES_URL (only letters, digits and . _ ~ : @ % + = , / - may be in it)" >&2; return 1 ;;
       https://*[!/]) ;;
       *) echo "Error: BOMBADIL_RELEASES_URL must be an https address with no slash at the end, not $BOMBADIL_RELEASES_URL" >&2; return 1 ;;
     esac
