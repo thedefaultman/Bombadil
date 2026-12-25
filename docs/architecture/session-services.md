@@ -259,7 +259,7 @@ The coding sessions, and the other state that grew around the daemon, answer dif
 | What keeps the computer from sleeping under work | let go and taken again. `agentd` holds systemd's `sleep` inhibitor in a child that ends with it (`src/bombadil/awake.py`), so a daemon that dies never keeps a laptop awake, and the new one takes it again when it finds a job or a session at work ([hardware](hardware.md#the-keys-the-lid-and-the-power-button)). A lid that is closed in between puts the computer to sleep | nothing to keep |
 | The lock | kept through a restart of the daemon or the bar: the lock is Hyprland's and its screen is a unit of its own. After a crash of the compositor the hook or the idle watch locks the new desktop, if the account has a password; it can be open for a few seconds before that | the first desktop of a boot is not locked: an encrypted disk has asked for its password already |
 
-While the daemon is away the bar says `Waiting for agentd…` and retries every 1500 ms (`shell/shell.qml:262,905`). Tests: `test_a_restarted_daemon_keeps_the_conversation_and_the_turn_count`, `test_a_dead_conversation_is_not_brought_back_by_a_restart` and `test_saved_state_that_is_not_for_this_daemon_is_ignored`.
+While the daemon is away the bar says `Waiting for agentd…` and retries every 1500 ms (`shell/shell.qml:262,917`). Tests: `test_a_restarted_daemon_keeps_the_conversation_and_the_turn_count`, `test_a_dead_conversation_is_not_brought_back_by_a_restart` and `test_saved_state_that_is_not_for_this_daemon_is_ignored`.
 
 ### Restore points do not pile up
 
