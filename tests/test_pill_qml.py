@@ -576,6 +576,7 @@ def test_a_question_that_the_launcher_leaves_to_the_agent_has_no_hint(bar):
                 if bar.call("exact", text):
                     assert launcher.match(text, []) is not None, text
     assert bar.call("exact", "update") == "Update" and bar.call("exact", "update?") == ""
+    assert bar.call("exact", "recovery key") == "Recovery key" and bar.call("exact", "showkey") == ""
 
 
 def test_looking_for_updates_stands_until_its_answer_comes(bar):

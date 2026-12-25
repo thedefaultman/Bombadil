@@ -1169,7 +1169,9 @@ QtObject {
             if (e.kind === "widget" && (asks || !_opens(e, s.verb)
                     || (s.verb !== "keep " && _widgetVerbs.indexOf(s.verb) < 0))) continue
             if (asks && ["desk", "widgets", "update"].indexOf(e.name) >= 0) continue
-            for (const w of (e.words || []).concat([e.name, String(e.title || "").toLowerCase()])) {
+            // (A command's name is agentd's own, "showkey"; its words and its title are what a person types.)
+            const own = e.kind === "command" ? [] : [e.name]
+            for (const w of (e.words || []).concat(own, String(e.title || "").toLowerCase())) {
                 if (_key(w) === k) return e.title || e.name
             }
         }
