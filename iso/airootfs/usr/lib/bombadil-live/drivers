@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+# The live stick only (bombadil-live-drivers.service): some Broadcom Wi-Fi chips have no driver in Linux, so there would
+# be no network to sign in with. Broadcom's own one is on the stick as package files, and has to be built for the kernel.
+#
+# It is built in a copy of the system that is thrown away: the compiler and the kernel's headers would fill half of the
+# live session's memory, and the installer would take them for programs the person added. Only the module stays.
+# NVIDIA's driver is never put on the live stick: the screen is running on nouveau.
+#
+# The tests give it other folders (BOMBADIL_SYS, BOMBADIL_ROOT) and commands that only write down what they were asked.
+set -euo pipefail
+sys="${BOMBADIL_SYS:-/sys}"
+root="${BOMBADIL_ROOT:-}"
+files="$root/var/lib/bombadil/drivers/broadcom"
+image="$root/run/archiso/airootfs"
+work="$root/run/bombadil-live-drivers"
+log="$root/run/bombadil-live-drivers.log"
+blacklist="$root/run/modprobe.d/bombadil-broadcom.conf"
+kernel="$(uname -r)"
+modules="$root/usr/lib/modules/$kernel"
+
+# The folder of each wireless Broadcom chip. Found without starting anything: this runs on every start of the stick.
+wireless_broadcom() {
+  local d vendor class
+  for d in "$sys"/bus/pci/devices/*; do
+    [[ -r "$d/vendor" && -r "$d/class" ]] || continue
+    read -r vendor <"$d/vendor"; read -r class <"$d/class"
+    [[ "$vendor" != 0x14e4 || "$class" != 0x0280* ]] || echo "$d"
+  done
+}
+
+needs_it() {
+  PYTHONPATH="$root/usr/share/bombadil/src" python3 -m bombadil.hardware --drivers | grep -q '^broadcom[[:space:]]'
+}
+
+leave() {
+  set +e   # a copy that does not go away is no reason to call the driver a failure
+  mountpoint -q "$work/new" && umount -R "$work/new"
+  mountpoint -q "$work" && umount "$work"
+  rmdir "$work" 2>/dev/null
+}
+
+build() {  # leaves the module, and the list of drivers it takes the place of, in $work/out
+  local f module
+  mkdir -p "$work"
+  # Memory of its own, given back at the end. What is there is the image as it came, not the running session.
+  mount -t tmpfs -o mode=755,size=2G tmpfs "$work" || return 1
+  mkdir "$work/top" "$work/tmp" "$work/new" "$work/out" || return 1
+  mount -t overlay -o "lowerdir=$image,upperdir=$work/top,workdir=$work/tmp" overlay "$work/new" || return 1
+  for f in "$files"/*.pkg.tar.*; do
+    [[ "$f" != *.sig ]] || continue
+    # Not with pacman: a copy that is thrown away needs the files and none of the hooks (one makes an initramfs).
+    tar -C "$work/new" --anchored --exclude='.[A-Z]*' --exclude='usr/share/doc' --exclude='usr/share/man' \
+      --exclude='usr/share/info' --exclude='usr/share/locale' -xpf "$f" || return 1
+  done
+  # shellcheck disable=SC2016  # the quoted script is for the bash inside the copy
+  arch-chroot "$work/new" bash -c 'for d in /usr/src/broadcom-wl-*; do dkms install "broadcom-wl/${d##*-}" -k "$1"; done' _ "$kernel"
+  module=$(find "$work/new/usr/lib/modules/$kernel" -name 'wl.ko*' -print -quit)
+  [[ -n "$module" ]] || return 1
+  cp "$module" "$work/out/" || return 1
+  grep -h '^blacklist ' "$work"/new/usr/lib/modprobe.d/broadcom-wl*.conf >"$work/out/blacklist"
+}
+
+works() {  # does it drive one of the chips?
+  local d
+  while read -r d; do
+    [[ "$(readlink "$d/driver" 2>/dev/null)" != */wl ]] || return 0
+  done < <(wireless_broadcom)
+  return 1
+}
+
+put_in() {
+  local old
+  mkdir -p "$modules/updates" "${blacklist%/*}"
+  cp "$work"/out/wl.ko* "$modules/updates/" || return 1
+  cp "$work/out/blacklist" "$blacklist" || return 1
+  depmod "$kernel"
+  # Twice: one that another of them is using only goes after that one.
+  for _ in 1 2; do
+    while read -r _ old; do modprobe -r "$old" 2>/dev/null || true; done <"$blacklist"
+  done
+  if modprobe wl; then
+    # It claims the chip as it loads; a slow one gets a moment.
+    for _ in 1 2 3 4 5; do
+      works && return 0
+      sleep 1
+    done
+  fi
+  # As it was before: the drivers Linux has may take the chip again.
+  modprobe -r wl 2>/dev/null || true
+  rm -f "$blacklist" "$modules/updates/wl.ko" "$modules/updates/wl.ko.zst"
+  depmod "$kernel" || true
+  udevadm trigger --action=add --subsystem-match=pci --subsystem-match=bcma --subsystem-match=ssb || true
+  return 1
+}
+
+[[ -n "$(wireless_broadcom)" ]] || exit 0
+# Linux has a driver of its own for some of these chips. It gets the time to come up before the question is asked:
+# a chip that has an interface by then is left to it.
+udevadm settle --timeout=30 || true
+sleep 3
+needs_it || exit 0
+[[ -d "$image" ]] || { echo "This is not the live stick; nothing was changed"; exit 0; }
+echo "This computer's Wi-Fi chip needs Broadcom's own driver. Building it for Linux $kernel."
+trap leave EXIT
+build >"$log" 2>&1 || { echo "The driver could not be built ($log says why). A cable or a phone's USB network works too."; exit 1; }
+put_in || { echo "The driver was built, but the chip does not work with it. A cable or a phone's USB network works too."; exit 1; }
+echo "Broadcom's Wi-Fi driver is in. The networks around show up in a moment."

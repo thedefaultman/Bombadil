@@ -22,6 +22,6 @@ once the font exists) switches GRUB to the graphical terminal. Checked in a VM: 
 screen and GRUB's own line ("Enter passphrase for ...") is at the top left, in Inter.
 
 `theme.txt` is not wired. GRUB applies a theme only when its menu shows, which is after the password
-(and never, unless Esc is held), and this theme has no menu components, so it would leave that Esc
+(and never, unless F4 is tapped at the start), and this theme has no menu components, so it would leave that
 menu empty. It stays as the starting point for a themed menu: add a `boot_menu` component, then
 set `GRUB_THEME=/efi/grub/themes/bombadil/theme.txt` in a drop-in and copy the file to the ESP.

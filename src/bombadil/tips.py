@@ -42,7 +42,8 @@ from .apps import App, read_meta
 # The sections, in the order the app lists them and the card turns through them.
 SECTIONS = {"start": "Start here", "work": "Work", "code": "Code", "machine": "This machine"}
 # What a tip may need. Each is one thing the machine either can back or cannot, see `Facts`.
-GATES = ("model", "installed", "app", "project", "sessions", "mail", "noticed", "keep", "desk-seen")
+GATES = ("model", "installed", "app", "project", "sessions", "mail", "noticed", "keep", "desk-seen",
+         "bluetooth")
 PLACEHOLDERS = ("ai", "app", "project")
 # The fields of a [[tip]] row (docs/TIPS.md): a row with any other key is reported, not half-read.
 FIELDS = frozenset({"id", "section", "order", "line", "words", "marks", "needs", "card", "tried_when", "captions",
@@ -205,6 +206,7 @@ class Facts:
     noticed: bool = False    # the self-improvement code is on this machine
     keep: bool = False       # the desk can keep a widget (read_facts says so: this code has `keep`)
     desk_seen: bool = False  # a desk card other than Tips has been on the screen
+    bluetooth: bool = False  # there is a Bluetooth chip or adapter
 
     @property
     def model(self) -> bool:
@@ -213,7 +215,8 @@ class Facts:
     def has(self, gate: str) -> bool:
         return {"model": self.model, "installed": self.installed, "app": bool(self.app),
                 "project": bool(self.project), "sessions": self.sessions, "mail": self.mail,
-                "noticed": self.noticed, "keep": self.keep, "desk-seen": self.desk_seen}.get(gate, False)
+                "noticed": self.noticed, "keep": self.keep, "desk-seen": self.desk_seen,
+                "bluetooth": self.bluetooth}.get(gate, False)
 
 
 def fill(text: str, facts: Facts) -> str | None:
@@ -304,9 +307,18 @@ def newest_project(projects_dir: Path) -> str:
     return name
 
 
+def has_bluetooth(radios: Path | None = None) -> bool:
+    """Is there a Bluetooth radio? (`radios` is a folder in the shape of /sys/class/bluetooth, for the tests.)"""
+    root = radios or Path(os.environ.get("BOMBADIL_SYS") or "/sys") / "class/bluetooth"
+    try:
+        return any(p.name.startswith("hci") for p in root.iterdir())
+    except OSError:
+        return False
+
+
 def read_facts(*, ai: str = "", installed: bool = False, desk_seen: bool = False, apps_dir: Path | None = None,
                projects_dir: Path | None = None, has_module: Callable[[str], bool] | None = None,
-               mail: bool = False, noticed: bool = False, keep: bool = True) -> Facts:
+               mail: bool = False, noticed: bool = False, keep: bool = True, radios: Path | None = None) -> Facts:
     """What this machine can back, from the folders and the code it has. The AI, the disk and the desk are
     agentd's to say (it knows the setup, the restore points and what the desk showed); the folders are read
     here. `mail` and `noticed` stay false until the code each tip needs is on main: the PR that ships it
@@ -318,7 +330,8 @@ def read_facts(*, ai: str = "", installed: bool = False, desk_seen: bool = False
         sessions = False
     return Facts(ai=ai, installed=installed, app=newest_app(apps_dir or paths.apps_dir()),
                  project=newest_project(projects_dir or paths.home() / "Projects"), sessions=sessions,
-                 mail=mail, noticed=noticed, keep=keep, desk_seen=desk_seen)
+                 mail=mail, noticed=noticed, keep=keep, desk_seen=desk_seen,
+                 bluetooth=has_bluetooth(radios))
 
 
 # -- what the person has been taught --

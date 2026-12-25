@@ -120,12 +120,19 @@ saturated by the roll's frames whatever the surface size, so the transparent are
 software compositor is the worst case for this cost (it composites on the CPU), so a GPU one will not do worse.
 The pictures work can fix the height without this cost in its way.
 
+### What this does not count
+
+The figures are the compositor, the bar, the daemon and the brain. The lock screen, the idle watch (`hypridle`, which
+wakes every five seconds by its own design) and the Bluetooth and power daemons came on 2026-12-25 and are in none of
+them. [What runs beside the bar](architecture/idle-cost.md#what-runs-beside-the-bar) lists each and what it does at rest.
+
 ## What keeps it from coming back
 
 | Where | What it checks | Catches |
 |---|---|---|
 | `tests/test_stone_qml.py` | the knock stops by itself, a new need knocks again, reduced motion never does | cause 2 |
 | `tests/test_pill_qml.py` | the seconds counter is zero unless a turn works | cause 3 |
+| `tests/test_level_qml.py` | the timer behind the level a key changed runs only while the level is up | a new loop of the same kind |
 | `tests/test_theme.py`, `tests/test_appkit_runtime.py` | the launcher and the kit export the timeout, and keep a person's own value | cause 1 |
 | `tests/desktop/idle.py` (run by `tests/desktop/run.sh`) | the bar's frames per second and the stack's CPU, in three quiet scenes | all three, apart from cause 1's size on a fast compositor |
 | `iso/.../bombadil-smoke`, check `idle-cpu` | Hyprland, the bar, the daemon and the brain together, in the real VM, after the whole smoke has run: three 10 s slices, the median under 30% of a core | cause 1 and the rest, on the real compositor |
@@ -162,6 +169,12 @@ VM; a loop that never ends is in every slice, a beat in one.
 - **A timer runs only while something needs it.** The desk's tick and the cards' rings run while a job
   works; `HyprCover` polls the windows 3 times a second only while a window is on the stage. Give a new
   timer a `running:` that is false at rest.
+- **A timer is only as good as the clock Qt gives it.** With its own animation driver Qt counts every frame as one
+  refresh of the screen, however long it took, and puts the clock right when the last animation ends. Then every
+  running `Timer` jumps forward by the difference: in a virtual machine a wait of 20 s ended after 2 to 12.
+  `QSG_USE_SIMPLE_ANIMATION_DRIVER=1` goes by the clock (`tests/test_bar_clock.py`): `bin/bombadil-shell` sets it for the
+  bar and the kit for every app. And a wait that matters to a person compares `Date.now()` with the moment it began
+  ([Something that waits](architecture/shell.md#something-that-waits)).
 - **Count frames when you change the bar.** Run `tests/desktop/idle.py` (a couple of minutes) after a
   change to anything that moves, ticks or polls. A new idle scene belongs in it when a feature has a
   state that can last (a long job, a waiting question).

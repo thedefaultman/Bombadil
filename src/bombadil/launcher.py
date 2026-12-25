@@ -8,7 +8,9 @@ ordinary word for the agent. "widgets" opens the card where each widget is kept,
 put away. Mail is one more app with its own words ("mail", "email", "inbox"): the Mail window opens on
 every inbox at once, and the service behind it is asked, never waited for. Messages and connections have
 words too ("slack", "unread", "connections", "connect linear"): they open a card or start a setup, which
-agentd does, since the connection service is asked there and never waited for.
+agentd does, since the connection service is asked there and never waited for. And so has the computer itself:
+"this computer" and "will my wifi work" are answered with its picture (sysmap, hardware.py), "lock", "sleep",
+"brighter" and "power saver" do what they say, and "set a password" opens the one place it can be typed.
 Everything else goes to the agent. The list is deliberately exact (after lowercasing and
 trimming, with an optional "open"/"close" in front): a parser that guesses would give the machine
 two brains that sometimes disagree.
@@ -20,6 +22,8 @@ index, never by a model; when the brain is not there, they say so rather than wa
 """
 
 import json
+import math
+import os
 import re
 import shutil
 import subprocess
@@ -28,7 +32,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from . import apps, browser, dev, hypr, paths, remote, snapshots, sysmap, version
+from . import apps, browser, dev, hardware, hypr, paths, remote, snapshots, sysmap, version
 from .brain import client as brain_client
 from .brain import this
 from .connect.cardmake import SERVICE_TITLES
@@ -56,6 +60,7 @@ CORE_COMMANDS = {
     "widgets": ["widgets", "my widgets", "the widgets", "show widgets", "show my widgets", "show the widgets",
                 "open widgets", "open my widgets", "open the widgets"],
     "lock": ["lock", "lock screen", "lock the screen"],
+    "sleep": ["sleep", "go to sleep", "suspend"],
     "restart": ["restart", "reboot", "restart the computer"],
     "shutdown": ["shut down", "shutdown", "power off", "poweroff"],
 }
@@ -108,13 +113,29 @@ REST_TITLES = {"claude": "Claude", "codex": "Codex", "ai": "the AI"}
 # Checked after app and panel names, so an app you made called "Sound" wins.
 UTILITY_COMMANDS = {
     "wifi": ["wifi", "wi-fi", "wi fi", "network", "networks"],
+    "bluetooth": ["bluetooth"],
+    # What "this computer" says to say when a radio is off. Here and not for the agent: with the Wi-Fi off it hears
+    # nothing.
+    "wifi_on": ["turn wi-fi on", "turn wifi on", "turn on wi-fi", "turn on wifi", "turn the wi-fi on",
+                "turn the wifi on", "turn on the wi-fi", "turn on the wifi", "wi-fi on", "wifi on"],
+    "bluetooth_on": ["turn bluetooth on", "turn on bluetooth", "bluetooth on"],
     "sound": ["sound", "volume", "audio"],
     "volume_up": ["volume up", "louder", "turn it up", "turn the volume up", "turn up the volume"],
     "volume_down": ["volume down", "quieter", "turn it down", "turn the volume down", "turn down the volume"],
     "mute": ["mute", "mute the sound", "mute the volume"],
     "unmute": ["unmute", "unmute the sound", "unmute the volume"],
     "brightness": ["brightness"],
+    "brightness_up": ["brightness up", "brighter", "turn the brightness up", "turn up the brightness"],
+    "brightness_down": ["brightness down", "dimmer", "dim the screen", "turn the brightness down",
+                        "turn down the brightness"],
+    # "battery" reads; these three change something (power-profiles-daemon's own three).
     "battery": ["battery"],
+    "power_saver": ["power saver", "power saver on", "turn on power saver", "save battery", "save power"],
+    "power_balanced": ["balanced", "balanced power", "power saver off", "turn off power saver"],
+    "power_full": ["full power", "performance", "high performance"],
+    # The account's password: what the lock screen asks for.
+    "password": ["set a password", "set my password", "set password", "change my password", "change password",
+                 "change the password"],
     "remote": ["remote", "remote control", "start remote control", "remote session", "start a remote session"],
     "install": ["install", "install bombadil", "install on this computer", "install to disk", "install this"],
     "voice": ["voice"],   # agentd opens the name and voice card itself
@@ -155,9 +176,33 @@ PICTURE_PHRASES = {
     "sound": ["what's playing where", "whats playing where", "what is playing where", "sound map",
               "where is my sound going"],
     "screens": ["my screens", "my monitors", "screen map", "what screens do i have"],
+    "computer": ["this computer", "my computer", "about this computer", "about my computer",
+                 "what works on this computer", "what works here", "what doesn't work on this computer",
+                 "what doesnt work on this computer", "does everything work here",
+                 "does everything work on this computer", "will this computer work",
+                 "what is in this computer", "what's in this computer", "whats in this computer",
+                 "what hardware do i have", "do i need drivers", "do i need a driver"],
 }
 PICTURE_TITLES = {"network": "how you're connected", "boot": "what starts when you boot", "disks": "your disks",
-                  "sound": "what's playing where", "screens": "your screens"}
+                  "sound": "what's playing where", "screens": "your screens", "computer": "this computer"}
+# "will my wifi work if i install", "does the camera work here": the same picture, asked about one part of the
+# computer (a hardware.KEYS). The part has to be one of these words, so "does my code work" is for the agent.
+PART_WORDS = {
+    "graphics": ["graphics", "graphics card", "graphics chip", "nvidia card", "gpu"],
+    "wifi": ["wifi", "wi-fi", "wi fi"],
+    "bluetooth": ["bluetooth"],
+    "sound": ["sound", "speakers"],
+    "brightness": ["brightness", "screen brightness"],
+    "touchpad": ["touchpad", "trackpad"],
+    "battery": ["battery"],
+    "wired": ["wired network", "network port", "ethernet"],
+    "camera": ["camera", "webcam"],
+    "fingerprint": ["fingerprint reader", "fingerprint sensor"],
+}
+# People call it by what it is. Only in the words above: "my laptop" is no name for anything else here.
+_COMPUTER_RE = re.compile(r"\b(?:laptop|pc)\b")
+_PART_RE = re.compile(r"^(?:will|do|does) (?:my |the |its )?([a-z -]{3,20}?) work(?: (?:here|on this computer|"
+                      r"(?:if|when|once|after) i install(?: it| this| bombadil)?|once installed|after installing))?$")
 # A question a widget answers with itself, the same as "show machine" (same rules as the pictures:
 # the whole sentence, exactly). The machine card then stays up for 30 seconds (vitals.ASK_FOR).
 WIDGET_QUESTIONS = {
@@ -186,9 +231,37 @@ KEEP_TAILS = (" on the desk", " on my desk")
 APP_WIDGETS = {w for w in WIDGETS if w in TIPS_COMMANDS}
 # Not offered as completions: Tab should never land on these by accident, and a question
 # is typed rather than completed.
-NO_COMPLETE = {"restart", "shutdown", "lock", "stop", "volume_up", "volume_down", "mute", "unmute",
+NO_COMPLETE = {"restart", "shutdown", "lock", "sleep", "stop", "wifi_on", "bluetooth_on", "volume_up", "volume_down",
+               "mute", "unmute",
+               "brightness_up", "brightness_down", "power_saver", "power_balanced", "power_full", "password",
                "why", "whyhere", "version"}
+# Words that change something about the computer, or put it away: with a question mark they ask, and the agent answers.
+NOT_ASKED = {"restart", "shutdown", "sleep", "lock", "desk", "widgets", "wifi_on", "bluetooth_on", "brightness_up",
+             "brightness_down", "power_saver", "power_balanced", "power_full", "password"}
+# What switches a radio on: the part (hardware.KEYS), its name in rfkill, and the command, which whoever sits at the
+# computer may run without a password. (NetworkManager remembers that the Wi-Fi was off, so it is the one to ask.)
+RADIO_ON = {"wifi_on": ("wifi", "wlan", ["nmcli", "radio", "wifi", "on"]),
+            "bluetooth_on": ("bluetooth", "bluetooth", ["rfkill", "unblock", "bluetooth"])}
+RADIO_WAIT = 4.0    # seconds: on some laptops the chip is unplugged while it is off, and has to be found again
 VOLUME_STEP = "5%"
+BRIGHTNESS_STEP = "5%"
+# What each power word sets, and what the setting is called when it is read back.
+POWER_PROFILES = {"power_saver": "power-saver", "power_balanced": "balanced", "power_full": "performance"}
+POWER_TITLES = {"power-saver": "power saver", "balanced": "balanced", "performance": "full power"}
+DISK_PASSWORD = "The disk keeps its own password, the one you type when the computer starts."
+# Typing a password twice goes wrong easily, and passwd leaves after one try, taking the drawer with it.
+_PASSWD = r"""
+printf '%s\n\n' "$1"
+for try in 1 2 3; do
+    if passwd; then
+        printf '\n%s\n' "$2"
+        break
+    fi
+    echo
+done
+printf '\nPress Enter to close this.'
+read -r _
+"""
 
 DETAILS_CLASS = "bombadil-details"
 BRAIN_APP = "brain"
@@ -357,6 +430,13 @@ def _picture(t: str, typed: str = "") -> Action | None:
     for kind, phrases in PICTURE_PHRASES.items():
         if t in phrases:
             return Action("picture", kind, "open", PICTURE_TITLES[kind])
+    here = _COMPUTER_RE.sub("computer", t)
+    if here in PICTURE_PHRASES["computer"]:
+        return Action("picture", "computer", "open", PICTURE_TITLES["computer"])
+    m = _PART_RE.match(here)
+    part = _lookup(m.group(1), PART_WORDS) if m else None
+    if part:
+        return Action("picture", f"computer:{part}", "open", PICTURE_TITLES["computer"])
     m = _NEEDS_RE.match(typed or t)
     unit = sysmap.find_unit(m.group(1)) if m else None
     if unit:
@@ -441,7 +521,7 @@ def match(text: str, app_list: list | None = None, dev_names=None, busy: bool = 
             and (mine := _kept_action(t, kept, app_list, dev_names)) is not None:
         return mine      # after "stop" and the machine's own words, before anything an app or a project is called
     if cmd:
-        if cmd in ("restart", "shutdown", "desk", "widgets") and raw.endswith("?"):
+        if cmd in NOT_ASKED and raw.endswith("?"):
             return None   # "restart?" asks, it does not tell
         return Action(cmd)
     if dev_names is not None and plain and not _fixed_word(t):
@@ -481,6 +561,8 @@ def match(text: str, app_list: list | None = None, dev_names=None, busy: bool = 
             return Action("panel", panel, verb, PANEL_TITLES[panel])
         if verb == "open":
             util = _lookup(word, UTILITY_COMMANDS)
+            if util in NOT_ASKED and (raw.endswith("?") or t.startswith(("show ", "open "))):
+                return None   # "balanced?" asks too, and "show performance" wants to see something
             if util and (verbs or word == t):
                 return Action(util)
     return _widget_action(t, app_list) if plain and not raw.endswith("?") else None
@@ -625,9 +707,15 @@ class Launcher:
         if action.kind == "connect":
             return f"Setting up {action.title}"
         return {"undo": "Undoing the last change", "history": "Opening the history", "hide": "Putting things away",
-                "lock": "Locking the screen", "restart": "Restarting", "shutdown": "Shutting down",
-                "wifi": "Opening Wi-Fi", "sound": "Checking the sound", "brightness": "Checking the brightness",
-                "battery": "Checking the battery", "stop": "Stopping", "signin": "Signing in",
+                "lock": "Locking the screen", "sleep": "Going to sleep", "restart": "Restarting",
+                "shutdown": "Shutting down",
+                "wifi": "Opening Wi-Fi", "bluetooth": "Opening Bluetooth", "wifi_on": "Turning the Wi-Fi on",
+                "bluetooth_on": "Turning Bluetooth on", "password": "Opening the password",
+                "sound": "Checking the sound", "brightness": "Checking the brightness",
+                "brightness_up": "Turning the brightness up", "brightness_down": "Turning the brightness down",
+                "power_saver": "Saving power", "power_balanced": "Balancing the power",
+                "power_full": "Going to full power", "battery": "Checking the battery",
+                "stop": "Stopping", "signin": "Signing in",
                 "remote": "Starting remote control", "install": "Opening the installer",
                 "provider": f"Switching to {action.title or action.target}",
                 "volume_up": "Turning the volume up", "volume_down": "Turning the volume down",
@@ -658,9 +746,15 @@ class Launcher:
         if action.kind == "connect":
             return f"Could not set up {action.title}"
         return {"undo": "Could not undo", "history": "Could not open the history", "hide": "Could not put things away",
-                "lock": "Could not lock the screen", "restart": "Could not restart", "shutdown": "Could not shut down",
-                "wifi": "Could not open Wi-Fi", "sound": "Could not check the sound",
-                "brightness": "Could not check the brightness", "battery": "Could not check the battery",
+                "lock": "Could not lock the screen", "sleep": "Could not go to sleep", "restart": "Could not restart",
+                "shutdown": "Could not shut down", "wifi": "Could not open Wi-Fi",
+                "bluetooth": "Could not open Bluetooth", "wifi_on": "Could not turn the Wi-Fi on",
+                "bluetooth_on": "Could not turn Bluetooth on", "password": "Could not open the password",
+                "sound": "Could not check the sound", "brightness": "Could not check the brightness",
+                "brightness_up": "Could not change the brightness",
+                "brightness_down": "Could not change the brightness",
+                "power_saver": "Could not change the power", "power_balanced": "Could not change the power",
+                "power_full": "Could not change the power", "battery": "Could not check the battery",
                 "remote": "Could not start remote control", "install": "Could not open the installer",
                 "volume_up": "Could not change the volume", "volume_down": "Could not change the volume",
                 "mute": "Could not mute the sound", "unmute": "Could not unmute the sound",
@@ -1095,10 +1189,67 @@ class Launcher:
         return True, "Opened the history."
 
     def _wifi(self, _a: Action) -> tuple[bool, str]:
+        """nmtui, unless no Wi-Fi here works: its list would be empty and say nothing of why, and this is where
+        somebody with no network looks first. A computer without Wi-Fi still has its cable in that list."""
+        state, why = self._part("wifi")
+        if state not in ("", hardware.WORKS):
+            return False, why
         if shutil.which("nmtui") is None:
             return False, "Wi-Fi settings need NetworkManager, which is not installed."
         self.details(["nmtui", "connect"])
         return True, "Opened Wi-Fi."
+
+    def _bluetooth(self, _a: Action) -> tuple[bool, str]:
+        """The adapter first: bluetui with nothing to work with closes again with a message nobody gets to read."""
+        state, why = self._part("bluetooth")
+        if not state:
+            return True, "This computer has no Bluetooth."
+        if state != hardware.WORKS:
+            return False, why
+        if shutil.which("bluetui") is None:
+            return False, "Bluetooth settings need bluetui, which is not installed."
+        # --ascii: its icons are from a font the image does not have, and would show as empty boxes.
+        if self.details(["bluetui", "--ascii"]) == "failed":
+            return False, "Bluetooth did not open: its service is not running."
+        return True, "Opened Bluetooth."
+
+    def _part(self, key: str) -> tuple[str, str]:
+        """One part of this computer as "this computer" has it: (its state, the sentence about it), the state "" when
+        there is none. Without the names, which take a moment and are not in the sentence."""
+        rows = hardware.probe(names=lambda _ask: {})
+        mine = [r.state for r in rows if r.key == key]
+        # The best of them: an adapter that is switched off can be switched on, whatever the chip inside lacks.
+        state = next((s for s in (hardware.WORKS, hardware.LIMITED) if s in mine), mine[0] if mine else "")
+        return state, hardware.about(rows, key)
+
+    def _radio_on(self, a: Action) -> tuple[bool, str]:
+        key, kind, argv = RADIO_ON[a.kind]
+        # Nothing here moves a switch on the laptop, or makes up for a driver: then the answer is the sentence below.
+        if self._part(key)[0] in (hardware.WORKS, hardware.LIMITED) and hardware.Machine().switched_off(kind) != "hard":
+            if self._run(argv, capture_output=True, text=True, timeout=10, check=False,
+                         stdin=subprocess.DEVNULL).returncode != 0:
+                return False, f"{self.failed(a)}."
+            until = time.monotonic() + RADIO_WAIT
+            while self._part(key)[0] != hardware.WORKS and time.monotonic() < until:
+                time.sleep(0.2)
+        return getattr(self, f"_{key}")(a)      # what to connect to is the next question
+
+    _wifi_on = _bluetooth_on = _radio_on
+
+    def _password(self, _a: Action) -> tuple[bool, str]:
+        """passwd for the account, in the drawer: a password is typed into the program that sets it and nowhere
+        else, so it never passes the pill, the agent or a log. It asks for the old one when there is one."""
+        if shutil.which("passwd") is None:
+            return False, "Nothing here can set a password: passwd is not installed."
+        notes = ["It opens the lock screen."]
+        if _live():
+            notes.append("On the USB stick it lasts until you restart; the installer asks for one of its own.")
+        if _disk_locked():
+            notes.append(DISK_PASSWORD)
+        if self.details(["sh", "-c", _PASSWD, "sh", "This is the password of your account. " + " ".join(notes),
+                         "Your password is set. The word lock locks the screen."]) == "failed":
+            return False, "The password did not open."
+        return True, "Opened the password." + (f" {DISK_PASSWORD}" if _disk_locked() else "")
 
     def _install(self, _a: Action) -> tuple[bool, str]:
         """On the USB stick: the installer, in the terminal drawer, asking its own questions."""
@@ -1114,22 +1265,69 @@ class Launcher:
     # -- one-line readouts (cards with controls come later) --
 
     def _battery(self, _a: Action) -> tuple[bool, str]:
-        bats = sorted(Path("/sys/class/power_supply").glob("BAT*"))
+        bats = _batteries()
+        profile = POWER_TITLES.get(self._power_profile(), "")
+        set_to = f" The power is set to {profile}." if profile else ""
         if not bats:
-            return True, "No battery: this computer runs on mains power."
+            return True, f"No battery: this computer runs on mains power.{set_to}"
         cap = _read(bats[0] / "capacity")
         status = _read(bats[0] / "status").lower()
-        extra = {"charging": ", charging", "full": ", full", "discharging": ""}.get(status, "")
-        return True, f"Battery {cap}%{extra}."
+        if len(bats) > 1:       # two batteries are one to the person: how full they are together, and what goes on
+            now, full = _charge(bats)[:2]
+            cap = str(round(100 * now / full)) if full else cap
+            busy = [s for b in bats if (s := _read(b / "status").lower()) in ("charging", "discharging")]
+            status = busy[0] if busy else status
+        extra = {"charging": ", charging", "full": ", full", "not charging": ", plugged in"}.get(status, "")
+        left = _time_left(bats, status)
+        return True, f"Battery {cap}%{extra}{f', {left}' if left else ''}.{set_to}"
+
+    def _power_profile(self) -> str:
+        """What power-profiles-daemon is set to ("balanced"), or "" without it."""
+        if shutil.which("powerprofilesctl") is None:
+            return ""
+        try:
+            r = self._run(["powerprofilesctl", "get"], capture_output=True, text=True, timeout=2, check=False)
+        except (OSError, subprocess.TimeoutExpired):
+            return ""
+        return (r.stdout or "").strip() if r.returncode == 0 else ""
+
+    def _power(self, a: Action) -> tuple[bool, str]:
+        profile = POWER_PROFILES[a.kind]
+        if shutil.which("powerprofilesctl") is None:
+            return False, "Power settings need power-profiles-daemon, which is not installed."
+        r = self._run(["powerprofilesctl", "set", profile], capture_output=True, text=True, timeout=5, check=False)
+        if r.returncode != 0:
+            # It takes only the profiles this computer has, and says which those are: "(choose from 'balanced', ...)".
+            offered = re.search(r"choose from ([^)]*)\)", r.stderr or "")
+            if offered and offered.group(1).strip():
+                return False, f"This computer has no {POWER_TITLES[profile]} setting."
+            return False, f"{self.failed(a)}: power-profiles-daemon does not answer."
+        return True, f"The power is set to {POWER_TITLES[profile]}."
+
+    _power_saver = _power_balanced = _power_full = _power
 
     def _brightness(self, _a: Action) -> tuple[bool, str]:
-        lights = sorted(Path("/sys/class/backlight").glob("*"))
-        if not lights:
+        light = _backlight()
+        if light is None:
             return True, "This screen has no brightness control here."
-        cur, top = _read(lights[0] / "brightness"), _read(lights[0] / "max_brightness")
-        if cur.isdigit() and top.isdigit() and int(top):
-            return True, f"Brightness {round(100 * int(cur) / int(top))}%."
-        return True, "This screen has no brightness control here."
+        return True, f"Brightness {_brightness_of(*light)}%."
+
+    def _brighten(self, a: Action) -> tuple[bool, str]:
+        light = _backlight()
+        if light is None:
+            return False, "This screen has no brightness control here."
+        if shutil.which("brightnessctl") is None:
+            return False, "Changing the brightness needs brightnessctl, which is not installed."
+        way = "+" if a.kind == "brightness_up" else "-"
+        # As the brightness keys do it (bombadil-key): the screen's light only and never a keyboard's, in steps that
+        # look even to the eye (-e4), and never below a hundredth, which on many panels is no light at all.
+        r = self._run(["brightnessctl", "-q", "-c", "backlight", "-d", light[0].name, "-e4", f"-n{_darkest(light[1])}",
+                       "set", f"{BRIGHTNESS_STEP}{way}"], capture_output=True, text=True, timeout=3, check=False)
+        if r.returncode != 0:
+            return False, f"{self.failed(a)}."
+        return self._brightness(a)
+
+    _brightness_up = _brightness_down = _brighten
 
     def _sound(self, _a: Action) -> tuple[bool, str]:
         if shutil.which("wpctl") is None:
@@ -1166,11 +1364,30 @@ class Launcher:
     # -- the session --
 
     def _lock(self, _a: Action) -> tuple[bool, str]:
-        if shutil.which("hyprlock"):
-            self._spawn(["hyprlock"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL, start_new_session=True)
-            return True, "Locked."
-        return False, "Nothing can lock the screen yet: hyprlock is not installed."
+        """bombadil-lock does it, and knows when not to: a screen that is locked with no password cannot be opened."""
+        r = self._tool("bombadil-lock", timeout=20)
+        if r is None:
+            return False, "Nothing can lock the screen yet: bombadil-lock is not installed."
+        if r.returncode != 0:       # it says why: no password yet (3), no hyprlock (4), ...
+            return False, _first_line(r) or "The screen is not locked."
+        return True, "Locked."
+
+    def _sleep(self, _a: Action) -> tuple[bool, str]:
+        """Now, whatever works (the person asked). bombadil-sleep locks the screen on the way."""
+        r = self._tool("bombadil-sleep", timeout=150)   # (its own waits add up to less, so it is the one that says why not)
+        if r is None:
+            return False, "This computer cannot sleep yet: bombadil-sleep is not installed."
+        if r.returncode != 0:
+            return False, _first_line(r) or "This computer did not go to sleep."
+        return True, "Going to sleep."
+
+    def _tool(self, name: str, timeout: float):
+        """Run one of Bombadil's own commands; None when it is not on this system."""
+        try:
+            return self._run([name], capture_output=True, text=True, timeout=timeout, check=False,
+                             stdin=subprocess.DEVNULL)
+        except FileNotFoundError:
+            return None
 
     def _restart(self, _a: Action) -> tuple[bool, str]:
         self._run(["systemctl", "reboot"], capture_output=True, check=True, timeout=10)
@@ -1179,6 +1396,87 @@ class Launcher:
     def _shutdown(self, _a: Action) -> tuple[bool, str]:
         self._run(["systemctl", "poweroff"], capture_output=True, check=True, timeout=10)
         return True, "Shutting down."
+
+
+def _first_line(r) -> str:
+    """What a command of ours said, as a sentence for the line."""
+    return next((" ".join(line.split()) for line in str(r.stdout or r.stderr or "").splitlines() if line.strip()), "")
+
+
+# -- the battery and the screen's light, from /sys --
+
+def _sys(cls: str) -> list[Path]:
+    root = Path(os.environ.get("BOMBADIL_SYS") or "/sys")
+    return sorted((root / "class" / cls).glob("*"))
+
+
+def _number(path: Path) -> int:
+    text = _read(path)
+    return int(text) if re.fullmatch(r"-?\d+", text) else 0
+
+
+def _batteries() -> list[Path]:
+    """The computer's own: a wireless mouse has one too, and says so in its scope."""
+    return [p for p in _sys("power_supply") if _read(p / "type") == "Battery" and _read(p / "scope") != "Device"
+            and _read(p / "present") != "0"]        # (most are called BAT0, some laptops have a CMB1)
+
+
+def _charge(bats: list[Path]) -> tuple[int, int, int]:
+    """(now, full, rate) over all of them: in energy, or in charge for a battery that counts that way."""
+    for what, rate in (("energy", "power_now"), ("charge", "current_now")):
+        if all((b / f"{what}_now").exists() and (b / f"{what}_full").exists() for b in bats):
+            return (sum(_number(b / f"{what}_now") for b in bats), sum(_number(b / f"{what}_full") for b in bats),
+                    sum(abs(_number(b / rate)) for b in bats))
+    return 0, 0, 0
+
+
+def _time_left(bats: list[Path], status: str) -> str:
+    """"about 3 h 20 min left", "full in about 45 min", or "" when it cannot be told: just plugged in or out, a
+    battery that gives no rate, a figure nobody would believe."""
+    now, full, rate = _charge(bats)
+    if rate <= 0 or status not in ("charging", "discharging"):
+        return ""
+    minutes = round(60 * (now if status == "discharging" else full - now) / rate / 5) * 5    # it is no better than that
+    if not 5 <= minutes <= 24 * 60:
+        return ""
+    hours, rest = divmod(minutes, 60)
+    said = " ".join(x for x in (f"{hours} h" if hours else "", f"{rest} min" if rest else "") if x)
+    return f"about {said} left" if status == "discharging" else f"full in about {said}"
+
+
+def _backlight() -> tuple[Path, int] | None:
+    """The screen's own light and its highest value. Of several the kernel says to take the firmware's, then the
+    platform's, then a raw one, and of two raw ones it is the one whose screen is on (as bombadil-key)."""
+    best, rank = None, 0
+    for light in _sys("backlight"):
+        most = _number(light / "max_brightness")
+        kind = _read(light / "type")
+        mine = {"firmware": 4, "platform": 3}.get(kind, 2 if _read(light / "device/enabled") == "enabled" else 1)
+        if most > 0 and mine > rank:
+            best, rank = (light, most), mine
+    return best
+
+
+def _darkest(most: int) -> int:
+    return max(1, most // 100)
+
+
+def _brightness_of(light: Path, most: int) -> int:
+    """How bright it is, 1 to 100, by the measure the brightness keys show: even steps to the eye, from the darkest a
+    key goes to."""
+    def seen(value: int) -> int:        # in thousandths, rounded up, as there: the two must say the same number
+        return math.ceil(1000 * (max(0, value) / most) ** 0.25 - 1e-9)
+
+    dark = seen(_darkest(most))
+    return max(1, (seen(_number(light / "brightness")) - dark) * 100 // (1000 - dark)) if dark < 1000 else 100
+
+
+def _disk_locked() -> bool:
+    """Is the disk encrypted? The installer wrote it down."""
+    try:
+        return json.loads(paths.install_record().read_text()).get("encrypted") is True
+    except (OSError, ValueError, AttributeError):
+        return False
 
 
 def _down(e: Exception) -> str:

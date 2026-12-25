@@ -1,0 +1,9 @@
+#!/bin/sh
+# The parts beside an NVIDIA chip on the same card (0000:01:00.1 and up, beside 0000:01:00.0): the kernel may turn them off
+# too while nothing uses them. One that must stay on keeps the whole chip on.
+# Run by udev (80-bombadil-nvidia-power.rules) with the chip's name when NVIDIA's driver takes it.
+devices="${BOMBADIL_SYS:-/sys}/bus/pci/devices"
+for part in "$devices/${1%.*}".[1-7]; do
+  [ -w "$part/power/control" ] && echo auto >"$part/power/control"
+done
+exit 0

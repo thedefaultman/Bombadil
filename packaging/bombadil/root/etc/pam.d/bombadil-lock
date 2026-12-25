@@ -1,0 +1,8 @@
+#%PAM-1.0
+# What the lock screen asks (share/lock/hyprlock.conf names this file). hyprlock's own file asks everything that a login
+# at a console does, and that locks the account for ten minutes after three wrong passwords, the right one included:
+# three slips in the dark would shut a person out of their own computer. Here the time a wrong password costs is the
+# brake (pam_unix waits about two seconds).
+# nullok: a password that was taken away while the screen was locked must not leave a lock that nothing opens.
+auth     required  pam_unix.so nullok
+account  required  pam_unix.so

@@ -294,6 +294,7 @@ from pathlib import Path
 from . import (autopilot, browser, cards, config, dev, finder, homefix, hypr, launcher, narrate, notifications, outbox,
                paths, procs, providers, rest, signin, snapshots, sysmap, version, voice, watch)
 from .autopilot import Autopilot
+from .awake import Awake, jobs_work, sessions_work
 from .away import Away
 from .brain import client as brain_client
 from .connect import cardmake as connect_cards
@@ -398,7 +399,7 @@ class AgentD:
                  stopper: procs.Stopper | None = None, explain: str = "normal", desk: Desk | None = None,
                  jobs: Jobs | None = None, chosen: bool = True, auto_signin: bool = False, panel=None,
                  vitals: Vitals | None = None, sessions: dev.Dev | None = None, away: Away | None = None,
-                 tips: Tips | None = None, standing: Standing | None = None):
+                 tips: Tips | None = None, standing: Standing | None = None, stay_awake: bool = False):
         self.provider = provider
         self.explain = explain                      # brief | normal | teach: at brief no receipts
         self.snaps = snaps or snapshots.Snapshots()
@@ -525,6 +526,8 @@ class AgentD:
         self.vitals = vitals if vitals is not None else (Vitals() if os.environ.get("BOMBADIL_VITALS") != "0"
                                                          else None)
         self._vitals_task: asyncio.Task | None = None
+        # No sleep while something works: look() goes wherever that may have changed.
+        self.awake = Awake(self._working, on=stay_awake)
         self._vitals_wake = asyncio.Event()         # a client came, the desk changed, or the card was asked for
         self._vitals_last: dict | None = None       # what the shell was last told
         self.desk.on_ask = self._desk_asked
@@ -621,11 +624,13 @@ class AgentD:
                                                   self._follow_focus())]
         self._background(self.check_access(start=self.auto_signin))
         self._jobs_kick()   # what a restarted agentd finds still running is counted again
+        self.awake.look()   # ... and keeps the machine awake again
         self._background(self.autopilot.start())   # what came true while agentd was not here is said now
         async with server:
             try:
                 await server.serve_forever()
             finally:
+                self.awake.close()
                 self.connect_says.close()
                 for task in (*tasks, self._jobs_task, self._notices_task, self._rest_task, self._vitals_task,
                              self._tips_timer):
@@ -971,7 +976,11 @@ class AgentD:
         snap = await asyncio.to_thread(self.dev.snapshot)
         if snap != self._dev_last:
             self._dev_last = snap
+            self.awake.look()
             await self.broadcast(snap)
+
+    def _working(self) -> bool:
+        return self.current is not None or jobs_work(self._jobs_last["jobs"]) or sessions_work(self.dev)
 
     async def _dev_signals(self):
         """The tools' hooks, one at a time and in order: a prompt then its stop must not swap."""
@@ -1424,6 +1433,7 @@ class AgentD:
             if table["jobs"]:
                 self._tips_card_seen()   # Watching has something to count
             await self.autopilot.refresh()       # "Running now" is the same jobs
+        self.awake.look()   # also when the table is as it was: a timer comes nearer
 
     async def _job_ended(self, rec: dict):
         """One line in the pill, as a launcher word's answer is, and a note for the next prompt."""
@@ -2008,8 +2018,9 @@ class AgentD:
         await self.event("local", turn=None, action="picture", target=action.target, phase="start",
                          text=self.launcher.doing(action))
         try:
-            card = (await asyncio.to_thread(sysmap.capture, kind, unit, provider=self.provider.name))["card"]
-            text, ok = f"Showing {action.title}.", True   # the picture carries its own sentence
+            res = await asyncio.to_thread(sysmap.capture, kind, unit, provider=self.provider.name)
+            card = res["card"]   # it carries its own sentence, and for the computer that is the answer in the line too
+            text, ok = res.get("line") or f"Showing {action.title}.", True
         except sysmap.Unavailable as e:
             card, text, ok = None, str(e), False
         if card is not None:
@@ -2854,6 +2865,7 @@ class AgentD:
             self.proc = None
             self._unit = None
             self.current = turn_id
+            self.awake.look()
             self._signed_out = False
             self._turn_provider = self.provider
             self._turn_notes = []
@@ -2876,6 +2888,7 @@ class AgentD:
             finally:
                 stopped = self.stopping
                 self.current = None
+                self.awake.look()
                 self.mail.end(turn_id, self.session_id)   # what it read stays with the conversation it resumes into
                 self.connect.end(turn_id, self.session_id)
                 self.narrator = None
@@ -3212,9 +3225,9 @@ class AgentD:
         plan = self.narrator.take_plan() if self.narrator else None
         if plan is not None and not self.stopping:
             self.plan_msg = {"type": "event", "kind": "plan", "turn": self.current, "steps": plan}
-            await self.event("plan", steps=plan)
             if len(plan) >= 2:
-                self._tips_card_seen()   # a plan of two steps raises Now
+                self._tips_card_seen()   # a plan of two steps raises Now (before anybody hears of it, so the order is one)
+            await self.event("plan", steps=plan)
         if kind in LINE_ONLY:
             return pending_session, reported_error
         if kind == "result":
@@ -3605,7 +3618,7 @@ def main(argv: list[str] | None = None) -> int:
     snaps = snapshots.Snapshots() if cfg.snapshots else _NoSnapshots()
     # Picked means the user chose (first boot asks in the pill) or the environment says so.
     chosen = cfg.configured or bool(os.environ.get("BOMBADIL_PROVIDER"))
-    daemon = AgentD(provider, snaps, explain=cfg.explain, chosen=chosen, auto_signin=True)
+    daemon = AgentD(provider, snaps, explain=cfg.explain, chosen=chosen, auto_signin=True, stay_awake=True)
     print(f"agentd: {provider.name} on {daemon.socket_path}", file=sys.stderr)
 
     async def run():

@@ -4,6 +4,8 @@
 #
 #   scripts/build-in-container.sh
 #   BOMBADIL_TEST_ENTRIES=1 scripts/build-in-container.sh     for the VM tests: adds the boot entries they use
+#   BOMBADIL_NO_DRIVERS=1 scripts/build-in-container.sh       without the NVIDIA and Broadcom driver sets: about 490 MB
+#                                                             smaller, for a quick test build
 #   scripts/build-in-container.sh package                     only the package, as a pacman repository in ./out/repo
 #                                                             (BOMBADIL_COMMIT, BOMBADIL_PKGREL and BOMBADIL_PKGVER choose
 #                                                             what it says it is; MODE=update of scripts/test-vm.sh uses it)
@@ -29,6 +31,7 @@ args+=(-e BOMBADIL_PKGREL="${BOMBADIL_PKGREL:-$(git -C "$root" rev-list --count 
 [[ "${BOMBADIL_PKGVER:-}" ]] && args+=(-e BOMBADIL_PKGVER="$BOMBADIL_PKGVER")
 [[ "${BOMBADIL_HOST_NET:-}" ]] && args+=(--network host)
 [[ "${BOMBADIL_TEST_ENTRIES:-}" ]] && args+=(-e BOMBADIL_TEST_ENTRIES="$BOMBADIL_TEST_ENTRIES")
+[[ "${BOMBADIL_NO_DRIVERS:-}" ]] && args+=(-e BOMBADIL_NO_DRIVERS="$BOMBADIL_NO_DRIVERS")
 # The switch goes only to the build of a package: an image build decides it from BOMBADIL_TEST_ENTRIES (see build-iso.sh),
 # so one left in the shell cannot reach a release.
 [[ "${BOMBADIL_DEV_SERVER:-}" && "${1:-iso}" == package ]] && args+=(-e BOMBADIL_DEV_SERVER="$BOMBADIL_DEV_SERVER")

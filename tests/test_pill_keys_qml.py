@@ -37,10 +37,11 @@ Window {
     id: w
     property bool hyprland: true
     property var summons: []
+    property double now: 1000   // the time the keys go by
     // What shell.qml does: summoned goes on to the screen's pill (root.summon).
     // (Not "pill": inside PillKeys { pill: ... } that name is its own property.)
     PillState { id: pillState; onSummoned: text => w.summons = w.summons.concat([text]) }
-    Loader { id: keys; active: w.hyprland; sourceComponent: PillKeys { pill: pillState } }
+    Loader { id: keys; active: w.hyprland; sourceComponent: PillKeys { pill: pillState; clock: () => w.now } }
     // The shortcuts the bar registered, as [appid:name].
     function shortcuts() { return keys.item ? [keys.item.tap, keys.item.key] : [] }
     function registered() { return shortcuts().map(s => s.appid + ":" + s.name) }
@@ -122,7 +123,29 @@ def test_alt_space_summons_the_pill_when_it_goes_down_and_not_a_second_time_when
 def test_each_tap_is_one_summon_the_bar_toggles(keys):
     for _ in range(3):
         keys.fire("bombadil:pill-release", "released")
+        keys.win.setProperty("now", keys.win.property("now") + 500)
     assert keys.summons == ["", "", ""]
+
+
+def test_taps_that_arrive_together_after_a_busy_moment_are_one_and_the_second_does_not_undo_the_first(keys):
+    # What a VM showed while the bar was still starting: two taps, 3 seconds apart, reached it 21 ms apart.
+    for ms in (0, 21, 25):
+        keys.win.setProperty("now", 1000 + ms)
+        keys.fire("bombadil:pill-release", "released")
+    keys.win.setProperty("now", 1100)
+    keys.fire("bombadil:pill-press", "pressed")   # (Alt+Space tried as well)
+    assert keys.summons == [""]
+    # The next one, once things have settled, gives the keyboard back as ever.
+    keys.win.setProperty("now", 1600)
+    keys.fire("bombadil:pill-release", "released")
+    assert keys.summons == ["", ""]
+
+
+def test_a_clock_that_was_set_back_does_not_make_the_keys_deaf(keys):
+    keys.fire("bombadil:pill-release", "released")
+    keys.win.setProperty("now", -5_000_000)   # the network said what time it is
+    keys.fire("bombadil:pill-release", "released")
+    assert keys.summons == ["", ""]
 
 
 def test_there_are_no_shortcuts_where_there_is_no_hyprland(app, tmp_path):

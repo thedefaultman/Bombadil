@@ -1,9 +1,9 @@
 # Cards and pictures
 
 > **Status:** Partly shipped
-> **Code:** `src/bombadil/cards.py`, `src/bombadil/cardtools.py`, `src/bombadil/connect/cardmake.py`, `src/bombadil/sysmap.py`, `src/bombadil/narrate.py`, `src/bombadil/pager.py`, `src/bombadil/mcp_server.py`, `src/bombadil/launcher.py`, `src/bombadil/agentd.py`, `src/bombadil/watch.py`, `src/bombadil/providers.py`, `src/bombadil/config.py`, `bin/bombadil`, `shell/CardHost.qml`, `shell/CardBox.qml`, `shell/CardButton.qml`, `shell/CardScroll.qml`, `shell/MessageFace.qml`, `shell/TaskFace.qml`, `shell/ListFace.qml`, `shell/Draft.qml`, `shell/DraftBar.qml`, `shell/StatusLine.qml`, `shell/PillState.qml`, `shell/DeskState.qml`, `shell/shell.qml`, `share/qml/Bombadil/Diagram.qml`, `share/hypr/bombadil.lua`
+> **Code:** `src/bombadil/cards.py`, `src/bombadil/cardtools.py`, `src/bombadil/connect/cardmake.py`, `src/bombadil/sysmap.py`, `src/bombadil/hardware.py`, `src/bombadil/narrate.py`, `src/bombadil/pager.py`, `src/bombadil/mcp_server.py`, `src/bombadil/launcher.py`, `src/bombadil/agentd.py`, `src/bombadil/watch.py`, `src/bombadil/providers.py`, `src/bombadil/config.py`, `bin/bombadil`, `shell/CardHost.qml`, `shell/CardBox.qml`, `shell/CardButton.qml`, `shell/CardScroll.qml`, `shell/MessageFace.qml`, `shell/TaskFace.qml`, `shell/ListFace.qml`, `shell/Draft.qml`, `shell/DraftBar.qml`, `shell/StatusLine.qml`, `shell/PillState.qml`, `shell/DeskState.qml`, `shell/shell.qml`, `share/qml/Bombadil/Diagram.qml`, `share/hypr/bombadil.lua`
 > **Design:** [Riding with Bombadil, piece 1](../design/passenger-brief.md#1-why-and-after-reading-what) and [piece 2](../design/passenger-brief.md#2-pictures-from-the-machine), [How Bombadil should feel, piece 5](../design/ux-brief.md#5-answers-you-can-touch), [Messages and connections](../design/messages-and-connections.md)
-> **Verified:** 2026-11-12 against `main` at `7d37bc5`, for what changed since `7d17600`, read in the code and not run: the Tips row of the table (`shell/TipsCard.qml`, `share/qml/Bombadil/TipScene.qml`, `share/qml/Bombadil/TipScene.js` and `src/bombadil/tip_scene.py` for what the scenes use, the `tried_when` of the tips that name a picture in `share/tips/tips.toml`) and the list of the desk's cards. The figures of a bar of fixed height in Known gaps were read from [IDLE-COST](../IDLE-COST.md#a-fixed-height-bar-costs-nothing-extra) and not measured again. The rest of the page keeps its earlier check, which was made on 2026-11-08 against `main` at `7176e55`. The change since that commit (a picture beside a window up to 560 px wide, the scale for the captures' time, the smoke's calm wait and retries) was added and checked against the code at `9d5c729`; the rest of the page was not read again. The change since `f0485c2` (the `message`, `task` and `list` cards, how a card is checked, their faces and the box with its button, the keyboard and the screen a card with a box has, and what puts a card away) was added and checked against the code at `24c836c`; the rest of the page was not read again. On 2026-11-13, in the merge of `main` (`dbad5ec`) into the installed-OS branch (`ff02c26`), the `layers` animation row and the drawer-rule row were rewritten against `share/hypr/bombadil.lua` and the stub that loads it, and the two `bombadil-smoke` paths now point at `packaging/bombadil/root/usr/bin/`; the rest of the page was not read again.
+> **Verified:** 2026-11-12 against `main` at `7d37bc5`, for what changed since `7d17600`, read in the code and not run: the Tips row of the table (`shell/TipsCard.qml`, `share/qml/Bombadil/TipScene.qml`, `share/qml/Bombadil/TipScene.js` and `src/bombadil/tip_scene.py` for what the scenes use, the `tried_when` of the tips that name a picture in `share/tips/tips.toml`) and the list of the desk's cards. The figures of a bar of fixed height in Known gaps were read from [IDLE-COST](../IDLE-COST.md#a-fixed-height-bar-costs-nothing-extra) and not measured again. The rest of the page keeps its earlier check, which was made on 2026-11-08 against `main` at `7176e55`. The change since that commit (a picture beside a window up to 560 px wide, the scale for the captures' time, the smoke's calm wait and retries) was added and checked against the code at `9d5c729`; the rest of the page was not read again. The change since `f0485c2` (the `message`, `task` and `list` cards, how a card is checked, their faces and the box with its button, the keyboard and the screen a card with a box has, and what puts a card away) was added and checked against the code at `24c836c`; the rest of the page was not read again. On 2026-11-13, in the merge of `main` (`dbad5ec`) into the installed-OS branch (`ff02c26`), the `layers` animation row and the drawer-rule row were rewritten against `share/hypr/bombadil.lua` and the stub that loads it, and the two `bombadil-smoke` paths now point at `packaging/bombadil/root/usr/bin/`; the rest of the page was not read again. On 2026-12-25 the picture kind `computer` was read in the working tree and not run: `capture_computer` in `src/bombadil/sysmap.py`, its words in `src/bombadil/launcher.py`, `AgentD.picture`, the two tools' descriptions and results in `src/bombadil/cardtools.py`, `cards.SOURCES`, `narrate._MAP_WORDS`, their tests, and the kinds that `bombadil-smoke` draws. It has run on made-up `/sys` trees and not on a real laptop.
 
 A card is validated data that the shell draws above the status line. The machine and the agent draw one kind,
 `diagram`, in four fixed shapes (`chain`, `layers`, `compare`, `timeline`). The person's connections make three more,
@@ -33,7 +33,7 @@ commands, and a reason is the agent's own sentence from just before it acted.
 | Cards the agent draws other than `diagram`: list, checklist, timer, control, markdown reader | Designed | [UX brief, piece 5](../design/ux-brief.md#5-answers-you-can-touch). The `list` card that exists comes from connections and the agent cannot draw it |
 | Cards the agent writes in QML | Designed | UX brief, piece 5 |
 | The `teach` explain level (a faint chip on system words that opens their picture) | Designed | [Passenger brief, "How much does it explain?"](../design/passenger-brief.md#decisions-i-picked-a-default-for) |
-| Tips: a card on the desk, an app that plays each tip once on a small copy of the screen, and a picture word or the agent's `show_card` and `system_map` counted as a tip tried | Shipped | [Tips](tips.md). The brief has the scenes reuse `Diagram` at app size; on `main` `Kit.TipScene` (`share/qml/Bombadil/TipScene.qml`) draws them, with a `picture` beat of its own, and it does not use `Diagram`. A picture word counts through `local:picture` (`local:picture:disks` for the one tip that names the disks), and the agent's `show_card` and `system_map` through `tool:show_card` and `tool:system_map`, in the `tried_when` of `share/tips/tips.toml`. The brief is [Tips and the desk after boot](../design/tips-and-desk-defaults-brief.md) |
+| Tips: a card on the desk, an app that plays each tip once on a small copy of the screen, and a picture word or the agent's `show_card` and `system_map` counted as a tip tried | Shipped | [Tips](tips.md). The brief has the scenes reuse `Diagram` at app size; on `main` `Kit.TipScene` (`share/qml/Bombadil/TipScene.qml`) draws them, with a `picture` beat of its own, and it does not use `Diagram`. A picture word counts through `local:picture` (`local:picture:disks` and `local:picture:computer` for the two tips that name a kind), and the agent's `show_card` and `system_map` through `tool:show_card` and `tool:system_map`, in the `tried_when` of `share/tips/tips.toml`. The brief is [Tips and the desk after boot](../design/tips-and-desk-defaults-brief.md) |
 
 The desk draws its own cards (`DeskCard.qml`, `RowsCard.qml`, `NowCard.qml`, `TipsCard.qml`); they do not use `Diagram` (the
 Tips card draws a tip's poster with `Kit.TipScene`) and are described in [the desk](desk.md) and [Tips](tips.md). The status line's other behaviours (the counter, the command, Undo, Details, the cut
@@ -185,7 +185,7 @@ looks like this (the input was three boxes, one of them with `state` and `opens`
 ```
 
 For a diagram, `cards.accept` keeps three fields that only the OS itself may add: `source` (one of `network`, `boot`, `service`,
-`disks`, `sound`, `screens`; the shell labels the picture "from this machine" when it is present and "drawn by the
+`disks`, `sound`, `screens`, `computer`; the shell labels the picture "from this machine" when it is present and "drawn by the
 agent" when it is not), `target` (a unit name, set by the `service` capture) and `receipt: true`. `agentd` then
 stamps an `id` (`card-<n>`, or `stream-<tool id>` when the card was drawn while it streamed). A draft also carries
 `partial: true`.
@@ -442,8 +442,8 @@ drawer instead when it already shows the same program (a second click on Details
 
 ### What `system_map` captures
 
-Every capture reads the machine with real commands (the network capture also opens a TCP connection and reads
-`/etc/resolv.conf`). The commands run with the process's own environment plus `LC_ALL=C`, `LANG=C`,
+Every capture but `computer`, which has a part of its own below, reads the machine with real commands (the network
+capture also opens a TCP connection and reads `/etc/resolv.conf`). The commands run with the process's own environment plus `LC_ALL=C`, `LANG=C`,
 `SYSTEMD_COLORS=0`, `NO_COLOR=1` and `TERM=dumb`, and no stdin, side by side in a worker pool. Each command has the
 capture's budget: 0.5 seconds (`BUDGET`), and anything that has not answered by then counts as missing, so a picture
 comes back within about that time, drawn from what could be read (a capture that reads in steps takes the budget once
@@ -459,8 +459,9 @@ with one plain sentence ("Could not read the disks: lsblk did not answer.").
 | `disks` | `lsblk -J -b` and `findmnt -b -J` | 0.5 s | `layers`: disks of at least 1 MB (so no floppy drive or empty card slot) that are not named `zram`, `loop`, `ram` or `fd`, their partitions and encrypted or logical volumes, with mount point, filesystem, size and how full. Amber from 90 percent, red from 97 percent; read-only filesystems such as `squashfs` and `iso9660` never warn. Each mounted box opens its mount point |
 | `sound` | `pw-dump` (PipeWire) | 0.5 s | `layers`: up to 4 speakers (the ones playing and the default), each with its volume (the node's master `volume` times its highest channel volume, as a cube root percent, which is what a slider shows) or "muted", and up to 6 playing apps per speaker linked to it. A muted speaker is `warn` |
 | `screens` | `hyprctl -j monitors` | 0.5 s | `chain`, unlinked: the monitors left to right with mode, refresh rate and scale; the focused one is `active`, a disabled one `warn` |
+| `computer` | the parts of this computer, from `/sys` (`hardware.probe`, [hardware](hardware.md#this-computer)), and their names from systemd's hardware database | 2.0 s (`COMPUTER_BUDGET`) for all of it | `chain`, unlinked: a box for each part whose state is not `works`, and one box for all that works |
 
-`sysmap.capture(kind, target)` returns `{"card", "facts"}`. The card has `source` set to the kind. `facts` are the
+`sysmap.capture(kind, target)` returns `{"card", "facts"}`, and for `computer` also `line` and `words` (see The picture of this computer). The card has `source` set to the kind. `facts` are the
 plain values the card was made from, `{"key", "label", "value"}`, with `volatile: true` on values that move on their
 own (a disk's used space); receipts compare them (see Receipts). A running service also has a fact `since` ("up since
 <time>", with the date when it is not today) marked `alone: true`, with a `say` sentence (see Receipts). `boot` has
@@ -476,6 +477,27 @@ provider host does not accept a connection, unless NetworkManager reports no or 
 internet box is the broken one and the provider box has no line. A picture word asks no model and starts no turn (see
 Picture words).
 
+#### The picture of this computer
+
+`capture_computer` draws what `hardware.py` knows. A computer on which everything works is one box, "Everything works",
+with a note such as "Graphics, Wi-Fi, Bluetooth, sound, brightness and 4 more".
+
+- **A box for each part that stands out.** `hardware.stands_out` gives the parts whose state is not `works`, first
+  what somebody can fix. Each box names the part or the device and has a note, and its state is `bad` when
+  nothing on Linux drives it or when it is a Wi-Fi chip that needs its driver, else `warn`. What works folds into one
+  last box, "Everything else works". At most 11 boxes stand out.
+- **One part.** `target` is a key of `hardware.KEYS`: `graphics`, `wifi`, `bluetooth`, `sound`, `brightness`,
+  `touchpad`, `battery`, `wired`, `camera`, `fingerprint` or `disk`. That part has the first box whatever its state, the
+  box is lit, and the sentence is about it: "The Wi-Fi works here." A part the computer does not have gets no box, and
+  the sentence says that Linux sees none. The card carries no `target` field.
+- **`line` and `words`.** `line` is the answer in one sentence. It is the card's `say`, and `agentd.picture` puts it
+  above the pill in place of "Showing ...". `words` has a row for every part, those that work too, such as
+  `Wi-Fi: Broadcom BCM4360: needs. ...`; `system_map` gives them to the agent, because the picture folds them away.
+- **All or nothing.** There is no half of this picture to fall back on, so the whole reading has one budget, longer than
+  the others. The comment on `COMPUTER_BUDGET` puts the reading of `/sys` at 0.1 seconds. When it does not finish, or no
+  part can be read, the capture raises "I could not read what is in this computer." The names are waited for less than that: see
+  [this computer](hardware.md#this-computer).
+
 #### On a slow machine
 
 The budgets suit real hardware. In an emulated guest with no KVM, `ip` or `systemd-analyze` can take 6 to 10 seconds
@@ -486,7 +508,7 @@ took longer than expected."
 - **`BOMBADIL_BUDGET_SCALE` multiplies every capture's time.** `sysmap._slow` reads it at each capture: a number from 1
   to 20, held to those limits, and 1 when it is unset, `nan` or not a number. `sysmap.capture` multiplies `BUDGET`,
   `BOOT_BUDGET` and the provider connection's `PROBE_BUDGET` by it, so at 4 each command of a `disks` capture gets 2
-  seconds and the boot 16. The provider connection's own timeout is the time the capture waits for it (`probe_budget`)
+  seconds and the boot 16. `COMPUTER_BUDGET` is multiplied too. The provider connection's own timeout is the time the capture waits for it (`probe_budget`)
   less 0.4 seconds, and never under the usual 1.2 seconds, so a slow first lookup can be tried again and a slow connect
   can finish.
 - **A budget that is asked for is exact.** When a caller passes `budget` to `capture`, the scale is 1. A receipt's
@@ -565,6 +587,8 @@ a setup: see [connections](connect.md).
 | `disks` | where did my disk go, where did my space go, where did my disk space go, my disks, disk map, what disks do i have |
 | `sound` | what's playing where, whats playing where, what is playing where, sound map, where is my sound going |
 | `screens` | my screens, my monitors, screen map, what screens do i have |
+| `computer` | this computer, my computer, about this computer, about my computer, what works on this computer, what works here, what doesn't work on this computer, does everything work here (also with "on this computer"), will this computer work, what is (or what's) in this computer, what hardware do i have, do i need drivers, do i need a driver. `laptop` and `pc` count as `computer` in them |
+| `computer`, one part | `will`, `do` or `does`, then `my`, `the`, `its` or nothing, a part, and `work` (`launcher._PART_RE`), with nothing after it or `here`, `on this computer`, `once installed`, `after installing`, or `if`, `when`, `once` or `after` with `i install` (`it`, `this`, `bombadil`). A part is one of `launcher.PART_WORDS`: "will my wifi work if i install", "does the webcam work". "Does my code work" goes to the agent |
 | `service` | `what does [the] <unit> [service] need`, `depend on` or `require` instead of `need` (`launcher._NEEDS_RE`) |
 
 For the service form the unit must exist, found with `sysmap.find_unit` (it adds `.service` to a name that does not end
@@ -583,7 +607,7 @@ It returns the unit as systemd spells it, so "what does networkmanager need" dra
 target is `service:NetworkManager`. `capture_service` resolves a name that is `not-found` through the loaded list and the
 kept names, so `system_map` with target `networkmanager` also works. When the text is also the name or title of an
 installed app, the app wins. `agentd.picture` captures the picture without a model, shows it, and says "Showing ..." in
-the line. It also keeps a note (the typed words and the first 400 characters of the picture's text twin), and the next
+the line, or the answer itself for `computer` (the capture's `line`). It also keeps a note (the typed words and the first 400 characters of the picture's text twin), and the next
 prompt to the agent starts with `[Done by the user without you since your last turn: ...]`, so a follow-up such as "why
 is that red" can be answered. `agentd` keeps the last 10 such notes, which it shares with the other things the person did
 without the model. A picture that could not be read says why in the line and adds no note.
@@ -743,7 +767,7 @@ lists what this piece owns.
 | Name | Kind | Detail |
 |---|---|---|
 | `show_card` | os-mcp tool | `shape`, `title`, `nodes` required; `kind`, `links`, `highlight`, `say`, `linked`. Returns the text twin and "(shown above the bar)" or why not |
-| `system_map` | os-mcp tool | `kind` required (`network`, `boot`, `service`, `disks`, `sound`, `screens`); `target` for `service`; `highlight`, `say` optional |
+| `system_map` | os-mcp tool | `kind` required (`network`, `boot`, `service`, `disks`, `sound`, `screens`, `computer`); `target` is the unit for `service`, where it is required, and one part for `computer`, where it is optional; `highlight`, `say` optional. For `computer` the result ends with a row for every part |
 | `{"type":"card","card":{...}}` | socket message, client to `agentd` | a diagram only. Answered with `{"type":"card_ack","shown":bool}`, or `{"type":"card_ack","shown":false,"errors":[...]}`, which is also the answer to a `message`, `task` or `list` card |
 | `{"type":"card","card":{...}}` | socket message, `agentd` to the bar | a `message`, `task` or `list` card as `cards.accept` made it, with no `turn`. A bar that connects while one is open is sent it again |
 | `{"type":"proposal","proposal":{...}}`, `{"type":"press_result",...}` | socket messages, `agentd` to the bar | agentd's word on a draft and on a press. `PillState` merges the first into the card on screen (`_takeProposal`) and shows the second (`_pressResult`) |
@@ -842,16 +866,17 @@ There is no card-type registry and no subject registry. These steps follow how t
    the budget (several side by side with `_gather`, one with `_within`), parse the text with a pure function, and
    raise `Unavailable("one plain sentence")` when nothing could be read. Say unit names with `_short` (it undoes
    systemd's escaping) and open the real name. Finish with `_result("<name>", spec, facts)`:
-   it validates the card and sets `source`. Mark facts that move on their own with `"volatile": True`.
+   it validates the card and sets `source`. A capture whose sentence is the answer may add `line`, which the pill then
+   says, and `words`, which `system_map` adds to its result, as `capture_computer` does. Mark facts that move on their own with `"volatile": True`.
 2. Add the name to the end of `KINDS` (the tool's `enum` is built from it in `cardtools.system_map`), add a `TITLES`
    entry, and add a branch to `capture()`. `capture` builds the sentence "I can draw network, boot, service, ..." from
    `KINDS`, and `tests/test_sysmap.py` matches the whole current list (`test_cardtools.py` only its first two names), so
    a name inserted anywhere but the end turns that test red. Pass a bigger budget in the branch only for something slow
-   by nature, as `boot` does.
+   by nature, as `boot` does, or for something that cannot be read in part, as `computer` is.
 3. Add the name to `cards.SOURCES`. Without it `cards.accept` drops `source`, and the shell labels the picture "drawn
    by the agent".
 4. Add the live-line words to `narrate._MAP_WORDS` (the existing ones read "Drawing your disks"). Without an entry the
-   line says "Drawing a picture of the machine".
+   line says "Drawing a picture of the machine", and `tests/test_narrate.py`, which holds the table to `KINDS`, fails.
 5. For a typed phrase, add it to `launcher.PICTURE_PHRASES` and `PICTURE_TITLES`. `agentd.picture` needs no change.
 6. For receipts, add the name to `sysmap.BEFORE_KINDS` and teach `narrate` which steps touch it (see [Add a `narrate` rule](#add-a-narrate-rule)).
 7. Update the `SYSTEM_MAP` description in `cardtools.py`. `tests/test_cardtools.py` keeps the listings of the two
@@ -961,8 +986,8 @@ which an adapter reports its account's limit (`Provider.limit` and `Provider.wai
 |---|---|
 | `tests/test_cards.py` | validation limits and errors, `opens`, `layers` ranking, text twins, `accept`, `partial_diagram` and `CardStream`; for the connection kinds, the limits, plain text, a draft's content refused and not cleaned, keys that are dropped, and `diagrams_only` |
 | `tests/test_cardmake.py` | `connect/cardmake.py`: the cards made from a message, a notification, a task, a proposal and the two lists |
-| `tests/test_cardtools.py` | the two tools' inputs and results, delivery and every failure note (a `message`, `task` or `list` kind refused with its reason), a card crossing a real socket |
-| `tests/test_sysmap.py` | each parser on captured output (the C-locale boot tree, `blame`, PipeWire levels, escaped unit names), each capture's card and errors, the unit lookup and its kept list, budgets, the scale (`BOMBADIL_BUDGET_SCALE`: its limits, that a budget asked for is exact, the provider connection's time), `receipt` |
+| `tests/test_cardtools.py` | the two tools' inputs and results, delivery and every failure note (a `message`, `task` or `list` kind refused with its reason), the picture of the computer with a row for every part in the agent's answer, a card crossing a real socket |
+| `tests/test_sysmap.py` | each parser on captured output (the C-locale boot tree, `blame`, PipeWire levels, escaped unit names), each capture's card and errors, the unit lookup and its kept list, budgets, the scale (`BOMBADIL_BUDGET_SCALE`: its limits, that a budget asked for is exact, the provider connection's time), `receipt`. For `computer`, on made-up computers (`tests/fake_sys.py`): one box when everything works, a box for each part that does not, a part that is asked about, eleven boxes at most, and a computer that is busy or cannot be read |
 | `tests/test_mcp_server.py` (`test_codex_hands_a_slow_machines_capture_scale_to_the_tool_too`) | `BOMBADIL_BUDGET_SCALE` is in `providers.MCP_ENV` |
 | `tests/test_narrate.py` | step words, `reason_from`, reads and their origin, parts touched |
 | `tests/test_diagram_qml.py` | `Diagram.qml` offscreen: layouts (a before and after in the middle, a chain still being drawn, a note at a row's edge kept inside the picture), states, `opened` and `picked`, the drafts |
@@ -990,7 +1015,7 @@ and nearly all of `test_agentd.py`) and the QML tests need PySide6 (they skip wi
 to save a picture of each state that `test_diagram_qml.py` and `test_pill_qml.py` draw.
 
 The VM smoke script `bombadil-smoke` first waits for the guest to be calm (`calm`: a load average under 1.5, for up to
-240 seconds, then goes on with a note in the log). It then calls `system_map` for every kind through `bombadil-os-mcp`
+240 seconds, then goes on with a note in the log). It then calls `system_map` for every kind but `computer` through `bombadil-os-mcp`
 (the service picture for `systemd-logind`), expects "shown above the bar", requires at least three timed rows in the
 boot picture, and logs the time of each capture with its try and the scale it ran at ("try 2, 4x the time"). A capture
 whose answer says "Could not read" is asked again, up to three tries in all, with `BOMBADIL_BUDGET_SCALE` at 1, 4 and

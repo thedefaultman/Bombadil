@@ -1,0 +1,21 @@
+[Unit]
+Description=Bombadil lock screen (hyprlock)
+# While it is down the screen stays locked and nobody can get in, so systemd never stops trying.
+StartLimitIntervalSec=0
+
+[Service]
+# bombadil-lock starts this unit, checks that the account has a password, and waits until the screen is locked.
+ExecStart=/usr/bin/bombadil-lock --screen
+# hyprlock loads the mark and draws every new minute on a second thread. When that one gets the processor the moment it
+# is woken, its answer comes before hyprlock listens for it and is lost: no mark, a clock that stands still, and
+# hyprlock draws without a pause until the screen is opened. A batch thread never pushes another one aside.
+CPUSchedulingPolicy=batch
+# The right password ends hyprlock with 0, and that is the end of it. Anything else is a crash. To systemd an end by one
+# of these signals is a clean one, but it leaves the screen locked with no field to type in.
+Restart=on-failure
+RestartForceExitStatus=SIGTERM SIGINT SIGHUP SIGPIPE
+# At once the first time, later more slowly: with the desktop gone there is nothing to draw on until it is back.
+RestartSec=200ms
+RestartSteps=6
+RestartMaxDelaySec=5s
+TimeoutStopSec=5

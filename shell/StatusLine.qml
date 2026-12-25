@@ -12,15 +12,26 @@ import Bombadil as Kit
 // what the person asked to be told wait for a line that stays (PillState.noticeShown).
 // The line that says the AI rests (out of plan or paused) is a plain step line: it fades like a
 // finished one, and never turns red.
+// A key that changes a level (the sound, the screen's light) borrows the line for a second and a half: the level is drawn
+// over whatever is there, which goes on underneath and is back as it was when the level goes.
 Rectangle {
     id: bar
     required property var pill       // a PillState
     // A welcome shows on one screen only, the one that had the focus when it arrived.
     property bool here: true
+    property var level: null         // a LevelState, where there is one
+    property bool levelHere: true    // this is the screen that shows it
 
     readonly property var notice: pill.noticeShown ? pill.notice : null
-    readonly property bool shown: (pill.mode !== "idle" && (pill.mode !== "welcome" || here)) || pill.flash !== ""
-                                  || notice !== null
+    // The line has something to say of its own.
+    readonly property bool said: (pill.mode !== "idle" && (pill.mode !== "welcome" || here)) || pill.flash !== ""
+                                 || notice !== null
+    readonly property bool levelOn: level !== null && level.on && levelHere
+    readonly property bool shown: said || levelOn
+    // The level is what is drawn: while it is up, and while the line fades after it when there is nothing under it.
+    property bool levelTop: false
+    onLevelOnChanged: levelTop = levelOn || (levelTop && !said)
+    onSaidChanged: if (said && !levelOn) levelTop = false
     readonly property color edge: pill.mode === "working" && pill.risk === "irreversible" ? Kit.Theme.bad
                                  : pill.mode === "working" && pill.risk === "system" ? Kit.Theme.warn
                                  : pill.source === "error" && pill.mode !== "working" ? Kit.Theme.bad
@@ -36,7 +47,9 @@ Rectangle {
     readonly property bool hovered: hover.hovered
     readonly property bool narrow: width < 520
 
-    implicitHeight: shown ? content.implicitHeight + 20 : 0
+    // (a level over a tall line leaves it its height, so nothing jumps when the level goes)
+    implicitHeight: !shown ? 0 : 20 + (said ? Math.max(content.implicitHeight, levelOn ? levelRow.implicitHeight : 0)
+                                            : levelRow.implicitHeight)
     radius: Kit.Theme.radiusLine
     color: Kit.Theme.glassLine
     border.width: 1
@@ -54,7 +67,7 @@ Rectangle {
         width: 3
         radius: 1.5
         color: bar.markEdge
-        visible: bar.markEdge !== "transparent"
+        visible: bar.markEdge !== "transparent" && !bar.levelTop
     }
 
     Timer {
@@ -66,7 +79,7 @@ Rectangle {
         objectName: "lineTimer"
         interval: 250; repeat: true
         readonly property bool waits: bar.notice === null && !!bar.pill.notice && bar.pill.notice.keep && !bar.pill.lineRead
-        running: bar.shown && (bar.notice === null || bar.pill.mode !== "idle")
+        running: bar.said && (bar.notice === null || bar.pill.mode !== "idle")
                  && !(bar.pill.pictureStays && bar.pill.mode !== "working" && bar.pill.flash === "" && !waits)
         onTriggered: {
             bar.now = Date.now()
@@ -111,12 +124,67 @@ Rectangle {
     Component.onDestruction: if (hover.hovered) bar.pill.hovers = Math.max(0, bar.pill.hovers - 1)
     TapHandler {
         // A finished turn opens its details; anything else just stays while you read it.
-        enabled: bar.pill.mode === "closing" && bar.notice === null
+        enabled: bar.pill.mode === "closing" && bar.notice === null && !bar.levelTop
         onTapped: bar.pill.details()
+    }
+
+    // The level: its word, a bar and the percentage. The bar is grey while the sound is off.
+    RowLayout {
+        id: levelRow
+        objectName: "levelRow"
+        visible: bar.levelTop
+        anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; leftMargin: 18; rightMargin: 14 }
+        spacing: 14
+
+        Text {
+            objectName: "levelWords"
+            Layout.fillWidth: !levelMeter.visible
+            Layout.minimumWidth: levelMeter.visible ? 80 : 0    // (the bar starts at one place for every word)
+            text: bar.level ? bar.level.words : ""
+            color: Kit.Theme.fg
+            font.family: Kit.Theme.fontFamily
+            font.pixelSize: Kit.Theme.lineSize
+            textFormat: Text.PlainText
+            elide: Text.ElideRight
+        }
+        Rectangle {
+            id: levelMeter
+            objectName: "levelMeter"
+            readonly property color ink: bar.level && bar.level.muted ? Kit.Theme.muted : Kit.Theme.accent
+            visible: bar.level !== null && bar.level.metered
+            Layout.fillWidth: true      // (shorter where a window has made the pill narrow)
+            Layout.preferredWidth: 200
+            Layout.maximumWidth: 200
+            Layout.alignment: Qt.AlignVCenter
+            implicitHeight: 6
+            radius: 3
+            color: Kit.Theme.alpha(ink, 0.2)
+            Rectangle {
+                objectName: "levelFill"
+                height: parent.height
+                width: parent.width * (bar.level ? bar.level.value : 0) / 100
+                radius: 3
+                color: levelMeter.ink
+                Behavior on width { enabled: bar.levelOn; NumberAnimation { duration: Kit.Theme.fast; easing.type: Easing.OutCubic } }
+            }
+        }
+        Text {
+            objectName: "levelPercent"
+            visible: levelMeter.visible
+            text: Kit.Fmt.percent((bar.level ? bar.level.value : 0) / 100)
+            color: Kit.Theme.muted
+            font.family: Kit.Theme.fontFamily
+            font.pixelSize: Kit.Theme.smallSize
+            font.features: { "tnum": 1 }
+        }
+        Item { visible: levelMeter.visible; Layout.fillWidth: true; Layout.preferredWidth: 0 }
     }
 
     ColumnLayout {
         id: content
+        // (under a level: not to be seen or clicked, and still what it was)
+        opacity: bar.levelTop ? 0 : 1
+        enabled: !bar.levelTop
         anchors { left: parent.left; right: parent.right; top: parent.top; margins: 10; leftMargin: 18; rightMargin: 14 }
         spacing: 4
 

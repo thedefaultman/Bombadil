@@ -4,7 +4,8 @@ A passenger cannot check what the AI says about the network or the disks, so the
 them is never the AI's: each `capture_*` here runs the real commands (`ip`, `nmcli`, `lsblk`,
 `systemd-analyze`, `pw-dump`, `hyprctl`), reads their output with a pure parser and returns
 a diagram card (see cards.py) plus the plain facts it was made from. No model, no tokens,
-the same on Claude and Codex, and it works offline.
+the same on Claude and Codex, and it works offline. ("computer", what the machine is made of and
+what works on it, runs no command of its own: hardware.py reads it from /sys.)
 
 Each capture has a 500 ms budget: its commands run side by side in threads and what has not
 answered by then is treated as missing, so a picture always comes back at once, drawn from
@@ -31,14 +32,15 @@ from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import wait as _wait
 from pathlib import Path
 
-from . import cards
+from . import cards, hardware
 
 BUDGET = 0.5
 BOOT_BUDGET = 4.0    # systemd-analyze takes 0.7 to 1.4 s on a small VM, and the boot does not change
+COMPUTER_BUDGET = 2.0   # /sys takes 0.1 s, but it is all or nothing: a busy computer waits, and is not told "could not"
 PROBE_BUDGET = 1.6   # the provider check, when there is a link to check over: a cold DNS cache is slow once
-KINDS = ("network", "boot", "service", "disks", "sound", "screens")
+KINDS = ("network", "boot", "service", "disks", "sound", "screens", "computer")
 TITLES = {"network": "How you're connected", "boot": "What starts when you boot", "disks": "Your disks",
-          "sound": "What's playing where", "screens": "Your screens"}
+          "sound": "What's playing where", "screens": "Your screens", "computer": "This computer"}
 # The tools' own words in a fixed shape: no translation, no colour.
 _ENV = {"LC_ALL": "C", "LANG": "C", "SYSTEMD_COLORS": "0", "NO_COLOR": "1", "TERM": "dumb"}
 _POOL = ThreadPoolExecutor(max_workers=32, thread_name_prefix="sysmap")
@@ -1004,19 +1006,74 @@ def capture_screens(run_: Run = run, budget: float = BUDGET) -> dict:
     return _result("screens", spec, facts)
 
 
+# ---------------------------------------------------------------- this computer
+
+_PART_ICONS = {"graphics": "cpu", "wifi": "wifi", "bluetooth": "link", "sound": "music", "brightness": "sun",
+               "touchpad": "square", "battery": "zap", "wired": "network", "camera": "eye", "fingerprint": "key",
+               "disk": "hard-drive"}
+
+
+def _folded(rows: list[hardware.Row]) -> str:
+    """The parts in one line, as many as a box's note holds: "Graphics, Wi-Fi, Bluetooth and 6 more"."""
+    names = list(dict.fromkeys(hardware.KEYS[r.key] for r in rows))
+    for n in range(len(names), 0, -1):
+        rest = len(names) - n
+        said = (f"{', '.join(names[:n])} and {rest} more" if rest else
+                f"{', '.join(names[:-1])} and {names[-1]}" if len(names) > 1 else names[0])
+        if len(said) <= cards.MAX_SUB:
+            return said[:1].upper() + said[1:]
+    return ""
+
+
+def capture_computer(target: str = "", budget: float = COMPUTER_BUDGET) -> dict:
+    """What this computer is made of and what works on it. A box for each part that needs something, and one for all
+    that works, so the picture of a computer with nothing to say about it is one box. `target` (one of hardware.KEYS)
+    asks about one part: that one has a box whatever its state, and the sentence is about it. Beside the card and the
+    facts, `line` is the answer in a sentence, for above the pill, and `words` every part in words, for the agent."""
+    def read():
+        m = hardware.Machine()
+        return m, hardware.probe(machine=m)
+
+    m, rows = _within(read, budget) or (None, [])
+    if not rows:
+        raise Unavailable(hardware.UNREAD)
+    asked = [r for r in rows if r.key == target]
+    alone = [*asked, *(r for r in hardware.stands_out(rows) if r not in asked)][:cards.MAX_NODES - 1]
+    nodes = []
+    for i, r in enumerate(alone):
+        label = r.noun[:1].upper() + r.noun[1:]
+        bad = r.state == hardware.MISSING or r.key == "wifi" and r.state == hardware.NEEDS
+        nodes.append({"id": f"{r.key}{i + 1}", "label": cards._cut(label, cards.MAX_LABEL), "icon": _PART_ICONS[r.key],
+                      "sub": cards._cut(r.name, cards.MAX_SUB) if r.name != label else "", "note": r.note,
+                      "state": "ok" if r.state == hardware.WORKS else "bad" if bad else "warn"})
+    fine = [r for r in rows if r.state == hardware.WORKS and r not in alone]
+    if fine:
+        nodes.append({"id": "works", "label": "Everything else works" if alone else "Everything works", "icon": "check",
+                      "state": "ok", "note": _folded(fine)})
+    line = hardware.about(rows, target, m.live) if target in hardware.KEYS else hardware.line(rows, m.live)
+    spec = {"shape": "chain", "linked": False, "title": TITLES["computer"] + (f": {m.model}" if m.model else ""),
+            "nodes": [{k: v for k, v in n.items() if v != ""} for n in nodes], "links": [],
+            "highlight": [n["id"] for n in nodes[:len(asked)]], "say": line}
+    facts = [{"key": f"{r.key}:{r.name}", "label": r.name, "value": r.text} for r in rows]
+    words = "\n".join(f"{hardware.KEYS[r.key]}: {r.name}: {r.state}. {r.text}" for r in rows)
+    return {**_result("computer", spec, facts), "line": line, "words": words}
+
+
 # ---------------------------------------------------------------- the front door
 
 def capture(kind: str, target: str = "", *, run_: Run = run, budget: float | None = None, provider: str = "claude",
             **kw) -> dict:
     """{"card": ..., "facts": [...]} for one part of the machine. Raises Unavailable, with one
     plain sentence, when it could not be read at all. `budget` is BUDGET unless the part is slow by
-    nature (the boot)."""
+    nature (the boot) or cannot be read in part (the computer)."""
     scale = _slow() if budget is None else 1.0      # a budget that was asked for is exact
     if kind == "network":
         kw.setdefault("probe_budget", PROBE_BUDGET * scale)
         return capture_network(run_, provider=provider, budget=BUDGET * scale if budget is None else budget, **kw)
     if kind == "boot":
         return capture_boot(run_, BOOT_BUDGET * scale if budget is None else budget)
+    if kind == "computer":
+        return capture_computer(target, COMPUTER_BUDGET * scale if budget is None else budget)
     budget = BUDGET * scale if budget is None else budget
     if kind == "service":
         if not target:

@@ -541,11 +541,13 @@ lives in `shell/`, `packaging/`, `iso/`, `scripts/` and `share/skills/`.
   toggles or lists it. `Hyprland --verify-config` (Hyprland 0.56.2) only reads the Lua: it printed "config ok"
   for a pattern that does not compile too, so it says nothing about the regex. What does is real RE2
   (google-re2), which took the pattern and matched the classes above, and `tests/test_iso_profile.py`, which
-  uses RE2 where it is installed and else refuses the syntax RE2 lacks before trying Python's `re`. Not seen
-  yet: that `silent` leaves the keyboard with the pill when a Thunderbird window maps while the pill holds it
-  (Hyprland's documentation says a silent map "hands focus back to the previous window", and whether a layer counts as
-  that is for a real Hyprland to say). The smoke has a step for it, `mail-engine-window-keeps-the-keyboard`,
-  which has not been run.
+  uses RE2 where it is installed and else refuses the syntax RE2 lacks before trying Python's `re`. That
+  `silent` leaves the keyboard with the pill when a Thunderbird window maps while the pill holds it is for a real
+  Hyprland to say, and the smoke asks one in `mail-engine-window-keeps-the-keyboard`: two windows with
+  Thunderbird's classes open after a tap of Super and half a word, and the other half has to reach the pill. Up to 2026-12-25
+  it failed on about half of its runs. The reason was the bar's clock and not the rule: after slow frames the
+  bar's timers jumped forward, so the pill gave the keyboard back 2 seconds after the tap instead of 20.
+  `bin/bombadil-shell` sets `QSG_USE_SIMPLE_ANIMATION_DRIVER=1` for that, and `tests/test_bar_clock.py` holds it.
 - `share/skills/bombadil-mail/SKILL.md` tells the agent how to use the five tools and what it may not do;
   `/etc/skel/.claude/skills/` and `/etc/skel/.agents/skills/` link it, like `bombadil-apps` (the links are in
   `packaging/bombadil/root/etc/skel`; a home that lacks one gets it from homefix at the next agentd start).

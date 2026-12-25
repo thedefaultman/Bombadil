@@ -210,6 +210,21 @@ def _unit(path: Path) -> dict[str, dict[str, str]]:
     return sections
 
 
+def test_the_live_sticks_broadcom_step_holds_nothing_up_and_stays_on_the_stick():
+    units = ISO / "airootfs/etc/systemd/system"
+    link = units / "multi-user.target.wants/bombadil-live-drivers.service"
+    assert os.readlink(link) == "../bombadil-live-drivers.service"
+    unit = _unit(units / "bombadil-live-drivers.service")
+    # The desktop starts beside it: no order towards greetd or the targets it is in, and it cannot hang for ever.
+    assert "Before" not in unit["Unit"] and unit["Service"]["Type"] == "oneshot"
+    assert unit["Service"]["TimeoutStartSec"] == "5min"
+    # An image made without the driver sets does not even start it.
+    assert unit["Unit"]["ConditionPathExists"] == "/var/lib/bombadil/drivers/broadcom"
+    # mkarchiso copies the image's own files without their modes, so bash is named.
+    program = "/usr/lib/bombadil-live/drivers"
+    assert unit["Service"]["ExecStart"] == f"/usr/bin/bash {program}" and (ISO / f"airootfs{program}").is_file()
+
+
 def test_the_daemon_and_the_bar_come_back_when_they_die():
     units = [USER_UNITS / "bombadil-agentd.service", USER_UNITS / "bombadil-shell.service"]
     for path in units:

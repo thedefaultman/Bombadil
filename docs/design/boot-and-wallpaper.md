@@ -18,7 +18,7 @@ the mark is in [`brand/`](../brand/).
 | --- | --- | --- |
 | Firmware | The maker's own logo, or nothing. Not ours to change. | the machine |
 | Boot loader, live stick | systemd-boot's text menu for three seconds. It has no pictures; the first entry boots by itself. | `iso/efiboot/loader/` |
-| Boot loader, installed | GRUB, hidden unless Esc is held at power-on; with the disk encrypted it asks for the password on the mark in the ground colour. | `share/grub/bombadil/`, `packaging/bombadil/root/etc/grub.d/000_bombadil_screen`, wired by `bombadil-install` (on `main` the menu is hidden, the disk is encrypted when a password was given, and the password screen is on the mark) |
+| Boot loader, installed | GRUB, hidden unless F4 is tapped at the start; with the disk encrypted it asks for the password on the mark in the ground colour. | `share/grub/bombadil/`, `packaging/bombadil/root/etc/grub.d/000_bombadil_screen`, wired by `bombadil-install` (on `main` the menu is hidden, the disk is encrypted when a password was given, and the password screen is on the mark) |
 | Kernel and start-up | An empty console in the ground colour. Nothing is printed unless a start fails; no cursor, no kernel logo, no Hyprland banner. | the kernel parameters in this page, `packaging/bombadil/root/usr/share/bombadil/greetd/config.toml` |
 | The desk | The wallpaper under the cards, the pill and every window. | `share/hypr/bombadil.lua`, `shell/Wallpaper.qml` |
 
@@ -135,11 +135,13 @@ colour fails it.
 
 The live system's boot entry (`iso/efiboot/loader/entries/01-bombadil.conf`) and an installed
 system's GRUB drop-in (`packaging/bombadil/root/etc/default/grub.d/zz-bombadil-console.cfg`) carry the same
-kernel parameters:
+kernel parameters, but for the word `quiet`, which the live entry lost again on 2026-12-25: from a USB stick the
+system is copied into memory first, which takes a minute or more, and only without that word does the screen
+say so.
 
 | Parameter | What it does |
 | --- | --- |
-| `quiet loglevel=3` | The kernel prints only errors. (The live entry already had `quiet`; `loglevel=3` makes it errors only, and the rest of this table is new.) |
+| `quiet loglevel=3` | The kernel prints only errors. (`loglevel=3` is what makes it errors only.) |
 | `systemd.show_status=error` | systemd lists a unit on the console only when it fails. |
 | `rd.udev.log_level=3` | The same for udev in the initramfs. |
 | `vt.global_cursor_default=0` | No blinking cursor on an empty screen. |
@@ -178,10 +180,11 @@ text to the journal (`journalctl -t hyprland`) instead. Nothing is lost; it is n
   `bombadil-grub-config` runs `grub-mkconfig` in the C locale and then this `sed`, and the installer
   runs it (`boot`). A `grub.cfg` written by `grub-mkconfig` itself has the lines back.
 - **The live stick's loader** is systemd-boot, which draws text only. A graphical menu would mean
-  moving the live image to GRUB too; the live menu is three seconds and one entry, so it stays.
+  moving the live image to GRUB too; the live menu is three seconds and two entries, `Bombadil` and
+  `Bombadil (safe graphics)`, so it stays.
 - **The firmware's logo** before any of this. Some machines let the person turn it off.
-- **Lock and login screens** become the pill (a separate piece of the installed-system design).
-  Status: Designed. Nothing on `main` draws either; greetd signs the user in on its own.
+- **Lock and login screens** become the pill (a separate piece of the installed-system design). Since 2026-12-25 there is a lock screen, drawn by `hyprlock` with the ground, the mark and a field in the pill's shape at the pill's place ([hardware](../architecture/hardware.md#the-lock)); the pill itself does not ask for the password, and there is no login screen.
+  Status: the pill as lock and login screen is Designed. `hyprlock` draws the lock screen; there is no login screen, and greetd signs the user in on its own.
 
 ## Checking it
 

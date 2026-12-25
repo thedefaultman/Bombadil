@@ -189,6 +189,21 @@ ShellRoot {
         function state(): string { return JSON.stringify(pillState.snapshot()) }
     }
 
+    // The keys for the sound and the screen's light: bombadil-key makes the change and says here how things stand, and
+    // the line above the pill shows it for a moment, on the screen the person is on. It takes no keyboard.
+    LevelState { id: levelState }
+    IpcHandler {
+        target: "level"
+        function show(kind: string, value: int, muted: bool): void {
+            levelState.show(kind, value, muted, root.focusedScreen())
+        }
+        // What it is showing, as JSON, for the tests of the whole desktop.
+        function state(): string {
+            return JSON.stringify({ on: levelState.on, kind: levelState.kind, value: levelState.value,
+                                    muted: levelState.muted, words: levelState.words, screen: levelState.screen })
+        }
+    }
+
     // The coding sessions (dev.py): their dots, and the line the pill shows while one waits.
     DevState {
         id: devState
@@ -536,6 +551,9 @@ ShellRoot {
                     id: statusLine
                     pill: pillState
                     here: win.welcomeHere
+                    level: levelState
+                    // (a screen unplugged meanwhile: show it everywhere, not nowhere)
+                    levelHere: levelState.screen === "" || levelState.screen === win.modelData.name || !root.hasScreen(levelState.screen)
                     Layout.fillWidth: true
                     Layout.maximumWidth: Math.max(360, win.pillMax)
                     Layout.alignment: Qt.AlignHCenter

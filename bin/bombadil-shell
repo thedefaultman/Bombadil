@@ -9,4 +9,9 @@ export QML2_IMPORT_PATH="$root/share/qml${QML2_IMPORT_PATH:+:$QML2_IMPORT_PATH}"
 # longer than that for a full-screen frame, so the wallpaper redrew itself forever and kept Hyprland drawing
 # too: more than three cores with nothing on screen. A second or two is slow enough for any frame that will ever come.
 export QT_WAYLAND_FRAME_CALLBACK_TIMEOUT="${QT_WAYLAND_FRAME_CALLBACK_TIMEOUT:-2000}"
+# Qt counts the time of an animation in frames, each worth one refresh of the screen however long it took, and puts the
+# clock right when the last animation ends. The bar's timers go by that count: after 18 seconds of slow frames, or of a
+# screen that was off, all of them jumped 18 seconds, and the pill gave the keyboard back 2 seconds after a tap instead
+# of 20. This driver goes by the clock.
+export QSG_USE_SIMPLE_ANIMATION_DRIVER="${QSG_USE_SIMPLE_ANIMATION_DRIVER:-1}"
 exec quickshell -p "$root/shell/shell.qml" "$@"
