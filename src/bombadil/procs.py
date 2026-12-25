@@ -88,7 +88,7 @@ def descendants(root: int, procs: dict[int, Proc]) -> set[int]:
 # hands, not the person's, so what only the person does (a press on a card, a chip on a notice, words typed in the
 # pill) is refused to a process in any of them.
 AGENT_SCOPES = ("bombadil-turn-", "bombadil-dev-", "bombadil-job-", "bombadil-timer-", "bombadil-promise-",
-                "bombadil-watch-")
+                "bombadil-watch-", "bombadil-routine-")
 
 
 def cgroup_of(pid: int) -> Path | None:

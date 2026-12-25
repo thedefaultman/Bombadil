@@ -34,6 +34,14 @@ type = "command"
 command = "bombadil-signal codex"
 async = true
 
+# In the machine's own agent only (it does nothing elsewhere): "I'll let you know" with nothing behind it is
+# asked about before the turn ends, so this one is waited for.
+[[hooks.Stop]]
+[[hooks.Stop.hooks]]
+type = "command"
+command = "bombadil-promise-check"
+timeout = 10
+
 [[hooks.Interrupt]]
 [[hooks.Interrupt.hooks]]
 type = "command"

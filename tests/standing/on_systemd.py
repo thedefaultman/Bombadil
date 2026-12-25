@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Promises and watchers on a real systemd: real units, a real agentd (with the Fake provider) and a real folder.
+"""Promises, watchers and routines on a real systemd: real units, a real agentd (with the Fake provider) and a real folder.
 
     python3 tests/standing/on_systemd.py        in a session of a user whose `systemctl --user` works; about a minute
 
@@ -140,6 +140,21 @@ async def main():
                 await asyncio.sleep(0.1)
         assert said.read_text() == f"{tmp.name} 100%\n", said.read_text()
         ok("a timer's command is the same after systemd reloads")
+        times = [time.strftime("*-*-* %H:%M:%S", time.localtime(time.time() + n)) for n in (5, 6)]
+        nightly = await asyncio.to_thread(lambda: kept.add_routine(
+            f"{PREFIX} nightly", times[0], run=f"grep ^0:: /proc/self/cgroup; echo \"It is $(basename '{tmp}')\"",
+            exact=True, tell=True))
+        waits = await asyncio.to_thread(kept.add_routine, f"{PREFIX} waits", times[1], run="echo x")
+        took, _ = await a.line(f"It is {tmp.name}", 15)
+        ran = kept.get(nightly.name)
+        assert ran.ok is True and ran.result == f"It is {tmp.name}" and not ran.waits, ran
+        ok("a routine runs as a turn at its time, and says what it did", took)
+        async with asyncio.timeout(10):
+            while not kept.get(waits.name).waits:
+                await asyncio.sleep(0.1)
+        await asyncio.sleep(1)
+        assert kept.get(waits.name).ok is None and kept.next_times()[waits.name] > time.time() + 80_000
+        ok("one that waits for the person to go is due, and does not run")
         look = tmp / "look"
         up = await asyncio.to_thread(add, "promise", "flag", "The flag is up", every=15,
                                      check=f"grep ^0:: /proc/self/cgroup >> '{look}'; [ -e '{flag}' ]")
@@ -170,7 +185,8 @@ async def main():
         (folder / "four.pdf").write_text("x")
         took, _ = await a.line("four.pdf landed", 10)
         ok("a pause is quiet, and a resume tells only what is new", took)
-        await asyncio.to_thread(kept.remove, files.name)
+        for item in (files, nightly, waits):
+            await asyncio.to_thread(kept.remove, item.name)
         left = [str(p) for p in kept.units.rglob("*selftest-" + str(os.getpid()) + "*")]
         assert not left and not list(kept.state.glob("*-selftest-*")), left
         failed = systemctl("--failed", "--no-legend", "--plain").stdout
