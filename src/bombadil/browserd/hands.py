@@ -207,6 +207,7 @@ class Hand:
         self._inputs = 0                    # how often the machine has pressed, typed or turned the wheel
         self._put = False                   # it has in the act that runs, or did in the last one
         self._acted = -1e9                  # when the last act that did ended
+        self._unseen = False                # another tab has come in front of the page
         self._hears: set[tuple[str | None, str]] = set()    # the frames where a mouse is known to be heard
         self._page = ""                     # the last page noted in `did`, so that it is there once
         self._kept = self._now()
@@ -402,8 +403,10 @@ class Hand:
                 self.take("took")
         elif kind == "move":
             self._moved(m.get("x"), m.get("y"), now)
-        elif kind == "seen" and m.get("hidden") is True and self._work is None:
-            self.hands.spawn(self._out_of_sight())
+        elif kind == "seen":
+            self._unseen = m.get("hidden") is True
+            if self._unseen and self._work is None:
+                self.hands.spawn(self._out_of_sight())
 
     def _moved(self, x, y, now: float) -> None:
         if now < self._quiet_until:         # the panel or the tab moved, or the person has not looked up yet
@@ -493,6 +496,8 @@ class Hand:
                 await asyncio.wait({asking}, timeout=until - now)
             else:
                 await asyncio.sleep(0.02)
+        if self._unseen and self.holder == "machine" and not self.ended:
+            self.take("hidden" if await self.hands.shown() is False else "took")    # nothing is done where nobody looks
         self.may()
         return waited
 
@@ -728,6 +733,8 @@ class Hand:
                     await tab.forget()
                 if self.holder == "machine" and task is not None:
                     self._rest = self.hands.spawn(self._at_rest())
+                if self._unseen:
+                    self.hands.spawn(self._out_of_sight())
 
     async def _at_rest(self) -> None:
         """After an act: the label goes, and the pointer goes back to a button that waits."""
@@ -822,6 +829,7 @@ class Hand:
             raise Refusal(HIDDEN, IS_HIDDEN)
         for _ in range(12):
             if (await tab.page()).get("hidden") is not True:
+                self._unseen = False
                 break
             if self._now() > self._quiet_until + 1.0:
                 self.take("took")           # they went to another tab
@@ -849,7 +857,7 @@ class Hand:
         old, self.tab = self.tab, new
         self.refs.drop(None)
         self._hears.clear()
-        self.typed = False
+        self.typed = self._unseen = False
         if self._wanted is not None:
             self._wanted, self.wants = None, None
             self._changed()

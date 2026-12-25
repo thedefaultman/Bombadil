@@ -207,6 +207,36 @@ def test_words_and_keys_wait_for_the_compositor_too(stage, late):
     assert len(stage.js("area.value")) <= wrote + 20         # (what was on its way as the mouse began to move)
 
 
+def in_front(stage) -> None:
+    stage.proc.devtools.activate(stage.proc.devtools.new_tab(stage.site.base + "/two")["id"])
+
+
+@pytest.mark.parametrize("what", ["click", "type"])
+def test_another_tab_in_front_in_the_middle_of_an_act_stops_it(stage, what):
+    """Nothing is pressed or written where nobody looks."""
+    stage.open("/", still=False)
+    text, mine = stage.look(), stage.tab
+    act = {"click": {"ref": stage.ref("Add to basket", text)},
+           "type": {"ref": stage.ref("Notes", text), "text": "word " * 200}}[what]
+    going = stage.doing(lambda: stage.hand(what, **act), when=what)
+    if what == "type":
+        until(lambda: len(stage.js("area.value")) > 5, 5, "the first words")
+    in_front(stage)
+    assert refused(going.result).code == "taken" and stage.state()["why"] == "took"
+    time.sleep(0.2)
+    assert stage.js("out.textContent + (area.value.length < 900)", mine) == "true"
+
+
+def test_another_tab_in_front_after_the_press_is_noticed_as_the_act_ends(stage):
+    stage.open("/slow")
+    ref = stage.ref("Add to basket")
+    going = stage.doing(lambda: stage.hand("click", ref=ref), when="click")
+    until(lambda: stage.js("out.textContent") == "1", 5, "the press")
+    in_front(stage)
+    assert going.result()["done"] is True
+    until(lambda: stage.state()["holder"] == "person", 2, "the person to have it")
+
+
 # -- what had been done by then --
 
 @pytest.mark.parametrize("what, act, went", [
