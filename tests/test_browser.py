@@ -198,6 +198,31 @@ def test_a_call_joined_while_the_browser_starts_is_not_the_page_that_was_asked_f
     assert tab["id"] == f"T{1 if got is None else got}"
 
 
+@pytest.mark.parametrize("called_off", [False, True])
+def test_a_page_of_a_calls_service_that_is_listed_last_of_all_is_still_the_page(monkeypatch, called_off):
+    """The wait ends before the seconds do in which another page could come."""
+    monkeypatch.setattr(browser.shutil, "which", lambda b: "/usr/bin/chromium")
+    monkeypatch.setattr(browser.time, "sleep", lambda s: None)
+    monkeypatch.setattr(browser, "running", lambda: bool(spawned))
+    clock = iter(x * 0.1 for x in range(1, 2000))
+    monkeypatch.setattr(browser.time, "monotonic", lambda: next(clock))
+    spawned, closed, off = [], [], threading.Event()
+    monkeypatch.setattr(browser, "close_spare_tab", lambda devtools, tab: closed.append(tab))
+
+    class Starting:
+        up = False
+
+        def tabs(self):
+            if browser.time.monotonic() < 18:
+                raise ConnectionRefusedError("its port is not there yet")
+            if called_off:
+                off.set()
+            return [{"id": "T1", "type": "page", "url": "https://zoom.us/j/123?pwd=x#success"}]
+    tab = browser.open_url("https://zoom.us/j/123?pwd=x", hyprland=NoHyprland(), devtools=Starting(),
+                           spawn=lambda *a, **k: spawned.append(a), wait=20, abandon=off)
+    assert (tab, closed) == ((None, []) if called_off else ({"id": "T1", "type": "page", "url": "https://zoom.us/j/123?pwd=x#success"}, []))
+
+
 def test_a_page_nobody_wants_any_more_never_slides_the_panel_in(devtools, monkeypatch):
     Chromium.tabs = [{"id": "Tother", "type": "page", "url": "about:blank", "title": ""}]
     abandon = threading.Event()

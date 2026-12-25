@@ -917,7 +917,9 @@ class Hand:
         # A page too busy to answer is asked once more and with patience: it may be a call that is still loading.
         while left and left[0][1] == "unknown":
             place = await self.hands.place(left[0][0], SLOW_S)
-            if place != "apart" and not (place == "unknown" and calls.in_a_call(left[0][0].get("url"))):
+            if place == "unknown" and calls.in_a_call(left[0][0].get("url")):
+                raise Refusal(PAGE, SPEAKS)     # a call, or a page of its service in the panel: neither is guessed at
+            if place != "apart":
                 break
             left.pop(0)
         if not left:

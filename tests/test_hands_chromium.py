@@ -1246,10 +1246,13 @@ def test_a_call_that_is_still_loading_is_not_taken_for_this_page(another, make, 
     assert stage.tab == theirs and stage.js(HOSTS, call) == 0
 
 
-def test_a_call_that_never_says_where_it_is_is_known_by_its_address(stage, monkeypatch):
-    """Its page can be busy for longer than anybody waits."""
+@pytest.mark.parametrize("address", ["https://teams.microsoft.com/dl/launcher/launcher.html?type=meet",
+                                     "https://zoom.us/profile/setting"], ids=["a call", "a page of the same service"])
+def test_a_page_of_a_calls_service_that_never_says_where_it_is_is_not_guessed_at(stage, monkeypatch, address):
+    """Its page can be busy, or show a message, for longer than anybody waits. The hands neither go into what may be a
+    call nor on to a page the person is not looking at."""
     hands_, places = stage.service.hands, {}
-    first, call = (stage.proc.devtools.new_tab(f"{stage.site.base}/{n}")["id"] for n in ("three", "two"))
+    call = [stage.proc.devtools.new_tab(f"{stage.site.base}/{n}")["id"] for n in ("three", "two")][1]
     until(lambda: stage.js("document.title", call) == "Page two", 5, "its page")
     real, tabs = hands_.place, hands_.tabs
 
@@ -1258,13 +1261,12 @@ def test_a_call_that_never_says_where_it_is_is_known_by_its_address(stage, monke
         return "unknown" if tab["id"] == call else await real(tab, patience)
 
     async def named():
-        return [{**t, "url": "https://teams.microsoft.com/dl/launcher/launcher.html?type=meet"} if t["id"] == call else t
-                for t in await tabs()]
+        return [{**t, "url": address} if t["id"] == call else t for t in await tabs()]
     monkeypatch.setattr(hands_, "place", place)
     monkeypatch.setattr(hands_, "tabs", named)
     stage.begin()
-    stage.hand("look")
-    assert stage.tab == first and places[call] == [1.5, hands.SLOW_S]
+    no = stage.refused("look")
+    assert (no.code, str(no)) == ("page", hands.SPEAKS) and places[call] == [1.5, hands.SLOW_S]
 
 
 def test_a_page_that_is_slow_to_say_where_it_is_is_this_page_all_the_same(stage):

@@ -171,7 +171,7 @@ def open_url(url: str, hyprland=None, devtools: DevTools | None = None, spawn=su
               stderr=subprocess.DEVNULL, start_new_session=True)
         # The page may redirect at once (a sign-in page to its login form), so its tab is the
         # one showing when the port comes up.
-        started, listed = time.monotonic(), 0.0
+        started, listed, call = time.monotonic(), 0.0, None
         while tab is None and time.monotonic() - started < wait and not gone():
             time.sleep(0.25)
             # (A call that was joined meanwhile has a window of its own: it is this page's tab only when 3 seconds bring
@@ -184,6 +184,8 @@ def open_url(url: str, hyprland=None, devtools: DevTools | None = None, spawn=su
             # (Right after the spawn its command line is not Chromium's yet: give it a moment.)
             if tab is None and time.monotonic() - started > 3 and not running():
                 raise RuntimeError("the browser closed as it started")
+        if tab is None and not gone():
+            tab = call          # (the wait was over before those 3 seconds were)
     if gone():
         if tab is not None:
             close_spare_tab(devtools, tab.get("id"))
