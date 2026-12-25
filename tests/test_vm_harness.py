@@ -23,6 +23,7 @@ SMOKE = PAYLOAD / "usr/bin/bombadil-smoke"
 TEST_VM = ROOT / "scripts/test-vm.sh"
 WSL_VM = ROOT / "scripts/wsl-vm.sh"
 IN_CONTAINER = ROOT / "scripts/build-in-container.sh"
+SMOKE_SIGNING = ROOT / "tests/repo/smoke-signing.sh"
 BUILD_ISO = ROOT / "scripts/build-iso.sh"
 ENTRIES = ROOT / "iso/efiboot/loader/entries"
 VM_TOOLS = ROOT / "scripts/vm-tools"
@@ -55,6 +56,39 @@ def test_the_scripts_have_no_shellcheck_warnings(script):
     # newest file) stay; build-in-container.sh has none at all.
     severity = [] if script == IN_CONTAINER else ["-S", "warning"]
     subprocess.run(["shellcheck", "-x", *severity, str(script)], check=True)
+
+
+def test_the_signed_image_lab_script_parses_and_is_executable():
+    # tests/repo/smoke-signing.sh runs the smoke script's signing checks against real pacman, in a throwaway container.
+    subprocess.run(["bash", "-n", str(SMOKE_SIGNING)], check=True)
+    assert git_mode(SMOKE_SIGNING) == "100755"
+
+
+@pytest.mark.skipif(not shutil.which("shellcheck"), reason="shellcheck is not installed")
+def test_the_signed_image_lab_script_has_no_shellcheck_warnings():
+    subprocess.run(["shellcheck", "-x", str(SMOKE_SIGNING)], check=True)
+
+
+def test_the_signed_image_lab_script_runs_functions_the_smoke_script_has_and_only_in_a_container():
+    text = SMOKE_SIGNING.read_text()
+    wanted = re.search(r"^wanted=\(([^)]*)\)", text, re.MULTILINE).group(1).split()
+    assert len(wanted) >= 10
+    for name in wanted:
+        assert smoke_function(name), name
+    # Each of the checks the smoke test makes of a signed image is tried by it, passing and failing.
+    for name in (
+        "repo_requires_signatures",
+        "keyring_is_loaded",
+        "signed_copy_verifies",
+        "unsigned_is_refused",
+    ):
+        assert name in wanted
+        assert text.count(f" {name} ") + text.count(f" {name}\n") >= 2, name
+    assert "passes_on_the_machine" in text and "fails_when" in text
+    # It installs into the machine it runs on: it will not run anywhere but in a container.
+    assert "/.dockerenv" in text and "/run/.containerenv" in text and "exit 2" in text
+    # The smoke script's own file is the one it reads; no copy of its checks lives here.
+    assert 'smoke="$root/packaging/bombadil/root/usr/bin/bombadil-smoke"' in text
 
 
 # -- the boot entries and the modes -------------------------------------------
@@ -1828,3 +1862,46 @@ def test_no_file_in_the_repo_names_the_retired_updater():
         if name and path.is_file() and RETIRED.encode() in path.read_bytes():
             found.append(name.decode())
     assert found == []
+
+
+# -- nothing that runs or is shipped still says the repository is unsigned ---------------------------------------
+
+
+UNSIGNED_WORDS = ("trusted without a signature", "Optional TrustAll")
+# The one place that writes "Optional TrustAll": the pacman.conf mkarchiso reads while the image is built, whose repository is
+# a directory the same build has just made. The image's own file (packaging/bombadil/root/etc/pacman.d/bombadil.conf) is signed.
+BUILD_TIME_ONLY = ROOT / "scripts/pacman-conf-with-repo.sh"
+
+
+def text_files_under(*folders: str) -> list[Path]:
+    found = []
+    for folder in folders:
+        for path in sorted((ROOT / folder).rglob("*")):
+            if path.is_file() and "__pycache__" not in path.parts and path.stat().st_size < 2_000_000:
+                found.append(path)
+    return found
+
+
+def test_no_script_or_packaged_file_says_the_repository_is_trusted_unsigned_but_the_build_time_one():
+    said = {}
+    for path in text_files_under("scripts", "packaging", "iso"):
+        try:
+            text = path.read_text()
+        except UnicodeDecodeError:
+            continue
+        for words in UNSIGNED_WORDS:
+            if words in text:
+                said.setdefault(path.relative_to(ROOT).as_posix(), []).append(words)
+    allowed = {BUILD_TIME_ONLY.relative_to(ROOT).as_posix(): ["Optional TrustAll"]}
+    assert {k: sorted(v) for k, v in said.items()} == {k: sorted(v) for k, v in allowed.items()}
+
+
+def test_the_build_time_pacman_conf_is_the_only_place_that_writes_optional_trustall():
+    # It is read by mkarchiso on the build machine and never reaches the image: the build removes nothing, it just never copies it.
+    text = BUILD_TIME_ONLY.read_text()
+    assert 'print "SigLevel = Optional TrustAll"' in text
+    assert "/etc/pacman.d" not in text.split("awk", 1)[0]
+    conf = (PAYLOAD / "etc/pacman.d/bombadil.conf").read_text()
+    assert (
+        "SigLevel = Required DatabaseRequired" in conf and "Optional" not in conf and "TrustAll" not in conf
+    )
