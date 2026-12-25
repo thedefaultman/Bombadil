@@ -323,7 +323,7 @@ async def test_use_opus_says_so_when_the_machine_runs_another_provider(home):
     d = agentd.AgentD(providers.Fake("x"), agentd._NoSnapshots())
     server, r, w = await _start(d)
     ok, text = await _local_text(r, w, "use opus")
-    assert not ok and text == "Opus is a Claude model; this machine is set to use fake."
+    assert not ok and text == "Opus is a Claude model; this machine is set to use Fake."
     assert d.provider.model is None
     w.close()
     server.cancel()

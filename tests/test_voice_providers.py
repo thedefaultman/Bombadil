@@ -25,6 +25,11 @@ def prompt(kind, turn, home) -> str:
     return system_prompt_of(kind, make(kind).command(TURNS[turn], home / "work"))
 
 
+def expected(kind) -> str:
+    """The same prompt for both, with Codex's few lines of its own ahead of the voice."""
+    return providers.system_prompt(providers.CODEX_PROMPT if kind == "codex" else "")
+
+
 def write_file(text) -> None:
     paths.persona_file().parent.mkdir(parents=True, exist_ok=True)
     paths.persona_file().write_bytes(text if isinstance(text, bytes) else text.encode())
@@ -43,7 +48,7 @@ def test_system_prompt_is_the_fixed_prompt_then_the_note(home):
 def test_both_providers_carry_the_sentence_on_a_fresh_and_a_resumed_turn(kind, turn, home):
     persona.save("Dan", "merry")
     sp = prompt(kind, turn, home)
-    assert sp == providers.system_prompt()
+    assert sp == expected(kind)
     assert sp.startswith(providers.base_prompt()) and sp.endswith(persona.note())
     assert persona.sentence(persona.load()) in sp and "goes by Dan" in sp and "brisk and friendly" in sp
     assert str(paths.persona_file()) in sp  # and where the agent changes it
@@ -54,7 +59,8 @@ def test_both_providers_carry_the_sentence_on_a_fresh_and_a_resumed_turn(kind, t
 def test_with_no_file_only_the_clause_on_how_to_change_it_is_added(kind, turn, home):
     assert not persona.exists()
     sp = prompt(kind, turn, home)
-    assert sp == providers.base_prompt() + "\n\n" + persona.note()
+    own = " " + providers.CODEX_PROMPT if kind == "codex" else ""
+    assert sp == providers.base_prompt() + own + "\n\n" + persona.note()
     assert "goes by" not in sp and "brisk" not in sp and str(paths.persona_file()) in sp
     assert "greet = true | false" in sp
 
@@ -114,7 +120,7 @@ def test_codex_override_is_still_the_appending_one(home):
     cmd = make("codex").command(providers.Turn("hi"), home / "work")
     assert sum(c.startswith("developer_instructions=") for c in cmd) == 1
     assert not any(c.startswith("instructions=") for c in cmd)
-    assert cmd[cmd.index("developer_instructions=" + json.dumps(providers.system_prompt(), ensure_ascii=False)) - 1] == "-c"
+    assert cmd[cmd.index("developer_instructions=" + json.dumps(expected("codex"), ensure_ascii=False)) - 1] == "-c"
 
 
 def test_the_rest_of_the_commands_are_as_they_were(home):

@@ -665,7 +665,7 @@ class AgentD:
         turn, if any, finishes on the one it started with."""
         title = launcher.MODEL_TITLES[choice]
         if self.provider.name != "claude":
-            return False, f"{title} is a Claude model; this machine is set to use {self.provider.name}."
+            return False, f"{title} is a Claude model; this machine is set to use {self._title()}."
         self._use_model(choice)
         self._save_state()
         back = ' Say "use sonnet" to go back.' if choice == "opus" else ""
@@ -2964,7 +2964,10 @@ class AgentD:
             await self.broadcast({"type": "event", "kind": "queued", "turn": turn_id,
                                   "prompt": self._shown(turn_id, prompt)})
         await self._set_access("signed_out", f"{self._title()} signed you out.", "error")
-        await self.start_signin()
+        # A `codex login` signs the stored login out as it starts, and one refused request does not prove that login
+        # dead: with one still stored it waits for the person's press.
+        if not (self.provider.login_replaces and await self._still_signed_in()):
+            await self.start_signin()
 
     def _ran_again(self, turn_id: int) -> bool:
         """Is this turn the second try, after a sign-in?"""
@@ -3818,8 +3821,10 @@ class AgentD:
                                  turn, result, None, False)
         # "last": when the provider last sent an event; "tools": the tool calls still running (a long
         # install says nothing until it is done); "quiet": the line says the provider went quiet.
+        # "busy"/"retrying": the CLI said it is retrying (a busy API, or anything else); "offline": since when it
+        # has done nothing but wait for the network; "gave_up": this turn was ended for that.
         state = {"session": None, "error": False, "last": time.monotonic(), "tools": set(), "quiet": False,
-                 "busy": False}
+                 "busy": False, "retrying": False, "offline": None, "gave_up": False}
 
         async def pump():
             async for raw in proc.stdout:
@@ -3828,7 +3833,8 @@ class AgentD:
                 # is not a dead connection. Only the CLI's own notices about retrying do not.
                 if source.is_progress(line):
                     state["last"] = time.monotonic()
-                    state["busy"] = False
+                    state["busy"] = state["retrying"] = False
+                    state["offline"] = None
                     if state["quiet"]:
                         state["quiet"] = False
                         if not self.stopping:
@@ -3836,7 +3842,10 @@ class AgentD:
                 for ev in _safely(source.parse(line), source, line):
                     # Running from the tool call to its result; the turn's result ends all of it.
                     if ev["kind"] == "retry":
-                        state["busy"] = True   # the CLI is waiting out a busy API: connected, not stuck
+                        state["busy"] = ev.get("busy", True)   # waiting out a busy API: connected, not stuck
+                        state["retrying"] = True
+                        if ev.get("network") and state["offline"] is None:
+                            state["offline"] = time.monotonic()
                     if ev["kind"] == "tool" and ev.get("id"):
                         state["tools"].add(ev["id"])
                     elif ev["kind"] == "tool_result":
@@ -3849,12 +3858,21 @@ class AgentD:
         async def watchdog():
             while True:
                 await asyncio.sleep(WATCHDOG_TICK)
-                if (not state["quiet"] and not state["tools"] and not self.stopping
-                        and time.monotonic() - state["last"] > NO_PROGRESS_SECS * self.provider.quiet_factor):
+                if state["tools"] or self.stopping:
+                    continue
+                # A CLI that says it is retrying needs no longer wait to be believed.
+                factor = 1.0 if state["retrying"] else self.provider.quiet_factor
+                if not state["quiet"] and time.monotonic() - state["last"] > NO_PROGRESS_SECS * factor:
                     state["quiet"] = True
                     name = self.provider.name.capitalize()
                     await self._step_line(f"{name} is busy, trying again" if state["busy"]
                                           else f"{name} is not answering; check the connection")
+                give_up = self._turn_provider.offline_limit
+                if give_up is not None and state["offline"] is not None and time.monotonic() - state["offline"] > give_up:
+                    # A CLI that waits for the network for ever would hold every later ask behind this one.
+                    state["gave_up"] = True
+                    self._background(self._stop_proc(proc, self._unit))
+                    return
 
         reading = asyncio.create_task(pump())
         exited = asyncio.create_task(_exited(proc))
@@ -3884,12 +3902,21 @@ class AgentD:
                 if proc.stderr is not None:
                     self._background(_drain(proc.stderr))
             err = err.decode(errors="replace").strip()[-2000:]
+            if state["gave_up"] and result["ok"] is not True:
+                went_wrong = f"{self._turn_provider.title} could not reach its server; check the connection"
+                reported_error = True
+                await self.event("error", text=went_wrong)
             if (not reported_error and result["ok"] is not True and not self.stopping
                     and (proc.returncode not in (0, None) or self._signed_out)):
                 # (Ended at the first sign the login is gone, npm's codex wrapper exits 0.)
                 if not shell and (self._signed_out or self._turn_provider.signed_out(err)):
                     self._signed_out = True
                     err = self._signed_out_text(err)
+                elif not shell:
+                    gone = bool(turn.session_id) and self._turn_provider.session_gone(err)
+                    err = self._turn_provider.plain_error(err)
+                    if gone:
+                        err = self._forget_session(err)
                 went_wrong = err or f"{source.name} exited with {proc.returncode}"
                 await self.event("error", text=went_wrong)
         finally:
@@ -3949,6 +3976,12 @@ class AgentD:
             self._closed_turn = self.current
             if "requeued" not in ends:
                 self._background(self._receipt(self.current, narrator, before, self._befores))
+
+    def _forget_session(self, said: str) -> str:
+        """The conversation that was to be resumed is gone: the next prompt starts a new one, and the line says so."""
+        self.session_id = None
+        self._save_state()
+        return f"{said} (the previous conversation is gone; the next prompt starts a new one)"
 
     async def _on_event(self, ev, turn, result, pending_session, reported_error):
         kind = ev["kind"]
@@ -4056,10 +4089,8 @@ class AgentD:
                 text = "cancelled" if reason.startswith("aborted") else (ev.get("text") or "the turn failed")
                 if not turn.prompt.startswith("!"):   # a typed command's failure is its own, not the account's
                     text = _limit_text(text)
-                if turn.session_id and (ev.get("num_turns") == 0 or "no conversation found" in text.lower()):
-                    self.session_id = None
-                    self._save_state()
-                    text += " (the previous conversation is gone; the next prompt starts a new one)"
+                if turn.session_id and (ev.get("num_turns") == 0 or (self._turn_provider or self.provider).session_gone(text)):
+                    text = self._forget_session(text)
                 if not turn.prompt.startswith("!") and (self._signed_out or self._turn_provider.signed_out(text)):
                     self._signed_out = True
                     text = self._signed_out_text(text)
