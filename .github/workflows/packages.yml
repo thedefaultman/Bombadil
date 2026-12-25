@@ -6,7 +6,7 @@ name: Packages
 on:
   pull_request:
   push:
-    branches: [main, claude/project-thread-krgu2l]   # TEMPORARY: the second runs this while it is being made, and is removed before merge
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -56,8 +56,7 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # TEMPORARY: the second branch is the one this is being made on, and is removed before merge.
-    environment: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/claude/project-thread-krgu2l') && github.event_name != 'pull_request' && 'release' || '' }}
+    environment: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && 'release' || '' }}
     outputs:
       publish: ${{ steps.plan.outputs.publish }}
     env:
@@ -70,8 +69,7 @@ jobs:
         id: plan
         env:
           HAS_KEY: ${{ secrets.BOMBADIL_SIGNING_KEY != '' }}
-          # TEMPORARY: as above.
-          ON_RELEASE_BRANCH: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/claude/project-thread-krgu2l' }}
+          ON_RELEASE_BRANCH: ${{ github.ref == 'refs/heads/main' }}
         run: |
           # A release is signed with the owner's key, and only a push or a run by hand of main gets that far: every other
           # run is built with a development key, to show it builds. Only main publishes.

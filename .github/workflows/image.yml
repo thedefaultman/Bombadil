@@ -10,8 +10,6 @@ on:
         description: 'Publish the image as a release (and not only build and test it)'
         type: boolean
         default: false
-  push:
-    branches: [claude/project-thread-krgu2l]   # TEMPORARY: runs this while it is being made, and is removed before merge
 
 permissions:
   contents: read
@@ -105,8 +103,7 @@ jobs:
   # from them in another container that has no key. The checksums are signed here, on the runner, by gpg alone.
   # Only a run of main gets the environment "release" and the key (docs/architecture/releases.md, "Who can sign").
   release-image:
-    # TEMPORARY: the second branch is the one this is being made on, and is removed before merge.
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/claude/project-thread-krgu2l'
+    if: github.ref == 'refs/heads/main'
     environment: release
     runs-on: ubuntu-latest
     timeout-minutes: 90
