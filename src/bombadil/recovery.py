@@ -60,7 +60,7 @@ class Paths:
         self.menu_env = root / "var/log/bombadil/boot-menu.env"   # in @log: no undo changes it
         self.state = root / "var/lib/bombadil/recovery"
         self.armed = self.state / "armed"         # this system can mark a start as good (GRUB reads it)
-        self.switched_off = self.state / "off"    # `bombadil-boot off`, until `bombadil-boot on`
+        self.switched_off = root / "var/log/bombadil/recovery-off"   # `bombadil-boot off`; in @log, so no undo lifts it
         self.note = self.state / "note.json"      # what the last way back undid
         self.run = root / "run/bombadil-recovery"
         self.candidate = self.run / "candidate"
@@ -554,7 +554,7 @@ def main(argv: list[str] | None = None) -> int:
         if r.enabled():
             r.note()
     elif args[0] == "off":
-        r.p.state.mkdir(parents=True, exist_ok=True)
+        r.p.switched_off.parent.mkdir(parents=True, exist_ok=True)
         r.p.switched_off.write_text("bombadil-boot off: no automatic way back until bombadil-boot on.\n")
         r.off()
         print("The automatic way back is off.")

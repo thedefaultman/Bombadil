@@ -268,7 +268,7 @@ Claude turns run on Sonnet. `config.DEFAULT_MODELS` has one entry, `claude` = `c
 | Codex | refused with a sentence and nothing changes: `Opus is a Claude model; this machine is set to use codex.` (`Sonnet is ...` for the other word) |
 | How long it lasts | through a restart of the daemon, by the state file above; not through a reboot, nor through a later login where lingering is off ([what a restart keeps](#what-a-restart-keeps-and-loses)). It is never written to `config.toml` |
 
-Picking a provider (`AgentD.choose`) writes the user's `config.toml` through `config.save_user`, which keeps `[models]` and `explain` and writes a bare `model` only when the provider stays the same and the configuration already names one. When the provider changes, the session's model and conversation id are dropped and the other provider starts on its configured or default model.
+Picking a provider (`AgentD.choose`) writes the user's `config.toml` through `config.save_user`, which keeps `[models]`, `explain` and the `snapshots` and `recovery` switches and writes a bare `model` only when the provider stays the same and the configuration already names one. When the provider changes, the session's model and conversation id are dropped and the other provider starts on its configured or default model.
 
 ### Updating a running system
 
