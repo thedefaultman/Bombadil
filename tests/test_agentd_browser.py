@@ -1396,7 +1396,14 @@ async def test_agentd_exits_on_sigterm_with_a_watch_open_and_lets_go_of_the_page
     try:
         sock = home / "run" / "agentd.sock"
         await until(sock.exists, 20)
-        r, w = await _client(sock)
+        for left in range(100, -1, -1):
+            try:
+                r, w = await _client(sock)
+                break
+            except ConnectionRefusedError:     # the file is there from bind on, and it listens a moment later
+                if not left:
+                    raise
+                await asyncio.sleep(0.05)
         await _say(w, {"type": "prompt", "text": "look at this page"})
         await _events_until(r, lambda m: m.get("kind") == "text", 20)
         await _say(w, {"type": "browser-tool", "id": "l", "turn": 1, "op": "look"})
