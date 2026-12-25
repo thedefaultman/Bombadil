@@ -173,7 +173,7 @@ Three pieces, in this order: mail, then messages and connections, then the day. 
 1. **VM checks before code:** Thunderbird keeping mail in sync from a hidden workspace; its sign-in pages for Gmail, Outlook.com and Microsoft 365 opening in the panel; the add-on's native messaging; a reply sent from a compose window on the hidden workspace; Slack's manifest link and an internal app's install in a real workspace; web notifications reaching Quickshell; Google sign-in with the browser's remote-control port open.
 2. **Piece 1.**
 3. **Piece 2**, with the card kinds and the NotificationServer.
-4. **Passenger piece 4's lasting watchers and Autopilot**, which the meeting lines and routines need. (The watchers and the list are on `main` since 2026-12-25; the routines are not.)
+4. **Passenger piece 4's lasting watchers and Autopilot**, which the meeting lines and routines need. (All three are on `main` since 2026-12-25.)
 5. **Piece 3.**
 6. **Piece 4**, which is passenger piece 3 extended.
 7. **Then 5 to 10.**
