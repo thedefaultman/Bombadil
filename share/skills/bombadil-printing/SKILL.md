@@ -22,26 +22,38 @@ says when the job ends: "Printed 2 × A3 on Office MFP.", "Scanned 'Hollis contr
 `--sides long` (both sides, turned on the long edge), `--pages 1-3,5`. PDFs and pictures print as they are. Turn a
 Word or Excel file into a PDF first (the bombadil-documents skill).
 
-`lpstat -e` lists the printers and `lpstat -d` says which is the default.
+`lpstat -v` lists the printers that are set up and `lpstat -d` says which is the default. `lpstat -e` also names the
+ones the network only advertises: the command never picks one of those by itself, so pass `-d` with the name once they
+have said that is the one.
 
 ## Scanning
 
 `bombadil-scan OUT.pdf` with: `--pages N`, `--feeder` (all pages in the feeder), `--duplex` (both sides, feeder),
-`--gray`, `--resolution 300`, `--lang deu` (needs `tesseract-data-deu`), `-d` the scanner. A name that is taken gets
-a number; nothing is ever written over. With no feeder, several pages wait 20 seconds each: say before you start that
-they put the next page on the glass when the row says so. `scanimage -L` lists scanners.
+`--glass` (from the glass though there is a feeder: an ID card, a bound book), `--gray`, `--resolution 300`,
+`--lang deu` or `eng+deu` (needs `tesseract-data-deu`), `-d` the scanner. A name that is taken gets a number; nothing
+is ever written over. From the glass, several pages wait 20 seconds each: say before you start that they put the next
+page on the glass when the row says so. A feeder that jams saves nothing: say so, and scan again when it is clear.
+`scanimage -L` lists scanners.
 
 ## The first time
 
-Nothing for this is on the image but CUPS itself. Check first, and install only what is missing, in your turn, saying
-in one sentence that it also updates the rest of the system:
+Nothing for this is on the image but CUPS itself. Look first, with commands that change nothing:
 
 ```sh
-pacman -Q nss-mdns >/dev/null 2>&1 || sudo pacman -Syu --needed --noconfirm nss-mdns            # finds printers on the network
-command -v scanimage >/dev/null || sudo pacman -Syu --needed --noconfirm sane-airscan            # scanners
-command -v tesseract >/dev/null || sudo pacman -Syu --needed --noconfirm tesseract tesseract-data-eng   # searchable scans
-systemctl is-active --quiet avahi-daemon || sudo systemctl enable --now avahi-daemon.service
+pacman -Q nss-mdns sane-airscan tesseract tesseract-data-eng     # names the ones that are missing
+systemctl is-active avahi-daemon
 ```
+
+Then, in your turn, install only the missing ones (leave the others off the line) and start what is not running,
+saying in one sentence that it also updates the rest of the system:
+
+```sh
+sudo pacman -Syu --needed --noconfirm nss-mdns sane-airscan tesseract tesseract-data-eng
+sudo systemctl enable --now avahi-daemon.service                 # finds printers and scanners on the network
+```
+
+`nss-mdns` and Avahi find printers on the network, `sane-airscan` drives scanners, `tesseract` makes a scan
+searchable. Do not write `check || install` on one line: the pill would say it installed what was already there.
 
 On the live USB stick (`/run/archiso` exists) do not install anything: say that finding printers and scanning work
 once Bombadil is installed. A printer you know the address of can still be added and printed to on the stick.

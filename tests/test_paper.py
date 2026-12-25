@@ -46,11 +46,15 @@ class Desk:
         return log.read_text().splitlines() if log.exists() else []
 
     def cups(self, printers=("Office_MFP",), default="Office_MFP", states=("completed",), impressions=(), reasons="none",
-             pages=2, refuse=""):
-        """A print service that answers with `states` in turn, the last one for good."""
+             pages=2, refuse="", advertised=(), temporary=(), job_reasons="none", slow_cancel=0):
+        """A print service that answers with `states` in turn, the last one for good. `printers` are set up;
+        `advertised` ones are only seen on the network, and `temporary` ones are queues CUPS made by itself."""
         stand_in(self.bin, "lpstat", f"""
             if sys.argv[1] == "-e":
-                print({chr(10).join(printers)!r})
+                print({chr(10).join((*printers, *advertised))!r})
+            elif sys.argv[1] == "-v":
+                for name in {list(printers)!r}:
+                    print("device for %s: ipp://%s.local/ipp/print" % (name, name))
             elif sys.argv[1] == "-d":
                 print("system default destination: {default}" if {default!r} else "no system default destination")
             """)
@@ -59,10 +63,16 @@ class Desk:
                 sys.stderr.write("lp: " + {refuse!r} + "\\n"); sys.exit(1)
             print("request id is " + sys.argv[sys.argv.index("-d") + 1] + "-7 (1 file(s))")
             """)
-        stand_in(self.bin, "cancel", "")
+        stand_in(self.bin, "cancel", f"""
+            import time
+            time.sleep({slow_cancel})
+            open(os.path.join(HERE, "cancelled"), "w").write(sys.argv[1])
+            """)
         stand_in(self.bin, "pdfinfo", f"print('Pages:          {pages}')")
         stand_in(self.bin, "ipptool", f"""
             if "printers/" in sys.argv[-2]:
+                name = sys.argv[-2].rsplit("/", 1)[1]
+                print("        printer-is-temporary (boolean) = " + ("true" if name in {list(temporary)!r} else "false"))
                 print("        printer-state-reasons (keyword) = {reasons}")
             else:
                 count = os.path.join(HERE, "asked")
@@ -70,11 +80,13 @@ class Desk:
                 open(count, "w").write(str(n + 1))
                 states, done = {list(states)!r}, {list(impressions)!r}
                 print("        job-state (enum) = " + states[min(n, len(states) - 1)])
+                print("        job-state-reasons (keyword) = {job_reasons}")
                 if done:
                     print("        job-impressions-completed (integer) = %d" % done[min(n, len(done) - 1)])
             """)
 
-    def scanner(self, sources="Flatbed|ADF", feed=2, fail="", devices=("airscan:e0:Office MFP",), words="Hollis"):
+    def scanner(self, sources="Flatbed|ADF", feed=2, fail="", devices=("airscan:e0:Office MFP",), words="Hollis",
+                jam=0):
         """A scanner and a tesseract that read `words` off every page."""
         stand_in(self.bin, "scanimage", f"""
             a = sys.argv[1:]
@@ -87,6 +99,10 @@ class Desk:
             batch = next((x.split("=", 1)[1] for x in a if x.startswith("--batch=")), "")
             if not batch:
                 sys.stdout.buffer.write(b"PNG page"); sys.exit()
+            if {jam}:
+                for i in range(1, {jam} + 1):
+                    open(batch % i, "wb").write(b"PNG page")
+                sys.stderr.write("scanimage: sane_start: Document feeder jammed\\n"); sys.exit(6)
             count = next((int(x.split("=", 1)[1]) for x in a if x.startswith("--batch-count=")), 99)
             for i in range(1, min(count, {feed}) + 1):
                 open(batch % i, "wb").write(b"PNG page")
@@ -137,6 +153,7 @@ def test_pages_and_both_sides_reach_the_printer(desk):
 
 @pytest.mark.parametrize("printers,default,named,expect", [
     ((), "", "", "No printer is set up. Ask me to set one up."),
+    ((), "", "kitchen", "There is no printer called kitchen. Set up: none."),
     (("A", "B"), "", "", "Say which printer: A, B."),
     (("Office_MFP",), "Office_MFP", "kitchen", "There is no printer called kitchen. Set up: Office MFP."),
 ])
@@ -186,6 +203,70 @@ def test_a_job_stopped_from_the_desk_is_cancelled_at_the_printer(desk):
     out, _ = process.communicate(timeout=20)
     assert process.returncode == 130 and out.strip().splitlines()[-1] == "Stopped."
     assert "cancel Office_MFP-7" in desk.calls()
+
+
+def test_stopping_twice_does_not_cut_the_cancel_short(desk):
+    """systemd signals a job's whole unit, and again the moment its shell is gone."""
+    desk.cups(states=("processing",), slow_cancel=1)
+    process = subprocess.Popen([sys.executable, str(PRINT), "plan.pdf"], cwd=desk.work, env=desk.env,
+                               stdout=subprocess.PIPE, text=True, start_new_session=True)
+    deadline = time.time() + 20
+    while "::note" not in process.stdout.readline():
+        assert time.time() < deadline
+    os.killpg(process.pid, signal.SIGTERM)
+    while not any(c.startswith("cancel ") for c in desk.calls()):
+        assert time.time() < deadline
+        time.sleep(0.02)
+    os.killpg(process.pid, signal.SIGTERM)
+    out, _ = process.communicate(timeout=20)
+    assert process.returncode == 130 and out.strip().splitlines()[-1] == "Stopped."
+    assert (desk.bin / "cancelled").read_text() == "Office_MFP-7"
+
+
+def test_a_printer_the_network_only_advertises_is_used_only_when_named(desk):
+    desk.cups(printers=(), default="", advertised=("Cafe_Printer",))
+    r = desk.run(PRINT, "plan.pdf")
+    assert r.returncode == 1 and r.stdout.strip() == \
+        "No printer is set up. On the network: Cafe Printer. Name one, or ask me to set it up."
+    assert not any(c.startswith("lp ") for c in desk.calls())
+    assert desk.run(PRINT, "-d", "cafe printer", "plan.pdf").returncode == 0
+    assert any(c.startswith("lp -d Cafe_Printer ") for c in desk.calls())
+
+
+def test_a_queue_cups_made_by_itself_is_not_one_that_was_set_up(desk):
+    desk.cups(printers=("Cafe_Printer",), default="", temporary=("Cafe_Printer",))
+    r = desk.run(PRINT, "plan.pdf")
+    assert r.returncode == 1 and r.stdout.strip().startswith("No printer is set up.")
+    assert not any(c.startswith("lp ") for c in desk.calls())
+
+
+@pytest.mark.parametrize("job_reasons,expect", [
+    ("job-completed-with-errors", "Office MFP could not print it: the file could not be printed."),
+    ("cups-held-for-authentication", "Office MFP could not print it: the printer asks for a password."),
+])
+def test_a_job_cups_will_never_finish_fails_and_is_cancelled(desk, job_reasons, expect):
+    desk.cups(states=("processing-stopped",), job_reasons=job_reasons)
+    r = desk.run(PRINT, "plan.pdf")
+    assert r.returncode == 1 and r.stdout.strip().splitlines()[-1] == expect
+    assert "cancel Office_MFP-7" in desk.calls()
+
+
+def test_a_printer_that_is_only_stopped_is_waited_for(desk):
+    desk.cups(states=("processing-stopped", "completed"), job_reasons="printer-stopped", reasons="paused")
+    r = desk.run(PRINT, "plan.pdf")
+    assert r.returncode == 0 and "::note waiting: the printer is paused" in r.stdout
+
+
+@pytest.mark.parametrize("error,expect", [
+    ("Command Line Error: Incorrect password", "plan.pdf is locked with a password, so it cannot be printed."),
+    ("Syntax Error: Couldn't read xref table", "plan.pdf is damaged and cannot be read, so it cannot be printed."),
+])
+def test_a_pdf_that_cannot_be_read_is_not_sent(desk, error, expect):
+    desk.cups()
+    stand_in(desk.bin, "pdfinfo", f"sys.stderr.write({error!r} + '\\n'); sys.exit(1)")
+    r = desk.run(PRINT, "plan.pdf")
+    assert r.returncode == 1 and r.stdout.strip() == expect
+    assert not any(c.startswith("lp ") for c in desk.calls())
 
 
 def test_printing_without_cups_says_so(desk):
@@ -243,6 +324,59 @@ def test_an_empty_feeder_and_a_scanner_that_fails_say_so(desk):
     assert not (desk.work / "lease.pdf").exists()
 
 
+def test_a_jam_partway_is_a_failure_and_saves_nothing(desk):
+    desk.scanner(jam=2)
+    r = desk.run(SCAN, "--feeder", "contract.pdf")
+    assert r.returncode == 1 and r.stdout.strip().splitlines()[-1] == \
+        "The scanner stopped after page 2: sane_start: Document feeder jammed. Nothing was saved."
+    assert not (desk.work / "contract.pdf").exists()
+
+
+def test_a_scanner_with_only_a_feeder_takes_every_page(desk):
+    desk.scanner(sources="ADF|ADF Duplex", feed=5)
+    r = desk.run(SCAN, "lease.pdf")
+    assert r.returncode == 0, r.stdout
+    assert (desk.work / "lease.pdf").read_bytes() == b"%PDF 5"
+
+
+def test_several_pages_come_off_the_glass_when_asked_or_when_the_feeder_is_empty(desk):
+    desk.scanner(feed=3)
+    r = desk.run(SCAN, "--glass", "--pages", "2", "--wait", "1", "card.pdf")
+    assert r.returncode == 0, r.stdout
+    assert not any("--batch=" in c for c in desk.calls()) and (desk.work / "card.pdf").read_bytes() == b"%PDF 2"
+    desk.scanner(feed=0)
+    r = desk.run(SCAN, "--pages", "2", "--wait", "1", "book.pdf")
+    assert r.returncode == 0, r.stdout
+    assert (desk.work / "book.pdf").read_bytes() == b"%PDF 2"
+
+
+def test_a_network_scanner_does_not_hide_one_on_a_cable(desk):
+    desk.scanner(devices=("genesys:libusb:001:004", "escl:http://10.0.0.9", "airscan:e0:Office MFP"))
+    r = desk.run(SCAN, "x.pdf")
+    assert r.returncode == 1 and r.stdout.strip() == \
+        "Say which scanner with -d: genesys:libusb:001:004, airscan:e0:Office MFP."
+
+
+def test_a_file_that_cannot_be_filled_is_taken_away(tmp_path, monkeypatch):
+    (tmp_path / "made.pdf").write_bytes(b"%PDF whole")
+
+    def full(source, to):
+        to.write(source.read(4))
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(paper.shutil, "copyfileobj", full)
+    with pytest.raises(OSError, match="No space"):
+        paper.place(tmp_path / "made.pdf", tmp_path / "lease.pdf")
+    assert not (tmp_path / "lease.pdf").exists()
+
+
+def test_two_languages_are_read_together(desk):
+    desk.scanner()
+    assert desk.run(SCAN, "--lang", "eng+osd", "x.pdf").returncode == 0
+    r = desk.run(SCAN, "--lang", "eng+deu", "y.pdf")
+    assert r.stdout.strip() == "Reading deu needs tesseract-data-deu, which is not installed yet."
+
+
 def test_a_scan_never_writes_over_a_file(desk):
     desk.scanner()
     (desk.work / "lease.pdf").write_bytes(b"signed")
@@ -259,7 +393,7 @@ def test_one_page_is_scanned_from_the_glass_and_more_wait_for_the_next_one(desk)
     assert r.returncode == 0 and "--source Flatbed" in "\n".join(desk.calls())
     r = desk.run(SCAN, "--pages", "2", "--wait", "2", "two.pdf")
     assert r.returncode == 0, r.stdout
-    assert "::note put page 2 on the glass: 2 s" in r.stdout and "::note page 2 of 2" in r.stdout
+    assert "::note page 2 on the glass: 2 s" in r.stdout and "::note page 2 of 2" in r.stdout
     assert (desk.work / "two.pdf").read_bytes() == b"%PDF 2"
 
 
@@ -343,6 +477,7 @@ def test_the_skill_installs_on_first_need_with_a_full_upgrade_and_the_image_does
         if "pacman -S" in line and "-Q" not in line.split("pacman -S")[0][-6:]:
             assert "pacman -Syu --needed --noconfirm" in line
     assert "/run/archiso" in text
+    assert "|| sudo" not in text      # the pill would say it installed what was already there
 
 
 def test_the_agent_is_told_to_print_and_scan_as_jobs():

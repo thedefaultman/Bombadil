@@ -14,13 +14,14 @@ person watches them as jobs: the desk counts the pages, the last line says what 
 |---|---|
 | The first time, setting up | an amber step for what is installed, then "Setting up Office MFP" |
 | While it prints | `Printing 2 × A3` with a meter and `page 1 of 4`; the folded strip says `Printing page 1 of 4` |
-| While it waits | `waiting: out of paper`, `waiting: paper jam`, `waiting: cannot reach it` |
+| While it waits | `waiting: out of paper`, `waiting: paper jam`, `waiting: cannot reach it`, under the job's title |
 | When it ends | "Printed 2 × A3 on Office MFP." |
-| While it scans | `page 2 of 3`, `put page 2 on the glass: 12 s`, `making it searchable` |
+| While it scans | `page 2 of 3`, `page 2 on the glass: 12 s`, `making it searchable` |
 | When it ends | "Scanned 'Hollis contract signed.pdf', searchable." |
 
 The × on the row stops the job, with no model: a print is also cancelled at the printer (`cancel`), and a scan leaves no
-file behind.
+file behind. systemd signals a job's whole unit, and again as soon as the job's shell is gone, so the first signal is
+the only one the command listens to: the second would cut the `cancel` short and the printer would carry on.
 
 ## How it works
 
@@ -48,7 +49,7 @@ with the `job` tool, so they outlive the turn, are on the desk and can be stoppe
 
 | Line | What it does |
 |---|---|
-| `::note <words>` | shown beside the meter (or in place of the elapsed time), at most 40 characters |
+| `::note <words>` | shown in place of the elapsed time, at most 40 characters: beside the meter when it is a short count (15 characters or fewer), else on the line under the title |
 | `::said <sentence>` | the closing line of a job that went well, at most 200 characters |
 | `NN%` anywhere | the meter, as for any job |
 | anything else | ordinary output; the last one is what a failed job says |
@@ -58,14 +59,28 @@ agentd reads `::note` and `::said` **only from the log of a job whose command ru
 line in the pill, the history and the next turn's notes never carry words from a log that the two programs did not write.
 The words they write are the printer's queue name, the file name asked for, counts and fixed sentences.
 
+**Which printer.** The one named, else the default, else the only one that is set up. CUPS also lists printers that the
+network merely advertises (`lpstat -e`), and will print to one by making a queue on the spot, so **a printer that nobody
+set up is used only when its name is given**: on a hotel or office network, "print this" must not send a document to a
+stranger's printer. With several and no default, or none set up, the failed job's one line names them and the agent asks.
+
 **Printing.** `lp` hands the files to CUPS and returns. The command then asks CUPS about that one job with `ipptool`
 (`job-state`, `job-impressions-completed`, the reasons the printer gives), says how far it is once a second, and ends
-when CUPS does: completed, or cancelled or aborted, which is a failed job with the printer's reason. The page count is
+when CUPS does: completed, or cancelled or aborted, which is a failed job with the printer's reason. Two states never
+end by themselves, so they fail the job and cancel it at CUPS: a job CUPS could not process
+(`job-completed-with-errors`, which stays listed) and one held for a password (`cups-held-for-authentication`). A PDF
+that cannot be opened (locked or damaged) is refused before it is sent, because some queues would hold it for ever
+without saying so. A printer that is merely out of paper, jammed or paused is waited for. The page count is
 the document's (`pdfinfo`) times the copies, narrowed by `--pages`; for a file whose pages cannot be known before
 printing, the row says only that it was sent.
 
 **Scanning.** `scanimage` takes pages from the feeder (a batch, counted as the files appear) or, one at a time, from
-the glass, with 20 seconds between pages to put the next one on. `tesseract` turns the pictures into one PDF with the
+the glass, with 20 seconds between pages to put the next one on. Which of the two: the feeder when `--feeder` or
+`--duplex` asks for it, when several pages are asked for, or when the scanner has nothing else; `--glass` is the glass
+in any case, and an empty feeder that nobody asked for falls back to the glass. **A feeder that stops for anything but
+running out of paper (a jam, an open cover) saves nothing**: a part of a contract must not pass for the contract. A
+network scanner that SANE lists twice is one scanner; a scanner on a cable is never hidden by one on the network, and
+with both the job asks which. `tesseract` turns the pictures into one PDF with the
 words under them. The finished file is put at the name asked for, or at the next free one (`lease (2).pdf`): **a scan
 never writes over a file**. The pictures of pages are kept only while the job runs.
 
@@ -90,7 +105,7 @@ the queue's underscores shown as spaces.
 | Interface | What it is |
 |---|---|
 | `bombadil-print FILE... [-d P] [-n N] [--media M] [--sides one\|long\|short] [--pages 1-3,5]` | Print, saying how far; exit 0 when CUPS completed it, 1 with a plain last line, 130 when stopped |
-| `bombadil-scan OUT.pdf [-p N] [--feeder] [--duplex] [--gray] [--lang L] [-d DEV] [--wait S] [--resolution R]` | Scan into one searchable PDF, never over a file |
+| `bombadil-scan OUT.pdf [-p N] [--feeder] [--duplex] [--glass] [--gray] [--lang L] [-d DEV] [--wait S] [--resolution R]` | Scan into one searchable PDF, never over a file; `--lang eng+deu` reads two languages |
 | `jobs.helper(command)`, `jobs.marked(log)` | Which jobs speak of themselves, and what they said |
 | `note`, `say` in a `jobs` row and record | present only when a helper said them |
 | `share/skills/bombadil-printing` | The skill, linked for both CLIs; the system prompt says to print and scan with these |
@@ -105,8 +120,8 @@ the queue's underscores shown as spaces.
 ## Tests
 
 `tests/test_paper.py` runs the two commands as programs with stand-ins for `lp`, `lpstat`, `ipptool`, `cancel`,
-`pdfinfo`, `scanimage`, `tesseract` and `pdftotext` on the `PATH`: counts, reasons, cancelling on stop, refusals,
-feeder and glass, free names. `tests/test_jobs.py` holds the marker lines and who may write them, `tests/test_desk_qml.py`
+`pdfinfo`, `scanimage`, `tesseract` and `pdftotext` on the `PATH`: counts, reasons, cancelling on a stop sent twice,
+which printer is chosen, jobs CUPS would never finish, refusals, a jam, feeder and glass, free names. `tests/test_jobs.py` holds the marker lines and who may write them, `tests/test_desk_qml.py`
 the row and the strip, `tests/test_packaging.py` the migrate step. The smoke test checks that the skill is in the home
 folder; it does not print or scan.
 
@@ -114,6 +129,8 @@ folder; it does not print or scan.
 
 - No real printer or scanner was used. A printer that reports no page count shows only that it was sent until it ends.
 - A print job is forgotten by the desk after a restart of the computer, while CUPS may still print it.
-- A scan is read in one language at a time (`--lang`), English unless said.
+- A scan is read in English unless `--lang` says otherwise.
+- A locked or damaged file other than a PDF reaches CUPS; if the queue then neither finishes nor fails the job, the row
+  stays until the person stops it.
 - Pages from the glass are spaced by a fixed wait; there is no button to press for the next page.
 - Drivers for printers that do not speak IPP Everywhere are not set up by anything here.

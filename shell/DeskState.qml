@@ -764,7 +764,7 @@ QtObject {
             row.tone = "sessions"
             row.sub = _left(j.deadline - t) + " left"
             row.pulse = true
-        } else if (j.pct !== null) {
+        } else if (j.pct !== null && j.note.length <= 15) {     // a longer note takes the line under the title
             row.kind = "meter"
             row.meter = j.pct / 100
             row.meterText = j.note || _span(elapsed)

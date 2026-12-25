@@ -53,11 +53,19 @@ class Problem(Exception):
     """Why the job cannot go on, in one plain line."""
 
 
+class EmptyFeeder(Problem):
+    """Nothing in the feeder: the pages may be on the glass."""
+
+
 class Stopped(Exception):
     """The job was stopped: the desk's x, or systemd stopping the unit."""
 
 
 def _stop(signum, frame):
+    # Once is enough. systemd signals the whole unit again the moment the job's shell is gone, which would cut the
+    # cancel at the printer short, and the children started from here on inherit that they are not to be stopped.
+    for one in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(one, signal.SIG_IGN)
     raise Stopped
 
 
@@ -95,26 +103,49 @@ def friendly(queue: str) -> str:
     return queue.replace("_", " ")
 
 
-def printers() -> list[str]:
+def seen() -> list[str]:
+    """Every printer CUPS can name, the ones the network only advertises included."""
     return [x.strip() for x in run(["lpstat", "-e"]).stdout.splitlines() if x.strip()]
 
 
-def choose_printer(name: str) -> str:
-    there = printers()
+def temporary(queue: str, folder: Path) -> bool:
+    """Whether a queue is one CUPS made by itself for a printer it saw on the network."""
+    test = folder / "temporary.test"
+    _query(test, "Get-Printer-Attributes", "printer-uri", ("printer-is-temporary",))
+    return _attributes(f"ipp://localhost/printers/{queue}", test).get("printer-is-temporary") == "true"
+
+
+def set_up(folder: Path) -> list[str]:
+    """The printers somebody added to this computer."""
+    queues = re.findall(r"^device for ([^:\s]+):", run(["lpstat", "-v"]).stdout, re.M)
+    return [q for q in queues if not temporary(q, folder)]
+
+
+def named(name: str, queues: list[str]) -> str:
+    return next((q for q in queues if q.lower() == name.replace(" ", "_").lower()), "")
+
+
+def choose_printer(name: str, folder: Path) -> str:
+    """The printer to use. One that is only advertised on the network is used when it is named, never on a guess."""
+    mine = set_up(folder)
     if name:
-        match = next((p for p in there if p.lower() == name.replace(" ", "_").lower()), "")
+        match = named(name, mine) or named(name, seen())
         if not match:
-            listed = ", ".join(map(friendly, there)) or "none"
+            listed = ", ".join(map(friendly, mine)) or "none"
             raise Problem(f"There is no printer called {name}. Set up: {listed}.")
         return match
     m = re.search(r"system default destination: (\S+)", run(["lpstat", "-d"]).stdout)
-    if m and m.group(1) in there:
+    if m and m.group(1) in mine:
         return m.group(1)
-    if len(there) == 1:
-        return there[0]
-    if not there:
-        raise Problem("No printer is set up. Ask me to set one up.")
-    raise Problem("Say which printer: " + ", ".join(map(friendly, there)) + ".")
+    if len(mine) == 1:
+        return mine[0]
+    if mine:
+        raise Problem("Say which printer: " + ", ".join(map(friendly, mine)) + ".")
+    found = seen()
+    if found:
+        raise Problem("No printer is set up. On the network: " + ", ".join(map(friendly, found[:5]))
+                      + ". Name one, or ask me to set it up.")
+    raise Problem("No printer is set up. Ask me to set one up.")
 
 
 def picked(ranges: str, pages: int) -> int:
@@ -136,6 +167,16 @@ def pages_of(path: Path) -> int | None:
     return int(m.group(1)) if m else None
 
 
+def unreadable(path: Path) -> str:
+    """Why a PDF cannot be printed, "" when it can be tried. CUPS takes one it cannot read and never finishes it."""
+    if path.suffix.lower() != ".pdf" or shutil.which("pdfinfo") is None:
+        return ""
+    r = run(["pdfinfo", str(path)])
+    if r.returncode == 0:
+        return ""
+    return "is locked with a password" if "Incorrect password" in r.stderr else "is damaged and cannot be read"
+
+
 def total_pages(files: list[Path], copies: int, ranges: str) -> int | None:
     counts = [pages_of(f) for f in files]
     if any(c is None for c in counts):
@@ -145,31 +186,32 @@ def total_pages(files: list[Path], copies: int, ranges: str) -> int | None:
     return sum(counts) * copies
 
 
+def _query(path: Path, operation: str, target: str, wanted: tuple[str, ...]) -> Path:
+    """An ipptool test that asks for `wanted`."""
+    display = "".join(f"  DISPLAY {w}\n" for w in wanted)
+    path.write_text(_QUERY.format(operation=operation, target=target, user=getpass.getuser(), display=display),
+                    encoding="utf-8")
+    return path
+
+
+def _attributes(uri: str, test: Path) -> dict[str, str]:
+    r = run(["ipptool", "-t", uri, str(test)])
+    return dict(re.findall(r"^\s+([a-zA-Z-]+) \([^)]*\) = (.*)$", r.stdout, re.M))
+
+
 class Watch:
     """The one print job, as CUPS answers about it."""
 
     def __init__(self, printer: str, number: str, folder: Path):
         self.printer, self.number = printer, number
-        self.job_test = self._query(folder / "job.test", "Get-Job-Attributes", "job-uri",
-                                    ("job-state", "job-state-reasons", "job-media-sheets-completed",
-                                     "job-impressions-completed"))
-        self.printer_test = self._query(folder / "printer.test", "Get-Printer-Attributes", "printer-uri",
-                                        ("printer-state-reasons",))
-
-    @staticmethod
-    def _query(path: Path, operation: str, target: str, wanted: tuple[str, ...]) -> Path:
-        display = "".join(f"  DISPLAY {w}\n" for w in wanted)
-        path.write_text(_QUERY.format(operation=operation, target=target, user=getpass.getuser(), display=display),
-                        encoding="utf-8")
-        return path
-
-    @staticmethod
-    def _attributes(uri: str, test: Path) -> dict[str, str]:
-        r = run(["ipptool", "-t", uri, str(test)])
-        return dict(re.findall(r"^\s+([a-z-]+) \([^)]*\) = (.*)$", r.stdout, re.M))
+        self.job_test = _query(folder / "job.test", "Get-Job-Attributes", "job-uri",
+                               ("job-state", "job-state-reasons", "job-printer-state-message",
+                                "job-media-sheets-completed", "job-impressions-completed"))
+        self.printer_test = _query(folder / "printer.test", "Get-Printer-Attributes", "printer-uri",
+                                   ("printer-state-reasons",))
 
     def job(self) -> dict[str, str]:
-        answer = self._attributes(f"ipp://localhost/jobs/{self.number}", self.job_test)
+        answer = _attributes(f"ipp://localhost/jobs/{self.number}", self.job_test)
         if "job-state" in answer:
             return answer
         # ipptool said nothing: whether CUPS still lists the job is the one thing left to ask.
@@ -177,12 +219,25 @@ class Watch:
         return {"job-state": "processing" if f"{self.printer}-{self.number} " in listed else "gone"}
 
     def reasons(self) -> str:
-        return self._attributes(f"ipp://localhost/printers/{self.printer}", self.printer_test) \
+        return _attributes(f"ipp://localhost/printers/{self.printer}", self.printer_test) \
             .get("printer-state-reasons", "")
 
 
 def why(reasons: str) -> str:
     return next((words for key, words in WHY if key in reasons), "")
+
+
+def given_up(job: dict[str, str]) -> str:
+    """Why CUPS will never finish a job that is still listed, "" when it may. The words are our own: what a filter
+    says about a file is not repeated."""
+    reasons = job.get("job-state-reasons", "")
+    if "cups-held-for-authentication" in reasons:
+        return "the printer asks for a password"
+    if "job-completed-with-errors" not in reasons:
+        return ""
+    if "encrypt" in job.get("job-printer-state-message", "").lower():
+        return "the file is locked with a password"
+    return "the file could not be printed"
 
 
 def printed(copies: int, total: int | None, media: str, printer: str, sure: bool = True) -> str:
@@ -203,6 +258,9 @@ def follow(watch: Watch, total: int | None, sleep=time.sleep, clock=time.monoton
         state = job.get("job-state", "")
         if state in ("completed", "gone"):
             return state
+        if given_up(job):
+            run(["cancel", f"{watch.printer}-{watch.number}"])
+            raise Problem(f"{friendly(watch.printer)} could not print it: {given_up(job)}.")
         reasons = f"{job.get('job-state-reasons', '')},{watch.reasons()}"
         if state in ("canceled", "aborted"):
             raise Problem(f"{friendly(watch.printer)} stopped the job: {why(reasons) or 'it was cancelled'}.")
@@ -249,10 +307,19 @@ def print_job(argv: list[str]) -> int:
     for f in args.files:
         if not f.is_file():
             raise Problem(f"There is no file called {f.name}.")
-    printer = choose_printer(args.printer)
+    for f in args.files:
+        if why_not := unreadable(f):
+            raise Problem(f"{f.name} {why_not}, so it cannot be printed.")
     total = total_pages(args.files, args.copies, args.pages)
     if args.pages and total == 0:
         raise Problem(f"The pages {args.pages} are not in this document.")
+    with tempfile.TemporaryDirectory(prefix="bombadil-print-") as folder:
+        return send(args, total, Path(folder))
+
+
+def send(args: argparse.Namespace, total: int | None, folder: Path) -> int:
+    """Give the files to the printer and stay with the job until CUPS is done with it."""
+    printer = choose_printer(args.printer, folder)
     options = [["-o", f"media={args.media}"] if args.media else [],
                ["-o", f"sides={SIDES[args.sides]}"] if args.sides else [],
                ["-o", f"page-ranges={args.pages}"] if args.pages else []]
@@ -263,13 +330,11 @@ def print_job(argv: list[str]) -> int:
         why_not = (r.stderr.strip().splitlines() or ["lp gave no job"])[-1].removeprefix("lp: ")
         raise Problem(f"{friendly(printer)} did not take it: {why_not}")
     queue, number = m.group(1), m.group(2)
-    with tempfile.TemporaryDirectory(prefix="bombadil-print-") as folder:
-        watch = Watch(queue, number, Path(folder))
-        try:
-            state = follow(watch, total)
-        except Stopped:
-            run(["cancel", f"{queue}-{number}"])
-            raise
+    try:
+        state = follow(Watch(queue, number, folder), total)
+    except Stopped:
+        run(["cancel", f"{queue}-{number}"])
+        raise
     say("100%")
     said(printed(args.copies, total, args.media, printer, sure=state == "completed"))
     return 0
@@ -285,7 +350,8 @@ def choose_scanner(name: str) -> str:
     if name:
         return name
     found = scanners()
-    found = [d for d in found if d.startswith("airscan:")] or found
+    if any(d.startswith("airscan:") for d in found):
+        found = [d for d in found if not d.startswith("escl:")]    # the same network scanners, listed a second time
     if len(found) == 1:
         return found[0]
     if not found:
@@ -325,11 +391,16 @@ def place(made: Path, wanted: Path) -> Path:
     while True:
         out = free_name(wanted)
         try:
-            with open(out, "xb") as to, open(made, "rb") as source:
-                shutil.copyfileobj(source, to)
-            return out
+            to = open(out, "xb")    # noqa: SIM115 - ours from here on, and taken away if it cannot be filled
         except FileExistsError:
             continue
+        try:
+            with to, open(made, "rb") as source:
+                shutil.copyfileobj(source, to)
+        except BaseException:
+            out.unlink(missing_ok=True)
+            raise
+        return out
 
 
 def scan_command(device: str, source: str, resolution: int, mode: str) -> list[str]:
@@ -365,11 +436,14 @@ def from_feeder(command: list[str], folder: Path, asked: int | None, sleep=time.
         if process.poll() is None:
             process.terminate()
             process.wait()
-    # A feeder that has run dry ends the batch with "out of documents", which is the normal end once a page is in.
+    err = (folder / "scanimage.log").read_text(encoding="utf-8", errors="replace")
+    # A feeder that has run dry ends the batch with "out of documents" (7), which is the normal end once a page is in.
+    # Anything else (a jam, an open cover) means pages are missing, and a part is not the document.
+    if process.returncode not in (0, 7):
+        after = f" after page {len(pages)}" if pages else ""
+        raise Problem(f"The scanner stopped{after}: {refused(err)}. Nothing was saved.")
     if not pages:
-        err = (folder / "scanimage.log").read_text(encoding="utf-8", errors="replace")
-        empty = "out of documents" in err
-        raise Problem("The feeder is empty." if empty else f"The scanner stopped: {refused(err)}")
+        raise EmptyFeeder("The feeder is empty.")
     return pages
 
 
@@ -379,7 +453,7 @@ def from_flatbed(command: list[str], folder: Path, asked: int, wait: int, sleep=
     for n in range(1, asked + 1):
         if n > 1:
             for left in range(wait, 0, -1):
-                note(f"put page {n} on the glass: {left} s")
+                note(f"page {n} on the glass: {left} s")
                 sleep(1)
         if asked > 1:
             note(f"page {n} of {asked}")
@@ -431,10 +505,11 @@ def scan_parser() -> argparse.ArgumentParser:
     p.add_argument("-p", "--pages", type=int, help="how many pages; with a feeder, all of them without it")
     p.add_argument("--feeder", action="store_true", help="take the pages from the feeder, not the glass")
     p.add_argument("--duplex", action="store_true", help="scan both sides in the feeder")
+    p.add_argument("--glass", action="store_true", help="take the pages from the glass, though there is a feeder")
     p.add_argument("--wait", type=int, default=WAIT, help="seconds to put the next page on the glass")
     p.add_argument("--resolution", type=int, default=300)
     p.add_argument("--gray", action="store_true")
-    p.add_argument("--lang", default="eng", help="what the words are in, as tesseract names it")
+    p.add_argument("--lang", default="eng", help="what the words are in, as tesseract names it (eng+deu for two)")
     return p
 
 
@@ -445,8 +520,9 @@ def scan_job(argv: list[str], sleep=time.sleep) -> int:
     if args.pages is not None and not 1 <= args.pages <= 200:
         raise Problem("Scan between 1 and 200 pages at a time.")
     have = run(["tesseract", "--list-langs"]).stdout.split()
-    if args.lang not in have:
-        raise Problem(f"Reading {args.lang} needs tesseract-data-{args.lang}, which is not installed yet.")
+    for lang in args.lang.split("+"):      # "eng+deu" reads both
+        if lang not in have:
+            raise Problem(f"Reading {lang} needs tesseract-data-{lang}, which is not installed yet.")
     out = args.out.expanduser()
     if out.suffix.lower() != ".pdf":
         out = out.with_name(out.name + ".pdf")
@@ -454,23 +530,29 @@ def scan_job(argv: list[str], sleep=time.sleep) -> int:
         raise Problem(f"There is no folder called {out.parent}.")
     device = choose_scanner(args.device)
     choices = sources(device)
-    want_feeder = args.feeder or args.duplex or (args.pages is not None and args.pages > 1)
-    source = feeder(choices, args.duplex) if want_feeder else ""
-    if (args.feeder or args.duplex) and not source:
+    # The glass is named, so that a scanner that starts on its feeder does not take pages from there.
+    glass = next((c for c in choices if "flatbed" in c.lower() or "platen" in c.lower()), "")
+    tray = feeder(choices, args.duplex)
+    asked = args.feeder or args.duplex
+    if asked and not tray:
         raise Problem("This scanner has no feeder" + (" for both sides." if args.duplex else "."))
-    if not source:
-        # The glass: name it, so a scanner that starts on its feeder does not take pages from there.
-        source = next((c for c in choices if "flatbed" in c.lower() or "platen" in c.lower()), "")
+    # Several pages go through the feeder when there is one; a scanner with only a feeder always does.
+    use_tray = bool(tray) and not args.glass and (asked or not glass or (args.pages or 1) > 1)
     mode = "Gray" if args.gray else "Color"
-    command = scan_command(device, source, args.resolution, mode)
     note("scanning")
     cache = Path(os.environ.get("XDG_CACHE_HOME") or paths.home() / ".cache") / "bombadil"
     cache.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="scan-", dir=cache) as folder:
         folder = Path(folder)
-        if re.search(r"adf|feeder", source, re.I):
-            pages = from_feeder(command, folder, args.pages, sleep=sleep)
-        else:
+        pages = []
+        if use_tray:
+            try:
+                pages = from_feeder(scan_command(device, tray, args.resolution, mode), folder, args.pages, sleep=sleep)
+            except EmptyFeeder:
+                if asked or not glass:
+                    raise
+        if not pages:
+            command = scan_command(device, glass, args.resolution, mode)
             pages = from_flatbed(command, folder, args.pages or 1, args.wait, sleep=sleep)
         made, words = searchable(pages, folder, args.lang)
         done = place(made, out)

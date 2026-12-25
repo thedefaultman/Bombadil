@@ -84,7 +84,7 @@ Plans and statuses stamped with another turn's id are dropped. A bar that connec
 
 | Row | Looks like |
 |---|---|
-| running, with a percent in its output | meter row: title, elapsed time (`4 min`), percent, orange track; a print or a scan shows what it counts (`page 1 of 4`) in place of the time ([printing](printing.md)) |
+| running, with a percent in its output | meter row: title, elapsed time (`4 min`), percent, orange track; a print or a scan shows what it counts (`page 1 of 4`) in place of the time, and a longer note (`waiting: out of paper`) makes the row a dot row with the note under the title ([printing](printing.md)) |
 | running, no percent | dot row, `<span> so far` (a print or a scan says what it waits for), pulsing orange dot |
 | running timer | dot row, `m:ss left`, pulsing blue dot |
 | done | green dot, `done in <span>`; leaves 12 s after `ended` |
