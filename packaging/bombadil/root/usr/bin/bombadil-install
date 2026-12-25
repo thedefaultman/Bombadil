@@ -993,7 +993,7 @@ record() {
     if [[ "$zone" == UTC ]]; then zone_source="unset"; else zone_source="chosen"; fi
   fi
   INSTALL_JSON="$target/var/lib/bombadil/install.json" LAYOUT="$LAYOUT" VERSION_TEXT="$version" MODE="$mode" \
-    UPDATED_JSON="$target/var/lib/bombadil/updated.json" PACKAGES="$target/var/lib/pacman/local" \
+    UPDATED_JSON="$target/var/lib/bombadil/updated.json" PACKAGES="${image:+$image/var/lib/pacman/local}" \
     ENCRYPTED="$encrypt" KIND="${kind:-internal}" ZONE="$zone" ZONE_SOURCE="$zone_source" \
     DRIVERS_ADDED="${drivers_added[*]:-}" \
     RECOVERY_PENDING="$([[ -n "${recovery:-}" || -s "$target/var/lib/bombadil/recovery-key" ]] && echo 1 || echo 0)" BROUGHT="$(printf '%s\n' "${stick_brought[@]:-}")" \
@@ -1030,7 +1030,8 @@ with open(e["INSTALL_JSON"], "w") as f:
     json.dump(rec, f, indent=2)
     f.write("\n")
 # The packages are as old as the image, whatever day this is: the first update has to show what Arch asked for since
-# then (updates/news.py). pacman's log cannot say it: it begins with this install, or is the old system's.
+# then (updates/news.py). pacman's log cannot say it: it begins with this install, or is the old system's. The day is
+# the image's own, because what the stick brought is already in the target. A copy of a running system has its mark.
 try:
     with open(glob.glob(e["PACKAGES"] + "/filesystem-*/desc")[0]) as f:
         lines = f.read().split("\n")

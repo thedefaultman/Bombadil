@@ -1571,7 +1571,7 @@ flowchart TD
 
 1. The lid closes with nothing working. The session locks, the screen goes dark and the computer sleeps, plugged in or not. Sleep waits until the lock is up.
 2. The lid opens. The lock screen is there, and the light is as it was before. Without a password the desk is there.
-3. The lid closes while a turn, a job or a coding session works and the laptop is plugged in. It stays awake, locked and dark, and the work goes on. When the work ends, or the cable is pulled, it sleeps. On battery it sleeps at once, whatever works, so it never runs hot in a bag; the work goes on when the lid opens, as far as the network it was talking to allows. The one exception is an update that is installing its packages: it stays awake for the few minutes that takes.
+3. The lid closes while a turn, a job or a coding session works and the laptop is plugged in. It stays awake, locked and dark, and the work goes on. When the work ends, or the cable is pulled, it sleeps. On battery it sleeps at once, whatever works, so it never runs hot in a bag; the work goes on when the lid opens, as far as the network it was talking to allows. The one exception among these is an update that is installing its packages: it stays awake for the few minutes that takes.
 4. The lid closes with another screen connected. The built-in screen goes off, its windows move to the other one, and nothing locks or sleeps. A dock plugged in under a closed lid does the same, and when the last other screen is pulled out the session locks. When nobody touches it for ten and a half minutes that screen goes dark, and then a closed laptop without an external keyboard sleeps, locked, as if it had no screen: opening the lid wakes it.
 5. The power button is for whoever wants sleep now: a short press sleeps in every one of these cases, and five seconds power off. The word `sleep` does what the short press does. While Bombadil or an update installs, all three do nothing.
 
@@ -1740,7 +1740,7 @@ sequenceDiagram
 | A download fails | `The update could not download: <why>. Nothing was changed.` | `src/bombadil/updates/run.py` (`download`) |
 | The install fails | `The update failed after 84 of 214: <why>. Undo goes back to before it.` with `Finish it` and `Restart and go back` | `src/bombadil/updates/run.py` (`failed`), `src/bombadil/updates/turn.py` (`offers`) |
 | There is no room on the disk | The line says how much it needs and how much is free; nothing is downloaded | `src/bombadil/updates/run.py` (`pacman_updates`) |
-| The battery is under 20% and nothing is plugged in | `The battery is at 6%. Plug this computer in, then update.` Nothing is installed, also when it ran down during the download | `src/bombadil/updates/run.py` (`enough_power`) |
+| The battery is under 20% and nothing is plugged in | `The battery is at 6%. Plug this computer in, then update.` None of the system's packages is installed, also when it ran down during the download (Arch's keys may be in by then). Apps from Flatpak alone do not wait for the battery | `src/bombadil/updates/run.py` (`enough_power`) |
 | A driver that this computer builds itself does not build for the new kernel | `... 1 setup step failed (Install DKMS modules): see Details before you restart.` with `Restart and go back` first | `src/bombadil/updates/run.py` (`DKMS_FAILED`) |
 | An undo is waiting for a restart | `An undo is waiting for a restart. Restart first, then update.` | `src/bombadil/updates/run.py` (`undo_waiting`) |
 | Arch asks for a step and the AI is resting, signed out or offline | `Arch says a step is needed first: <headline>. The update waits until <when>.` with `Update anyway`. It runs when the AI is ready | `src/bombadil/updates/turn.py` (`waits_line`), `src/bombadil/agentd.py` (`_until_ready`) |
@@ -1752,5 +1752,6 @@ sequenceDiagram
 | An app from Flatpak does not update | It is not counted, and the line says `1 app from Flatpak did not update: see Details.` | `src/bombadil/updates/run.py` (`flatpak`) |
 | An update is already running or queued | `An update is already running.` | `src/bombadil/agentd.py` (`_queue_update`) |
 | The turn is lost while pacman installs | The install goes on; the next `update` follows it | `src/bombadil/updates/run.py` (`attach`) |
+| agentd stops while it looks | `Looking for updates` goes. The word `updates` looks again | `shell/PillState.qml` (`lost`) |
 | The computer is the live stick | `This is the live system. Install Bombadil to disk to get updates.`, for the word and for a click on the clock | `src/bombadil/updates/run.py` (`run`), `src/bombadil/agentd.py` (`_updates_card`) |
 

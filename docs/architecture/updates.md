@@ -23,7 +23,7 @@ Typing "update" updates the computer and shows it happening as one plain line: w
 | A failure | "The update failed after 84 of 214: ...". Undo and [Restart and go back] take it back; [Finish it] tries again |
 | A setup step failed (pacman still ends well) | "... 1 setup step failed (Updating linux initcpios): see Details before you restart." The restart is not asked for; [Restart and go back] comes first |
 | A driver that is built on this computer (`dkms`) does not build for the new kernel | The same line: "... 1 setup step failed (Install DKMS modules): see Details before you restart." |
-| The battery is under 20% and nothing is plugged in | "The battery is at 6%. Plug this computer in, then update." Nothing is installed |
+| The battery is under 20% and nothing is plugged in | "The battery is at 6%. Plug this computer in, then update." The system's packages are not installed |
 | Arch asks for a step | "... Doing it.", then a turn for the step, then the update, which ends "Arch's step was done first." |
 | The AI is resting, signed out or offline and there is a step or something left for it | "... waits until Claude is signed in.", with [Update anyway] for a step |
 | A click on the clock, or "updates" | A card: "214 updates, 4 of them security fixes", what is ready downloaded, Arch's notes, programs from the AUR and [Update now]. Typed words look again first when the last look is over an hour old, and say how old the answer is when they cannot |
@@ -75,7 +75,7 @@ So the install is not a child of the turn. It runs in its own system unit (`syst
 
 Arch's signing keys are the one install that can be followed by more work, so Stop pressed during them is kept and applied before the download starts.
 
-A battery that runs out in the middle is the one thing that would still stop it. So with less than 20% left (`LOW_BATTERY`) and no cable nothing is installed: the update looks before Arch's step and the keys, and again after the download. The two batteries of one laptop count together (`awake.battery_left`), and a computer that does not say how full its battery is goes on.
+A battery that runs out in the middle is the one thing that would still stop it. So with less than 20% left (`LOW_BATTERY`) and no cable the system's packages are not installed. The update looks before it asks for Arch's step, before the keys and again after the download, so only the keys can be in when it stops. A step of Arch's that was just done is written down first. An update of nothing but Flatpak apps does not look. The two batteries of one laptop count together (`awake.battery_left`), and a computer that does not say how full its battery is goes on.
 
 If the program that follows the install dies (the turn is lost, `agentd` restarts), the install goes on; the next `bombadil-update` finds the unit and follows it to the end.
 
@@ -83,7 +83,7 @@ If the program that follows the install dies (the turn is lost, `agentd` restart
 
 The news feed is read only to find a note whose headline asks for a step (for example "requires manual intervention") about a package on this computer, or about none in particular, and dated after the last update. A note that only says to update, or names a package that is not installed, does not stop anything.
 
-"The last update" is the mark the update leaves in `/var/lib/bombadil/updated.json`, which is inside the restore point. `pacman.log` is not, so after an undo it still tells of the upgrade that is gone; the log is read only when there is no mark. The installer writes the first mark, with the day the image was made and not the day of the install: a note from between the two is about packages that this computer still has as they were (`record` in `bombadil-install`).
+"The last update" is the mark the update leaves in `/var/lib/bombadil/updated.json`, which is inside the restore point. `pacman.log` is not, so after an undo it still tells of the upgrade that is gone; the log is read only when there is no mark. The installer writes the first mark, with the day the image was made (read from the image's own package database) and not the day of the install: a note from between the two is about packages that this computer still has as they were (`record` in `bombadil-install`).
 
 ```mermaid
 sequenceDiagram

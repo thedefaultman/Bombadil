@@ -463,9 +463,11 @@ class Update:
         if free_bytes() < need:
             raise Failed(f"The disk is too full to update: it needs about {gigabytes(need)} free and has "
                          f"{gigabytes(free_bytes())}. Nothing was changed.")
-        enough_power()
+        if not self.news_done:  # (a step that is done is written down first, or it would be asked for again)
+            enough_power()
         if code := self.news():
             return code
+        enough_power()
         self.security = waiting.security(set(names))
         self.files = package_files(names)
         self.names = app_names(self.files)

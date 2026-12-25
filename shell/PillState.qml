@@ -559,7 +559,8 @@ QtObject {
                 undoMsg = ev.undo_msg && typeof ev.undo_msg === "object" ? ev.undo_msg : null
                 sticky = undoMsg !== null
                 // Undo says what it covered, and a picture brings its own words: give people time to read them.
-                // "Looking for updates" stands until its answer comes; agentd gives the look 180 s.
+                // "Looking for updates" stands until its answer comes; agentd gives the look 180 s. (StatusLine lets
+                // it go after 15 s when a notice or the "Sign in" button waits behind it.)
                 fadeAfter = ev.action === "updates" && ev.phase === "start" ? 185000
                           : ev.action === "undo" && ev.phase === "done" ? 15000
                           : ev.action === "picture" && ev.phase === "done" ? 8000 : 5000
@@ -902,6 +903,8 @@ QtObject {
         } else if (mode === "setup") {
             // "Sign in" and "Claude" chips under a dead agentd answer nobody; the new one sends the setup again.
             mode = "idle"; line = ""
+        } else if (mode === "local" && fadeAfter > 15000) {
+            mode = "idle"; line = ""   // "Looking for updates": its answer died with agentd
         }
     }
 

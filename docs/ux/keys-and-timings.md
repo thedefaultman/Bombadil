@@ -262,6 +262,7 @@ Under reduced motion (`BOMBADIL_REDUCE_MOTION=1`, read once when the shell start
 | `15000` or more | A closing line when a receipt picture arrives: both start their time again and `fadeAfter` is raised to at least this | `shell/PillState.qml:207` |
 | `15000` | The answer to a finished `undo` | `shell/PillState.qml:528` |
 | `8000` | The answer to a finished picture word, the `Signed in` news line, and `Lost touch with the agent. Reconnecting.` | `shell/PillState.qml:529, 694, 863` |
+| `185000` at most | `Looking for updates`, until its answer comes (agentd gives the look 180 s). It gives way after `15000` when a notice or the `Sign in` button waits behind it, and at once when agentd goes | `fadeAfter` and `lost` in `shell/PillState.qml`, `waiting` in `shell/StatusLine.qml` |
 | `5000` | Any other launcher or local answer (a `local` event) | `shell/PillState.qml:529` |
 | `4000` | `Not connected to the agent yet.`, after `Enter` while disconnected | `shell/PillState.qml:808-812` |
 | unchanged | A local error with no turn keeps the `fadeAfter` the line had before | `shell/PillState.qml:475` |
@@ -773,7 +774,7 @@ Core commands, checked before app names:
 | `restart`, `reboot`, `restart the computer` | `systemctl reboot`, after ending the running turn and holding the queue. `restart?` goes to the agent | `src/bombadil/launcher.py:59, 408-409, 1136-1138` |
 | `shut down`, `shutdown`, `power off`, `poweroff` | `systemctl poweroff`, handled as `restart` is. `shutdown?` goes to the agent | `src/bombadil/launcher.py:60, 408-409, 1140-1142` |
 | `update`, `update now`, `update everything`, `update all` | Starts the update as a turn, with no model ([updates](../architecture/updates.md)); a second one says `An update is already running.` | `src/bombadil/launcher.py`, `src/bombadil/agentd.py` |
-| `updates`, `check for updates`, `check updates`, `show updates`, `any updates` | Draws the card of what waits to be updated, from the last quiet look; a look over an hour old is made again first (`Looking for updates`) | `src/bombadil/launcher.py`, `src/bombadil/agentd.py` (`_updates_card`) |
+| `updates`, `check for updates`, `check updates`, `show updates`, `any updates` | Draws the card of what waits to be updated, from the last quiet look; a look over an hour old is made again first (`Looking for updates`). On the live stick it only says that it is one | `src/bombadil/launcher.py`, `src/bombadil/agentd.py` (`_updates_card`) |
 
 Other words, in the order they are tried:
 

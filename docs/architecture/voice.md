@@ -28,7 +28,7 @@ What is on `main` is written in the present tense and has code, and tests or a s
 |---|---|
 | The "Set my time zone" chip | The first hello will carry a chip that fills the pill with "set my time zone to ". The voice brief shows it on a machine still on UTC; the build will show it only while the installed-OS record has `timezone_source` unset ([D-924](../decisions/voice-and-words.md#d-924)). The installer's zone link, `systemd-timesyncd` and the record are on `main` ([installed OS](installed-os.md)), but the guided install asks for the zone, with the computer's own as the default, where the zone is to be detected and never asked ([D-1220](../decisions/installed-os-and-updates.md#d-1220)) |
 | The other empty places | An `ask` chip on the kit's `EmptyState`, one sentence in the apps skill, the shell's other empty places ("what's running?", "what are you watching?", "what do you know about me?") and the Brain's Focus, Map and Time will take their words from the table, with no name and no voice variants |
-| More facts | The jobs registry, promises that came true and the machine's put-back records will become sources, and the update count will have a writer (the passenger brief's update piece). Coding sessions will report `progress` so a goodbye can say "at 14 of 20" |
+| More facts | The jobs registry, promises that came true and the machine's put-back records will become sources. Coding sessions will report `progress` so a goodbye can say "at 14 of 20" |
 | The Away card on a return | The brief's Away card will hold the list of what happened and the return line will shrink to an opener and a count beside it. The card is built and `show away` raises it ([desk](desk.md#the-away-card)); nothing raises it on a return |
 
 ## How it works

@@ -626,6 +626,16 @@ def test_news_that_asks_a_step_stops_it_before_anything_is_fetched(world):
     assert update(records=True).returncode == 0       # remembered: not asked twice
 
 
+def test_a_step_that_is_done_is_remembered_when_the_battery_stops_the_update(world):
+    world.news(item("bash requires manual intervention", guid="https://example.com/news/bash"))
+    assert update().returncode == 3
+    supply(world, "BAT0", type="Battery", status="Discharging", capacity=19)      # it ran down while the step was done
+    r = update("--news-done", updates.news_key("https://example.com/news/bash"))
+    assert r.returncode == 1 and plain(r.stdout)[-1].startswith("The battery is at 19%.") and world.ran() == []
+    supply(world, "BAT0", status="Charging")
+    assert update().returncode == 0                   # not asked for a second time
+
+
 def test_news_done_all_skips_the_check(world):
     world.news(item("bash requires manual intervention"))
     assert update("--news-done", "all").returncode == 0

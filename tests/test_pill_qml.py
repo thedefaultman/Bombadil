@@ -585,6 +585,29 @@ def test_looking_for_updates_stands_until_its_answer_comes(bar):
     assert bar.text() == "Everything is up to date." and bar.pill.property("fadeAfter") == 5000
 
 
+def test_looking_for_updates_goes_with_an_agentd_that_goes(bar):
+    bar.send(kind="local", action="updates", phase="start", text="Looking for updates")
+    bar.call("lost")
+    assert bar.pill.property("mode") == "idle" and bar.pill.property("line") == ""
+
+
+@pytest.mark.parametrize("waits", ["", "notice", "sign in"])
+def test_looking_for_updates_holds_no_notice_and_no_button_back_for_long(bar, waits):
+    if waits == "sign in":
+        bar.send(**CHOOSE)
+    bar.send(kind="local", action="updates", phase="start", text="Looking for updates")
+    if waits == "notice":
+        feed(bar, type="notice", id=1, source="mail", line="Priya Shah: Launch date", tone="ask", ttl=60, at=1.0, actions=[])
+    bar.pump(0.6)
+    assert bar.text() == "Looking for updates"             # it is read first
+    bar.pill.setProperty("lineAt", bar.pill.property("lineAt") - 16_000)
+    bar.pump(0.6)
+    assert bar.text() == {"": "Looking for updates", "notice": "Priya Shah: Launch date",
+                          "sign in": "Which AI should run this computer?"}[waits]
+    bar.send(kind="local", action="updates", phase="done", ok=True, text="Everything is up to date.")
+    assert bar.text() == "Everything is up to date."       # the answer comes all the same
+
+
 def test_the_clock_is_no_button_beside_a_full_screen_window():
     # Cards wait while a window is full screen, so the one a click asks for would appear long after it.
     clock = (SHELL / "shell.qml").read_text().split("id: clock", 1)[1].split("Timer {", 1)[0]

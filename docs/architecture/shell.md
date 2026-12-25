@@ -201,7 +201,7 @@ The knocks and the glow play only while the stone is cueing (`Stone.qml:285-331`
 | Seconds counter | a 250 ms `Timer` that runs only while the line has something to say of its own (`said`: a level alone does not start it), is not held by a picture (below) and is not just a notice with no line under it; the counter shows while working from 1 s on, in tabular figures. `seconds` is 0 unless the mode is `working`, because a `Text` whose string changes asks its window to be drawn again even while it is hidden, and a number that kept counting behind a setup line made the bar draw a frame a second for as long as the machine sat idle ([what the desk costs when nothing is happening](../IDLE-COST.md)) | `StatusLine.qml:31-34, 59-80, 141-149` |
 | A turn's closing line stays | `fadeAfter`, 12000 ms after `turn_end` | `PillState.qml:87, 510` |
 | A receipt picture after the closing line | both restart their clock; `fadeAfter` is raised to at least 15000 ms | `PillState.qml:207` |
-| A local answer | 5000 ms; after an undo that finished 15000 ms; after a picture that finished 8000 ms | `PillState.qml:528-529` |
+| A local answer | 5000 ms; after an undo that finished 15000 ms; after a picture that finished 8000 ms; `Looking for updates` until its answer comes, 185000 ms at most, or 15000 ms when a notice or the `Sign in` button waits | `PillState.qml:528-529` |
 | The resting line, and the line of what was found | 12000 ms each; the empty field carries the state after that | `PillState.qml:610-623` |
 | "Signed in" line, and "Claude is back..." after a rest | 8000 ms | `PillState.qml:694-695` |
 | "Lost touch with the agent. Reconnecting." | 8000 ms | `PillState.qml:863` |
