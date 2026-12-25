@@ -21,7 +21,8 @@
 #   enter     "sends" when Enter in a box sends it; "newline" when Enter only makes a new line. With neither, Enter in a
 #             box of several lines is a stop, and Enter in a box of one line is judged by its form's button.
 #   boxes     with enter = "newline": only in the boxes with these names.
-#   typing    "shared" where others see each letter as it is typed; "signin" where every box is part of signing in.
+#   typing    "shared" where others see each letter as it is typed; "signin" where every box is part of signing in;
+#             "private" for a part of a site that is "shared" where nobody does, such as its forms.
 #
 # A key or a value that is not understood breaks the whole table on purpose: every button is then the person's. After a
 # change, run pytest tests/test_leaving.py, which says what is wrong and where.
@@ -156,6 +157,12 @@ enter = "sends"
 
 # -- school --
 
+# Assign and Schedule give the work to the class, and Return gives it back with the marks. Create opens a menu.
+[[site]]
+hosts = ["classroom.google.com"]
+buttons = ["Assign", "Schedule", "Return", "Mark as done", "Ask", "Create class", "Unenroll", "Email all students"]
+stays = ["Create"]
+
 # Take the Quiz starts an attempt, and an attempt cannot be given back. Save keeps a comment on an assignment.
 # Start Assignment and Submit Assignment are (docs); starting only opens the form.
 [[site]]
@@ -211,6 +218,36 @@ hosts = ["*.figma.com"]
 buttons = ["Copy link", "Can edit", "Can view", "Present to others"]
 typing = "shared"
 
+# Editors several people have open at once. A form that was made with one is filled in like any other.
+[[site]]
+hosts = ["airtable.com"]
+paths = ["/form", "/shr"]
+typing = "private"
+
+[[site]]
+hosts = ["airtable.com"]
+paths = ["/app", "/tbl"]
+typing = "shared"
+
+[[site]]
+hosts = ["miro.com", "www.canva.com", "*.overleaf.com", "coda.io", "*.monday.com"]
+paths = ["/app/board/", "/design/", "/project/", "/d/", "/boards/", "/docs/"]
+typing = "shared"
+
+[[site]]
+hosts = ["paper.dropbox.com", "app.clickup.com", "loop.microsoft.com", "loop.cloud.microsoft"]
+typing = "shared"
+
+
+# -- signing --
+
+# Finish hands the signed paper back to who sent it. Finish later keeps it for another day.
+[[site]]
+hosts = ["*.docusign.com", "*.docusign.net", "*.adobesign.com", "*.echosign.com", "*.hellosign.com", "*.pandadoc.com",
+         "*.signnow.com"]
+buttons = ["Finish", "Done", "Void"]
+stays = ["Finish later"]
+
 
 # -- work tools --
 
@@ -236,21 +273,41 @@ buttons = ["Create issue", "Create project", "Submit comment", "Leave a comment"
 hosts = ["*.concursolutions.com", "*.concur.com"]
 buttons = ["Submit report", "Submit request", "Recall report", "Recall"]
 
+# Save keeps a comment or a description on a card the whole board sees. "Add a card" only opens the box for one.
+[[site]]
+hosts = ["trello.com"]
+buttons = ["Save", "Add card", "Add list", "Create board"]
+
+[[site]]
+hosts = ["app.asana.com"]
+buttons = ["Save", "Save changes", "Create task", "Mark complete", "Create project"]
+
+[[site]]
+hosts = ["*.basecamp.com"]
+buttons = ["Save", "Save changes", "Save this message", "Add this comment", "Add this to-do", "Add this event",
+           "Add this card"]
+
+[[site]]
+hosts = ["bitbucket.org", "bitbucket.*"]
+buttons = ["Merge", "Commit", "Create pull request", "Request changes", "Unapprove", "Save", "Create issue",
+           "Create task", "Add comment", "Watch this repository"]
+
 [[site]]
 hosts = ["github.com", "gist.github.com"]
 buttons = ["Merge pull request", "Squash and merge", "Rebase and merge", "Confirm merge", "Merge when ready",
            "Enable auto-merge", "Close issue", "Close with comment", "Close pull request", "Reopen issue",
-           "Commit changes", "Propose changes", "Create pull request", "Draft pull request", "Create public gist",
-           "Create release", "Star", "Watch", "Sponsor", "Request review", "Re-request review", "Start a review",
-           "Add single comment", "Add review comment", "Resolve conversation", "Lock conversation", "Ready for review",
-           "Make public", "Change visibility", "Delete this repository", "Update branch", "Add reaction"]
+           "Commit changes", "Commit new file", "Commit", "Propose changes", "Create pull request",
+           "Draft pull request", "Create public gist", "Create release", "Star", "Watch", "Sponsor", "Request review",
+           "Re-request review", "Start a review", "Add single comment", "Add review comment", "Resolve conversation",
+           "Lock conversation", "Ready for review", "Make public", "Change visibility", "Delete this repository",
+           "Update branch", "Add reaction"]
 enter = "newline"
 
 [[site]]
 hosts = ["gitlab.com", "gitlab.*"]
 buttons = ["Merge", "Set to auto-merge", "Create merge request", "Create issue", "Close issue", "Close merge request",
            "Reopen issue", "Start thread", "Add comment now", "Start a review", "Add to review", "Commit changes",
-           "Resolve thread", "Mark as ready", "Star"]
+           "Commit", "Resolve thread", "Mark as ready", "Star"]
 enter = "newline"
 
 
@@ -285,6 +342,11 @@ enter = "sends"
 hosts = ["*.reddit.com"]
 buttons = ["Give award", "Award", "Report", "Block account", "Start chat", "Crosspost", "Leave"]
 
+# Favourite tells who wrote it. On most other sites it only keeps something for later.
+[[site]]
+hosts = ["mastodon.*", "mstdn.*", "fosstodon.org", "hachyderm.io"]
+buttons = ["Favourite", "Favorite", "Block", "Report", "Unfollow"]
+
 # Dislike, Subscribe and "like this video along with ..." are general words.
 [[site]]
 hosts = ["*.youtube.com"]
@@ -315,6 +377,16 @@ hosts = ["checkout.stripe.com", "buy.stripe.com", "donate.stripe.com", "billing.
          "js.stripe.com"]
 buttons = ["Start trial", "Cancel plan", "Cancel subscription", "Renew plan", "Set up", "Save card"]
 
+# A car or a meal is on its way after these, and somebody is paid for it.
+[[site]]
+hosts = ["*.uber.com", "*.lyft.com"]
+buttons = ["Request", "Confirm"]
+
+[[site]]
+hosts = ["*.ubereats.com", "*.doordash.com", "*.grubhub.com", "*.deliveroo.*", "*.just-eat.*", "*.lieferando.*",
+         "*.wolt.com"]
+buttons = ["Confirm", "Start group order"]
+
 
 # -- where people sign in --
 
@@ -334,9 +406,16 @@ typing = "signin"
 #   dialog    only in a dialog
 #   yes       answers: a stop in a dialog, or after a question, that names one of the acts
 #   opens     open a form when pressed from outside one, and send it from inside
+#   money     acts only when a sum stands with them ("Rent HD £3.49")
+#   pages     acts that a link to a page only begins there ("Book now"): no stop on such a link
+#   wares     of these and of `money`, what a shop does: with a sum on a link they are an offer ("Buy from £20")
+#   opened    no acts on a button, but a link may do them by being opened ("Confirm")
+#   chosen    acts that count for a tick box and a radio button too, and for any choice in a form, when they are the
+#             whole name. One of more than one word counts also when the name goes on ("Share with my team").
 #   quiet     begin like an act and are none ("Sign in"). "post #" is Post with only a number after it.
-#   after     words that make a thing of the act before them ("Publish date"), or turn it round ("Dela inte")
+#   after     words that make a thing of the act before them when the name ends there ("Publish history")
 #   things    acts that are things too, and `about` what is said of a thing ("Order details", "Post title")
+#   turns     turn the act right before them round ("Dela inte")
 #   leads     may stand before an act ("Yes, send it")
 #   joins     and: an act may follow
 #   nots      turn an act later in the name round ("Undo send")
@@ -380,6 +459,11 @@ acts = [
   "issue a refund", "refund payment", "refund order", "request refund", "request a refund", "start subscription",
   "renew subscription", "renew my subscription", "renew membership", "renew my membership", "renew plan", "renew policy",
   "renew domain", "renew license", "renew licence", "renew now", "launch campaign",
+  "place bet", "place bets", "place a bet", "place my bet", "place my bets", "place your bet", "refund", "sell",
+  "pre-order", "preorder", "rent now", "hire now", "charge card", "charge the card", "charge my card", "deposit",
+  "convert money", "convert funds", "convert balance", "assign", "boost", "transmit", "file my return",
+  "file your return", "file return", "file my tax return", "file tax return", "file my taxes", "e-file", "tell guests",
+  "tell attendees", "tell everyone", "let guests know", "unsubscribe", "share with",
 ]
 inside = [
   "create", "reply", "respond", "comment", "add comment", "add a comment", "add reply", "save comment", "post reply",
@@ -388,6 +472,9 @@ inside = [
   "forward", "start free trial", "start my free trial", "start your free trial", "start trial", "complete",
   "finalize", "finalise", "remind", "email", "message", "tip", "release", "claim", "schedule", "redeem",
   "upgrade", "top up", "add money", "add funds",
+  "add this comment", "raise ticket", "raise a ticket", "open ticket", "open a ticket", "log ticket", "log a ticket",
+  "add member", "add members", "add people", "add user", "add users", "add guest", "add guests", "add participant",
+  "add participants", "add collaborator", "add collaborators",
 ]
 dialog = ["delete", "remove", "discard and leave", "erase", "leave", "yes delete", "deactivate", "revoke"]
 yes = ["yes", "yep", "ok", "okay", "sure", "confirm", "continue", "proceed", "go ahead", "do it", "i m sure",
@@ -396,35 +483,43 @@ opens = ["send feedback", "submit feedback", "share feedback", "send us feedback
          "submit a ticket", "post a job", "post a question", "post an ad", "apply for a job", "share your feedback",
          "share your thoughts", "submit a bug", "submit an issue"]
 quiet = [
-  "sign in", "sign up", "sign out", "sign on", "sign off", "sign into", "sign with google", "sign language",
-  "order by", "order from oldest", "order from newest", "order of", "order #", "order form", "order again soon",
-  "post by", "post from", "post #", "post office", "post code", "book #", "book club", "book by", "book review",
-  "like new", "like for like", "share price", "share prices", "share capital", "share class", "share count",
-  "share #", "follow up", "follow link", "follow the link", "join us on", "call to action", "call #", "apply filter",
-  "apply filters", "apply coupon", "apply code", "apply promo code", "apply promotion code", "apply gift card",
-  "apply voucher", "apply discount", "apply changes to preview", "apply theme", "apply style", "apply styles",
-  "apply template", "apply format", "apply formatting", "apply sort", "apply selection", "apply label",
-  "apply labels", "apply date", "apply dates", "apply crop", "send to back", "send backward", "send backwards",
-  "send to trash", "send to bin", "pay stub", "pay stubs", "pay slip", "pay slips", "pay period", "pay rate",
-  "pay grade", "pay scale", "pay gap", "purchase order", "purchase orders", "transfer files", "save draft",
-  "save as draft", "save a draft", "save as", "save for later", "save to wishlist", "save to list", "save search",
-  "save filter", "report a problem", "report card", "contact list", "email address", "message list", "create account",
-  "update available", "leave a review", "leave a comment", "leave feedback", "comment on", "reply to address",
-  "request a new code", "bid farewell", "post town",
+  "sign in", "sign up", "sign out", "sign on", "sign off", "sign into", "sign with google", "sign language", "order by",
+  "order from oldest", "order from newest", "order of", "order #", "order form", "order again soon", "post by",
+  "post from", "post #", "post office", "post code", "book #", "book club", "book by", "book review", "like new",
+  "like for like", "share price", "share prices", "share capital", "share class", "share count", "share #", "follow up",
+  "follow link", "follow the link", "join us on", "call to action", "call #", "apply filter", "apply filters",
+  "apply coupon", "apply code", "apply promo code", "apply promotion code", "apply gift card", "apply voucher",
+  "apply discount", "apply changes to preview", "apply theme", "apply style", "apply styles", "apply template",
+  "apply format", "apply formatting", "apply sort", "apply selection", "apply label", "apply labels", "apply date",
+  "apply dates", "apply crop", "send to back", "send backward", "send backwards", "send to trash", "send to bin",
+  "pay stub", "pay stubs", "pay slip", "pay slips", "pay period", "pay rate", "pay grade", "pay scale", "pay gap",
+  "purchase order", "purchase orders", "transfer files", "save draft", "save as draft", "save a draft", "save as",
+  "save for later", "save to wishlist", "save to list", "save search", "save filter", "report a problem", "report card",
+  "contact list", "email address", "message list", "create account", "update available", "leave a review",
+  "leave a comment", "leave feedback", "comment on", "reply to address", "request a new code", "bid farewell",
+  "post town", "get started", "get directions", "get help", "get a quote", "get quotes", "follow us", "publish status",
+  "deploy log", "deploy logs", "deploy status", "order time", "post time", "call time", "call times", "message thread",
+  "message threads", "comment thread", "comment threads", "email thread", "email threads", "release note",
+  "release notes", "order note", "order notes", "sell price", "sell orders", "sell by", "sell on", "buy price",
+  "buy orders", "assign key", "assign keys", "assign shortcut", "assign colour", "assign color", "assign label",
+  "assign labels", "assign tag", "assign tags", "assign category", "boost volume", "boost bass", "boost mode",
+  "deposit slip", "deposit slips", "deposit account", "deposit accounts", "forward 5 seconds", "forward 10 seconds",
+  "forward 15 seconds", "forward 30 seconds", "remind me later", "remind later", "allow list", "order item details",
+  "update basket", "update cart", "update bag", "update quantity", "update total", "update results", "update settings",
+  "update my settings", "update preferences", "update my preferences", "update filters", "update search", "update view",
+  "deposit protection", "finish later", "tip of the day", "follow requests",
 ]
-after = ["settings", "setting", "preferences", "history", "date", "dates", "status", "options", "log", "logs",
-         "count", "counts", "stats", "statistics", "menu", "tracking", "tracker", "guidelines", "policy", "faq",
-         "logo", "logos"]
-things = ["post", "order", "purchase", "book", "transfer", "call", "bid", "vote", "like", "reserve", "comment",
-          "message", "reply", "request", "report", "release", "contact", "update", "email", "sign", "claim", "tip",
-          "schedule", "upgrade"]
+after = ["settings", "setting", "preferences", "history", "date", "options", "count", "counts", "stats", "statistics",
+         "menu", "tracking", "tracker", "guidelines", "policy", "faq", "logo", "logos"]
+things = ["post", "order", "purchase", "book", "transfer", "call", "bid", "vote", "reserve", "comment", "message",
+          "reply", "request", "report", "release", "contact", "update", "email", "sign", "claim", "tip", "schedule",
+          "upgrade", "refund", "deposit", "sell"]
 about = ["detail", "details", "info", "information", "number", "numbers", "id", "title", "titles", "type", "types",
          "summary", "total", "totals", "price", "prices", "analytics", "insights", "activity", "preview", "template",
          "templates", "author", "authors", "name", "names", "url", "category", "categories", "tag", "tags", "queue",
          "archive", "archives", "editor", "visibility", "format", "formats", "length", "size", "confirmation",
-         "results", "notes", "notifications", "permissions", "time", "times", "actions", "list", "lists", "view",
-         "views", "thread", "threads", "center", "centre", "page", "pages", "book", "books", "sheet", "duration",
-         "recording", "recordings"]
+         "results", "notifications", "permissions", "actions", "list", "lists", "view", "views", "center", "centre",
+         "page", "pages", "book", "books", "sheet", "duration", "recording", "recordings", "status", "log", "logs"]
 leads = ["yes", "yep", "ok", "okay", "sure", "confirm", "complete", "please", "just", "i", "we", "quick", "quickly",
          "icon", "btn", "button", "click to", "tap to", "press to", "swipe to", "slide to", "hold to", "go ahead and",
          "save and", "review and", "preview and", "check and", "read and", "finalize", "finalise", "securely",
@@ -445,7 +540,27 @@ objects = [
   "conditions", "meeting", "call", "event", "group", "team", "channel", "server", "waitlist", "money", "funds",
   "account", "subscription", "membership", "ticket", "tickets", "table", "room", "appointment", "link", "file",
   "folder", "tip", "gift", "code", "pull", "changes", "forever", "permanently", "securely",
+  "from", "customer", "customers", "client", "clients", "guests", "list", "timesheet", "timesheets", "leave",
+  "reminder", "reminders", "claim", "claims", "booking", "attendance", "newsletter", "profile", "location", "calendar",
+  "site", "address",
 ]
+money = ["rent", "hire", "get", "gift", "give", "charge", "tip", "lend", "borrow", "invest", "bet", "stake", "wager",
+         "top up", "convert", "exchange", "swap", "repay", "settle", "contribute", "pledge", "release", "confirm"]
+pages = ["book", "book now", "order", "order now", "buy", "buy now", "buy it now", "purchase", "pre-order", "preorder",
+         "rent now", "hire now", "reserve", "pay", "pay now", "make payment", "make a payment", "donate", "sell",
+         "sell now", "transfer", "deposit", "withdraw", "refund", "request refund", "request a refund", "apply",
+         "subscribe", "join", "call", "place an order", "make offer", "make an offer", "make reservation",
+         "make a reservation", "make appointment", "start subscription", "renew subscription", "renew my subscription",
+         "renew membership", "renew my membership", "renew plan", "renew policy", "renew domain", "renew license",
+         "renew licence", "renew now", "create", "register", "enroll", "enrol", "request", "contact", "contact us",
+         "get in touch", "enquire", "inquire", "ask", "ask a question", "email", "message", "start free trial",
+         "start my free trial", "start your free trial", "start trial", "upgrade", "claim", "redeem", "schedule",
+         "top up", "add money", "add funds", "raise a ticket", "open a ticket", "log a ticket"]
+wares = ["book", "book now", "order", "order now", "buy", "buy now", "buy it now", "purchase", "pre-order", "preorder",
+         "rent", "rent now", "hire", "hire now", "reserve", "get"]
+opened = ["confirm"]
+chosen = ["accept", "decline", "reject", "approve", "share", "share with", "publish", "i m going", "i ll be there",
+          "count me in"]
 
 [words.de]
 acts = [
@@ -458,9 +573,12 @@ acts = [
   "bewerben", "buchen", "reservieren", "bieten", "gebot abgeben", "überweisen", "folgen", "gefällt mir", "abstimmen",
   "anrufen", "endgültig löschen", "dauerhaft löschen", "für alle löschen", "konto löschen", "papierkorb leeren",
   "gruppe verlassen", "missbrauch melden", "beitrag melden", "trotzdem übertragen",
+  "erstatten", "rückerstatten", "zurückzahlen", "verkaufen", "vorbestellen", "einzahlen", "auszahlen", "zuweisen",
+  "wette platzieren", "wette abgeben", "gäste benachrichtigen", "gäste informieren", "abbestellen",
 ]
 inside = ["erstellen", "anlegen", "antworten", "kommentieren", "kommentar hinzufügen", "speichern und schließen",
-          "aktualisieren", "bestätigen", "fertig", "fertigstellen", "abschließen", "anfragen", "registrieren"]
+          "aktualisieren", "bestätigen", "fertig", "fertigstellen", "abschließen", "anfragen", "registrieren",
+          "mitglied hinzufügen", "mitglieder hinzufügen", "personen hinzufügen"]
 dialog = ["löschen", "entfernen"]
 yes = ["ja", "ok", "okay", "bestätigen", "weiter", "fortfahren"]
 quiet = ["teilen durch", "folgen #", "senden rückgängig", "ordnen nach", "speicherplatz freigeben",
@@ -474,7 +592,14 @@ objects = ["jetzt", "nachricht", "e-mail", "mail", "kommentar", "beitrag", "antw
            "rechnung", "zahlung", "formular", "anfrage", "bewerbung", "angebot", "termin", "die", "der", "das", "den",
            "eine", "einen", "ein", "alle", "alles", "hier", "online"]
 opens = ["feedback senden", "feedback geben", "feedback absenden"]
-after = ["nicht", "beenden", "aufheben"]
+turns = ["nicht", "beenden", "aufheben"]
+money = ["mieten", "leihen", "aufladen", "abheben", "umtauschen", "umrechnen", "wetten", "setzen"]
+pages = ["buchen", "bestellen", "kaufen", "bezahlen", "zahlen", "vorbestellen", "reservieren", "spenden", "abonnieren",
+         "bewerben", "beitreten", "teilnehmen", "anrufen", "verkaufen", "überweisen", "einzahlen", "registrieren",
+         "anfragen", "erstellen"]
+wares = ["buchen", "bestellen", "kaufen", "vorbestellen", "reservieren", "mieten", "leihen"]
+opened = ["bestätigen"]
+chosen = ["annehmen", "akzeptieren", "zusagen", "absagen", "ablehnen", "genehmigen", "teilen"]
 
 [words.fr]
 acts = [
@@ -485,9 +610,13 @@ acts = [
   "enchérir", "faire une offre", "transférer", "faire un virement", "suivre", "j'aime", "voter", "appeler",
   "supprimer définitivement", "supprimer pour tout le monde", "supprimer le compte", "supprimer mon compte",
   "vider la corbeille", "quitter le groupe", "signaler un abus", "transférer quand même",
+  "rembourser", "vendre", "précommander", "assigner", "attribuer", "parier", "placer le pari", "placer un pari",
+  "prévenir les invités", "informer les invités", "avertir les invités", "se désabonner", "me désabonner",
+  "se désinscrire",
 ]
 inside = ["créer", "répondre", "commenter", "ajouter un commentaire", "enregistrer et fermer", "mettre à jour",
-          "confirmer", "terminer", "terminé", "valider", "finaliser", "demander", "s'inscrire"]
+          "confirmer", "terminer", "terminé", "valider", "finaliser", "demander", "s'inscrire", "ajouter un membre",
+          "ajouter des membres", "ajouter des personnes"]
 dialog = ["supprimer", "retirer", "effacer"]
 yes = ["oui", "ok", "d'accord", "confirmer", "continuer", "valider"]
 quiet = ["suivre ma commande", "suivre mon colis", "suivre la commande", "suivre le colis", "suivre un colis",
@@ -496,11 +625,18 @@ leads = ["oui", "ok", "je", "confirmer"]
 joins = ["et", "puis", "ou"]
 nots = ["ne", "pas", "sans", "annuler", "voir", "comment", "avant"]
 last = ["envoyer", "payer", "accepter", "refuser", "publier"]
-local = ["poster", "commander", "payer", "signer", "voter", "inviter"]
+local = ["poster", "commander", "payer", "signer", "voter", "inviter", "terminé"]
 objects = ["maintenant", "le", "la", "les", "un", "une", "l", "mon", "ma", "à", "au", "message", "e-mail", "mail",
            "commentaire", "réponse", "invitation", "commande", "paiement", "formulaire", "demande", "candidature",
            "offre", "ici", "tout"]
 opens = ["envoyer des commentaires", "envoyer un commentaire", "envoyer vos commentaires"]
+money = ["louer", "déposer", "retirer", "recharger", "convertir", "échanger", "prêter", "offrir", "verser", "miser"]
+pages = ["réserver", "commander", "acheter", "payer", "précommander", "faire un don", "s'abonner", "m'abonner",
+         "je m'abonne", "postuler", "rejoindre", "participer", "appeler", "vendre", "transférer", "faire un virement",
+         "s'inscrire", "demander", "créer"]
+wares = ["réserver", "commander", "acheter", "précommander", "louer"]
+opened = ["confirmer"]
+chosen = ["accepter", "j'accepte", "refuser", "décliner", "approuver", "partager"]
 
 [words.es]
 acts = [
@@ -512,9 +648,12 @@ acts = [
   "transferir", "seguir", "me gusta", "votar", "llamar", "eliminar definitivamente", "eliminar permanentemente",
   "eliminar para siempre", "eliminar para todos", "eliminar cuenta", "eliminar la cuenta", "eliminar mi cuenta",
   "vaciar papelera", "vaciar la papelera", "salir del grupo", "abandonar grupo", "denunciar abuso", "denunciar",
+  "reembolsar", "vender", "depositar", "retirar dinero", "retirar fondos", "asignar", "apostar", "hacer una apuesta",
+  "avisar a los invitados", "notificar a los invitados", "darse de baja", "darme de baja",
 ]
-inside = ["crear", "responder", "comentar", "añadir comentario", "guardar y cerrar", "actualizar", "confirmar", "listo",
-          "hecho", "finalizar", "terminar", "completar", "inscribirse"]
+inside = ["crear", "responder", "comentar", "añadir comentario", "guardar y cerrar", "actualizar", "confirmar",
+          "listo", "hecho", "finalizar", "terminar", "completar", "inscribirse", "añadir miembro", "añadir miembros",
+          "agregar miembro", "agregar miembros", "añadir personas"]
 dialog = ["eliminar", "borrar", "quitar"]
 yes = ["sí", "ok", "vale", "de acuerdo", "confirmar", "continuar", "aceptar"]
 quiet = ["seguir comprando", "seguir leyendo", "seguir viendo", "seguir sin", "seguir editando", "seguir navegando",
@@ -527,8 +666,15 @@ local = ["pedir"]
 objects = ["ahora", "ya", "el", "la", "los", "las", "un", "una", "mi", "mensaje", "correo", "comentario", "respuesta",
            "invitación", "pedido", "pago", "formulario", "solicitud", "oferta", "aquí", "todo", "todas"]
 opens = ["enviar comentarios", "enviar sugerencias"]
-after = ["comprando", "leyendo", "viendo", "editando", "navegando", "escribiendo", "trabajando", "descargando",
+turns = ["comprando", "leyendo", "viendo", "editando", "navegando", "escribiendo", "trabajando", "descargando",
          "usando", "buscando", "jugando", "aprendiendo", "explorando"]
+money = ["alquilar", "retirar", "recargar", "convertir", "cambiar", "prestar", "regalar", "ingresar", "invertir"]
+pages = ["reservar", "pedir", "comprar", "pagar", "donar", "suscribirse", "suscribirme", "suscríbete", "solicitar",
+         "postular", "postularse", "postularme", "unirse", "unirme", "únete", "participar", "llamar", "vender",
+         "transferir", "depositar", "inscribirse", "crear"]
+wares = ["reservar", "pedir", "comprar", "alquilar"]
+opened = ["confirmar"]
+chosen = ["aceptar", "acepto", "rechazar", "aprobar", "compartir"]
 
 [words.it]
 acts = [
@@ -539,9 +685,11 @@ acts = [
   "mi piace", "vota", "chiama", "elimina definitivamente", "elimina per tutti", "elimina account",
   "elimina l'account", "svuota cestino", "svuota il cestino", "lascia il gruppo", "abbandona il gruppo",
   "segnala abuso", "segnala un abuso",
+  "rimborsa", "vendi", "preordina", "deposita", "preleva", "assegna", "scommetti", "piazza scommessa",
+  "avvisa gli invitati", "disiscriviti", "annulla iscrizione",
 ]
 inside = ["crea", "rispondi", "commenta", "aggiungi commento", "salva e chiudi", "aggiorna", "conferma", "fatto",
-          "termina", "completa", "registrati"]
+          "termina", "completa", "registrati", "aggiungi membro", "aggiungi membri", "aggiungi persone"]
 dialog = ["elimina", "rimuovi", "cancella"]
 yes = ["sì", "ok", "conferma", "continua", "procedi", "va bene"]
 quiet = ["ordina per", "segui ordine", "segui il pacco", "segui la spedizione"]
@@ -554,6 +702,12 @@ objects = ["ora", "adesso", "subito", "il", "la", "l", "un", "una", "messaggio",
            "risposta", "invito", "ordine", "pagamento", "modulo", "richiesta", "candidatura", "offerta", "qui",
            "tutto", "tutti"]
 opens = ["invia feedback", "invia un feedback", "invia commenti"]
+money = ["noleggia", "affitta", "ricarica", "converti", "cambia", "presta", "regala", "versa", "investi"]
+pages = ["prenota", "ordina", "acquista", "compra", "paga", "preordina", "dona", "abbonati", "iscriviti", "candidati",
+         "unisciti", "partecipa", "chiama", "vendi", "trasferisci", "registrati", "crea"]
+wares = ["prenota", "ordina", "acquista", "compra", "preordina", "noleggia", "affitta"]
+opened = ["conferma"]
+chosen = ["accetta", "accetto", "rifiuta", "approva", "condividi"]
 
 [words.pt]
 acts = [
@@ -565,9 +719,12 @@ acts = [
   "excluir permanentemente", "eliminar permanentemente", "excluir definitivamente", "apagar definitivamente",
   "apagar para todos", "excluir conta", "eliminar conta", "esvaziar lixeira", "esvaziar a lixeira", "esvaziar lixo",
   "sair do grupo", "denunciar abuso", "denunciar",
+  "reembolsar", "vender", "depositar", "sacar dinheiro", "levantar dinheiro", "atribuir", "apostar",
+  "avisar os convidados", "notificar os convidados", "cancelar inscrição", "cancelar subscrição",
 ]
 inside = ["criar", "responder", "comentar", "adicionar comentário", "salvar e fechar", "guardar e fechar", "atualizar",
-          "confirmar", "concluir", "concluído", "finalizar", "pronto", "solicitar"]
+          "confirmar", "concluir", "concluído", "finalizar", "pronto", "solicitar", "adicionar membro",
+          "adicionar membros", "adicionar pessoas"]
 dialog = ["excluir", "eliminar", "apagar", "remover"]
 yes = ["sim", "ok", "confirmar", "continuar", "prosseguir"]
 quiet = ["seguir pedido", "seguir encomenda"]
@@ -580,6 +737,13 @@ objects = ["agora", "o", "a", "os", "as", "um", "uma", "mensagem", "e-mail", "em
            "convite", "pedido", "pagamento", "formulário", "solicitação", "candidatura", "oferta", "aqui", "tudo",
            "todos"]
 opens = ["enviar feedback", "enviar comentários"]
+money = ["alugar", "sacar", "levantar", "carregar", "recarregar", "converter", "emprestar", "oferecer", "investir"]
+pages = ["reservar", "pedir", "comprar", "encomendar", "pagar", "doar", "inscrever-se", "inscreva-se", "subscrever",
+         "assinar", "candidatar-se", "candidatar-me", "candidate-se", "aderir", "participar", "vender", "transferir",
+         "depositar", "solicitar", "criar"]
+wares = ["reservar", "pedir", "comprar", "encomendar", "alugar"]
+opened = ["confirmar"]
+chosen = ["aceitar", "aceito", "recusar", "rejeitar", "aprovar", "compartilhar", "partilhar"]
 
 [words.nl]
 acts = [
@@ -591,9 +755,12 @@ acts = [
   "bieden", "plaats bod", "bod plaatsen", "overmaken", "overboeken", "volgen", "volg", "vind ik leuk", "stemmen",
   "bellen", "definitief verwijderen", "permanent verwijderen", "verwijderen voor iedereen", "account verwijderen",
   "prullenbak legen", "prullenbak leegmaken", "sturen", "groep verlaten", "misbruik melden",
+  "terugbetalen", "verkopen", "pre-orderen", "storten", "toewijzen", "wedden", "gasten informeren",
+  "gasten op de hoogte stellen", "uitschrijven",
 ]
 inside = ["maken", "aanmaken", "beantwoorden", "antwoorden", "reageren", "reactie toevoegen", "opslaan en sluiten",
-          "bijwerken", "bevestigen", "klaar", "gereed", "voltooien", "afronden", "aanvragen"]
+          "bijwerken", "bevestigen", "klaar", "gereed", "voltooien", "afronden", "aanvragen", "lid toevoegen",
+          "leden toevoegen", "personen toevoegen"]
 dialog = ["verwijderen", "wissen"]
 yes = ["ja", "ok", "oké", "bevestigen", "doorgaan", "ga door", "verder"]
 quiet = ["deel #", "volg bestelling", "volg pakket", "volg je bestelling", "prijs volgen", "bestelling volgen",
@@ -606,7 +773,14 @@ local = ["plaats", "deel", "boek", "volg", "stemmen", "bieden", "delen", "maken"
 objects = ["nu", "bericht", "e-mail", "mail", "reactie", "antwoord", "uitnodiging", "bestelling", "betaling",
            "formulier", "aanvraag", "sollicitatie", "de", "het", "een", "alles", "alle", "hier", "online"]
 opens = ["feedback verzenden", "feedback sturen", "feedback geven"]
-after = ["stoppen", "beheren"]
+turns = ["stoppen", "beheren"]
+money = ["huren", "opnemen", "opladen", "opwaarderen", "omwisselen", "uitlenen", "inzetten"]
+pages = ["boeken", "boek", "bestellen", "bestel", "kopen", "koop", "betalen", "betaal", "pre-orderen", "reserveren",
+         "reserveer", "doneren", "doneer", "abonneren", "abonneer", "solliciteren", "solliciteer", "lid worden",
+         "deelnemen", "bellen", "verkopen", "overboeken", "aanvragen", "aanmaken"]
+wares = ["boeken", "boek", "bestellen", "bestel", "kopen", "koop", "pre-orderen", "reserveren", "reserveer", "huren"]
+opened = ["bevestigen"]
+chosen = ["accepteren", "accepteer", "weigeren", "afwijzen", "goedkeuren", "delen"]
 
 [words.sv]
 acts = [
@@ -616,9 +790,11 @@ acts = [
   "bjud in", "ansök", "boka", "reservera", "lägg bud", "överför", "följ", "gilla", "rösta", "ring",
   "radera permanent", "ta bort permanent", "radera för alltid", "ta bort för alla", "radera kontot", "radera konto",
   "ta bort konto", "ta bort kontot", "töm papperskorgen", "lämna grupp", "lämna gruppen", "anmäl missbruk",
+  "återbetala", "sälj", "förbeställ", "förhandsboka", "sätt in pengar", "ta ut pengar", "tilldela", "lägg spel",
+  "meddela gästerna", "meddela gäster", "avprenumerera", "avsluta prenumerationen",
 ]
 inside = ["skapa", "svara", "kommentera", "lägg till kommentar", "spara och stäng", "uppdatera", "bekräfta", "klar",
-          "slutför"]
+          "slutför", "lägg till medlem", "lägg till medlemmar", "lägg till personer"]
 dialog = ["ta bort", "radera"]
 yes = ["ja", "ok", "okej", "bekräfta", "fortsätt"]
 leads = ["ja", "ok", "jag"]
@@ -629,7 +805,13 @@ local = ["ring", "delta", "klar", "posta"]
 objects = ["nu", "meddelande", "meddelandet", "e-post", "mejl", "kommentar", "svar", "inbjudan", "beställning",
            "betalning", "formulär", "ansökan", "allt", "alla", "här"]
 opens = ["skicka feedback"]
-after = ["inte", "aldrig"]
+turns = ["inte", "aldrig"]
+money = ["hyr", "sätt in", "ta ut", "ladda", "växla", "låna ut", "satsa"]
+pages = ["boka", "beställ", "beställa", "köp", "köpa", "betala", "förbeställ", "förhandsboka", "reservera", "donera",
+         "skänk", "prenumerera", "ansök", "gå med", "ring", "sälj", "överför", "skapa"]
+wares = ["boka", "beställ", "beställa", "köp", "köpa", "förbeställ", "förhandsboka", "reservera", "hyr"]
+opened = ["bekräfta"]
+chosen = ["acceptera", "tacka ja", "tacka nej", "avböj", "godkänn", "avvisa", "dela"]
 
 [words.da]
 acts = [
@@ -638,9 +820,11 @@ acts = [
   "deltag", "bliv medlem", "inviter", "ansøg", "reserver", "byd", "afgiv bud", "overfør", "følg", "synes godt om",
   "synes om", "stem", "ring op", "ring", "slet permanent", "slet for altid", "slet for alle", "slet konto",
   "slet kontoen", "tøm papirkurv", "tøm papirkurven", "forlad gruppe", "forlad gruppen", "rapportér misbrug",
+  "tilbagebetal", "refunder", "sælg", "forudbestil", "indbetal", "udbetal", "tildel", "placer spil",
+  "underret gæsterne", "underret gæster", "afmeld",
 ]
 inside = ["opret", "svar", "besvar", "kommenter", "tilføj kommentar", "gem og luk", "opdater", "bekræft", "færdig",
-          "udført", "afslut"]
+          "udført", "afslut", "tilføj medlem", "tilføj medlemmer", "tilføj personer"]
 dialog = ["slet", "fjern"]
 yes = ["ja", "ok", "bekræft", "fortsæt"]
 leads = ["ja", "ok", "jeg"]
@@ -650,7 +834,13 @@ local = ["del", "stem", "ring", "byd", "doner", "inviter"]
 objects = ["nu", "besked", "beskeden", "e-mail", "mail", "kommentar", "svar", "invitation", "invitationen", "ordre",
            "betaling", "formular", "ansøgning", "alt", "alle", "her"]
 opens = ["send feedback"]
-after = ["ikke", "aldrig"]
+turns = ["ikke", "aldrig"]
+money = ["lej", "lån", "indsæt", "hæv", "optank", "veksl"]
+pages = ["bestil", "køb", "betal", "forudbestil", "reserver", "doner", "abonner", "ansøg", "deltag", "bliv medlem",
+         "ring", "ring op", "sælg", "overfør", "opret"]
+wares = ["bestil", "køb", "forudbestil", "reserver", "lej"]
+opened = ["bekræft"]
+chosen = ["accepter", "afvis", "afslå", "godkend", "del"]
 
 [words.nb]
 codes = ["no", "nn"]
@@ -661,9 +851,11 @@ acts = [
   "overfør", "følg", "lik", "stem", "ring", "slett permanent", "slett for alltid", "slett for alle", "slett konto",
   "slett kontoen", "tøm papirkurven", "tøm papirkurv", "forlat gruppen", "forlat gruppe",
   "rapporter misbruk", "jeg er med",
+  "tilbakebetal", "refunder", "selg", "forhåndsbestill", "sett inn penger", "ta ut penger", "tildel",
+  "varsle gjestene", "varsle gjester", "meld deg av",
 ]
-inside = ["opprett", "lag", "svar", "kommenter", "legg til kommentar", "lagre og lukk", "oppdater", "bekreft", "ferdig",
-          "fullfør"]
+inside = ["opprett", "lag", "svar", "kommenter", "legg til kommentar", "lagre og lukk", "oppdater", "bekreft",
+          "ferdig", "fullfør", "legg til medlem", "legg til medlemmer", "legg til personer"]
 dialog = ["slett", "fjern"]
 yes = ["ja", "ok", "bekreft", "fortsett"]
 leads = ["ja", "ok", "jeg"]
@@ -673,7 +865,13 @@ local = ["del", "delta", "lik", "stem", "ring", "doner", "signer", "inviter", "l
 objects = ["nå", "melding", "meldingen", "e-post", "kommentar", "svar", "invitasjon", "invitasjonen", "bestilling",
            "betaling", "skjema", "søknad", "alt", "alle", "her"]
 opens = ["send tilbakemelding"]
-after = ["ikke", "aldri"]
+turns = ["ikke", "aldri"]
+money = ["lei", "sett inn", "ta ut", "veksle", "lån ut"]
+pages = ["bestill", "kjøp", "betal", "forhåndsbestill", "reserver", "doner", "abonner", "bli med", "bli medlem",
+         "delta", "ring", "selg", "overfør", "opprett", "søk nå", "søk på stillingen"]
+wares = ["bestill", "kjøp", "forhåndsbestill", "reserver", "lei"]
+opened = ["bekreft"]
+chosen = ["godta", "aksepter", "avslå", "avvis", "godkjenn", "del"]
 
 [words.fi]
 acts = [
@@ -682,8 +880,11 @@ acts = [
   "kutsu", "hae työpaikkaa", "hae paikkaa", "varaa", "tee tarjous", "siirrä rahaa", "seuraa", "tykkää", "äänestä",
   "soita", "poista pysyvästi", "poista lopullisesti", "poista kaikilta", "poista tili", "tyhjennä roskakori",
   "poistu ryhmästä", "ilmoita väärinkäytöstä",
+  "palauta rahat", "myy", "ennakkotilaa", "talleta", "nosta rahaa", "lyö vetoa", "aseta veto", "ilmoita vieraille",
+  "lopeta tilaus",
 ]
-inside = ["luo", "vastaa", "kommentoi", "lisää kommentti", "tallenna ja sulje", "päivitä", "vahvista", "valmis"]
+inside = ["luo", "vastaa", "kommentoi", "lisää kommentti", "tallenna ja sulje", "päivitä", "vahvista", "valmis",
+          "lisää jäsen", "lisää jäseniä", "lisää henkilöitä"]
 dialog = ["poista"]
 yes = ["kyllä", "ok", "vahvista", "jatka"]
 quiet = ["seuraa tilausta", "seuraa lähetystä", "seuraa hintaa"]
@@ -694,6 +895,12 @@ local = ["salli", "luo", "soita"]
 objects = ["nyt", "viesti", "sähköposti", "kommentti", "vastaus", "kutsu", "tilaus", "maksu", "lomake", "hakemus",
            "kaikki", "tästä"]
 opens = ["lähetä palautetta", "lähetä palaute"]
+money = ["vuokraa", "lainaa", "nosta", "lataa", "vaihda"]
+pages = ["varaa", "tilaa", "osta", "maksa", "ennakkotilaa", "lahjoita", "liity", "osallistu", "soita", "myy",
+         "siirrä rahaa", "talleta", "hae työpaikkaa", "hae paikkaa", "luo"]
+wares = ["varaa", "tilaa", "osta", "ennakkotilaa", "vuokraa"]
+opened = ["vahvista"]
+chosen = ["hyväksy", "hyväksyn", "hylkää", "kieltäydy", "jaa"]
 
 [words.pl]
 acts = [
@@ -703,9 +910,11 @@ acts = [
   "zarezerwuj", "rezerwuj", "licytuj", "przelej", "obserwuj", "lubię to", "polub", "zagłosuj", "głosuj", "zadzwoń",
   "usuń na zawsze", "usuń trwale", "trwale usuń", "usuń dla wszystkich", "usuń konto", "opróżnij kosz", "udostępniaj",
   "zezwalaj", "opuść grupę", "zgłoś nadużycie", "płać",
+  "zwróć pieniądze", "zwróć środki", "sprzedaj", "wpłać", "wypłać", "przypisz", "postaw zakład", "obstaw",
+  "powiadom gości", "wypisz się", "anuluj subskrypcję",
 ]
 inside = ["utwórz", "stwórz", "odpowiedz", "skomentuj", "dodaj komentarz", "zapisz i zamknij", "zaktualizuj",
-          "aktualizuj", "potwierdź", "gotowe", "zakończ"]
+          "aktualizuj", "potwierdź", "gotowe", "zakończ", "dodaj członka", "dodaj członków", "dodaj osoby"]
 dialog = ["usuń"]
 yes = ["tak", "ok", "potwierdź", "kontynuuj"]
 leads = ["tak", "ok"]
@@ -716,6 +925,12 @@ objects = ["teraz", "wiadomość", "e-mail", "mail", "komentarz", "odpowiedź", 
            "formularz", "wniosek", "ofertę", "wszystko", "wszystkie", "tutaj"]
 opens = ["prześlij opinię", "wyślij opinię"]
 quiet = ["prześlij plik", "prześlij obraz", "prześlij zdjęcie"]
+money = ["wypożycz", "wynajmij", "doładuj", "wymień", "pożycz", "zwróć"]
+pages = ["zarezerwuj", "rezerwuj", "zamów", "kup", "zapłać", "przekaż darowiznę", "wesprzyj", "subskrybuj", "aplikuj",
+         "dołącz", "zadzwoń", "sprzedaj", "przelej", "wpłać", "wypłać", "utwórz"]
+wares = ["zarezerwuj", "rezerwuj", "zamów", "kup", "wypożycz", "wynajmij"]
+opened = ["potwierdź"]
+chosen = ["akceptuj", "zaakceptuj", "przyjmij", "odrzuć", "odmów", "zatwierdź", "udostępnij"]
 
 [words.cs]
 acts = [
@@ -725,9 +940,11 @@ acts = [
   "přihodit", "převést", "sledovat", "to se mi líbí", "hlasovat", "zavolat", "trvale smazat", "smazat navždy",
   "trvale odstranit", "smazat pro všechny", "odstranit účet", "smazat účet", "vysypat koš", "vyprázdnit koš",
   "opustit skupinu", "nahlásit zneužití", "povolte", "přidat se",
+  "vrátit peníze", "prodat", "předobjednat", "vložit peníze", "vybrat peníze", "přiřadit", "vsadit", "upozornit hosty",
+  "informovat hosty", "odhlásit odběr", "zrušit odběr",
 ]
 inside = ["vytvořit", "odpovědět", "okomentovat", "komentovat", "přidat komentář", "uložit a zavřít", "aktualizovat",
-          "potvrdit", "hotovo", "dokončit"]
+          "potvrdit", "hotovo", "dokončit", "přidat člena", "přidat členy", "přidat osoby"]
 dialog = ["smazat", "odstranit", "odebrat"]
 yes = ["ano", "ok", "potvrdit", "pokračovat"]
 quiet = ["sledovat zásilku", "sledovat objednávku", "sledovat cenu"]
@@ -738,6 +955,12 @@ last = ["odeslat"]
 objects = ["teď", "nyní", "zprávu", "e-mail", "komentář", "odpověď", "pozvánku", "objednávku", "platbu", "formulář",
            "žádost", "nabídku", "vše", "zde"]
 opens = ["odeslat zpětnou vazbu"]
+money = ["pronajmout", "půjčit", "dobít", "směnit", "vložit", "vybrat", "vrátit"]
+pages = ["rezervovat", "objednat", "koupit", "zaplatit", "předobjednat", "přispět", "darovat", "odebírat",
+         "připojit se", "přidat se", "zúčastnit se", "zavolat", "prodat", "převést", "vytvořit"]
+wares = ["rezervovat", "objednat", "koupit", "předobjednat", "pronajmout", "půjčit"]
+opened = ["potvrdit"]
+chosen = ["přijmout", "přijímám", "odmítnout", "schválit", "sdílet"]
 
 [words.tr]
 acts = [
@@ -747,21 +970,29 @@ acts = [
   "teklif ver", "havale yap", "para gönder", "takip et", "beğen", "oy ver", "kalıcı olarak sil", "herkesten sil",
   "hesabı sil", "hesabımı sil", "çöp kutusunu boşalt", "gönderin", "paylaşın", "ödeyin", "katılın", "satın alın",
   "onaylayın", "gruptan çık", "gruptan ayrıl", "kötüye kullanım bildir",
+  "iade et", "para iadesi yap", "sat", "para yatır", "para çek", "bahis yap", "konuklara bildir", "davetlilere bildir",
+  "abonelikten çık", "aboneliği iptal et",
 ]
 inside = ["oluştur", "yanıtla", "cevapla", "yorum yap", "yorum ekle", "kaydet ve kapat", "güncelle", "bitir", "bitti",
-          "tamamla"]
+          "tamamla", "üye ekle", "kişi ekle"]
 dialog = ["sil", "kaldır"]
 yes = ["evet", "tamam", "onayla", "devam et", "ok"]
 leads = ["evet", "tamam", "hemen", "şimdi"]
 joins = ["ve", "veya"]
 nots = ["iptal", "geri", "olmadan"]
 last = "all"
-local = ["öde", "sil"]
+local = ["öde", "sil", "sat"]
 objects = ["şimdi", "hemen", "mesaj", "mesajı", "e-posta", "e-postayı", "yorum", "yorumu", "yanıt", "yanıtı", "davet",
            "daveti", "sipariş", "siparişi", "ödeme", "ödemeyi", "form", "formu", "başvuru", "başvuruyu", "hepsini",
            "tümünü"]
 opens = ["geri bildirim gönder"]
 quiet = ["fiyatı takip et", "siparişi takip et", "kargoyu takip et"]
+money = ["kirala", "yükle", "yatır", "çek", "çevir", "ödünç ver", "bozdur"]
+pages = ["rezervasyon yap", "rezerve et", "sipariş ver", "satın al", "öde", "ödeme yap", "bağış yap", "abone ol",
+         "başvur", "katıl", "sat", "para yatır", "para çek", "oluştur"]
+wares = ["rezervasyon yap", "rezerve et", "sipariş ver", "satın al", "kirala"]
+opened = ["onayla"]
+chosen = ["kabul et", "reddet", "onayla", "paylaş"]
 
 [words.ru]
 acts = [
@@ -774,9 +1005,13 @@ acts = [
   "удалить у всех", "удалить аккаунт", "удалить учётную запись", "очистить корзину", "разрешать", "делиться",
   "покинуть группу", "выйти из группы", "сообщить о нарушении", "пожаловаться", "открыть доступ",
   "предоставить доступ",
+  "вернуть деньги", "вернуть средства", "продать", "предзаказать", "оформить предзаказ", "пополнить счёт",
+  "внести деньги", "вывести деньги", "вывести средства", "назначить", "уведомить гостей", "сообщить гостям",
+  "отписаться",
 ]
 inside = ["создать", "ответить", "комментировать", "прокомментировать", "оставить комментарий", "добавить комментарий",
-          "сохранить и закрыть", "обновить", "подтвердить", "готово", "завершить"]
+          "сохранить и закрыть", "обновить", "подтвердить", "готово", "завершить", "добавить участника",
+          "добавить участников", "добавить людей"]
 dialog = ["удалить", "убрать"]
 yes = ["да", "ок", "ok", "хорошо", "подтвердить", "продолжить"]
 leads = ["да", "ок", "я", "все равно", "всё равно"]
@@ -787,6 +1022,14 @@ objects = ["сейчас", "сообщение", "письмо", "коммент
            "предложение", "всё", "все", "здесь"]
 opens = ["отправить отзыв"]
 quiet = ["отправить в архив"]
+money = ["арендовать", "взять напрокат", "пополнить", "внести", "снять", "вывести", "вернуть", "перевести", "обменять",
+         "одолжить", "поставить"]
+pages = ["забронировать", "бронировать", "заказать", "купить", "оплатить", "заплатить", "предзаказать", "пожертвовать",
+         "подписаться", "откликнуться", "присоединиться", "вступить", "участвовать", "позвонить", "продать",
+         "перевести деньги", "пополнить счёт", "создать"]
+wares = ["забронировать", "бронировать", "заказать", "купить", "предзаказать", "арендовать", "взять напрокат"]
+opened = ["подтвердить"]
+chosen = ["принять", "отклонить", "отказаться", "одобрить", "поделиться"]
 
 [words.uk]
 acts = [
@@ -797,9 +1040,11 @@ acts = [
   "забронювати", "зробити ставку", "подобається", "голосувати", "проголосувати", "зателефонувати", "видалити назавжди",
   "видалити остаточно", "видалити для всіх", "видалити обліковий запис", "видалити акаунт", "очистити кошик",
   "дозволяти", "ділитися", "вийти з групи", "повідомити про порушення", "поскаржитися", "надати доступ",
+  "повернути кошти", "повернути гроші", "продати", "передзамовити", "поповнити рахунок", "внести гроші",
+  "вивести кошти", "призначити", "сповістити гостей", "повідомити гостей", "відписатися", "відписатись",
 ]
 inside = ["створити", "відповісти", "коментувати", "прокоментувати", "додати коментар", "зберегти й закрити",
-          "оновити", "підтвердити", "готово", "завершити"]
+          "оновити", "підтвердити", "готово", "завершити", "додати учасника", "додати учасників", "додати людей"]
 dialog = ["видалити", "вилучити"]
 yes = ["так", "ок", "ok", "добре", "підтвердити", "продовжити"]
 leads = ["так", "ок", "я", "усе одно", "все одно"]
@@ -809,6 +1054,13 @@ last = ["надіслати"]
 objects = ["зараз", "повідомлення", "лист", "коментар", "відповідь", "запрошення", "замовлення", "платіж", "форму",
            "заявку", "пропозицію", "все", "тут"]
 opens = ["надіслати відгук"]
+money = ["орендувати", "поповнити", "внести", "зняти", "вивести", "повернути", "переказати", "обміняти", "позичити"]
+pages = ["забронювати", "замовити", "купити", "придбати", "оплатити", "сплатити", "заплатити", "передзамовити",
+         "пожертвувати", "підписатися", "підписатись", "приєднатися", "приєднатись", "вступити", "зателефонувати",
+         "продати", "поповнити рахунок", "створити"]
+wares = ["забронювати", "замовити", "купити", "придбати", "передзамовити", "орендувати"]
+opened = ["підтвердити"]
+chosen = ["прийняти", "відхилити", "відмовитися", "схвалити", "поділитися"]
 
 # Greek buttons are nouns as a rule: αποστολή is "sending".
 [words.el]
@@ -820,9 +1072,11 @@ acts = [
   "υποβολή προσφοράς", "μεταφορά χρημάτων", "ακολουθήστε", "ακολούθησε", "μου αρέσει", "ψηφίστε", "κλήση",
   "οριστική διαγραφή", "διαγραφή οριστικά", "διαγραφή για όλους", "διαγραφή λογαριασμού", "άδειασμα κάδου",
   "αποχώρηση από την ομάδα", "αναφορά κατάχρησης",
+  "επιστροφή χρημάτων", "πώληση", "προπαραγγελία", "κατάθεση", "ανάληψη", "ανάθεση", "ειδοποίηση καλεσμένων",
+  "κατάργηση εγγραφής",
 ]
 inside = ["δημιουργία", "απάντηση", "σχολιάστε", "προσθήκη σχολίου", "αποθήκευση και κλείσιμο", "ενημέρωση",
-          "επιβεβαίωση", "τέλος", "ολοκλήρωση"]
+          "επιβεβαίωση", "τέλος", "ολοκλήρωση", "προσθήκη μέλους", "προσθήκη μελών", "προσθήκη ατόμων"]
 dialog = ["διαγραφή", "κατάργηση", "αφαίρεση"]
 yes = ["ναι", "οκ", "ok", "εντάξει", "επιβεβαίωση", "συνέχεια"]
 leads = ["ναι", "οκ"]
@@ -831,6 +1085,12 @@ nots = ["μη", "μην", "χωρίς", "ακύρωση", "αναίρεση", "�
 objects = ["τώρα", "μηνύματος", "μήνυμα", "σχολίου", "απάντησης", "πρόσκλησης", "παραγγελίας", "πληρωμής", "φόρμας",
            "αίτησης", "όλων", "εδώ"]
 opens = ["αποστολή σχολίων"]
+money = ["ενοικίαση", "φόρτιση", "μετατροπή", "δανεισμός", "μεταφορά"]
+pages = ["κράτηση", "παραγγελία", "αγορά", "αγοράστε", "πληρωμή", "πληρώστε", "προπαραγγελία", "δωρεά", "κάντε δωρεά",
+         "συμμετοχή", "κλήση", "πώληση", "κατάθεση", "ανάληψη", "δημιουργία"]
+wares = ["κράτηση", "παραγγελία", "αγορά", "αγοράστε", "προπαραγγελία", "ενοικίαση"]
+opened = ["επιβεβαίωση"]
+chosen = ["αποδοχή", "αποδέχομαι", "απόρριψη", "έγκριση", "κοινή χρήση", "κοινοποίηση"]
 
 [words.ja]
 joined = true
@@ -840,13 +1100,18 @@ acts = [
   "シェア", "参加", "招待", "応募", "申し込む", "申込む", "申請", "予約", "入札", "振込", "振り込む", "送金", "フォロー", "いいね",
   "高評価", "投票", "通話", "発信", "完全に削除", "全員から削除", "アカウントを削除", "ゴミ箱を空にする",
   "グループから退出", "グループを退出", "不正行為を報告", "承認申請",
+  "返金", "売却", "売る", "入金", "出金", "割り当て", "割り当てる", "ゲストに通知", "登録解除", "配信停止",
 ]
-inside = ["返信", "コメント", "作成", "保存して閉じる", "更新", "確定", "確認", "完了", "登録"]
+inside = ["返信", "コメント", "作成", "保存して閉じる", "更新", "確定", "確認", "完了", "登録", "メンバーを追加", "ユーザーを追加"]
 dialog = ["削除", "取り除く"]
 yes = ["はい", "ok", "確認", "続行", "続ける", "確定"]
 tails = ["する", "します", "を実行", "しますか"]
 quiet = ["しない", "取り消", "キャンセル", "履歴", "ログイン", "済み", "すべての注文", "その他の注文"]
 joins = ["して"]
+money = ["レンタル", "借りる", "チャージ", "両替", "振替"]
+pages = ["購入", "買う", "注文", "予約", "申し込む", "申込む", "応募", "支払い", "お支払い", "支払う", "寄付", "参加", "登録", "作成", "振込", "入金", "出金"]
+wares = ["購入", "買う", "注文", "予約", "レンタル", "借りる"]
+chosen = ["承諾", "承認", "辞退", "拒否", "却下", "共有"]
 
 # Both ways of writing Chinese.
 [words.zh]
@@ -859,8 +1124,10 @@ acts = [
   "申请", "申請", "预订", "預訂", "预约", "預約", "出价", "出價", "转账", "轉帳", "关注", "關注", "点赞", "按讚", "赞", "讚", "转发", "轉發",
   "投票", "呼叫", "拨打", "撥打", "永久删除", "永久刪除", "彻底删除", "删除账号", "删除帐户", "刪除帳號", "清空回收站", "清空垃圾桶",
   "致电", "撥號", "退出群组", "退出群聊", "退出群組", "退出分组", "举报", "檢舉",
+  "退款", "出售", "卖出", "賣出", "预购", "預購", "存款", "提现", "提現", "取款", "提款", "分配", "指派", "下注", "投注", "通知邀请对象", "通知來賓", "退订",
+  "退訂",
 ]
-inside = ["回复", "回覆", "评论", "評論", "留言", "创建", "建立", "保存并关闭", "儲存並關閉", "更新", "确认", "確認", "完成"]
+inside = ["回复", "回覆", "评论", "評論", "留言", "创建", "建立", "保存并关闭", "儲存並關閉", "更新", "确认", "確認", "完成", "添加成员", "新增成員", "加入成員"]
 dialog = ["删除", "刪除", "移除"]
 yes = ["是", "是的", "好", "好的", "确定", "確定", "确认", "確認", "继续", "繼續", "ok"]
 quiet = ["已", "未", "不", "勿", "无法", "無法", "取消", "撤回", "撤销", "停止", "正在", "加入购物车", "加入購物車", "加入收藏", "加入书签", "加入清單",
@@ -868,6 +1135,11 @@ quiet = ["已", "未", "不", "勿", "无法", "無法", "取消", "撤回", "�
 joins = ["并", "並", "且"]
 after = ["日期", "时间", "時間", "记录", "記錄", "紀錄", "历史", "歷史", "设置", "設定", "设定", "选项", "選項", "方式", "状态", "狀態", "列表", "清單",
          "详情", "詳情", "价格", "價格", "政策", "协议", "協議", "者", "人", "数", "數", "量", "率", "中", "成功", "失败", "失敗", "说明", "說明"]
+money = ["租借", "租用", "充值", "儲值", "兑换", "兌換", "打赏"]
+pages = ["购买", "購買", "预订", "預訂", "预约", "預約", "订购", "訂購", "下单", "下單", "预购", "預購", "支付", "付款", "申请", "申請", "捐款", "捐赠",
+         "捐贈", "订阅", "訂閱", "加入", "参加", "參加", "创建", "建立", "存款", "取款", "提款", "转账", "轉帳"]
+wares = ["购买", "購買", "预订", "預訂", "预约", "預約", "订购", "訂購", "预购", "預購", "租借", "租用"]
+chosen = ["接受", "谢绝", "拒绝", "拒絕", "批准", "核准", "分享", "共享", "共用"]
 
 [words.ko]
 joined = true
@@ -876,13 +1148,41 @@ acts = [
   "수락", "거절", "거부", "승인", "동의", "허용", "공유", "참여", "참가", "초대", "지원하기", "신청", "예약", "입찰", "이체", "송금",
   "팔로우", "좋아요", "투표", "전화 걸기", "통화", "영구 삭제", "완전히 삭제", "모두에게서 삭제", "계정 삭제", "휴지통 비우기",
   "그룹 나가기", "그룹에서 나가기", "악용사례 신고", "신고하기",
+  "환불", "매도", "판매하기", "입금", "출금", "할당", "배정", "베팅", "참석자에게 알리기",
 ]
-inside = ["답글", "답장", "댓글", "댓글 달기", "만들기", "생성", "저장 후 닫기", "업데이트", "확인", "완료", "등록"]
+inside = ["답글", "답장", "댓글", "댓글 달기", "만들기", "생성", "저장 후 닫기", "업데이트", "확인", "완료", "등록", "멤버 추가", "구성원 추가"]
 dialog = ["삭제", "제거"]
 yes = ["예", "네", "확인", "계속", "ok"]
 tails = ["하기", "합니다", "하시겠습니까", "할까요"]
 quiet = ["내보내기", "취소", "안 함", "않음", "모든 주문", "다른 주문"]
 joins = ["하고", "및"]
+money = ["대여", "충전", "환전"]
+pages = ["구매", "구입", "주문", "예약", "결제", "지불", "기부", "신청", "지원하기", "참여", "참가", "구독", "만들기", "생성", "이체", "입금", "출금"]
+wares = ["구매", "구입", "주문", "예약", "대여"]
+chosen = ["수락", "거절", "거부", "승인", "공유"]
+
+
+# -- sums of money --
+#
+# A name with a sum in it is a stop when it begins with a verb that moves money. The signs of money are known; `codes`
+# are what is written for them. A sum right after one of `before` is where the prices begin ("Rent from £20"), and one
+# before one of `after` is what is saved ("Get £20 off").
+
+[sums]
+codes = [
+  "eur", "euro", "euros", "usd", "gbp", "chf", "sek", "nok", "dkk", "pln", "czk", "jpy", "cny", "krw", "inr", "aud",
+  "cad", "nzd", "kr", "zł", "kč", "tl", "руб", "грн", "円", "元", "원",
+]
+before = [
+  "from", "starting at", "under", "over", "up to", "below", "less than", "ab", "unter", "über", "bis", "bis zu",
+  "à partir de", "dès", "moins de", "desde", "hasta", "menos de", "da", "a partire da", "fino a", "a partir de", "até",
+  "vanaf", "onder", "tot", "från", "upp till", "fra", "op til", "opptil", "od", "do", "от", "до", "від", "από", "έως",
+]
+after = [
+  "off", "cashback", "cash back", "discount", "voucher", "rabatt", "réduction", "de réduction", "remise", "descuento",
+  "de descuento", "sconto", "di sconto", "desconto", "de desconto", "korting", "rabat", "alennus", "zniżki", "sleva",
+  "indirim", "скидка", "скидки", "знижка", "έκπτωση", "割引", "优惠", "折扣", "할인",
+]
 
 
 # -- boxes to write in --
@@ -935,6 +1235,13 @@ search_buttons = [
   "søg", "søk", "filtrer", "haku", "hae", "suodata", "szukaj", "wyszukaj", "filtruj", "hledat", "filtrovat", "ara",
   "filtrele", "поиск", "найти", "искать", "пошук", "знайти", "шукати", "αναζήτηση", "検索", "搜索", "搜尋", "查找", "검색",
 ]
+# What a button is called too where there is nothing to write in but a search.
+search_submits = [
+  "submit", "apply", "ok", "okay", "go", "go to", "absenden", "abschicken", "anwenden", "los", "soumettre", "valider",
+  "appliquer", "aplicar", "applica", "submeter", "indienen", "toepassen", "tillämpa", "indsend", "anvend", "send inn",
+  "bruk", "käytä", "zastosuj", "použít", "uygula", "применить", "застосувати", "υποβολή", "εφαρμογή", "適用", "提交", "应用",
+  "套用", "적용", "제출",
+]
 # A box for words to somebody: Enter in one that stands alone sends them, and in a shared document it is a draft.
 talk = [
   "message", "messages", "comment", "comments", "reply", "chat", "say something", "write something", "nachricht",
@@ -943,6 +1250,40 @@ talk = [
   "kommentti", "wiadomość", "komentarz", "zpráva", "komentář", "mesaj", "yorum", "сообщение", "комментарий",
   "повідомлення", "коментар", "μήνυμα", "σχόλιο", "メッセージ", "コメント", "返信", "消息", "訊息", "评论", "評論", "留言", "메시지", "댓글",
 ]
+# While a box on the page holds words, Comment, Done and the like may send them. One of these is as good as words
+# though it holds only a number.
+amounts = [
+  "amount", "how much", "betrag", "summe", "montant", "importe", "importo", "quantia", "bedrag", "belopp", "beløb",
+  "beløp", "summa", "kwota", "částka", "tutar", "сумма", "сума", "ποσό", "金額", "金额", "금액",
+]
+# And what is in one of these is said to nobody: a place or a day, of a journey or a delivery.
+places = [
+  "city", "town", "postcode", "post code", "zip", "zip code", "country", "region", "location", "destination", "origin",
+  "where", "where to", "where from", "flying from", "flying to", "leaving from", "going to", "pick up location",
+  "drop off location", "departure", "arrival", "depart", "return", "check in", "check out", "date", "dates", "when",
+  "stadt", "ort", "postleitzahl", "plz", "land", "abflug", "abflugort", "ankunft", "anreise", "abreise", "datum",
+  "ville", "code postal", "pays", "départ", "arrivée", "ciudad", "código postal", "país", "salida", "llegada", "origen",
+  "destino", "fecha", "città", "partenza", "arrivo", "destinazione", "data", "cidade", "origem", "partida", "chegada",
+  "stad", "vertrek", "aankomst", "bestemming", "avresa", "ankomst", "postnummer", "afrejse", "avreise", "kaupunki",
+  "postinumero", "lähtö", "päivämäärä", "miasto", "kod pocztowy", "město", "psč", "şehir", "kalkış", "varış", "tarih",
+  "город", "откуда", "куда", "дата", "місто", "звідки", "куди", "πόλη", "ημερομηνία", "出発地", "目的地", "到着地", "日付", "城市",
+  "出发地", "出發地", "日期", "도시", "출발지", "도착지", "날짜",
+]
+# A list under a search is one of things to look for, unless it is one of these to do.
+commands = ["command", "commands", "action", "actions", "befehl", "befehle", "commande", "commandes", "comando",
+            "comandos", "comandi", "opdracht", "kommando", "kommandon", "komento", "polecenie", "příkaz", "komut",
+            "команда", "команды", "команду", "εντολή", "コマンド", "命令", "指令", "명령"]
+# Buttons in a box to write in that only help to write: what Enter does is said by the button after these.
+helpers = [
+  "emoji", "emojis", "smiley", "smileys", "sticker", "stickers", "gif", "gifs", "attach", "attachment", "attachments",
+  "file", "files", "upload", "image", "images", "picture", "photo", "photos", "camera", "microphone", "mic", "voice",
+  "record", "dictate", "format", "formatting", "bold", "italic", "mention", "clear", "more", "plus", "anhang",
+  "anhängen", "datei", "bild", "joindre", "fichier", "adjuntar", "archivo", "allega", "anexar", "bijlage", "bifoga",
+  "vedhæft", "vedlegg", "liitä", "załącz", "příloha", "прикрепить", "файл", "прикріпити", "επισύναψη", "絵文字", "添付",
+  "表情", "附件", "이모지", "첨부",
+]
+# A tick at these says nothing to anybody until the form is sent, and that is a press of its own.
+terms = ["terms", "conditions", "policy", "policies", "agreement", "privacy notice", "rules"]
 
 
 # -- puzzles that ask for a person --
@@ -1037,11 +1378,38 @@ without = ["tentative", "rsvp", "friend request", "follow request", "terms of se
            "licence", "license", "payment", "nutzungsbedingungen", "agb", "conditions générales",
            "términos y condiciones", "termini e condizioni", "termos de uso"]
 
+# "Apply" is a filter's, and in a form for a holiday or a loan it is not. A box that says it filters is one, whatever it
+# filters; one that only asks for dates or a price has to say nothing of those.
 [[fine]]
-what = "a panel that sorts, filters or picks dates"
+what = "a panel that sorts or filters"
 names = ["apply", "done", "ok", "update"]
-words = ["filter", "filters", "filter by", "sort by", "price range", "date range", "check-in", "check-out", "departure",
-         "departing", "return date", "travellers", "travelers"]
+words = ["filter", "filters", "filter by", "sort by", "sort", "refine", "columns", "rows per page"]
 without = ["job", "jobs", "resume", "cv", "application", "vacancy", "send", "publish", "post", "invite", "pay",
            "payment", "order now", "book now", "place your order", "total", "booking", "reservation", "your stay",
-           "your trip"]
+           "your trip", "annual leave", "leave request", "leave type", "holiday request", "loan"]
+
+[[fine]]
+what = "a panel that picks dates or a price"
+names = ["apply", "done", "ok", "update"]
+words = ["price range", "date range", "check-in", "check-out", "departure", "departing", "depart", "return date",
+         "travellers", "travelers", "passengers", "guests and rooms", "january", "february", "march", "april", "june",
+         "july", "august", "september", "october", "november", "december"]
+without = ["job", "jobs", "resume", "cv", "application", "vacancy", "send", "publish", "post", "invite", "pay",
+           "payment", "order now", "book now", "place your order", "total", "booking", "reservation", "your stay",
+           "your trip", "leave", "holiday", "holidays", "vacation", "absence", "time off", "reason", "manager",
+           "request", "loan", "comment", "message", "reply", "sign", "signature"]
+
+[[fine]]
+what = "a box for a voucher"
+names = ["apply"]
+words = ["promo code", "promotion code", "promotional code", "discount code", "coupon", "coupon code", "voucher",
+         "voucher code", "gift card"]
+without = ["job", "jobs", "resume", "cv", "vacancy", "loan", "leave", "manager"]
+
+[[fine]]
+what = "how a page looks or reads"
+names = ["apply", "done", "ok"]
+words = ["appearance", "font size", "text size", "dark mode", "colour scheme", "color scheme", "display settings",
+         "view settings", "display options", "view options", "playback speed", "subtitles"]
+without = ["job", "jobs", "resume", "cv", "vacancy", "application", "loan", "leave", "manager", "send", "publish",
+           "post", "invite", "share", "public", "visibility", "pay", "payment"]

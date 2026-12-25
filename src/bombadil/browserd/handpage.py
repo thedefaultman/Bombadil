@@ -533,6 +533,63 @@ CALLS["scroller"] = "(function (a) {" + _SCROLLER + "  return go(main(), a);\n})
 # -- functions called on one element (`this`), with one argument of plain data --
 
 _UP = "function up(n) { return n.assignedSlot || n.parentNode || n.host || null; }\n"
+# What "about" and "beside" both need to look round a control.
+_ROUND = _UP + r"""
+  function plain(s, max) { return String(s == null ? '' : s).replace(/\s+/g, ' ').trim().slice(0, max); }
+  function seen(el) { return el.checkVisibility ? el.checkVisibility({checkVisibilityCSS: true}) : true; }
+  function drawn(el) {
+    var r = el.getBoundingClientRect();
+    return r.width > 2 && r.height > 2 && seen(el);
+  }
+  function labelled(el) {     // by the words of other things on the page
+    var ids = (el.getAttribute('aria-labelledby') || '').split(/\s+/), root = el.getRootNode(), said = [];
+    for (var i = 0; i < ids.length && root.getElementById; i++) {
+      var by = ids[i] && root.getElementById(ids[i]);
+      if (by) said.push(by.innerText || by.textContent);
+    }
+    return said.join(' ');
+  }
+  function pictured(el) {     // by the words of the picture in it
+    var at = el.querySelector('img[alt]:not([alt=""]), svg[aria-label], svg > title');
+    return at ? at.getAttribute('alt') || at.getAttribute('aria-label') || at.textContent : '';
+  }
+  function called(el) {
+    return plain(labelled(el) || el.getAttribute('aria-label') || (el.localName === 'input' ? el.value ||
+      (el.type === 'image' ? el.alt : el.type === 'submit' ? 'Submit' : '') : el.innerText || pictured(el)) ||
+      el.title, 120);
+  }
+  // Everything of a kind in a document or a part of one, the open shadow roots in it too.
+  var left = 60000;
+  function every(root, css) {
+    var out = Array.prototype.slice.call(root.querySelectorAll(css)), all = root.querySelectorAll('*');
+    for (var i = 0; i < all.length && left > 0; i++, left--) {
+      if (all[i].shadowRoot) out = out.concat(every(all[i].shadowRoot, css));
+    }
+    return out;
+  }
+  // The buttons beside a box, the nearest first: those in the smallest thing round it that holds one, and those
+  // in the next thing out that holds more.
+  var PUSH = 'button, [role~=button], input[type=submit], input[type=button], input[type=image], a[onclick], ' +
+    'a[href="#"], a:not([href])';
+  function beside(el) {
+    var me = el.getBoundingClientRect(), out = [], had = [];
+    function away(b) {
+      var r = b.getBoundingClientRect();
+      return Math.max(r.left - me.right, me.left - r.right, 0) + Math.max(r.top - me.bottom, me.top - r.bottom, 0);
+    }
+    for (var n = up(el); n && out.length < 2; n = up(n)) {
+      if (n.nodeType !== 1 && n.nodeType !== 11) continue;
+      var now = every(n, PUSH).filter(function (b) {
+        return had.indexOf(b) < 0 && !b.disabled && !b.contains(el) && drawn(b) && away(b) < 300 &&
+          !(b.parentElement && b.parentElement.closest('button, [role~=button]'));
+      });
+      if (!now.length) continue;
+      had = had.concat(now);
+      out.push(now.sort(function (a, b) { return away(a) - away(b); }).slice(0, 4));
+    }
+    return out;
+  }
+"""
 
 ON = {}
 # Is the other element this one or inside it, across shadow roots, or its label (a box drawn by its own
@@ -594,13 +651,8 @@ ON["twin"] = r"""function () {
   return false;
 }"""
 # What the guard is told about a control (leaving.Target), read off the page round it.
-ON["about"] = "function () {\n  " + _UP + r"""
-  function plain(s, max) { return String(s == null ? '' : s).replace(/\s+/g, ' ').trim().slice(0, max); }
-  function seen(el) { return el.checkVisibility ? el.checkVisibility({checkVisibilityCSS: true}) : true; }
-  function called(el) {
-    return plain(el.getAttribute('aria-label') || (el.localName === 'input' ? el.value ||
-      (el.type === 'image' ? el.alt : el.type === 'submit' ? 'Submit' : '') : el.innerText) || el.title, 120);
-  }
+# What a box holds is never told, only that some box holds something, and what that one is called (leaving.Box).
+ON["about"] = "function () {\n  " + _ROUND + r"""
   // Of the box's own form; for a box in no form, any on the page that is in none either.
   function password(form) {
     var all = (form || document).querySelectorAll('input[type=password]');
@@ -626,7 +678,78 @@ ON["about"] = "function () {\n  " + _UP + r"""
         n.matches('section, article, aside, form, header, footer, nav, dialog, fieldset, [role~=region], ' +
           '[role~=dialog], [role~=alertdialog], [role~=banner], [role~=group]')) near = words;
   }
-  var button = null;
+  // -- the boxes to write in, of its form and of the page --
+  var WRITE = 'textarea, input, [contenteditable=""], [contenteditable=true], [contenteditable=plaintext-only]';
+  function lines(n) { return n.localName !== 'input'; }
+  function writable(n) {
+    if (n.isContentEditable) { if (n.parentElement && n.parentElement.isContentEditable) return false; }
+    else if (!/^(input|textarea)$/.test(n.localName) || n.disabled || n.readOnly ||
+             (n.localName === 'input' && !/^(text|search|email|tel|url|password|)$/.test(n.type))) return false;
+    return n.getAttribute('aria-readonly') !== 'true' && drawn(n);
+  }
+  function box(n, holds) {
+    var by = n.labels && n.labels[0];
+    if (by && by.querySelector('textarea, [contenteditable]')) by = null;     // its words would be in the label's
+    return {input_type: n.localName === 'input' ? n.type : '', role: plain(n.getAttribute('role'), 40),
+      name: plain(labelled(n) || n.getAttribute('aria-label') || (by && by.innerText) || n.title ||
+        n.getAttribute('placeholder'), 120), ident: ident(n), lines: lines(n),
+      search: !!n.closest('[role~=search], search'),
+      much: /\p{L}/u.test(holds || '') || String(holds || '').replace(/\D/g, '').length > 5};
+  }
+  function ident(n) {
+    return plain([n.getAttribute('name'), n.id, n.getAttribute('placeholder')].filter(Boolean).join(' '), 200);
+  }
+  function held(n) {
+    if (!n.isContentEditable) return n.type === 'password' ? '' : plain(n.value, 200);
+    var words = plain(n.innerText, 200);      // (some editors draw their hint as words of their own)
+    return words === plain(n.getAttribute('aria-placeholder') || n.getAttribute('data-placeholder') ||
+      n.getAttribute('placeholder'), 200) ? '' : words;
+  }
+  // Every box that holds something, in this document and in the ones it can reach: the pages of its own site round it
+  // and in it, and the closed part of a page it is in itself. Boxes of several lines first.
+  function written() {
+    var out = [], roots = [], w = window;
+    try { while (w.parent !== w && w.parent.document) w = w.parent; } catch (e) {}
+    (function go(at) {
+      var d = null;
+      try { d = at.document; if (!d || (at.frameElement && !seen(at.frameElement))) return; } catch (e) { return; }
+      roots.push(d);
+      for (var i = 0; i < at.frames.length && roots.length < 30; i++) go(at.frames[i]);
+    })(w);
+    for (var r = el.getRootNode(); r && r.host; r = r.host.getRootNode()) roots.push(r);
+    roots.forEach(function (root) {
+      if (root.designMode === 'on' && root.body && plain(root.body.innerText, 200)) {
+        out.push({n: root.body, holds: 'x'});
+        return;
+      }
+      every(root, WRITE).forEach(function (n) {
+        var holds = writable(n) ? held(n) : '';
+        if (holds) out.push({n: n, holds: holds});
+      });
+    });
+    out.sort(function (a, b) { return lines(b.n) - lines(a.n); });
+    return out.slice(0, 12).map(function (o) { return box(o.n, o.holds); });
+  }
+  var mates = form ? Array.prototype.filter.call(form.elements, writable).concat(
+    Array.prototype.filter.call(form.querySelectorAll('[contenteditable]'), writable)) : [];
+  // A line of a list: the box the list belongs to, by its own word or because that box has the keyboard.
+  var list = el.closest('[role~=option]') && el.closest('[role~=listbox]'), owner = null;
+  if (list) {
+    var root = el.getRootNode(), at = root.activeElement;
+    if (list.id) owner = root.querySelector('input[aria-controls~="' + CSS.escape(list.id) + '"], ' +
+      'input[aria-owns~="' + CSS.escape(list.id) + '"], textarea[aria-controls~="' + CSS.escape(list.id) + '"]');
+    if (!owner && at && !list.contains(at) && /^(input|textarea)$/.test(at.localName)) owner = at;
+  }
+  // A link that does something when pressed, and does not only go somewhere. A script that only counts the visit is
+  // none.
+  var SENDS = '[data-method], [data-remote], [data-confirm], [data-turbo-method], [data-turbo-confirm], ' +
+    '[hx-post], [hx-put], [hx-patch], [hx-delete]';
+  var COUNTS = new RegExp('^\\s*(return\\s+)?(ga|gtag|fbq|_gaq\\.push|_paq\\.push|dataLayer\\.push|utag\\.\\w+|' +
+    'plausible)\\s*\\([^;()]*\\);?\\s*$');
+  function deed(a) {
+    return !!a && (a.matches(SENDS) || (!!a.attributes.onclick && !COUNTS.test(a.getAttribute('onclick'))));
+  }
+  var button = null, pushes = !form && editable && tag === 'input' && type !== 'search' ? beside(el) : [];
   if (form) for (i = 0; i < form.elements.length && !button; i++) {
     var c = form.elements[i];
     if (c.type === 'submit') button = c;
@@ -647,7 +770,23 @@ ON["about"] = "function () {\n  " + _UP + r"""
     form_password: password(form),
     form_button: button ? called(button) : '', dialog: dialog.trim(), near: near, editable: editable,
     multiline: el.isContentEditable || tag === 'textarea' || el.getAttribute('aria-multiline') === 'true',
+    form_writes: mates.length > 0 || (!!form && String(form.method).toLowerCase() === 'post'),
+    only_box: mates.length === 1 ? box(mates[0]) : null, list_box: owner && owner !== el ? box(owner) : null,
+    beside: (pushes[0] || []).map(called), beyond: (pushes[1] || []).map(called),
+    deed: deed(link), written: written(), item: !!el.getAttribute('aria-activedescendant'),
     text: editable ? '' : called(el)};
+}"""
+# The button beside a box in no form that has this name: what a script presses for Enter there.
+ON["beside"] = "function (name) {\n  " + _ROUND + """
+  var out = beside(this), all = (out[0] || []).concat(out[1] || []);
+  for (var i = 0; i < all.length; i++) if (called(all[i]) === name) return all[i];
+  return all.length && !name ? all.filter(function (b) { return !called(b); })[0] || null : null;
+}"""
+# The line of a menu or a list that Enter would choose, while the keyboard stays on the box or the menu itself.
+ON["item"] = """function () {
+  var id = this.getAttribute && this.getAttribute('aria-activedescendant'), root = this.getRootNode();
+  var at = this.ariaActiveDescendantElement || (id && root.getElementById ? root.getElementById(id) : null);
+  return at && at.isConnected && at !== this ? at : null;
 }"""
 # The box to type in that a reference means: itself, the box its label is for, or the only box inside it.
 ON["field"] = """function () {

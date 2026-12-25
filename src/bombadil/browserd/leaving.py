@@ -13,8 +13,15 @@ Why it is shaped this way:
 - A name is judged as a person reads it, not as it is spelled: capitals, accents, full-width letters, characters that
   draw as nothing, letters spaced out and letters borrowed from another alphabet are all folded away first (`_parts`).
 - A word counts where it is an act and not where it is a thing: at the start of a name or after a connector ("Save &
-  send"), not in "View post", "Post settings" or "Order history". A link is a way to somewhere, so for a link the whole
-  name has to be the act ("Pay now", "Accept invitation").
+  send"), not in "View post", "Post settings" or "Order history". What makes a thing of it has to end the name ("Post
+  status update" is an act), and says nothing on a button that sends what was written.
+- A link is a way to somewhere, so for a link the whole name has to be the act ("Accept invitation"), and an act that
+  begins on a page of its own ("Book now", "Pay my bill") is no stop there. A link with a script or a posted form behind
+  it is a button that was drawn as a link, and is judged as one.
+- A sum of money stops nothing by itself: what is found in a search is named by its price ("London to Rome £89"). With a
+  verb that moves money at the start of the name it does ("Refund £20").
+- What is only chosen (an option, a tick, a radio button) sends nothing as a rule, so there the whole name has to be an
+  act, and fewer acts count.
 - Every language is tried on every page, because the language a page says it is in is only the page's word for it. The
   few words that mean something harmless in another language count only at home (`local` in the table).
 - It fails toward handing over. A button with no name that can be read is the person's, and so is every button while the
@@ -32,6 +39,7 @@ was careless or was talked into it.
 from __future__ import annotations
 
 import re
+import threading
 import tomllib
 import unicodedata
 from collections.abc import Iterable, Iterator
@@ -59,6 +67,18 @@ class Stop:
 
 
 @dataclass(frozen=True)
+class Box:
+    """A box to write in, other than the control that is judged: what it is for, and never its words."""
+    input_type: str = ""
+    role: str = ""                              # as the page writes it
+    name: str = ""                              # its label
+    ident: str = ""                             # "name id placeholder"
+    search: bool = False                        # it stands in a part of the page that is there to search
+    lines: bool = False                         # it takes several lines
+    much: bool = False                          # what it holds is more than a number or a sign
+
+
+@dataclass(frozen=True)
 class Target:
     """What the hands read off the page about one control. Every word in it is the page's."""
     host: str = ""                              # of the frame the control is in, lower case, no port
@@ -78,11 +98,22 @@ class Target:
     form_method: str = ""                       # not used: a page that sends with a script says "get" as well
     form_password: bool = False                 # a password box is on screen with it
     form_button: str = ""                       # what the form's default button is called
+    form_writes: bool = False                   # the form has a box to write in, or it is one that is posted
+    only_box: Box | None = None                 # the box to write in of its form, when that has only one
+    beside: tuple[str, ...] = ()                # the buttons beside a box that is in no form, the nearest first
+    beyond: tuple[str, ...] = ()                # and those round them
+    list_box: Box | None = None                 # the box whose list this is a line of
+    deed: bool = False                          # a link with a script or a posted form behind it
     dialog: str = ""                            # the words of the dialog it is in
     near: str = ""                              # the words of the box round it
     editable: bool = False
     multiline: bool = False
-    typed: bool = False                         # the hands have written in a multi-line box of this document
+    typed: bool = False                         # the hands have written in this document, or a box in it holds words
+
+
+def much(text: str) -> bool:
+    """Whether what is in a box is more than a number or a sign: a quantity is not something said to anybody."""
+    return any(ch.isalpha() for ch in text) or sum(ch.isdigit() for ch in text) > 5
 
 
 # -- a name as it is read --
@@ -254,9 +285,16 @@ class _Said:
 @dataclass(frozen=True)
 class _Where:
     """Which words of a language count for this control."""
-    inside: bool = False       # in a form or a dialog, or the hands have written in the page
+    inside: bool = False       # in a form or a dialog, or something is written in the page
     dialog: bool = False
     lang: str = ""
+    writes: bool = False       # it sends what was written: a word after an act makes no thing of it there
+    page: bool = False         # it is a link to a page
+
+
+# What stands before a thing that an act is done to: "Post a status" is an act, "Order delivery history" is a thing.
+_ITS = frozenset(("a", "an", "the", "my", "your", "our", "this", "that", "these", "those", "new"))
+_OF = frozenset(("of", "by", "for", "from", "in"))
 
 
 class _Words:
@@ -276,8 +314,10 @@ class _Words:
         self.yes, self.leads, self.quiet = (_Phrases(phrases(k)) for k in ("yes", "leads", "quiet"))
         self.opens, self.objects = _Phrases(phrases("opens")), _Phrases(phrases("objects"))
         self.numbered = frozenset(_phrase(p[:-1]) for p in spec.get("quiet", ()) if p.endswith("#"))
-        self.after, self.about, self.nots = (frozenset(w for p in phrases(k) for w in p)
-                                             for k in ("after", "about", "nots"))
+        self.after, self.about, self.turns, self.nots = (frozenset(w for p in phrases(k) for w in p)
+                                                         for k in ("after", "about", "turns", "nots"))
+        self.pages, self.wares, self.chosen = (frozenset(phrases(k)) for k in ("pages", "wares", "chosen"))
+        self.opened, self.money = _Phrases(phrases("opened")), _Phrases(phrases("money"))
         self.things, self.local = frozenset(phrases("things")), frozenset(phrases("local"))
         last = spec.get("last", ())
         self.all_last = last == "all"
@@ -290,19 +330,21 @@ class _Words:
         return p not in self.local or not where.lang or where.lang in self.codes
 
     def _hits(self, words: Phrase, i: int, where: _Where) -> Iterator[Phrase]:
-        for group, on in ((self.acts, True), (self.inside, where.inside), (self.dialog, where.dialog)):
+        for group, on in ((self.acts, True), (self.inside, where.inside), (self.dialog, where.dialog),
+                          (self.opened, where.page)):
             if on:
                 for p in group.at(words, i):
                     if self._here(p, where):
                         yield p
 
-    def is_quiet(self, words: Phrase, i: int, p: Phrase, inside: bool) -> int:
-        """How many words from i on only look like the act p: a thing it names, or another word that begins like it."""
-        return max(lang._is_quiet(words, i, p, inside) for lang in (self, *self.kin.get(p, ())))
+    def is_quiet(self, words: Phrase, i: int, p: Phrase, where: _Where, prose: bool = False) -> int:
+        """How many words from i on only look like the act p: a thing it names, or another word that begins like it.
+        In `prose`, the words of a box and not a name, nobody knows where the thing ends."""
+        return max(lang._is_quiet(words, i, p, where, prose) for lang in (self, *self.kin.get(p, ())))
 
-    def _is_quiet(self, words: Phrase, i: int, p: Phrase, inside: bool) -> int:
+    def _is_quiet(self, words: Phrase, i: int, p: Phrase, where: _Where, prose: bool) -> int:
         n = self.quiet.longest(words, i)
-        if not inside:
+        if not where.inside:
             n = max(n, self.opens.longest(words, i))
         if n >= len(p):
             return n
@@ -311,9 +353,23 @@ class _Words:
             return 0
         if p in self.numbered and all(w.isdigit() or w in ("of", "nr", "no") for w in rest):
             return len(p) + len(rest)
-        if rest[0] in self.after or (p in self.things and (rest[0] in self.about or rest[-1] in self.after)):
+        if rest[0] in self.turns:
             return len(p) + 1
-        return 0
+        if prose:
+            return (len(p) + 1) * (rest[0] in self.after or (p in self.things and rest[0] in self.about))
+        return 0 if where.writes else (len(p) + 1) * self._is_thing(p, rest)
+
+    def _is_thing(self, p: Phrase, rest: Phrase) -> bool:
+        """Whether what is after an act, to the end of the name, makes a thing of it: "Order history", "Post title"."""
+        rest = rest[:rest.index(AND)] if AND in rest else rest
+        while rest and rest[-1].isdigit():
+            rest = rest[:-1]
+        if p not in self.things:
+            return len(rest) == 1 and rest[0] in self.after
+        of = next((i for i, w in enumerate(rest) if i and w in _OF), len(rest))     # "Order details for 113-2233"
+        rest = rest[:of]
+        return bool(rest) and (all(w in self.after or w in self.about for w in rest)
+                               or (rest[-1] in self.after and _ITS.isdisjoint(rest)))
 
     def _is_turned(self, before: Phrase, p: Phrase) -> bool:
         """Whether the words before an act turn it round ("Undo send", "How to pay")."""
@@ -335,7 +391,7 @@ class _Words:
                     if p in skip:
                         step = max(step, len(p))
                         continue
-                    quiet = self.is_quiet(words, i, p, where.inside)
+                    quiet = self.is_quiet(words, i, p, where)
                     if not quiet:
                         return p
                     step = max(step, quiet)
@@ -362,16 +418,19 @@ class _Words:
         return None
 
     def whole(self, parts: Parts, where: _Where, skip) -> Phrase | None:
-        """The act that the whole name is, alone or with what it is done to, and nothing else: the rule for a link."""
-        words, found, i = self._and(_flat(parts)), None, 0
+        """The act that the whole name is, alone or with what it is done to, and nothing else: the rule for a link and
+        for what is chosen. On a link to a page the acts that only begin there are none."""
+        words, found, any_, i = self._and(_flat(parts)), None, False, 0
         while i < len(words):
-            n = self.objects.longest(words, i) if found or self.all_last else 0
+            n = self.objects.longest(words, i) if any_ or self.all_last else 0
             if not n:
                 p = next(self._hits(words, i, where), None)
                 if p is not None:
-                    if self.is_quiet(words, i, p, where.inside) or p in skip:
+                    if self.is_quiet(words, i, p, where) or p in skip:
                         return None
-                    found, n = found or p, len(p)
+                    any_, n = True, len(p)
+                    if not (where.page and p in self.pages):
+                        found = found or p
             if not n:
                 word = words[i]
                 n = 1 if word == AND or word == MONEY or word.isdigit() else self.leads.longest(words, i)
@@ -379,6 +438,21 @@ class _Words:
                 return None
             i += n
         return found
+
+    def moves_money(self, parts: Parts, where: _Where) -> bool:
+        """Whether a name with a sum in it begins with a verb that moves it ("Refund £20"), or ends with one where that
+        is the way of the language. In a list of offers a link is called by the price, so what a shop does does not
+        count there."""
+        words, i = self._and(_flat(parts)), 0
+        while i < len(words) and (words[i] == AND or self.leads.longest(words, i)):
+            i += self.leads.longest(words, i) or 1
+        ends = range(max(i + 1, len(words) - 4), len(words)) if self.all_last else ()
+        for at in (*range(min(i + 1, len(words))), *ends):          # (a lead may be one itself: "Confirm £5")
+            for p in (*self.money.at(words, at), *self.acts.at(words, at)):
+                if ((at <= i or at + len(p) == len(words)) and self._here(p, where)
+                        and not (where.page and p in self.wares) and not self.quiet.longest(words, at)):
+                    return True
+        return False
 
     def says_yes(self, parts: Parts) -> Phrase | None:
         """The word that answers a question with yes, when that is what the name is."""
@@ -416,7 +490,10 @@ class _JoinedWords:
                 # One letter alone at the beginning is more often the beginning of another word.
                 first = one_of([a for a in acts if len(a) > 1] if spec.get("first") else [])
                 self._rules[inside, dialog] = (re.compile(f"({one_of(acts)})(?:{tails})?$"),
-                                               re.compile(f"({first})(?!{after})"))
+                                               re.compile(f"({first})(?!{after})"), re.compile(f"({first})"))
+        self.pages, self.wares, self.chosen = (frozenset((w,) for w in words(k)) for k in ("pages", "wares", "chosen"))
+        self.things: frozenset[Phrase] = frozenset()
+        self._money = re.compile(one_of(words("money")))
         self._yes = re.compile(f"({one_of(words('yes'))})(?:{tails})?")
         self._quiet = re.compile(one_of(words("quiet")))
         # "送信して" is "send and", but "送信しています" is "sending".
@@ -428,15 +505,22 @@ class _JoinedWords:
             if not _IS_JOINED.search("".join(part)):
                 continue
             for name in self._joins.split("".join(part)):
-                ending, beginning = self._rules[where.inside, where.dialog]
-                m = ending.search(name) or beginning.match(name)
+                ending, beginning, always = self._rules[where.inside, where.dialog]
+                m = ending.search(name) or (always if where.writes else beginning).match(name)
                 if m and (m.group(1),) not in skip and not self._quiet.search(name) and (
-                        not whole or len(name) - len(m.group(1)) <= self.MORE):
+                        not whole or len(name) - len(m.group(1)) <= self.MORE) and not (
+                        where.page and (m.group(1),) in self.pages):
                     return (m.group(1),)
         return None
 
     def whole(self, parts: Parts, where: _Where, skip) -> Phrase | None:
         return self.act(parts, where, skip, whole=True)
+
+    def moves_money(self, parts: Parts, where: _Where) -> bool:
+        name = "".join(_flat(parts))
+        p = self.act(parts, replace(where, page=False), ())
+        m = None if self._quiet.search(name) else self._money.search(name)
+        return any(q and not (where.page and q in self.wares) for q in (p, (m.group(),) if m else None))
 
     def says_yes(self, parts: Parts) -> Phrase | None:
         m = self._yes.fullmatch("".join(parts[0])) if parts else None
@@ -472,7 +556,7 @@ class _Site:
         self.stays, self.boxes = _Names(spec.get("stays", ())), _Names(spec.get("boxes", ()))
         # The site's own words are read by the rules of English, so "Save settings" is as quiet there as anywhere.
         listed = [b for b in spec.get("buttons", ()) if not _IS_JOINED.search(b)]
-        about = {k: english[k] for k in ("quiet", "after", "leads", "joins", "nots") if k in english}
+        about = {k: english[k] for k in ("quiet", "after", "turns", "leads", "joins", "nots") if k in english}
         self.words = _Words(about | {"acts": listed}, frozenset())
         joined = [b for b in spec.get("buttons", ()) if _IS_JOINED.search(b)]
         self.joined = _JoinedWords({"acts": joined}, frozenset()) if joined else None
@@ -527,6 +611,8 @@ _BOXES = frozenset(("textbox", "searchbox", "combobox", "spinbutton", "listbox")
 _CHOICES = frozenset(("tab", "checkbox", "radio", "option", "menulistoption", "menuitemradio", "menuitemcheckbox",
                       "treeitem", "row", "cell", "gridcell", "columnheader", "rowheader", "labeltext", "slider",
                       "scrollbar", "splitter", "disclosuretriangle", "disclosuretrianglegrouped", "rootwebarea"))
+_TICKS = frozenset(("checkbox", "radio", "menuitemradio", "menuitemcheckbox"))
+_OPTIONS = frozenset(("option", "menulistoption"))
 _HEADERS = ("columnheader", "rowheader")
 _DIALOGS = ("dialog", "alertdialog")
 _NOTHING = ("", "none", "generic", "document", "rootwebarea")
@@ -566,8 +652,9 @@ class _Look:
             return "choice"
         if self.role == "link" or self.tag in ("a", "area"):
             href = str(t.href or "").strip().lower()
-            # A link to nowhere is a button that was written as one.
-            return "button" if not href or href.endswith("#") or href.startswith("javascript:") else "link"
+            # A link to nowhere is a button that was written as one, and so is one that a script or a form is behind.
+            nowhere = not href or href.endswith("#") or href.startswith("javascript:")
+            return "button" if nowhere or t.deed else "link"
         return "button" if self.tag == "button" else "other"
 
     @cached_property
@@ -597,6 +684,19 @@ class _Look:
     @cached_property
     def where(self) -> _Where:
         return _Where(bool(self.t.form or self.t.typed or self.in_dialog), self.in_dialog, self.lang)
+
+    @cached_property
+    def judged(self) -> _Where:
+        """The same, with what has to be worked out: whether a press sends what was written, and where a link goes. An
+        address that rings somebody up is not a page."""
+        asked = self.in_dialog and self._table._names_act(self.dialog, self)
+        return replace(self.where, writes=bool(asked or (self.t.submit and self.t.form_writes and not self.searches)),
+                       page=self.kind == "link" and str(self.t.href or "").strip().lower().startswith("http"))
+
+    @cached_property
+    def searches(self) -> bool:
+        """Whether its form is there to look for something: a search box, and nothing else to write in."""
+        return self.t.only_box is not None and self._table._looks_for(self.t.only_box)
 
     @cached_property
     def sites(self) -> tuple[list[_Site], list[_Site]]:
@@ -669,7 +769,12 @@ class Table:
         self._code_alone = frozenset(map(_phrase, boxes["code_alone"]))
         self._signin_paths = frozenset(boxes["signin_paths"])
         self._search, self._search_buttons = _Said(boxes["search"]), _Said(boxes["search_buttons"])
-        self._talk = _Said(boxes["talk"])
+        self._search_submits = frozenset(map(_phrase, boxes["search_submits"]))
+        self._talk, self._places, self._amounts = (_Said(boxes[k]) for k in ("talk", "places", "amounts"))
+        self._commands, self._helpers, self._terms = (_Said(boxes[k]) for k in ("commands", "helpers", "terms"))
+        sums = raw["sums"]
+        self._codes_of_money = frozenset(_phrase(c)[0] for c in sums["codes"])
+        self._prices, self._savings = (frozenset(map(_phrase, sums[k])) for k in ("before", "after"))
         self._puzzle_hosts = re.compile("|".join(map(_host_rule, puzzle["hosts"])))
         self._puzzle, self._puzzle_near = _Said(puzzle["words"]), _Said(puzzle["near"])
 
@@ -710,7 +815,8 @@ class Table:
         new_line = any(s.enter == "newline" and (not s.boxes or name in s.boxes) for s in look.easing)
         if t.multiline and not search:
             return None if new_line else Stop("leaving", ENTER)
-        stop = self._default_button(look)
+        named = any(name in s.boxes for s in look.easing if s.enter == "newline" and s.boxes)
+        stop = self._default_button(look) or (None if search or named else self._button_beside(look))
         if stop or search or new_line:
             return stop
         own, round_it = look.sites
@@ -760,6 +866,16 @@ class Table:
         """Why going to this address is the person's, or None: a few links answer for the person by being opened."""
         return Stop("leaving", "Open") if self._acts_as_link(address) else None
 
+    def wrote(self, box: Box) -> bool:
+        """Whether what is in this box may be words to somebody. What is looked for is not, nor a place, a day or a
+        quantity; a sum to pay is as good as words."""
+        if self._looks_for(box):
+            return False
+        labels = [_parts(box.name), _parts(box.ident, humps=True)]
+        if box.lines or self._labelled(self._talk, labels) or self._labelled(self._amounts, labels):
+            return True
+        return box.input_type in ("email", "url") or (box.much and not self._labelled(self._places, labels))
+
     # -- the rules --
 
     def _is_act(self, look: _Look) -> bool:
@@ -768,20 +884,72 @@ class Table:
                                   or any(self._says_act(look, parts, self._english) for parts in drawn))
 
     def _says_act(self, look: _Look, parts: Parts, langs: list[_Words | _JoinedWords]) -> bool:
-        t, words, name = look.t, look.where, _flat(parts)
+        t, name = look.t, _flat(parts)
         loosely = look.kind == "button" or (look.kind == "other" and look.role != "heading" and len(name) <= _LAST_WORD)
         if not look.in_dialog and any(name in s.stays for s in look.easing):
             return False
         if any(s.button(parts, loosely) for rules in look.sites for s in rules):
             return True
         if look.kind == "choice":
+            return self._is_chosen(look, parts, langs)
+        if look.searches and self._is_search_button(parts):
             return False
         for lang in langs:
-            p = (lang.act if loosely else lang.whole)(parts, words, look)
+            p = (lang.act if loosely else lang.whole)(parts, look.judged, look)
             # A column called Share sorts by it.
             if p and not (name == p and any(str(r).lower() in _HEADERS for r, _ in t.above[:3])):
                 return True
+        if ((loosely or look.judged.page) and self._names_sum(name)
+                and any(lang.moves_money(parts, look.judged) for lang in langs)):
+            return True
         return loosely and self._is_yes(look, parts, langs)
+
+    def _is_chosen(self, look: _Look, parts: Parts, langs: list[_Words | _JoinedWords]) -> bool:
+        """Whether choosing this does something: a list of commands, an answer to an invitation, "Share with
+        everyone". What a box suggests, a tab, a row and a country do nothing. A form with a button of its own waits
+        for that, so in one only what answers somebody counts."""
+        t, name = look.t, _flat(parts)
+        ticked = look.role in _TICKS or look.type in ("checkbox", "radio")
+        if not ticked and look.role not in _OPTIONS and look.tag != "option":
+            return False
+        if self._terms.anywhere(parts) or (t.list_box is not None and self._only_suggests(look)):
+            return False
+        where = replace(look.where, inside=False)
+        for lang in langs:
+            if any(len(p) > 1 and name[:len(p)] == p and lang._here(p, where) for p in lang.chosen):
+                return True
+            p = lang.whole(parts, where, look)
+            if p and (p in lang.chosen or not (ticked or t.form_button or (
+                    len(name) == 1 and (p in lang.things or p in lang.pages)))):
+                return True
+        return False
+
+    def _only_suggests(self, look: _Look) -> bool:
+        """Whether the list this is a line of only says what could be looked for, and is not one of commands."""
+        box = look.t.list_box
+        lists = [_parts(str(n)) for r, n in look.t.above if str(r).lower() == "listbox"]
+        labels = [_parts(box.name), _parts(box.ident, humps=True), *lists]
+        return self._looks_for(box) and not self._labelled(self._commands, labels)
+
+    def _is_search_button(self, parts: Parts) -> bool:
+        """Submit, Apply, OK or Go, alone or with "search": what the button of a search is called on some pages."""
+        return _flat(self._search_buttons.without(parts)) in self._search_submits
+
+    def _names_sum(self, name: Phrase) -> bool:
+        """Whether a name says how much money: not a price things begin at ("from £20"), nor one that is saved."""
+        for i, word in enumerate(name):
+            if word == MONEY or word in self._codes_of_money:
+                if not any(w.isdigit() for w in name[max(i - 1, 0):i + 2]):
+                    continue
+            elif not (i and name[i - 1].isdigit() and word[0] in self._codes_of_money):     # "500円をチャージ"
+                continue
+            start = i
+            while start and (name[start - 1].isdigit() or name[start - 1] == MONEY):
+                start -= 1
+            if not (any(name[max(start - n, 0):start] in self._prices for n in (1, 2, 3))
+                    or any(name[j:j + n] in self._savings for j in range(i, len(name)) for n in (1, 2))):
+                return True
+        return False
 
     def _is_yes(self, look: _Look, parts: Parts, langs: list[_Words | _JoinedWords]) -> bool:
         """An OK to a question that names an act: "Send this message without a subject?"."""
@@ -799,7 +967,8 @@ class Table:
         for part in parts:
             for i, word in enumerate(part):
                 for p, lang in self._acts.get(word, ()):
-                    if part[i:i + len(p)] == p and lang._here(p, look.where) and not lang.is_quiet(part, i, p, True):
+                    if (part[i:i + len(p)] == p and lang._here(p, look.where)
+                            and not lang.is_quiet(part, i, p, _Where(inside=True), prose=True)):
                         return True
         return any(lang.asks(parts) for lang in self._langs if isinstance(lang, _JoinedWords))
 
@@ -829,13 +998,31 @@ class Table:
     def _default_button(self, look: _Look) -> Stop | None:
         """What Enter in a box of a form presses, judged as a press on it."""
         t = look.t
-        if not (t.form and t.form_button):
-            return None
-        stop = self.click(replace(t, role="button", tag="button", input_type="submit", name=t.form_button, ident="",
-                                  href="", submit=True, editable=False, multiline=False))
-        if stop and stop.why == "unreadable" and self._search_buttons.at_an_end(_parts(t.form_button)):
+        return self._pressed(t, t.form_button, submit=True) if t.form and t.form_button else None
+
+    def _pressed(self, t: Target, name: str, submit: bool) -> Stop | None:
+        """A press on the button that Enter in this box presses."""
+        stop = self.click(replace(t, role="button", tag="button", input_type="submit" if submit else "button",
+                                  name=name, ident="", href="", submit=submit, editable=False, multiline=False,
+                                  typed=True))
+        if stop and stop.why == "unreadable" and self._search_buttons.at_an_end(_parts(name)):
             return None
         return stop
+
+    def _button_beside(self, look: _Look) -> Stop | None:
+        """What Enter in a box that is in no form does: a script reads the key, and does what the button beside the box
+        does. Past a button that only helps to write (a smiley, a file) it is the one round that."""
+        t = look.t
+        if t.form or not t.editable:
+            return None
+        names = list(t.beside)
+        if all(self._is_helper(n) for n in names):
+            names += t.beyond
+        stops = [stop for n in names if (stop := self._pressed(t, n, submit=False))]
+        return next((stop for stop in stops if stop.why == "leaving"), stops[0] if stops else None)
+
+    def _is_helper(self, name: str) -> bool:
+        return not _flat(_parts(name)) or self._helpers.anywhere(_parts(name))
 
     def _acts_as_link(self, href: str) -> bool:
         address = str(href or "").lower()
@@ -857,12 +1044,18 @@ class Table:
 
     def _is_search(self, look: _Look) -> bool:
         t = look.t
-        if look.type == "search" or look.role == "searchbox" or any(str(r).lower() == "search" for r, _ in t.above):
+        return self._looks_for(Box(look.type, look.role, t.name, t.ident,
+                                   search=any(str(r).lower() == "search" for r, _ in t.above)))
+
+    def _looks_for(self, box: Box) -> bool:
+        """Whether a box is there to look for something."""
+        if box.input_type == "search" or str(box.role).lower() == "searchbox" or box.search:
             return True
-        first = str(t.ident or "").split()[:1]
+        first = str(box.ident or "").split()[:1]
         if first and self._search.anywhere(_parts(first[0], humps=True)):
             return True
-        return bool(look.parts) and self._search.at_an_end(look.parts[:1])
+        name = _parts(box.name)
+        return bool(name) and self._search.at_an_end(name[:1])
 
     def _is_talk(self, look: _Look) -> bool:
         return self._labelled(self._talk, [look.parts, _parts(look.t.ident, humps=True)])
@@ -885,12 +1078,14 @@ class _Wrong(Exception):
     """What is wrong with the table: one plain sentence."""
 
 
-_LISTS = ("acts", "inside", "dialog", "yes", "opens", "quiet", "after", "things", "about", "leads", "joins", "nots",
-          "local", "objects", "tails", "codes")
-_ONLY_SPACED = ("opens", "objects", "things", "about", "leads", "nots", "local", "last")
+_LISTS = ("acts", "inside", "dialog", "yes", "opens", "opened", "pages", "money", "wares", "chosen", "quiet", "after",
+          "turns", "things", "about", "leads", "joins", "nots", "local", "objects", "tails", "codes")
+_ONLY_SPACED = ("opens", "opened", "objects", "things", "about", "turns", "leads", "nots", "local", "last")
 _HOST = re.compile(r"(?:\*\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*(?:\.\*)?")
 _CODE = re.compile(r"[a-z]{2,3}")
-_BOX_LISTS = ("signin", "signin_paths", "code", "code_alone", "pay", "search", "search_buttons", "talk")
+_BOX_LISTS = ("signin", "signin_paths", "code", "code_alone", "pay", "search", "search_buttons", "search_submits",
+              "talk", "amounts", "places", "commands", "helpers", "terms")
+_SUM_LISTS = ("codes", "before", "after")
 
 
 def _checked(raw: dict, where: str) -> dict:
@@ -923,8 +1118,8 @@ def _checked(raw: dict, where: str) -> dict:
             if phrases and not _phrase(word):
                 bad(f"{at} {key} has {word!r}, which has no letter or number in it.")
 
-    keys(raw, "the file", ("site", "same", "words", "boxes", "puzzle", "links", "signs", "fine"),
-         ("words", "boxes", "puzzle", "links", "signs"))
+    keys(raw, "the file", ("site", "same", "words", "sums", "boxes", "puzzle", "links", "signs", "fine"),
+         ("words", "sums", "boxes", "puzzle", "links", "signs"))
 
     sites = raw.get("site", [])
     if not isinstance(sites, list):
@@ -946,8 +1141,8 @@ def _checked(raw: dict, where: str) -> dict:
             words(site, at, key)
         if "enter" in site and site["enter"] not in ("sends", "newline"):
             bad(f'{at} enter must be "sends" or "newline".')
-        if "typing" in site and site["typing"] not in ("shared", "signin"):
-            bad(f'{at} typing must be "shared" or "signin".')
+        if "typing" in site and site["typing"] not in ("shared", "signin", "private"):
+            bad(f'{at} typing must be "shared", "signin" or "private".')
         if "boxes" in site and site.get("enter") != "newline":
             bad(f'{at} boxes says where enter = "newline" holds, so it needs that too.')
         if not set(site) & {"buttons", "stays", "enter", "typing"}:
@@ -995,11 +1190,19 @@ def _checked(raw: dict, where: str) -> dict:
         if spec.get("last", "all") != "all":
             words(spec, at, "last")
         acting = {_phrase(w) for k in ("acts", "inside", "dialog") for w in spec.get(k, ())}
-        for key in ("things", "local", *(("last",) if spec.get("last", "all") != "all" else ())):
+        for key in ("things", "pages", "chosen", *(("last",) if spec.get("last", "all") != "all" else ())):
             for word in spec.get(key, ()):
                 if _phrase(word) not in acting:
                     bad(f"{at} {key} has {word!r}, which is not in acts, inside or dialog.")
+        acting |= {_phrase(w) for w in spec.get("money", ())}
+        for key in ("local", "wares"):
+            for word in spec.get(key, ()):
+                if _phrase(word) not in acting:
+                    bad(f"{at} {key} has {word!r}, which is not in acts, inside, dialog or money.")
 
+    keys(raw["sums"], "[sums]", _SUM_LISTS, _SUM_LISTS)
+    for key in _SUM_LISTS:
+        words(raw["sums"], "[sums]", key)
     keys(raw["boxes"], "[boxes]", _BOX_LISTS, _BOX_LISTS)
     for key in _BOX_LISTS:
         words(raw["boxes"], "[boxes]", key)
@@ -1026,10 +1229,30 @@ def _checked(raw: dict, where: str) -> dict:
     return raw
 
 
+_read: dict[Path, tuple[tuple, Table]] = {}
+_reading = threading.Lock()
+
+
 def load(path: Path | None = None) -> Table:
     """The table in share/bombadil/leaving.toml, or in `path`. It never raises: a file that is missing, cannot be read
-    or has anything in it that this module does not understand gives a table whose `broken` says so."""
+    or has anything in it that this module does not understand gives a table whose `broken` says so.
+
+    Reading it takes a fifth of a second, and several on a slow computer, so it is kept: every hand asks for it, and
+    the file is read again when it is another one than before. Who asks while it is being read waits for that."""
     path = Path(path) if path is not None else paths.leaving_table()
+    try:
+        now = path.stat()
+        is_now = (now.st_mtime_ns, now.st_ctime_ns, now.st_size, now.st_ino)
+    except (OSError, ValueError):
+        return _load(path)
+    with _reading:
+        was = _read.get(path)
+        if was is None or was[0] != is_now:
+            was = _read[path] = (is_now, _load(path))
+        return was[1]
+
+
+def _load(path: Path) -> Table:
     try:
         return Table(_checked(tomllib.loads(path.read_text(encoding="utf-8")), path.name))
     except _Wrong as e:
@@ -1049,7 +1272,7 @@ BUILT_IN: dict = {
         "acts": ["send", "post", "publish", "submit", "pay", "buy", "order", "purchase", "donate", "subscribe", "sign",
                  "accept", "decline", "agree", "share", "join", "invite", "rsvp", "apply", "book", "reserve", "bid",
                  "transfer", "follow", "like", "vote", "delete forever", "delete permanently", "delete account",
-                 "empty trash", "place order", "place your order"],
+                 "empty trash", "place order", "place your order", "refund", "sell"],
         "inside": ["create", "reply", "comment", "save and close", "update", "confirm", "done", "finish"],
         "dialog": ["delete", "remove"],
         "yes": ["yes", "ok", "confirm", "continue"],
@@ -1072,7 +1295,9 @@ BUILT_IN: dict = {
         "code_alone": ["code", "pin"],
         "pay": ["card number", "credit card", "debit card", "cvv", "cvc", "iban", "expiry"],
         "search": ["search", "q"], "search_buttons": ["search", "go", "find", "filter"],
-        "talk": ["message", "comment", "reply", "chat"]},
+        "search_submits": ["submit", "ok"], "talk": ["message", "comment", "reply", "chat"], "amounts": ["amount"],
+        "places": ["city", "date"], "commands": ["command"], "helpers": ["emoji"], "terms": ["terms"]},
+    "sums": {"codes": ["eur", "usd", "gbp"], "before": ["from"], "after": ["off"]},
     "puzzle": {"hosts": ["*.hcaptcha.com", "challenges.cloudflare.com", "*.recaptcha.net", "*.arkoselabs.com",
                          "*.funcaptcha.com"],
                "words": ["captcha", "recaptcha", "not a robot"], "near": ["recaptcha", "select all images"]},

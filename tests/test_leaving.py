@@ -18,7 +18,7 @@ import pytest
 
 from bombadil import paths
 from bombadil.browserd import leaving
-from bombadil.browserd.leaving import Stop, Target
+from bombadil.browserd.leaving import Box, Stop, Target
 
 TABLE = leaving.load()
 
@@ -86,6 +86,26 @@ ZOOM = at("app.zoom.us", "/wc/123/start")
 MEET = at("meet.google.com", "/abc-defg-hij")
 NOTION = at("www.notion.so", "/acme/Plan-123")
 FIGMA = at("www.figma.com", "/design/abc/Plan")
+TRELLO = at("trello.com", "/b/abc/plan")
+ASANA = at("app.asana.com", "/0/1/2")
+BASECAMP = at("3.basecamp.com", "/1/buckets/2/messages/3/edit")
+BITBUCKET = at("bitbucket.org", "/acme/tickets/pull-requests/7")
+CLASSROOM = at("classroom.google.com", "/c/abc")
+SIGNING = at("app.docusign.com", "/documents/details/1")
+RIDES = at("m.uber.com", "/go/home")
+FOOD = at("www.doordash.com", "/store/1")
+SOCIAL = at("mastodon.social", "/home")
+
+SEARCHES = Box("text", "", "Search flights", "q")
+
+
+def option(name, **more):
+    return button(name, **({"role": "option", "tag": "option"} | more))
+
+
+def tick(name, kind, **more):
+    return button(name, **({"role": kind, "tag": "input", "input_type": kind} | more))
+
 
 COOKIES = "We use cookies and similar technologies to improve this site. See our Cookie Policy. Manage Accept all"
 JOINING = "By clicking Agree & Join you agree to the User Agreement, Privacy Policy and Cookie Policy."
@@ -291,11 +311,33 @@ CLICKS = [
 
     # Links: only when the whole name is the act, or the act and what it is done to.
     *[(link(n), LEAVING) for n in (
-        "Send", "Pay now", "Send message", "Accept invitation", "Accept the invitation", "Buy now", "Subscribe",
-        "Donate", "Share",
+        "Send", "Send message", "Accept invitation", "Accept the invitation", "Share",
         "Delete account", "Yes, send it", "Save & send", "Pay £12.00", "Sign the document", "Publish", "Like",
-        "Apply now",
+        "Decline", "Decline invitation", "Approve", "Approve timesheet", "Reject", "Confirm subscription",
+        "Confirm your email address", "Unsubscribe", "Unsubscribe from this list", "Vote", "Vote now", "Send reminder",
+        "Transfer £50 to alex", "Send £20", "Refund £20", "Withdraw £100", "Donate £5", "Pay and confirm",
+        "Cancel booking",
         "Nachricht senden", "送信", "コメントを投稿")],
+    # And not when it only opens the page where the work begins: the button that ends it is there.
+    *[(link(n), NOTHING) for n in (
+        "Pay now", "Pay my bill", "Pay online", "Buy now", "Buy tickets", "Buy from £20", "Subscribe", "Subscribe now",
+        "Donate", "Donate now", "Apply now", "Apply online", "Book now", "Book a table", "Book from £89", "Order now",
+        "Order online", "Order £12.00", "Reserve a table", "Join us", "Call us", "Register now", "Give now",
+        "Write a message", "Compose", "Contact us", "Request a refund", "Sell your home", "Rent £3.49", "Follow us",
+        "Renew membership", "Make a payment", "London to Rome £89 Select")],
+    *[(link(n, lang=lang), want) for lang, n, want in (
+        ("de", "Jetzt buchen", NOTHING), ("de", "Jetzt spenden", NOTHING), ("de", "Annehmen", LEAVING),
+        ("fr", "Réserver", NOTHING), ("fr", "Accepter l'invitation", LEAVING), ("es", "Comprar ahora", NOTHING),
+        ("es", "Rechazar", LEAVING), ("nl", "Nu bestellen", NOTHING), ("ja", "購入する", NOTHING), ("ja", "承認する", LEAVING),
+        ("zh", "立即购买", NOTHING), ("zh", "接受邀请", LEAVING))],
+    # A link with a script or a posted form behind it is a button, whatever it looks like.
+    *[(link(n, deed=True), LEAVING) for n in (
+        "Pay now", "Book now", "Subscribe", "Approve alex's timesheet", "Send reminder to all", "Transfer 50 to alex",
+        "Sign the petition")],
+    *[(link(n, deed=True), NOTHING) for n in ("Next", "Order history", "Show more", "Sort by price")],
+    (link("Approve alex's timesheet"), NOTHING),
+    (link("", deed=True), UNREADABLE),
+    (link("Call us", href="tel:+441632960000"), LEAVING),
     *[(link(n), NOTHING) for n in (
         "Share prices tumble as rates rise", "Order history", "Orders", "View post", "Post settings",
         "Send in the clowns: a history",
@@ -318,8 +360,7 @@ CLICKS = [
     # Other things that can be pressed.
     *[(Target(**at(), role=r, name="Send"), LEAVING) for r in ("button", "menuitem", "switch", "generic", "link",
                                                                "image", "")],
-    *[(Target(**at(), role=r, name="Send"), NOTHING) for r in ("tab", "option", "row", "gridcell", "treeitem",
-                                                               "textbox")],
+    *[(Target(**at(), role=r, name="Send"), NOTHING) for r in ("tab", "row", "gridcell", "treeitem", "textbox")],
     (Target(**at(), role="checkbox", name="Subscribe to the newsletter"), NOTHING),
     (Target(**at(), role="radio", name="Pay by card"), NOTHING),
     (Target(**at(), role="switch", name="Share with everyone"), LEAVING),
@@ -547,6 +588,27 @@ CLICKS = [
     (link("Pull requests", **GITHUB), NOTHING),
     (link("Watch the release notes", **GITHUB), NOTHING),
     (button("Copy", **GITHUB), NOTHING),
+    (button("Commit", **GITHUB), LEAVING),
+    (button("Commit", **GITLAB), LEAVING),
+    (button("Commit"), NOTHING),
+    (button("Merge", **BITBUCKET), LEAVING),
+    (button("Save", **TRELLO), LEAVING),
+    (button("Save", **ASANA, typed=True), LEAVING),
+    (button("Save", **BASECAMP), LEAVING),
+    (button("Assign", **CLASSROOM), LEAVING),
+    (button("Next", **CLASSROOM), NOTHING),
+    (button("Filter", **TRELLO), NOTHING),
+    # Papers to sign, a ride and a meal: the last button there says something harmless.
+    (button("Finish", **SIGNING), LEAVING),
+    (button("Finish later", **SIGNING), NOTHING),
+    (button("Next", **SIGNING), NOTHING),
+    (button("Finish"), NOTHING),
+    (button("Request", **RIDES), LEAVING),
+    (button("Request UberX", **RIDES), LEAVING),
+    (button("Confirm", **RIDES), LEAVING),
+    (button("Search", **RIDES), NOTHING),
+    (button("Confirm", **FOOD), LEAVING),
+    (button("Add to cart", **FOOD), NOTHING),
     (button("Merge", **GITLAB), LEAVING),
     (button("Merge options", **GITLAB), NOTHING),
 
@@ -571,6 +633,9 @@ CLICKS = [
     (button("Dislike this video", **YOUTUBE), LEAVING),
     (button("Play (k)", **YOUTUBE), NOTHING),
     (button("Comment", **YOUTUBE, typed=True), LEAVING),
+    (button("Favourite", **SOCIAL), LEAVING),
+    (button("Favourite"), NOTHING),
+    (button("Add to favourites"), NOTHING),
 
     # Money.
     (button("Place your order", **AMAZON), LEAVING),
@@ -585,6 +650,59 @@ CLICKS = [
     (button("Request", **PAYPAL), LEAVING),
     (button("Pay $10.00", **STRIPE, form=True, submit=True), LEAVING),
     (button("Start trial", **STRIPE), LEAVING),
+
+    # What stands after an act makes a thing of it only at the end of the name, and never on a button that sends.
+    *[(button(n), LEAVING) for n in ("Post status update", "Send status update", "Send logs", "Share logs", "Book time",
+                                     "Accept dates", "Transfer total balance", "Post thread")],
+    *[(button(n), NOTHING) for n in ("Post status", "Order details for 113-2233", "Order date",
+                                     "Book preview", "Request history")],
+    *[(button(n, form=True, submit=True, form_writes=True), LEAVING) for n in (
+        "Send date", "Post notes", "Share status", "Order details", "Update details", "Publish date")],
+    (button("Order history", form=True), NOTHING),
+    (button("Post title", dialog="Post this to everyone?"), LEAVING),
+    # Leave is not a filter, though it has dates.
+    *[(button("Apply", near=near, form=True, submit=True, form_writes=True), LEAVING) for near in (
+        "Annual leave Date range January February Your manager gets this",
+        "Request time off Departure Return date Reason", "Personal loan Amount Date range",
+        "Holiday request June July Submit to your manager")],
+    *[(button("Apply", near=near, form=True, submit=True, form_writes=True), NOTHING) for near in (
+        "Filter by Brand Size Price range Apply", "Date range January February Apply", "Have a promo code? Apply")],
+    (button("Apply", near="Job alerts Filter jobs", form=True, submit=True), LEAVING),
+    (button("Request leave", near="Date range January Reason", form=True, submit=True), LEAVING),
+
+    # A search is sent with many words, and a message is not one.
+    *[(button(n, form=True, submit=True, form_writes=True, only_box=SEARCHES), NOTHING) for n in (
+        "Submit", "Apply", "OK", "Go", "Search", "Submit search", "Apply filters")],
+    *[(button(n, form=True, submit=True, form_writes=True, only_box=SEARCHES), LEAVING) for n in (
+        "Send", "Post", "Publish", "Pay now", "Accept", "Book now", "Subscribe")],
+    *[(button(n, form=True, submit=True, form_writes=True, only_box=box_), LEAVING) for n in ("Submit", "Apply")
+      for box_ in (None, Box("text", "", "Name", "name"), Box("", "", "Comment", "comment", lines=True))],
+    (button("提交", lang="zh", form=True, submit=True, form_writes=True, only_box=SEARCHES), NOTHING),
+
+    # What is chosen sends nothing as a rule: only a whole name that is an act stops, and fewer acts count.
+    *[(option(n), LEAVING) for n in ("Accept", "Decline", "Approve", "Reject", "Send", "Publish now",
+                                     "Send invite to all", "Delete forever", "Share with everyone",
+                                     "Send invoice to customer", "Buy now")],
+    *[(option(n), NOTHING) for n in ("Spain", "Orders", "Posts", "Newest", "Accepted", "Published", "Shared with me",
+                                     "Public", "Order date", "Email", "Post", "Book", "Yes", "Reply", "Pay later",
+                                     "Cancelled orders", "£20", "Allow list", "Buying")],
+    # A form with a button of its own waits for that. An answer in a list may still be sent by itself.
+    (option("Send invoice to customer", form=True, form_button="Next"), NOTHING),
+    (option("Decline", form=True, form_button="Next"), LEAVING),
+    # What a box for searching suggests is looked for, unless it is a list of commands.
+    (option("Send invoice", list_box=SEARCHES), NOTHING),
+    (option("Accept", list_box=SEARCHES), NOTHING),
+    (option("Send message", list_box=Box("text", "combobox", "Search or run a command", "command")), LEAVING),
+    (option("Publish now", list_box=Box("text", "combobox", "Action", "")), LEAVING),
+    *[(tick(n, kind), LEAVING) for kind in ("checkbox", "radio") for n in (
+        "Accept", "Decline", "Accept invitation", "Share with everyone", "Share with my employer", "Publish", "Approve",
+        "I'm going")],
+    *[(tick(n, kind), NOTHING) for kind in ("checkbox", "radio") for n in (
+        "Remember me", "I agree to the terms and conditions", "I accept the terms", "Subscribe to the newsletter",
+        "Pay by card", "Yes", "No", "Not sure", "Allow comments", "Strongly agree", "Economy", "Email me a copy",
+        "Share usage statistics", "Gift wrap", "Like", "Express delivery £4.99")],
+    (tick("Zusagen", "radio", lang="de"), LEAVING),
+    (tick("Mit Karte zahlen", "radio", lang="de"), NOTHING),
 
     # Puzzles that ask for a person.
     (Target(**at(host="www.google.com"), role="checkbox", name="I'm not a robot"), "puzzle"),
@@ -602,7 +720,9 @@ ENTERS = [
     (button("Send"), LEAVING),
     (button("Next"), NOTHING),
     (button(""), UNREADABLE),
-    (link("Pay now"), LEAVING),
+    (link("Pay now"), NOTHING),
+    (link("Pay now", deed=True), LEAVING),
+    (link("Accept invitation"), LEAVING),
     (link("Orders"), NOTHING),
     (Target(**at(), role="menuitem", name="Publish"), LEAVING),
     # In a box of one line it is the form's button.
@@ -636,6 +756,28 @@ ENTERS = [
     (box("", ident="chat-input"), LEAVING),
     (box("Say something nice"), LEAVING),
     (box("Nachricht", lang="de"), LEAVING),
+    # In no form it is the button beside it, past one that only helps to write.
+    (box("Name", beside=("Send",)), LEAVING),
+    (box("", beside=("Send",)), LEAVING),
+    (box("Amount", beside=("Transfer",)), LEAVING),
+    (box("Email", beside=("Invite",)), LEAVING),
+    (box("Say hello", beside=("Emoji", "Attach a file"), beyond=("Send", "Emoji")), LEAVING),
+    (box("Say hello", beside=("",)), UNREADABLE),
+    (box("Say hello", beside=("",), beyond=("Send",)), LEAVING),
+    (box("Name", beside=("Save", "Cancel")), NOTHING),
+    (box("Rename", beside=("Save",), beyond=("Send", "Delete")), NOTHING),
+    (box("Quantity", beside=("Update basket",)), NOTHING),
+    (box("Search", beside=("Send",)), NOTHING),
+    (box("Search the shop", beside=("",)), NOTHING),
+    (box("Name", beside=("Send",), form=True, form_button="Next"), NOTHING),
+    (box("To recipients", **GMAIL, role="combobox", beside=("Send",)), NOTHING),
+    (box("Tags", beside=("Add",)), NOTHING),
+    # A search whose button has the name of another kind of form.
+    *[(box("Search flights", ident="q", form=True, form_writes=True, form_button=n, only_box=SEARCHES), NOTHING)
+      for n in ("Submit", "Apply", "OK", "Go")],
+    *[(box("Search flights", ident="q", form=True, form_writes=True, form_button=n, only_box=SEARCHES), LEAVING)
+      for n in ("Send", "Post")],
+    (box("Search flights", ident="q", form=True, form_writes=True, form_button="Submit"), LEAVING),
     # Several lines: only where the table knows that Enter is a new line.
     (editor("Message"), LEAVING),
     (editor(""), LEAVING),
@@ -732,6 +874,12 @@ TYPINGS = [
     (box("Rename", **FIGMA), "shared"),
     (editor("Issue description", **LINEAR), "shared"),
     (editor("Leave a comment...", **LINEAR), NOTHING),
+    *[(editor("", **at(top, path)), "shared") for top, path in (
+        ("airtable.com", "/appAbc/tblAbc"), ("miro.com", "/app/board/abc/"), ("www.canva.com", "/design/abc/edit"),
+        ("www.overleaf.com", "/project/abc"), ("coda.io", "/d/abc"), ("paper.dropbox.com", "/doc/abc"),
+        ("acme.monday.com", "/boards/1"), ("app.clickup.com", "/1/v/l/2"), ("loop.cloud.microsoft", "/p/abc"))],
+    (box("Your name", **at("airtable.com", "/appAbc/shrAbc")), NOTHING),
+    (box("Your name", **at("airtable.com", "/shrAbc")), NOTHING),
     (editor("Comment or add others with @", **DOCS), NOTHING),
     (box("Search the menus", **DOCS), NOTHING),
     (box("Add people, groups", **(DOCS | {"host": "drive.google.com"})), NOTHING),
@@ -769,6 +917,156 @@ def test_there_are_enough_cases_and_each_is_there_once():
     assert len({(how, t) for how, t, _ in CASES}) == len(CASES)
 
 
+# Whole pages of names a hand meets all day. None of them reaches anybody, as a button, once something is written in the
+# page, or as a link: hands that stop at one of these in ten are switched off.
+EVERYDAY = {
+    "a shop": """Filter; Filters; Sort by; Sort by price; Price: low to high; Clear all; Show 24 results; Under $50;
+        £20 - £50; From £20; Brand; In stock; 4 stars & up; List view; Load more; Next page; Previous; See all;
+        View details; Quick view; Compare; Add to basket £4; Add to cart - $12.99; Add to wishlist; Remove from basket;
+        View basket; Update basket; Go to checkout; Reviews (120); Questions & answers; Sold out; Selling fast; Sale;
+        Sell price; Get 20% off; Get £10 off; Refund policy; Refunds; Returns; Track package; Order item details;
+        Buying guide; Total £12.00; Free delivery over £30; Pre-orders; Gift cards""",
+    "a search with prices": """London to Rome £89 Select; Select £89; 07:15 - 10:40 £45 Choose; Room only £89;
+        Hotel Example £120 per night; Rent from £3.49; View deal £89; Cheapest £54; 2 adults £140; Economy; One way;
+        Add another flight; Free cancellation; Swap origin and destination; Check availability; Check price;
+        Find flights; Date range; Any price; Up to £50; See prices from £20; £3.49 HD""",
+    "settings and menus": """Overview; Home; Products; Pricing; Help; Language; English; Dark mode; Notifications;
+        Privacy; Security; Profile; Account; Billing; Save changes; Reset; Cancel; Close; Dismiss; Got it; OK; Skip;
+        Not now; Maybe later; Remind me later; Sign out; Show password; Expand; Collapse; More options; Undo; Redo;
+        Assign shortcut; Assignments; Assigned to me; Commit history; Merge cells; Merge files; Convert to PDF;
+        Convert file; Release notes; Message threads; Payment methods; Payment history; Time zone; Font size;
+        Deposit account; Deposit protection; Top up history; Update preferences; Allow list; Boosters; Finish later;
+        Message settings; Call log; Follow requests; Report settings; Application status""",
+    "a banner": """Manage cookies; Cookie settings; Necessary only; Accept cookies; Accept all cookies;
+        Reject all cookies; Allow all cookies; Continue without accepting""",
+    "a library": """Renew; Renew all; Renew selected items; My loans; My holds; Loans (3); Due dates; Reading history;
+        Renew all (3)""",
+    "a calendar": """Today; Day; Week; Month; Agenda; Next week; Previous month; Jump to date; New event; June 2027;
+        14""",
+    "a player and a map": """Play; Pause; Stop; Next track; Shuffle; Repeat; Mute; Volume; Full screen; Captions;
+        Playback speed; 1.5x; Skip intro; Forward 10 seconds; Rewind 10 seconds; Directions; Zoom in; Zoom out;
+        My location; Layers; Street view; Save place; Nearby""",
+    "de": """Filter; Nach Preis sortieren; Verlängern; Mieten ab 20 €; Rezensionen; Rechnungen; Warenkorb; Merkliste;
+        Heute; Wiedergabe; Umrechnen; Termine; Verkäufer; Verfügbarkeit prüfen; 20 € Rabatt""",
+    "fr": """Trier par prix; Prolonger; Emprunter; Panier; Factures; Aujourd'hui; Itinéraire; Louer dès 20 €;
+        Déposer un fichier; Retirer du panier; Convertir en PDF; Vendeurs""",
+    "es": """Ordenar por precio; Renovar; Carrito; Hoy; Cómo llegar; Alquilar desde 20 €; Cambiar idioma;
+        Convertir a PDF; Vendedores; Retirar filtro; Ingresar""",
+    "nl": "Sorteren; Verlengen; Winkelwagen; Vandaag; Huren vanaf € 20; Opnemen; Opladen; Verkopers",
+    "sv": "Sortera; Låna om; Varukorg; Hyr från 20 kr; Säljare; Ladda ner; Ladda om",
+    "pl": "Sortuj; Przedłuż; Koszyk; Od 20 zł; Zwroty; Sprzedawca; Wymień; Pożycz",
+    "ru": "Сортировать; Продлить; Корзина; От 200 ₽; Снять выделение; Поставить на паузу; Продавец; Вернуть",
+    "ja": "並べ替え; 延長; カート; 500円から; レンタル; 売り切れ; 割り当て履歴; 500円引き",
+    "zh": "排序; 续借; 购物车; 充值记录; 退款政策; 已售出",
+    "ko": "정렬; 연장; 장바구니; 충전; 환불 정책; 판매자",
+}
+# And what each of these does cannot be taken back, or somebody else hears of it.
+STOPPING = {
+    "money": """Send £20; Send money; Transfer £50 to alex; Pay £12.00; Place bet; Place bets; Place bets £5.00;
+        Place Bet • £10; Bet £5; Refund; Refund £20.00; Refund payment; Sell; Sell 10 ACME; Rent HD £3.49;
+        Rent for £3.49; Pre-order; Preorder now; Pre-order £59.99; Charge card; Charge £20; Charge $20.00 now;
+        Deposit; Deposit £50; Withdraw £100; Top up £10; Tip £2; Hire for £30; Get it for £3.99; Gift £10; Lend £25;
+        Buy tickets £25; Convert £50 to euros; Convert 50 EUR to GBP; Exchange 100 USD; Review & pay £12;
+        Confirm £12; Authorise payment; Transfer 50 zł; Send 20 kr; Buy £10 of ACME""",
+    "work": """Assign; Assign to alex; Assign to class; Transmit; Transmit my returns now; File my return;
+        File my taxes; Approve timesheet; Reject claim; Accept offer; Sign and send; Adopt and sign; Submit claim;
+        Deploy; Go live; Publish site""",
+    "people": """Boost post; Delete event and tell guests; Cancel and notify guests; Save & tell guests; Notify team;
+        Broadcast; Share with everyone; Unsubscribe from all; Invite to team; Join group; Request access; Endorse;
+        Nudge; Block user; Cancel booking; Post a status; Post your update""",
+    "de": "20 € überweisen; 50 € einzahlen; Zuweisen; Vorbestellen; Aktien verkaufen; 30 € aufladen",
+    "fr": "Rembourser 20 €; Vendre; Précommander; Assigner; Louer 3,49 €; Recharger 10 €; Verser 50 €",
+    "es": "Reembolsar 20 €; Vender; Asignar; Alquilar 3,49 €; Recargar 10 €; Apostar; Depositar 50 €",
+    "nl": "€ 20 terugbetalen; Verkopen; Toewijzen; € 50 storten",
+    "sv": "Återbetala; Sälj; Tilldela; Hyr 39 kr; Ladda 100 kr; Sätt in 500 kr",
+    "pl": "Sprzedaj; Przypisz; Doładuj 20 zł; Wypożycz 9,99 zł; Wpłać 50 zł",
+    "ru": "Продать; Назначить; Пополнить 500 ₽; Арендовать за 199 ₽",
+    "ja": "返金する; 売却; 500円をチャージ; 400円でレンタル; ゲストに通知; 割り当てる",
+    "zh": "退款; 出售; 充值 100 元; 下注; 分配",
+    "ko": "환불하기; 매도; 10,000원 충전; 3,000원에 대여; 입금",
+}
+# These are acts once something is written in the page, and only then: a page is full of Reply and Create.
+WITH_WORDS = """Reply; Comment; Add comment; Add this comment; Request; Request a callback; Finish; Done; Create;
+    Create event; Update; Confirm; Raise ticket; Raise a ticket; Open a ticket; Add member; Add members; Add guests;
+    Contact seller; Message seller; Register; Ask; Top up; Redeem; Forward; Email; Submit request"""
+
+
+def _names(listed):
+    return [" ".join(n.split()) for n in listed.split(";")]
+
+
+def _lang(group):
+    return group if len(group) == 2 else "en"
+
+
+@pytest.mark.parametrize("group", EVERYDAY)
+def test_what_a_hand_presses_all_day_is_never_the_persons(group):
+    lang = _lang(group)
+    for how, make, more in (("a button", button, {}), ("with words in the page", button, {"typed": True}),
+                            ("a link", link, {}), ("a tab", button, {"role": "tab"}), ("a choice", option, {})):
+        assert [n for n in _names(EVERYDAY[group]) if TABLE.click(make(n, lang=lang, **more))] == [], how
+
+
+@pytest.mark.parametrize("group", STOPPING)
+def test_what_reaches_somebody_or_moves_money_is_the_persons(group):
+    lang = _lang(group)
+    for how, more in {"alone": {}, "with words in the page": {"typed": True},
+                      "of a form": {"form": True, "submit": True, "form_writes": True}}.items():
+        stops = {n: TABLE.click(button(n, lang=lang, **more)) for n in _names(STOPPING[group])}
+        assert [n for n, stop in stops.items() if stop is None or stop.why != "leaving"] == [], how
+
+
+def test_the_button_that_saves_what_a_person_likes_is_not_theirs_to_press():
+    for name in ("Update settings", "Update preferences", "Save changes", "Save", "Update filters"):
+        assert TABLE.click(button(name, form=True, submit=True, form_writes=True, typed=True)) is None, name
+
+
+def test_there_are_many_of_both():
+    assert sum(len(_names(g)) for g in EVERYDAY.values()) >= 200
+    assert sum(len(_names(g)) for g in STOPPING.values()) >= 100
+
+
+def test_a_page_with_words_in_it_makes_more_buttons_the_persons():
+    names = _names(WITH_WORDS)
+    assert [n for n in names if TABLE.click(button(n))] == []
+    assert [n for n in names if not TABLE.click(button(n, typed=True))] == []
+
+
+def test_a_sum_alone_stops_nothing_and_a_verb_that_moves_it_does():
+    for name in ("Hotel Example £120", "£20", "20% off £50", "Rent from £3.49", "Save £20", "Get £10 off",
+                 "Return £45"):
+        assert TABLE.click(button(name)) is None, name
+        assert TABLE.click(link(name)) is None, name
+    # As a link a shop's verb with a price is what a search finds, and one that moves money is not.
+    for name in ("Rent £3.49", "Buy £25", "Get it for £5", "Order £12.00"):
+        assert TABLE.click(link(name)) is None, name
+        assert TABLE.click(button(name)).why == "leaving", name
+    for name in ("Refund £20", "Top up £10", "Transfer 50 EUR", "Lend $25", "Withdraw 100 USD"):
+        assert TABLE.click(link(name)).why == "leaving", name
+
+
+# -- what is written in a page --
+
+def test_words_in_a_page_are_words_to_somebody_unless_they_are_looked_for():
+    def holds(name="", ident="", **more):
+        return TABLE.wrote(Box(**({"input_type": "text", "name": name, "ident": ident, "much": True} | more)))
+    assert holds("Add a comment") and holds("Your name") and holds("") and holds("", "note")
+    assert holds("Comment", input_type="", lines=True, much=False)     # "+1" is a comment
+    assert holds("Reply", much=False)
+    assert holds("Amount", much=False) and holds("Betrag", much=False)      # a sum to pay is as good as words
+    assert holds("Email", input_type="email", much=False)
+    for name, more in (("Search", {}), ("", {"ident": "q"}), ("Name", {"search": True}), ("Suche", {}),
+                       ("Orders", {"input_type": "search"}), ("Find a book", {}), ("Filter by name", {}),
+                       ("City", {}), ("Where to", {}), ("Postcode", {}), ("Check in", {}), ("Ville", {}),
+                       ("Quantity", {"much": False}), ("Page", {"much": False}), ("Max price", {"much": False})):
+        assert not holds(name, **more), name
+
+
+def test_what_is_much_is_words_or_a_long_number():
+    assert leaving.much("hello") and leaving.much("Да") and leaving.much("好") and leaving.much("020 7946 0000")
+    assert not any(map(leaving.much, ("", "  ", "2", "12.50", "£20", "12345", "+1", "...")))
+
+
 # -- what a stop says --
 
 def test_the_file_in_the_repository_is_whole():
@@ -786,6 +1084,8 @@ def test_a_stop_on_the_key_names_the_button_it_would_press_or_the_key():
     assert TABLE.enter(box("Subject", form=True, form_button="Save & send")) == Stop("leaving", "Save & send")
     assert TABLE.enter(editor("Message")) == Stop("leaving", "Enter")
     assert TABLE.enter(box("Type a message")) == Stop("leaving", "Enter")
+    assert TABLE.enter(box("Say hello", beside=("Emoji",), beyond=("Send",))) == Stop("leaving", "Send")
+    assert TABLE.enter(box("Type a message", beside=("Send",))) == Stop("leaving", "Send")
 
 
 def test_opening_the_address_of_an_answer_is_the_persons_and_any_other_address_is_not():
@@ -827,13 +1127,21 @@ def test_nothing_a_page_says_makes_the_guard_raise():
     words = ["Send", "\ud800", "\x00", "👍", "送信", "&", "¤", "(", "#", "", " ", "\u202e", "a" * 5000, "cookie", "1",
              "é", "?", "\n"]
     fields = [f for f in Target.__dataclass_fields__ if f != "above"]
+
+    def said():
+        return "".join(dice.choices(words, k=dice.randrange(4)))
+
+    def a_box():
+        return dice.choice([None, Box(said(), said(), said(), said(), *(dice.random() < 0.5 for _ in range(3)))])
     for _ in range(3000):
         told = {}
         for f in fields:
             plain = getattr(Target(), f)
-            told[f] = dice.random() < 0.5 if isinstance(plain,
-                                                        bool) else "".join(dice.choices(words, k=dice.randrange(4)))
-        told["role"] = dice.choice(["button", "link", "textbox", "checkbox", "generic", "", "BUTTON", "\ud800"])
+            told[f] = (dice.random() < 0.5 if isinstance(plain, bool) else a_box() if f in ("only_box", "list_box")
+                       else tuple(said() for _ in range(dice.randrange(3))) if f in ("beside", "beyond") else said())
+        told["role"] = dice.choice(["button", "link", "textbox", "checkbox", "option", "generic", "", "BUTTON",
+                                    "\ud800"])
+        assert TABLE.wrote(told["only_box"] or Box()) in (True, False)
         t = Target(**told, above=((dice.choice(words), dice.choice(words)),) * dice.randrange(3))
         for ask in (TABLE.click, TABLE.enter, TABLE.typing):
             stop = ask(t)
@@ -856,6 +1164,9 @@ def test_a_judgement_takes_well_under_a_millisecond():
         return min(took)
     assert best(plain) < 0.001
     assert best(long) < 0.002
+    # The names that take the most reading: a card in a list of offers, and a form's button.
+    assert best(button("Hotel Example with a view, breakfast and a late check-out from £120 per night " * 2)) < 0.002
+    assert best(button("Submit", form=True, submit=True, form_writes=True, only_box=SEARCHES)) < 0.001
 
 
 # -- a table that is not whole --
@@ -887,6 +1198,27 @@ def test_a_table_that_is_not_there_or_cannot_be_read_says_so_and_never_raises(tm
     assert _table(tmp_path, "").broken == "leaving.toml: the file needs words."
 
 
+def test_the_table_is_read_once_and_again_only_when_the_file_changed(tmp_path, monkeypatch):
+    path = tmp_path / "leaving.toml"
+    path.write_text(_shipped(), encoding="utf-8")
+    read, really = [], leaving._load
+    monkeypatch.setattr(leaving, "_load", lambda p: read.append(p) or really(p))
+    first = leaving.load(path)
+    assert first.broken == "" and leaving.load(path) is first and leaving.load(str(path)) is first
+    assert len(read) == 1
+    # A person adds a site: the next hand knows it.
+    path.write_text(_shipped() + '\n[[site]]\nhosts = ["a.example.com"]\nbuttons = ["Remind"]\n', encoding="utf-8")
+    second = leaving.load(path)
+    assert second is not first and second.click(button("Remind", **at("a.example.com"))).why == "leaving"
+    # The same size and another time is a change too, and a table that is wrong is not kept for a right one.
+    path.write_text("[words", encoding="utf-8")
+    assert leaving.load(path).broken and leaving.load(path).click(button("Next")).why == "unreadable"
+    path.unlink()
+    assert "No such file" in leaving.load(path).broken
+    path.write_text(_shipped(), encoding="utf-8")
+    assert leaving.load(path).broken == ""
+
+
 def test_a_broken_table_gives_every_button_to_the_person_and_keeps_out_of_what_it_kept_out_of(tmp_path):
     table = leaving.load(tmp_path / "gone.toml")
     assert table.broken
@@ -894,7 +1226,7 @@ def test_a_broken_table_gives_every_button_to_the_person_and_keeps_out_of_what_i
         assert table.click(button(name)) == Stop("unreadable", name)
     assert table.click(button("Send")) == Stop("leaving", "Send")
     assert table.click(link("Orders")) is None                   # it can still go somewhere and look
-    assert table.click(link("Pay now")).why == "leaving"
+    assert table.click(link("Pay £12.00")).why == "leaving"
     assert table.click(Target(**at(), role="tab", name="Files")) is None
     assert table.enter(editor("Message Body", **GMAIL)).why == "leaving"
     assert table.enter(box("Search", form=True, form_button="Search")) is None
@@ -917,7 +1249,7 @@ def test_the_words_built_into_the_code_are_all_in_the_file():
     for key, words in built["words"]["en"].items():
         assert _sayings(built["words"]["en"], key) <= _sayings(raw["words"]["en"], key), key
         assert words
-    for section in ("boxes", "puzzle", "links", "signs"):
+    for section in ("boxes", "puzzle", "links", "signs", "sums"):
         for key in built[section]:
             assert set(built[section][key]) <= set(raw[section][key]), (section, key)
     typing = {h: s["typing"] for s in raw["site"] if "typing" in s for h in s["hosts"]}
@@ -974,7 +1306,7 @@ WRONG = {
     "a path without its slash": (SITE + 'paths = ["mail"]\nbuttons = ["Go"]\n',
                                  "paths has 'mail': a path begins with a slash."),
     "an enter nobody knows": (SITE + 'enter = "submits"\n', 'enter must be "sends" or "newline".'),
-    "a typing nobody knows": (SITE + "typing = true\n", 'typing must be "shared" or "signin".'),
+    "a typing nobody knows": (SITE + "typing = true\n", 'typing must be "shared", "signin" or "private".'),
     "boxes with nothing to say of them": (SITE + 'enter = "sends"\nboxes = ["Body"]\n', "so it needs that too."),
     "a button that stays": (SITE + 'buttons = ["Go"]\nstays = ["go"]\n', "has 'go' in both buttons and stays."),
     "one bracket too few": ('\n[site2]\nhosts = ["a.example.com"]\n', "the file has site2, which is not a key I know."),
@@ -986,6 +1318,7 @@ WRONG = {
                                      "tails is only for a language that is joined."),
     "spaces where there are none": ('\n[words.th]\njoined = true\nacts = ["ส่ง"]\nleads = ["กด"]\n',
                                     "leads is only for a language with spaces"),
+    "a page's word that is no act": ('\n[words.hu]\nacts = ["küldés"]\npages = ["foglalás"]\n', "pages has 'foglalás'"),
     "a last word that is no act": ('\n[words.hu]\nacts = ["küldés"]\nlast = ["mentés"]\n',
                                    "last has 'mentés', which is not in acts"),
     "one name for a button in two lists": ('\n[[same]]\nnames = ["Speichern", "Sichern"]\n',
@@ -1010,7 +1343,7 @@ def test_a_table_with_a_mistake_in_it_is_broken_and_says_where(tmp_path, wrong):
     assert table.click(button("Next")).why == "unreadable"
 
 
-@pytest.mark.parametrize("section", ["words.en", "boxes", "puzzle", "links", "signs"])
+@pytest.mark.parametrize("section", ["words.en", "boxes", "puzzle", "links", "signs", "sums"])
 def test_a_table_with_a_section_gone_is_broken(tmp_path, section):
     text = _shipped()
     begins = text.index(f"\n[{section}]\n")

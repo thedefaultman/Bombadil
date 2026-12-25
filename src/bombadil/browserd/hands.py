@@ -113,6 +113,7 @@ IS_SHUT = "That box takes no typing just now."
 NOT_ANSWERING = "The page did not answer."
 UNREADABLE = "The page could not be read just now."
 NOT_OPENED = "That page did not open."
+NOT_ERASED = "That key works only in a box to write in. To remove something else, use the page's own button."
 SPEAKS = "That page does not answer. It may be showing a message that waits for the user."
 MOVED_ON = "The page went on to something else while it was typed in. Look again."
 SLACKS = "Slack is being connected in that page, so the hands stay off it."
@@ -122,8 +123,8 @@ _HAND = re.compile(r"[a-f0-9]{8,64}")
 _REF = re.compile(r"e[1-9][0-9]{0,8}")
 _NOT_TYPED = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _TARGET = ("host", "lang", "role", "name", "above", "tag", "input_type", "autocomplete", "ident", "href",
-           "submit", "form", "form_method", "form_password", "form_button", "dialog", "near", "editable",
-           "multiline")
+           "submit", "form", "form_method", "form_password", "form_button", "form_writes", "beside", "beyond",
+           "deed", "dialog", "near", "editable", "multiline")
 
 
 def host_of(url: str) -> str:
@@ -174,7 +175,7 @@ class Hand:
         self.ended = False
         self.tab: HandTab | None = None
         self.refs = look.Refs()
-        self.typed = False                  # wrote in a box of several lines, or an editor, of this page
+        self.typed = False                  # wrote words in a box of this page that is no search
         self._back: list[tuple[str, bool]] = []     # the tabs a page of ours came from, the last one last
         self._wanted: dict | None = None    # the button that waits: its element, name and whether it is a key
         self._at: dict | None = None        # where the pointer is
@@ -800,14 +801,38 @@ class Hand:
         try:
             top = urlsplit(self.tab.url)
             told = {k: about[k] for k in _TARGET if about.get(k) is not None}
+            told |= {k: leaving.Box(**about[k]) for k in ("only_box", "list_box") if about.get(k)}
             if told.get("editable") and told.get("role") in ("", "generic", None):
                 told["role"] = "textbox"
-            target = leaving.Target(**told, top_host=(top.hostname or "").lower(), path=top.path,
-                                    typed=self.typed)
-            return getattr(self.guard, how)(target)
+            # The page says what is written on it: these hands are not the first here, and the person writes too. What
+            # they wrote themselves is kept as well, for a page that takes the words out of the box.
+            typed = self.typed or any(self._is_said(leaving.Box(**b)) for b in about.get("written") or ())
+            target = leaving.Target(**told, top_host=(top.hostname or "").lower(), path=top.path, typed=typed)
+            stop = getattr(self.guard, how)(target)
+            if stop is None and how == "enter" and about.get("item"):
+                return self._judge("click", about["item"])
+            return stop
         except Exception as e:  # noqa: BLE001 - whatever is wrong with it, the button is the person's
             self.hands.log(f"the guard: {type(e).__name__}")
             return leaving.Stop("unreadable", self._name(str(about.get("name") or "")))
+
+    def _is_said(self, box: leaving.Box) -> bool:
+        """Whether what is in a box may be words to somebody, and not what is looked for."""
+        wrote = getattr(self.guard, "wrote", None)
+        return wrote is None or wrote(box)
+
+    def _is_written(self, kind: str, about: dict, text: str) -> bool:
+        """Whether typing this into a box of the page has put words to somebody there."""
+        if not text or kind not in ("text", "area", "rich"):
+            return False
+        try:
+            return self._is_said(leaving.Box(
+                about.get("input_type") or "", about.get("role") or "", about.get("name") or "",
+                about.get("ident") or "", any(r == "search" for r, _ in about.get("above") or ()), kind != "text",
+                leaving.much(text)))
+        except Exception as e:  # noqa: BLE001 - as above
+            self.hands.log(f"the guard: {type(e).__name__}")
+            return True
 
     def _answers(self, url: str) -> bool:
         opening = getattr(self.guard, "opening", None)
@@ -838,11 +863,16 @@ class Hand:
         return await self._answer(False, stop=answer)
 
     async def _enter_stopped(self, stop, handle: str, el: El) -> dict:
-        """Enter would send: the pointer goes to the button that does the same, or stays on the box."""
+        """Enter would send: the pointer goes to the button that does the same, or to the line of a menu that Enter
+        would choose, or stays on the box."""
         tab, spot, key = self.tab, None, False
         if stop.why in STAYS:
-            button = (None if stop.button == "Enter"
-                      else await tab.on(handle, "submit", None, el.sid, value=False))
+            button = None
+            for name, arg in () if stop.button == leaving.ENTER else (("submit", None), ("beside", stop.button)):
+                button = button or await tab.on(handle, name, arg, el.sid, value=False)
+            item = await tab.on(handle, "item", None, el.sid, value=False)
+            if item and self._judge("click", await tab.about(item, el.sid, el.frame)) is not None:
+                button = item
             for at in ([await tab.element(button, el.sid, el.frame)] if button else []) + [el]:
                 with contextlib.suppress(Stale, Covered):
                     spot, _ = await self._aim(at)
@@ -1038,7 +1068,9 @@ class Hand:
             changed = await self._set(el, handle, kind, text)
         else:
             handle, el, changed = await self._write(el, handle, kind, text, add)
-        self.typed = self.typed or kind["kind"] in ("area", "rich")
+        if isinstance(changed, dict):
+            return changed              # the choice is one for the person
+        self.typed = self.typed or self._is_written(kind["kind"], about, text)
 
         async def differs() -> bool:
             return changed
@@ -1051,8 +1083,15 @@ class Hand:
                 return stopped
         return await self._enter_key(KEYS["Enter"], handle, el)
 
-    async def _set(self, el: El, handle: str, kind: dict, text: str) -> bool:
-        """A list of choices, a date, a colour or a slider: set, since typing does nothing to one."""
+    async def _choosing(self, el: El, handle: str, name: str):
+        """The guard's word on a choice in a list: some lists do what is chosen at once."""
+        about = await self.tab.about(handle, el.sid, el.frame)
+        return self._judge("click", {**about, "role": "option", "tag": "option", "name": name, "editable": False,
+                                     "input_type": ""})
+
+    async def _set(self, el: El, handle: str, kind: dict, text: str) -> bool | dict:
+        """A list of choices, a date, a colour or a slider: set, since typing does nothing to one. A choice that is the
+        person's gives the answer to that."""
         tab, words = self.tab, " ".join(text.split())
         if kind["kind"] == "select":
             choice = await tab.on(handle, "choose", {"text": words, "look": True}, el.sid)
@@ -1070,6 +1109,10 @@ class Hand:
             raise Refusal(STALE, IS_OTHER)
         await tab.watch([(el.sid, el.frame)])
         if kind["kind"] == "select":
+            again = await tab.on(handle, "choose", {"text": words, "look": True}, el.sid)
+            stop = await self._choosing(el, handle, again.get("name") or said)
+            if stop is not None:
+                return await self._stopped(stop, spot, said)
             got = await tab.on(handle, "choose", {"text": words}, el.sid)
             if not got["found"]:
                 raise Refusal(NOT_FOUND, "There is no such choice in that list.")
@@ -1164,12 +1207,16 @@ class Hand:
             stop = self._judge("enter", {"host": one_line(host_of(tab.url), 200), "tag": "body"})
             if stop is not None:
                 return await self._stopped(stop, None)
+            if key in ("Backspace", "Delete"):
+                raise Refusal(BAD_REQUEST, NOT_ERASED)
         elif key in ("Enter", "Space", "Backspace", "Delete"):
             about = await tab.about(handle, el.sid, el.frame)
             if about.get("editable"):       # it changes what is written there, as typing does
                 stop = self._judge("typing", about)
                 if stop is not None:
                     return await self._stopped(stop, None)
+            elif key in ("Backspace", "Delete"):        # a calendar would take the event away, a mailbox the mail
+                raise Refusal(BAD_REQUEST, NOT_ERASED)
             if key == "Enter" or (key == "Space" and not about.get("editable")):
                 return await self._enter_key(KEYS[key], handle, el)
         return await self._key(KEYS[key], handle, el, key)
@@ -1270,7 +1317,7 @@ class Hand:
 class Hands:
     """The `hands_*` ops. `open_tab(url, abandon)`, `tabs()` and `avoid()` are the service's: how a page is
     opened, the tabs there are, and the one tab the hands must not touch. `panel` is browser.Panel, `cursor()`
-    where the mouse is, `guard` a leaving.Table (read again for each hand when not given)."""
+    where the mouse is, `guard` a leaving.Table (when it is not given, the file's, read again when that changed)."""
 
     def __init__(self, open_tab, tabs, avoid=lambda: None, panel=None, cursor=None, guard=None,
                  clean=lambda text: text, log=lambda text: None):

@@ -676,7 +676,10 @@ class HandTab:
         spot.control = await self.on(spot.hit, "control", None, sid, value=False) or spot.object
         spot.about = await self.about(spot.control, sid, spot.el.frame)
 
-    async def about(self, handle: str, sid: str | None, frame: str) -> dict:
+    async def about(self, handle: str, sid: str | None, frame: str, item: bool = True) -> dict:
+        """What the guard is told of a control (leaving.Target). `item`: also of the line of a menu or a list that Enter
+        would choose while the keyboard stays on this."""
+        own = sid, frame
         about = await self.on(handle, "about", None, sid) or {}
         about["role"], name, above = await self._accessible({"objectId": handle}, sid)
         about["name"] = name or str(about.pop("text", "") or "")
@@ -689,6 +692,10 @@ class HandTab:
                 break
             above += [("Iframe", name), *more]
         about["above"] = tuple(above[:8])
+        if about.pop("item", False) and item:
+            line = await self.on(handle, "item", None, own[0], value=False)
+            if line:
+                about["item"] = await self.about(line, *own, item=False)
         return about
 
     async def _round(self, sid: str | None, frame: str) -> tuple[str | None, str, int]:
