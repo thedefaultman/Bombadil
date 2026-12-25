@@ -2,7 +2,8 @@
 
 One user service holds a connection to the panel's Chromium over its DevTools websocket and answers on
 browserd.sock in JSON lines, the shape of connect.sock: {"id", "op", ...} gets {"id", "ok": true, "result"} or
-{"id", "ok": false, "error": "a sentence", "code"}. It has two halves with no page in common:
+{"id", "ok": false, "error": "a sentence", "code"}. A no to the hands has a "went" too when their press, key or
+words had gone out before they were stopped (`Hand.went`). It has two halves with no page in common:
 
 - The reading half lets the Slack setup recipe (connect/slack_setup.py) open a page, read it, point at a
   button the person is to press, wait for the next page, and take a token off a page into the connection
@@ -10,7 +11,7 @@ browserd.sock in JSON lines, the shape of connect.sock: {"id", "op", ...} gets {
   never clicks, types or navigates a page by itself.
 - The hands click, type and scroll for one turn at a time, in the person's sight and until the person reaches
   for the page: the ops that begin with `hands_`, which are in hands.py. They stop at a button that reaches
-  other people, and they never touch the tab a Slack setup opened (`current`).
+  other people, and they never touch the tab a Slack setup is using (`_slacks`).
 
 Why it is shaped this way:
 
@@ -93,6 +94,7 @@ WAIT_MAX_S = 900.0
 TTL_DEFAULT_S = 20.0
 TTL_MIN_S, TTL_MAX_S = 0.5, 300.0
 SESSIONS_MAX = 8
+SETUP_S = 120.0            # a page `open` made that nobody has asked about for this long is no setup's any more
 MAX_URL = 8000             # the Slack manifest address is about a thousand; a page's own can be long
 MAX_NEEDLE = 200
 MAX_SELECTOR = 200
@@ -216,7 +218,8 @@ class Service:
         self.socket_path = Path(socket_path) if socket_path else paths.browserd_socket()
         self.sessions: dict[str, cdp.Session] = {}
         self.current: str | None = None       # the tab `open` last made: what a request with no `tab` means
-        self.hands = hands.Hands(self._open_for_hands, self._tabs, avoid=lambda: self.current,
+        self._used = 0.0                      # when it was last asked about
+        self.hands = hands.Hands(self._open_for_hands, self._tabs, avoid=self._slacks,
                                  panel=panel or browser.Panel(devtools=self.devtools), cursor=cursor,
                                  guard=guard, clean=hide_tokens, log=log)
         self.clients: set[asyncio.Task] = set()
@@ -234,6 +237,7 @@ class Service:
         server = None
         try:
             server = await self._listen()
+            self.hands.warm()
             if self.listening is not None:
                 self.listening.set()
             await self._stopping.wait()
@@ -357,7 +361,8 @@ class Service:
             run = self.hands.op(op) if op in hands.ARGS else getattr(self, f"_op_{op}")
             return answer_ok(rid, await run(req))
         except Refusal as e:
-            return answer_error(rid, str(e), e.code)
+            went = getattr(e, "went", None)
+            return {**answer_error(rid, str(e), e.code), **({"went": went} if went else {})}
         except asyncio.CancelledError:
             raise
         except Exception as e:  # noqa: BLE001 - one bad request never costs the connection; the kind only, never the text
@@ -432,6 +437,8 @@ class Service:
 
     async def _run(self, session: cdp.Session, name: str, args: dict) -> dict:
         """One of the fixed scripts on one page, asked again if the page was being replaced under it."""
+        if session.tab_id == self.current:
+            self._used = time.monotonic()
         expr = overlay.expression(name, args)
         for attempt in range(3):
             try:
@@ -487,8 +494,14 @@ class Service:
 
     async def _op_open(self, req) -> dict:
         tab = await self._open(_web_url(req.get("url")))
-        self.current = tab["id"]
+        self.current, self._used = tab["id"], time.monotonic()
         return {"tab": {"id": tab["id"], "url": one_line(tab.get("url") or req["url"], protocol.MAX_URL)}}
+
+    def _slacks(self) -> str | None:
+        """The tab a Slack setup is using, which the hands stay off. A setup asks about its page every second or
+        so, and nothing says when it is over: a page nobody has asked about for `SETUP_S` is the person's again,
+        whatever they have open in it by now. (While a setup runs agentd refuses the hands itself.)"""
+        return self.current if time.monotonic() - self._used < SETUP_S else None
 
     async def _open_for_hands(self, url: str, abandon) -> dict:
         """A new tab for the hands. `abandon` (a threading.Event) calls it off while the browser is still

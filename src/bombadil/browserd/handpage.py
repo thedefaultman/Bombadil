@@ -16,7 +16,14 @@ Why it is shaped this way:
 - The person's input is told from the machine's by a mark and never by time. The machine's pointer events
   carry a random `tangentialPressure`, its wheel a random fraction in `deltaX`, its keys a time stamp from the
   far future, and no real input carries any of them. An event the page made up itself is not trusted and is
-  not heard at all.
+  not heard at all. (The old mouse events and `click` have no room for a mark, so they say nothing.)
+- In a page that was there before the hands (`late`) the page's own listeners come first and can keep an event
+  from ours. There the same gestures are listened for a second time in the events that come after (`AGAIN`),
+  and `heard` tells hands.py whether the machine's own mouse is heard at all: where it is not, the person's
+  would not be either, and the hands stay off.
+- A button that waits for the person can go without a press on it (sent with a key, discarded). What is round it
+  is watched for that and nothing else is, so a page that draws a lot costs nothing. One of the same name that
+  is drawn in its place takes over; after `GONE_S` with none it is said to be gone.
 - The listener says that something was pressed and the name of a button or link, never which key, never a
   field's value and never the words of an editor. It is passive: nothing the person does is slowed or stopped.
 - The overlay is a `popover="manual"` element with a closed shadow root: a popover is drawn in the browser's
@@ -37,6 +44,7 @@ WORLD = "bombadil"                  # the isolated world's name
 BINDING = "__bombadilHands"         # how the listener speaks to the service: a function only that world has
 TAG = "bombadil-hands"              # the overlay's element, the one thing of ours a page can see
 KEEP_S = 100.0                      # an overlay nobody renewed for this long takes itself away
+GONE_S = 1.5                        # a button that waits and is not there for this long has gone, not been redrawn
 
 _INSTALL = r"""
   var had = globalThis.__bombadil;
@@ -48,12 +56,15 @@ _INSTALL = r"""
   var FAR = 1e8;    // ms: the machine's keys are stamped months ahead
   var LONE = {Shift: 1, Control: 1, Alt: 1, AltGraph: 1, Meta: 1, CapsLock: 1, NumLock: 1, Fn: 1, OS: 1};
   var TYPES = ['pointermove', 'pointerdown', 'keydown', 'wheel', 'touchstart'];
+  var AGAIN = ['pointerrawupdate', 'pointerup', 'keypress', 'keyup'];
   var top = window === window.top, quiet = false, wanted = null, sx = NaN, sy = NaN, seen = null;
+  // Was there a page here already, with listeners of its own? One that is only just beginning has no element.
+  var late = !!document.documentElement, mine = 0, down = false, keys = {}, focused = performance.now() - 1e3;
 
   function say(o) { try { globalThis[a.binding](JSON.stringify(o)); } catch (e) {} }
 
   function ours(e) {
-    if (e.type === 'keydown') return e.timeStamp - performance.now() > FAR;
+    if (/^key/.test(e.type)) return e.timeStamp - performance.now() > FAR;
     if (e.type === 'wheel') return e.deltaX !== 0 && Math.abs(e.deltaX - a.mark) < 1e-9;
     return e.tangentialPressure === a.mark;
   }
@@ -67,7 +78,9 @@ _INSTALL = r"""
     var c = n.closest('button, a, input, textarea, select, summary, label, [role~=button], [role~=link], ' +
       '[role~=menuitem], [role~=menuitemcheckbox], [role~=menuitemradio], [role~=tab], [role~=checkbox], ' +
       '[role~=radio], [role~=switch], [role~=option], [role~=treeitem], [role~=textbox], [contenteditable]');
-    if (!c) return '';
+    return c ? called(c, n) : '';
+  }
+  function called(c, n) {
     var own = c.getAttribute('aria-label') || '', field = /^(input|textarea|select)$/.test(c.localName),
       said = '';
     if (field) {
@@ -81,16 +94,32 @@ _INSTALL = r"""
     return String(own || said || c.title || '').replace(/\s+/g, ' ').trim().slice(0, 200);
   }
 
+  // Has the first event of a gesture been kept from us? Then the second one counts for it. A key let go here may
+  // have been pressed in another window, just before this one had the keyboard.
+  function missed(e) {
+    if (e.type === 'pointerup') { var was = down; down = false; return !was; }
+    if (keys[e.code]) { if (e.type === 'keyup') delete keys[e.code]; return false; }
+    if (e.type === 'keypress') return true;
+    return !e.metaKey && performance.now() - focused > 1000;
+  }
+
   function hear(e) {
-    if (!e.isTrusted || ours(e)) return;
-    if (e.type === 'keydown') {
+    if (!e.isTrusted) return;
+    if (ours(e)) { if (e.type === 'pointermove' || e.type === 'pointerrawupdate') mine++; return; }
+    if (e.type === 'keydown' || e.type === 'keypress' || e.type === 'keyup') {
+      if (e.type === 'keydown') keys[e.code] = 1;
+      else if (!missed(e)) return;
       if (wanted && wanted.enter && e.key === 'Enter' && on(e)) say({k: 'wanted'});
       else if (!quiet && !LONE[e.key]) say({k: 'key'});
       return;
     }
-    if (e.type === 'pointerdown') { say({k: 'press', what: label(e)}); return; }
-    if (quiet) return;
-    if (e.type === 'pointermove') {
+    if (e.type === 'pointerdown') down = true;
+    if (e.type === 'pointerdown' || (e.type === 'pointerup' && missed(e))) {
+      say({k: 'press', what: label(e)});
+      return;
+    }
+    if (quiet || e.type === 'pointerup') return;
+    if (e.type === 'pointermove' || e.type === 'pointerrawupdate') {
       if (Math.abs(e.screenX - sx) < 2 && Math.abs(e.screenY - sy) < 2) return;
       sx = e.screenX; sy = e.screenY;
       say({k: 'move', x: sx, y: sy});
@@ -104,7 +133,7 @@ _INSTALL = r"""
   function on(e) {
     var el = wanted.el, path = e.composedPath();
     if (path.indexOf(el) >= 0) return true;
-    if (!el.isConnected) return label(e) === wanted.name;
+    if (!el.isConnected) return same(label(e));
     for (var r = el.getRootNode(); r && r.host; r = r.host.getRootNode()) {
       if (path.indexOf(r.host) < 0) continue;
       var b = el.getBoundingClientRect();
@@ -114,17 +143,99 @@ _INSTALL = r"""
   }
   function clicked(e) { if (wanted && !wanted.enter && e.isTrusted && on(e)) say({k: 'wanted'}); }
 
+  // -- the button that waits: is it still there? --
+
+  // A name as it is compared: without what draws as nothing, on both sides.
+  function tidy(s) {
+    return String(s || '').replace(/[\p{DI}\p{Cf}\u2800]/gu, '').replace(/[\s\p{Cc}]+/gu, ' ').trim().slice(0, 80);
+  }
+  function same(name) { name = tidy(name); return !!name && wanted.names.indexOf(name) >= 0; }
+  function there(el) {
+    return el.isConnected && (!el.checkVisibility || el.checkVisibility({visibilityProperty: true}));
+  }
+  function middle(el) { var r = el.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }
+  // Those that are called the same, near and far.
+  function alike() {
+    var root = wanted.root.host && !wanted.root.host.isConnected ? document : wanted.root, out = [];
+    var all = root.querySelectorAll(wanted.enter ? 'input, textarea, [contenteditable]'
+      : 'button, a, input, summary, [role~=button], [role~=link], [role~=menuitem]');
+    for (var i = 0; i < all.length && i < 3000; i++) if (same(called(all[i], all[i])) && there(all[i])) out.push(all[i]);
+    return out;
+  }
+  function want(el, b) {
+    if (wanted) { wanted.eye.disconnect(); clearTimeout(wanted.timer); }
+    wanted = null;
+    if (!el) return true;
+    wanted = {el: el, enter: b.enter, root: el.getRootNode(), at: middle(el), since: 0, timer: 0,
+      names: [tidy(b.name), tidy(called(el, el))], eye: new MutationObserver(touched)};
+    wanted.old = new WeakSet(alike());
+    watchOver();
+    return true;
+  }
+  // Only what the button is in is looked at, one by one: none of it can go, or be put out of sight, unseen.
+  function watchOver() {
+    wanted.eye.disconnect();
+    for (var n = wanted.el; n; n = n.parentNode || n.host) {
+      wanted.eye.observe(n, n.nodeType === 1 && n !== wanted.el
+        ? {childList: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'open']}
+        : n === wanted.el ? {attributes: true, attributeFilter: ['class', 'style', 'hidden']} : {childList: true});
+    }
+  }
+  function touched(l) {
+    if (!wanted || wanted.timer) return;
+    if (there(wanted.el)) {             // (in another place, when something was put somewhere else)
+      if (l.some(function (m) { return m.type === 'childList'; })) watchOver();
+      return;
+    }
+    wanted.since = performance.now();
+    if (top) follow();                  // (nothing is pointed at while it is away)
+    search();
+  }
+  function search() {
+    var w = wanted, best = null, near = Infinity;
+    if (!w) return;
+    w.timer = 0;
+    if (!there(w.el)) {
+      var all = alike();
+      for (var i = 0; i < all.length; i++) {        // a new one, and of several the nearest to where it was
+        var at = middle(all[i]), far = Math.hypot(at[0] - w.at[0], at[1] - w.at[1]);
+        if (!w.old.has(all[i]) && far < near) { best = all[i]; near = far; }
+      }
+      if (!best) {
+        var left = w.since + a.gone - performance.now();
+        if (left > 0) { w.timer = setTimeout(search, Math.min(250, left + 1)); return; }
+        want(null);
+        say({k: 'gone'});
+        return;
+      }
+      w.el = best;
+      w.root = best.getRootNode();
+      w.old.add(best);
+    }
+    watchOver();
+    say({k: 'back'});
+  }
+
+  // Back and Forward in the browser's own bar. A page that calls history.back() is not the person.
+  function went(e) { if (e.isTrusted && !quiet && e.navigationType === 'traverse' && e.userInitiated) say({k: 'went'}); }
+
   function looked() { say({k: 'seen', hidden: document.visibilityState === 'hidden'}); }
   function left(e) { if (e.persisted) off(); }     // kept for the Back button: ours must not be
   function scrolled() {
     if (top) follow();
     else if (wanted) say({k: 'scroll'});
   }
+  function focusing(e) { if (e.target === window) focused = performance.now(); }
   function listen(stop) {
     var act = stop === true ? 'removeEventListener' : 'addEventListener';
     var how = {capture: true, passive: true};
     for (var i = 0; i < TYPES.length; i++) window[act](TYPES[i], hear, how);
+    for (i = late ? 0 : AGAIN.length; i < AGAIN.length; i++) {
+      if (stop === true || !quiet || AGAIN[i] !== 'pointerrawupdate') window[act](AGAIN[i], hear, how);
+    }
+    window[act]('focus', focusing, how);
     window[act]('click', clicked, how);
+    if (window.navigation) window.navigation[act]('navigate', went, how);
     window[act]('pagehide', left, how);
     window[act]('scroll', scrolled, how);
     window[act]('resize', scrolled, how);
@@ -423,13 +534,12 @@ _INSTALL = r"""
   }
   function unwatch() { if (seen) { seen.m.disconnect(); seen = null; } return true; }
 
-  function want(el, b) { wanted = el ? {el: el, name: b.name, enter: b.enter} : null; return true; }
   function off() {
     held = false;
     clearTimeout(lease);
     listen(true);
     unwatch();
-    wanted = null;
+    want(null);
     drop();
     delete globalThis.__bombadilWas;
     delete globalThis.__bombadil;
@@ -437,8 +547,13 @@ _INSTALL = r"""
   }
   globalThis.__bombadil = {mark: a.mark, listen: listen, off: off, hold: hold, glide: glide, nudge: nudge,
     tap: tap, rested: rested, wait: wait, back: back, letgo: letgo, keep: keep, watch: watch, calm: calm,
-    unwatch: unwatch, want: want,
-    quiet: function () { quiet = true; return true; }};
+    unwatch: unwatch, want: want, waiting: function () { return wanted && wanted.el; },
+    heard: function () { return {mine: mine, late: late}; },
+    quiet: function () {
+      quiet = true;
+      window.removeEventListener('pointerrawupdate', hear, {capture: true});    // (it comes a thousand times a second)
+      return true;
+    }};
   listen();
   return true;
 """
@@ -454,6 +569,7 @@ CALLS = {name: _ASK % body for name, body in {
     "keep": "(b.keep(a.ms), true)", "watch": "b.watch()",
     "calm": "b.calm(a)", "unwatch": "b.unwatch()",
     "off": "(b.mark === a.mark && b.off())", "quiet": "b.quiet()", "unwant": "b.want(null)",
+    "waiting": "b.waiting()", "heard": "b.heard()",
 }.items()}
 
 # Looks at a frame that need nothing installed.
@@ -888,6 +1004,32 @@ ON["reveal"] = """function (a) {
   this.scrollIntoView({block: 'center', inline: 'nearest', behavior: a.still ? 'instant' : 'smooth'});
   return true;
 }"""
+# Scrolls what this is in so that it stands `by` higher, and says by how much it does. The page goes before a box
+# on it, and what does not carry this along (it is fixed, or sticks to the foot) is put back as it was.
+ON["lift"] = "function (a) {\n  " + _UP + """
+  var el = this, page = document.scrollingElement, all = page ? [page] : [], left = a.by, n, i;
+  function top() { return el.getBoundingClientRect().top; }
+  function to(box, y, how) { box.scrollTo({top: y, behavior: how}); }
+  for (n = up(el); n; n = up(n)) {
+    if (n.nodeType === 1 && n !== page &&
+        /^(auto|scroll|overlay)$/.test(getComputedStyle(n).overflowY)) all.splice(1, 0, n);
+  }
+  // (a page that is held still, behind a box of its own, is not for scrolling)
+  if (page && (getComputedStyle(page).overflowY === 'hidden' ||
+      (document.body && getComputedStyle(document.body).overflowY === 'hidden'))) all.shift();
+  for (i = 0; i < all.length && left >= 1; i++) {
+    var box = all[i], room = box.scrollHeight - box.clientHeight - box.scrollTop;
+    if (box !== page) room = Math.min(room, top() - box.getBoundingClientRect().top - box.clientTop - 4);
+    if (room < 1) continue;
+    var was = box.scrollTop, from = top();
+    to(box, was + Math.min(left, room), 'instant');
+    var now = box.scrollTop, rose = from - top();
+    if (rose < 1) { to(box, was, 'instant'); continue; }
+    left -= rose;
+    if (!a.still) { to(box, was, 'instant'); to(box, now, 'smooth'); }
+  }
+  return a.by - left;
+}"""
 ON["scroller"] = "function (a) {" + _SCROLLER + """
   for (var n = this; n && n.nodeType === 1; n = n.parentElement || n.getRootNode().host || null) {
     if (can(n)) return go(n, a);
@@ -909,7 +1051,8 @@ FRAME_PX = 3        # the frame's line. Hyprland draws one of 1 px in the same o
 def install(mark: float, still: bool) -> str:
     """The expression that puts the listener and the overlay into a frame. Twice does no harm."""
     return _said("install", INSTALL, {"mark": mark, "still": still, "binding": BINDING, "tag": TAG,
-                                      "ring": overlay.RING, "thick": FRAME_PX, "keep": int(KEEP_S * 1000)})
+                                      "ring": overlay.RING, "thick": FRAME_PX, "keep": int(KEEP_S * 1000),
+                                      "gone": int(GONE_S * 1000)})
 
 
 def expression(name: str, args: dict | None = None) -> str:

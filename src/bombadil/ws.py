@@ -118,6 +118,17 @@ class WebSocket:
         else:
             await self._write(OP_BINARY, bytes(message))
 
+    def send_now(self, message: str) -> None:
+        """One message, on its way before this returns: for what must not be overtaken by what is heard next. A
+        frame is one write, so it never lands inside another. It does not wait for room: not for much at once."""
+        if self.closed:
+            raise Closed(self.close_code or 1006)
+        try:
+            self.writer.write(encode_frame(OP_TEXT, message.encode(), self.mask))
+        except (OSError, RuntimeError):
+            self.closed = True
+            raise Closed(1006, "write failed") from None
+
     async def ping(self, data: bytes = b"") -> None:
         await self._write(OP_PING, data[:125])
 

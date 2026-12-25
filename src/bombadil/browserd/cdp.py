@@ -87,7 +87,6 @@ class Session:
         self.closed = False
         self._next = 0
         self._pending: dict[int, asyncio.Future] = {}
-        self._sending: set[asyncio.Task] = set()
         self._reader = asyncio.create_task(self._read())
 
     @classmethod
@@ -177,26 +176,22 @@ class Session:
         return self._result(msg)
 
     def burst(self, calls: list[tuple[str, dict]], sid: str | None = None) -> list[asyncio.Future]:
-        """Several commands that belong together, such as the three parts of a press: once this returns they
-        all go out, in order, whatever becomes of the caller (a press cut in two would leave the button down).
-        Gives a future for each answer; one nobody waits for is no error."""
+        """Several commands that belong together, such as the three parts of a press: when this returns they have
+        all gone out, in order, whatever becomes of the caller (a press cut in two would leave the button down).
+        Nothing that is heard from the page can come in between, so what is known when this is called still
+        holds. Gives a future for each answer; one nobody waits for is no error."""
         if self.closed:
             raise Gone("closed")
         asked = [self._ask(method, params, sid) for method, params in calls]
         for _rid, future, _text in asked:
             # Looked at, so that an answer nobody waits for is never reported as lost.
             future.add_done_callback(lambda f: f.cancelled() or f.exception())
-        task = asyncio.ensure_future(self._send_all([text for _rid, _future, text in asked]))
-        self._sending.add(task)
-        task.add_done_callback(self._sending.discard)
-        return [future for _rid, future, _text in asked]
-
-    async def _send_all(self, texts: list[str]) -> None:
-        for text in texts:
+        for _rid, _future, text in asked:
             try:
-                await self.sock.send(text)
+                self.sock.send_now(text)
             except ws.WebSocketError:
-                return      # the reader sees the end of the connection too, and answers what is pending
+                break       # the reader sees the end of the connection too, and answers what is pending
+        return [future for _rid, future, _text in asked]
 
     async def evaluate(self, expression: str, timeout: float | None = None, context: int | None = None,
                        sid: str | None = None, wait: bool = False):
@@ -221,4 +216,4 @@ class Session:
             await self.sock.close()
         except (ws.WebSocketError, OSError):
             pass
-        await asyncio.gather(self._reader, *self._sending, return_exceptions=True)
+        await asyncio.gather(self._reader, return_exceptions=True)

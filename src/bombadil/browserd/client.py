@@ -13,7 +13,8 @@ Why it is shaped this way:
   `BrowserdError` says the service answered and said no: its text is the service's own sentence, and `.code`
   is one of the codes in browserd/service.py. `.asked` on the first tells a service that was never reached
   from one that took the request and then went quiet, which may have done it: for a click that is the
-  difference that matters.
+  difference that matters. `.went` on the second is the same for the hands: what of the act had been done
+  when it was stopped (the person took the browser just after the press), None when nothing had.
 - A call that times out closes its connection, so a late answer can never be taken for the answer to a later
   call.
 - One call at a time on a connection, so an answer is matched by its `id` alone (a counter).
@@ -55,11 +56,14 @@ class BrowserdUnavailable(Exception):
 
 
 class BrowserdError(Exception):
-    """The service answered, and the answer was no: str() is its sentence, `.code` says why."""
+    """The service answered, and the answer was no: str() is its sentence, `.code` says why. `.went` is what the
+    hands had done all the same, {"kind": "click", "type" or "key", "name": what it was on}, or None. The name is
+    the page's; what was typed is never in it."""
 
-    def __init__(self, sentence: str, code: str = "error"):
+    def __init__(self, sentence: str, code: str = "error", went: dict | None = None):
         super().__init__(sentence)
         self.code = code
+        self.went = went
 
 
 def _encode(msg: dict) -> bytes:
@@ -86,8 +90,9 @@ def _result(msg: dict):
     """What an answer line holds: the result, or `BrowserdError` for a no."""
     if msg.get("ok") is True:
         return msg.get("result")
+    went = msg.get("went")
     raise BrowserdError(str(msg.get("error") or "The browser service could not do that."),
-                        str(msg.get("code") or "error"))
+                        str(msg.get("code") or "error"), went if isinstance(went, dict) else None)
 
 
 class Connection:

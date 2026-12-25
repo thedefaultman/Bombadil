@@ -18,6 +18,14 @@ Why it is shaped this way (measured on Chromium 159):
   dialog is. So every question here is raced against a dialog opening, and says `Asked` when one does.
 - A new frame or page is held (`waitForDebuggerOnStart`) until the listener is in it, and always let go after.
 - The three parts of a press go out in one go (`cdp.Session.burst`): the button never stays down.
+- Every input of the machine's is let go by one pair of functions of hands.py: `clear` is waited for right before
+  it and may call it off, `sent` hears of it right after, and nothing comes in between.
+- Where a page goes is told apart by how it began. A page asks for it first (`Page.frameRequestedNavigation`, also
+  from a frame of another site), what we ask for is known, and what begins with neither is the browser's own
+  Reload, Back or address bar. Only a page's `history.back()` looks the same as the Back button from here (the
+  listener can tell the two apart).
+- The bar lies over the foot of the browser's window, and Chromium does not know. What is down there is brought up
+  while anything round it can still scroll.
 """
 
 import asyncio
@@ -39,6 +47,9 @@ BEGUN_S = 1.5               # a request that starts later than this after an act
 ANSWER_S = 2.5              # and one that takes longer than this is a page that listens, not one that loads
 SETTLE_S = 8.0              # an act waits this long for what it began, then says the page is still at it
 FAR_S = 1e7                 # how far ahead the machine's keys are stamped: handpage's listener looks for it
+STARTED_S = 0.05            # a page's own wish to go somewhere is heard before it goes, or this soon after
+REQUESTED_S = 3.0           # and one that has led nowhere by then has nothing to do with what comes later
+FOOT_PX = 110               # the bar, with its row and its line, covers about this much of the window's foot
 GROUP = "bombadil-hands"
 # Requests that say nothing about whether the page has finished what a press began.
 _NOT_WAITED_FOR = {"EventSource", "WebSocket", "Media", "Ping", "Image", "Font", "Prefetch", "Preflight",
@@ -152,9 +163,10 @@ def _mapper(content, w: float, h: float):
 
 class HandTab:
     """Use `HandTab.open(...)`. `tell(tab, what, data)` is called on the loop for what happens on the page:
-    "heard" (the listener's message), "navigated", "left" (a frame whose elements are gone; None is all of
-    them), "dialog" (one opened), "answered" (it is closed), "kin" (a page opened from this one has moved) and
-    "gone" (the tab or the browser went away)."""
+    "heard" (the listener's message), "leaving" (the page is about to go somewhere it did not ask to),
+    "navigated", "left" (a frame whose elements are gone; None is all of them), "dialog" (one opened),
+    "answered" (it is closed), "kin" (a page opened from this one has moved) and "gone" (the tab or the browser
+    went away)."""
 
     def __init__(self, tab_id: str, own: bool, mark: float, still: bool, tell):
         self.id = tab_id
@@ -176,9 +188,14 @@ class HandTab:
         self.kin: set[str] = set()          # pages opened from this one
         self._asked = asyncio.Event()       # a dialog is open
         self._wake = asyncio.Event()
-        self._requested = False             # the page itself asked to go somewhere
+        # (what) -> awaited right before any input of the machine's, and may raise: is the browser still ours?
+        self.clear = None
+        self.sent = None                    # (what, key) -> told right after it has gone out
+        self.worlds: dict[tuple[str | None, str], int] = {}     # our own world in each frame, by its number
+        self._requested = -REQUESTED_S      # when the page itself last asked to go somewhere
         self._ours = False                  # we did
-        self._back = False                  # the Back or Forward button, or the page doing the same
+        self._starts: dict[str, dict] = {}  # where the page is on its way to -> how that began
+        self._within: dict | None = None    # the same for an address inside the page
         self._tasks: set[asyncio.Task] = set()
         self.begin()
 
@@ -280,6 +297,9 @@ class HandTab:
         """Every event of the page and its frames. It must not raise: the connection's reader is what calls
         it."""
         frame = p.get("frameId")
+        if method.startswith("Runtime.executionContext"):
+            self._world(sid, method, p)
+            return
         if method == "Runtime.bindingCalled":
             if p.get("name") == handpage.BINDING:
                 with contextlib.suppress(ValueError):
@@ -291,6 +311,7 @@ class HandTab:
             self._spawn(self._child(str(p.get("sessionId")), p.get("targetInfo") or {}, sid))
         elif method == "Target.detachedFromTarget":
             _parent, inside = self.parents.pop(p.get("sessionId"), (None, None))
+            self._world(p.get("sessionId"), "Runtime.executionContextsCleared", p)
             if inside is not None:
                 self.tell(self, "left", inside)
         elif method == "Page.frameNavigated":
@@ -309,6 +330,9 @@ class HandTab:
             self.dialog = None
             self._asked.clear()
             self.tell(self, "answered", None)
+        elif method == "Page.frameRequestedNavigation":     # (a frame of another site says it in its own session)
+            if frame == self.main and p.get("disposition", "currentTab") == "currentTab":
+                self._requested = time.monotonic()
         elif method == "Page.fileChooserOpened":
             self.chooser = True
         elif method == "Browser.downloadWillBegin":
@@ -321,8 +345,23 @@ class HandTab:
             self._traffic(method, p, frame)
         self._wake.set()
 
+    def _world(self, sid: str | None, method: str, p: dict) -> None:
+        """Keeps the numbers of our own worlds, so that the last word to a page needs no question first."""
+        if method == "Runtime.executionContextCreated":
+            context = p.get("context") or {}
+            if context.get("name") == handpage.WORLD:
+                self.worlds[sid, (context.get("auxData") or {}).get("frameId")] = context.get("id")
+            return
+        gone = p.get("executionContextId")      # (None: every one of the session's)
+        for key in [k for k, n in self.worlds.items() if k[0] == sid and gone in (None, n)]:
+            del self.worlds[key]
+
     def _traffic(self, method: str, p: dict, frame) -> None:
         if method == "Network.requestWillBeSent":
+            start = self._starts.get(p.get("loaderId"))
+            if start is not None and start["new"] and any(
+                    h.lower() == "referer" for h in (p.get("request") or {}).get("headers") or {}):
+                start["asked"] = True       # the browser's own buttons and its address bar come from nowhere
             # (a frame of another site asks for its page here and gets it in a session of its own)
             if p.get("type") not in _NOT_WAITED_FOR and (p.get("type") != "Document" or frame == self.main):
                 now = time.monotonic()
@@ -333,22 +372,65 @@ class HandTab:
             self.flying.pop(p.get("requestId"), None)
         elif frame != self.main:
             return
-        elif method == "Page.frameRequestedNavigation":
-            if p.get("disposition", "currentTab") == "currentTab":
-                self._requested = True
         elif method == "Page.frameStartedNavigating":
-            if p.get("navigationType") == "historySameDocument":
-                self._back = True
-            elif p.get("navigationType") != "sameDocument":
-                self.nav = self.nav or "going"
+            self._started(p)
         elif method == "Page.navigatedWithinDocument":
             self.url = str(p.get("url") or self.url)
             self.moved = True
-            back, self._back = self._back, False
-            self.tell(self, "navigated", {"asked": not back, "within": True})
+            start = None
+            if p.get("navigationType") != "historyApi":     # (that is the page's own script, whatever else goes on)
+                start, self._within = self._within, None
+            self.tell(self, "navigated", {**self._how(start), "within": True})
         elif method == "Page.frameStoppedLoading" and self.nav:
-            self.nav = None if self.nav == "going" else "loaded"      # a download or a mail link
+            if self.nav == "going":         # a download or a mail link
+                self._starts.clear()
+            self.nav = None if self.nav == "going" else "loaded"
             self._since = time.monotonic()
+
+    def _started(self, p: dict) -> None:
+        """The page begins to go somewhere. Who asked for it is known now or in a moment, long before it is there
+        when the way is long."""
+        kind = str(p.get("navigationType") or "")
+        blank = self.url in ("", "about:blank")     # a new tab on its way to its first page
+        asked = (self._ours or blank or time.monotonic() - self._requested < REQUESTED_S
+                 or (kind == "reload" and self.failed))      # (the browser tries a page that failed again)
+        self._ours, self._requested = False, -REQUESTED_S
+        start = {"asked": asked, "back": kind.startswith("history"), "new": kind == "differentDocument"}
+        if kind in ("sameDocument", "historySameDocument"):
+            self._within = start
+        else:
+            self.nav = self.nav or "going"
+            self._starts[str(p.get("loaderId"))] = start
+        if not asked:
+            asyncio.get_running_loop().call_later(STARTED_S, self._still_unasked, start)
+
+    def _still_unasked(self, start: dict) -> None:
+        if not self.gone and not start.get("told"):
+            if time.monotonic() - self._requested < 2 * STARTED_S:
+                start["asked"] = True       # (its own process said so a little later)
+            how = self._how(start)
+            if not how["asked"]:
+                self.tell(self, "leaving", how)
+
+    @staticmethod
+    def _how(start: dict | None) -> dict:
+        """How a way that has begun began, as it is told. One whose beginning was not seen began before the hands
+        were there, or in the page itself."""
+        if start is None:
+            return {"asked": True, "back": False}
+        start["told"] = True
+        return {"asked": start["asked"], "back": start["back"]}
+
+    def _arrived(self, loader) -> dict | None:
+        """How the way that has just ended began. (A page the browser had kept comes back under its old number.)"""
+        ways = list(self._starts)
+        if not ways:
+            return None
+        this = loader if loader in self._starts else ways[-1]
+        start = self._starts[this]
+        for way in ways[:ways.index(this) + 1]:
+            del self._starts[way]
+        return start
 
     def _navigated(self, sid: str | None, p: dict) -> None:
         frame = p.get("frame") or {}
@@ -362,10 +444,12 @@ class HandTab:
         self.nav, self.moved = "arrived", True
         self._since = time.monotonic()
         self.flying.clear()
-        asked, self._requested, self._ours = self._requested or self._ours, False, False
+        how = self._how(self._arrived(frame.get("loaderId")))
+        if not how["asked"]:
+            self.tell(self, "leaving", how)
         self.tell(self, "left", None)
         self._spawn(self._arrive(p.get("type") == "BackForwardCacheRestore"))
-        self.tell(self, "navigated", {"asked": asked, "within": False})
+        self.tell(self, "navigated", {**how, "within": False})
 
     async def _arrive(self, restored: bool) -> None:
         """A new page: the listener came with it (`addScriptToEvaluateOnNewDocument`), the frame has to be
@@ -522,15 +606,31 @@ class HandTab:
                 return cut, view
         return None
 
-    async def _settle_scroll(self, el: El, handle: str) -> None:
-        """Until the element has stopped moving (a page that scrolls smoothly), about a second at most."""
+    async def _settle_scroll(self, el: El, handle: str, moves: bool = False) -> None:
+        """Until the element has stopped moving (a page that scrolls smoothly), about a second at most. The
+        frames of other sites it is in are looked at too: what moves them does not move it in its own window.
+        `moves` when it is certain to move, which can take a moment to begin."""
         last = None
-        for _ in range(20):
-            now = await self._quads(el, handle)
-            if now == last:
+        for i in range(20):
+            now = [await self._quads(el, handle), *await self._frames_at(el.sid)]
+            if now == last and (not moves or i > 5):
                 return
+            moves = moves and last in (None, now)
             last = now
             await asyncio.sleep(0.05)
+
+    async def _frames_at(self, sid: str | None) -> list:
+        """Where the frames of other sites round a session's frame are, each in the window it is in."""
+        at = []
+        while sid is not None:
+            parent, frame = self.parents.get(sid, (None, None))
+            if frame is None:
+                break
+            with contextlib.suppress(cdp.Failed, KeyError):
+                owner = (await self.ask("DOM.getFrameOwner", {"frameId": frame}, parent))["backendNodeId"]
+                at.append((await self.ask("DOM.getContentQuads", {"backendNodeId": owner}, parent))["quads"])
+            sid = parent
+        return at
 
     async def _under(self, x: float, y: float, view: dict, sid: str | None) -> dict:
         try:
@@ -626,11 +726,14 @@ class HandTab:
         return await self._brought(replace(await self.element(label, el.sid, el.frame), of=el), label, scroll)
 
     async def _brought(self, el: El, handle: str, scroll: bool) -> Spot:
-        try:
-            return await self._spot(el, handle)
-        except Covered:
-            if not scroll:
-                raise
+        with contextlib.suppress(Covered):
+            spot = await self._spot(el, handle)
+            if scroll and await self._lift(el, handle, spot):
+                await self._settle_scroll(el, handle, moves=not self.still)
+                spot = await self._spot(el, handle)
+            return spot
+        if not scroll:
+            raise Covered
         await self.on(handle, "reveal", {"still": self.still}, el.sid)
         await self._settle_scroll(el, handle)
         with contextlib.suppress(cdp.Failed):       # the frames round it too: a script in one cannot
@@ -667,6 +770,28 @@ class HandTab:
         role, _name, above = await self._accessible(which, el.sid)
         return (role in _MANY or any(role in _MANY for role, _ in above)
                 or bool(await self.on(await self.handle(el), "twin", None, el.sid)))
+
+    async def _lift(self, el: El, handle: str, spot: Spot) -> bool:
+        """Scrolls what is under the bar up from there, by as much as it takes and not more; True when it moved.
+        The page scrolls before a box on it does. What does not move (it is fixed there, or this is the end of
+        the page) is pressed where it is."""
+        height = (await self._view(None))[0]["clientHeight"]
+        foot, bottom = height - min(FOOT_PX, height / 4), spot.box["y"] + spot.box["h"]
+        if bottom <= foot or (spot.box["h"] > height / 2 and spot.y <= foot):
+            return False
+        window = (await self._view(el.sid))[0]["clientHeight"]      # some of it may be below the window still
+        below = max((max(q[1::2]) for q in await self._quads(el, handle)), default=0) - window
+        most = left = min(bottom + max(0, below) - foot + 6, spot.box["y"] - 8)
+        round_it, at = [(handle, el.sid)], el
+        with contextlib.suppress(Stale):            # the frames it is in, the outermost first
+            while at.frame != self.main:
+                at = El(*await self._round(at.sid, at.frame))
+                round_it.insert(0, (await self.handle(at), at.sid))
+        for thing, sid in round_it:
+            if left >= 1:
+                with contextlib.suppress(cdp.Failed):
+                    left -= await self.on(thing, "lift", {"by": left, "still": self.still}, sid)
+        return left < most
 
     async def look_round(self, spot: Spot) -> None:
         """Fills in whether it is still what the look said, and what a press at the spot would press, as the
@@ -719,6 +844,14 @@ class HandTab:
                     return sid, here, owner
             todo += at.get("childFrames") or []
         raise Stale
+
+    async def waiting(self, el: El) -> El | None:
+        """The button that waits for the person as the page has it now: `el`, or the one drawn in its place."""
+        out = await self.ask("Runtime.evaluate", {
+            "expression": handpage.expression("waiting"), "contextId": await self.world(el.frame, el.sid),
+            "silent": True, "objectGroup": GROUP}, el.sid)
+        handle = (out.get("result") or {}).get("objectId")
+        return None if handle is None else await self.element(handle, el.sid, el.frame)
 
     async def outermost(self, el: El) -> str:
         """The element of the page's own document that an element is, or is in: a frame, when it is in one."""
@@ -794,11 +927,24 @@ class HandTab:
 
     # -- the machine's own input, marked --
 
-    async def _sent(self, calls: list[tuple[str, dict]], timeout: float = PRESS_S) -> None:
+    async def _put(self, what: str, calls: list[tuple[str, dict]], key: str = "") -> list[asyncio.Future]:
+        """The one way out for the machine's input: whether the browser is still the machine's is asked right
+        before, and nothing is waited for between that and the going out."""
+        if self.clear is not None:
+            await self.clear()
+        if what == "words" and self._asked.is_set():
+            raise Asked                     # they would wait for the dialog and go in after it
+        self.touched = True
+        answers = self.s.burst(calls)
+        if self.sent is not None:
+            self.sent(what, key)
+        return answers
+
+    async def _sent(self, what: str, calls: list[tuple[str, dict]], timeout: float = PRESS_S,
+                    key: str = "") -> None:
         """Events that go out together. Every answer is waited for a little: a page that is busy, that opened
         a dialog or that is being replaced has been given them all the same."""
-        self.touched = True
-        for answer in self.s.burst(calls):
+        for answer in await self._put(what, calls, key):
             try:
                 await self._first(answer, timeout)
             except (cdp.Failed, cdp.Timeout, Asked):
@@ -808,38 +954,48 @@ class HandTab:
         """The mouse goes there, as it does before any press: what a page does about that is done before the
         judging."""
         touched = self.touched
-        await self._sent([("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y,
-                                                        "tangentialPressure": self.mark})], 1.0)
+        await self._sent("move", [("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y,
+                                                                "tangentialPressure": self.mark})], 1.0)
         self.touched = touched              # that alone may be done twice
 
     async def press(self, x: float, y: float) -> None:
         at = {"x": x, "y": y, "tangentialPressure": self.mark}
-        await self._sent([("Input.dispatchMouseEvent", {"type": "mouseMoved", **at}),
-                          ("Input.dispatchMouseEvent", {"type": "mousePressed", **at, "button": "left",
-                                                        "buttons": 1, "clickCount": 1, "force": 0.5}),
-                          ("Input.dispatchMouseEvent", {"type": "mouseReleased", **at, "button": "left",
-                                                        "clickCount": 1})])
+        await self._sent("press", [
+            ("Input.dispatchMouseEvent", {"type": "mouseMoved", **at}),
+            ("Input.dispatchMouseEvent", {"type": "mousePressed", **at, "button": "left", "buttons": 1,
+                                          "clickCount": 1, "force": 0.5}),
+            ("Input.dispatchMouseEvent", {"type": "mouseReleased", **at, "button": "left", "clickCount": 1})])
 
     async def wheel(self, x: float, y: float, dy: float) -> None:
-        await self._sent([("Input.dispatchMouseEvent",
-                           {"type": "mouseWheel", "x": x, "y": y, "deltaX": self.mark, "deltaY": dy,
-                            "tangentialPressure": self.mark})], 1.5)
+        await self._sent("wheel", [("Input.dispatchMouseEvent",
+                                    {"type": "mouseWheel", "x": x, "y": y, "deltaX": self.mark, "deltaY": dy,
+                                     "tangentialPressure": self.mark})], 1.5)
 
     async def key(self, key: str, code: str, number: int, text: str = "", modifiers: int = 0) -> None:
         base = {"key": key, "code": code, "windowsVirtualKeyCode": number, "nativeVirtualKeyCode": number,
                 "modifiers": modifiers, "timestamp": time.time() + FAR_S}
         down = {"type": "keyDown", "text": text, "unmodifiedText": text} if text else {"type": "rawKeyDown"}
-        await self._sent([("Input.dispatchKeyEvent", {**base, **down}),
-                          ("Input.dispatchKeyEvent", {**base, "type": "keyUp"})])
+        await self._sent("key", [("Input.dispatchKeyEvent", {**base, **down}),
+                                 ("Input.dispatchKeyEvent", {**base, "type": "keyUp"})], key=code)
 
     async def insert(self, text: str) -> None:
         """Words into whatever has the keyboard. No key is pressed, so there is nothing to mark."""
-        self.touched = True
-        await self.ask("Input.insertText", {"text": text})
+        answer = (await self._put("words", [("Input.insertText", {"text": text})]))[0]
+        await self._first(answer, min(CALL_S, STUCK_S) if self.stuck else CALL_S)
 
     async def navigate(self, url: str) -> dict:
+        if self.clear is not None:
+            await self.clear()
         self._ours = True
-        return await self.ask("Page.navigate", {"url": url}, timeout=30.0)
+        if self.sent is not None:
+            self.sent("page", "")
+        try:
+            got = await self.ask("Page.navigate", {"url": url}, timeout=30.0)
+        except cdp.Failed:
+            self._ours = False
+            raise
+        self._ours = False          # (it began before it was answered; one that never did is no licence for the next)
+        return got
 
     async def choosers(self, on: bool) -> None:
         """While the machine presses, a file chooser is caught and not shown. Never longer: the person's own
@@ -954,21 +1110,34 @@ class HandTab:
             await self.close()
 
     async def close(self) -> None:
-        """Takes everything of ours off the page and lets go of the tab."""
+        """Takes everything of ours off the page and lets go of the tab. The word to go is the first thing that is
+        sent, to every world of ours at once and with no question before it: a page that is busy just now finds it
+        when it is free again, whether or not anybody still waits. The connection is closed whatever happens."""
         self.held = False
         if self.s is None:
             return
-        if not self.gone and not self.dialog:
-            with contextlib.suppress(cdp.CdpError, Asked, TimeoutError):
-                async with asyncio.timeout(2.0):
-                    frames = await self.frames()
-                    await asyncio.gather(*(self.run("off", {"mark": self.mark}, f, sid, timeout=1.5)
-                                           for sid, f in frames),
-                                         return_exceptions=True)
-        for task in list(self._tasks):
-            task.cancel()
-        await asyncio.gather(*self._tasks, return_exceptions=True)
-        await self.s.close()
+        tasks = list(self._tasks)
+        try:
+            for task in tasks:
+                task.cancel()               # (nothing may draw the frame again after the word to go)
+            answers = []
+            if not self.gone:
+                with contextlib.suppress(cdp.CdpError):
+                    answers = self._off()
+            if answers and not self.dialog:
+                await asyncio.wait(answers, timeout=2.0)
+            await asyncio.gather(*tasks, return_exceptions=True)
+        finally:
+            await self.s.close()
+
+    def _off(self) -> list[asyncio.Future]:
+        off = handpage.expression("off", {"mark": self.mark})
+        calls: dict[str | None, list] = {}
+        for (sid, _frame), world in self.worlds.items():
+            calls.setdefault(sid, []).append(("Runtime.evaluate", {
+                "expression": off, "contextId": world, "returnByValue": True, "silent": True,
+                "userGesture": False}))
+        return [answer for sid, some in calls.items() for answer in self.s.burst(some, sid)]
 
 
 @dataclass(frozen=True)

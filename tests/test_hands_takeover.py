@@ -1,0 +1,618 @@
+"""Who has the browser: that the person's hand on the page stops everything of the machine's, however slow the
+compositor is to say where the mouse is, that a stopped act says what it had already done, where the page went and
+who sent it there, and what becomes of a button that waited.
+
+As in test_hands_chromium.py the hands work in a real headless Chromium and the person is a second DevTools
+connection to the same tab. What the compositor says of the mouse is the test's own (`Mouse`): quick, late or silent.
+Skips when there is no Chromium; what needs none is at the end.
+"""
+
+import asyncio
+import itertools
+import random
+import threading
+import time
+
+import pytest
+from browserd_fakes import chromium
+from browserd_fakes.fake_cdp import FakeChrome
+from browserd_fakes.hands_stage import HAND, HOSTS, Stage
+from browserd_fakes.runner import FakeConnect, ServiceThread
+from browserd_fakes.stage import until
+
+from bombadil import browser
+from bombadil.browserd import cdp, handpage, hands, handtab, leaving, service
+from bombadil.browserd import client as browserd
+
+STOPPER = """<script>[%s].forEach(function (t) {
+  addEventListener(t, function (e) { e.stopImmediatePropagation(); }, true); });</script>"""
+
+PAGES = {
+    "/": """<title>Shop</title><body style="margin:20px"><h1>Things</h1>
+<button id=b style="width:160px;height:40px" onclick="out.textContent = ++n + ' in the basket'">Add to basket</button>
+<p id=out></p><label>Name <input id=name></label> <textarea id=area aria-label=Notes></textarea>
+<div style="height:1500px"></div><script>var n = 0;</script>""",
+    # the press is answered by a server that takes its time
+    "/slow": """<title>Shop</title><button onclick="out.textContent = ++n; fetch('/wait')">Add to basket</button>
+<p id=out></p><input id=box aria-label="Your name" oninput="if (!window.f) f = fetch('/wait')">
+<form action="/wait"><input id=q type=search aria-label="Find it"><button>Search</button></form>
+<script>var n = 0;</script>""",
+    "/one": """<title>One</title><h1>One</h1><button>Quiet</button><a href="/two">On to two</a>
+<button onclick="history.back()">Go back</button> <button onclick="history.pushState({}, '', '/one?more')">More</button>
+<iframe title="Other site" src="{other}/inside" style="width:300px;height:60px"></iframe>""",
+    "/inside": """<a href="/two" target=_top>Out of here</a> <a href="/two" target=_top rel=noreferrer>Out unseen</a>""",
+    "/two": "<title>Two</title><h1>Two</h1><button onclick=\"document.title = 'PRESSED'\">Show all</button>",
+    # a letter that can be sent with a key, thrown away, put out of sight or drawn anew
+    "/letter": """<title>Letter</title><div id=place></div><script>
+function draw(label) { place.innerHTML = '<div id=letter><textarea aria-label=Message></textarea><button id=send ' +
+  'aria-label="' + (label || 'Send') + '">Send</button><button id=away>Discard</button></div>';
+  send.onclick = function () { document.title = 'SENT'; };
+  away.onclick = function () { letter.remove(); }; }
+draw();
+addEventListener('keydown', function (e) { if (e.key === 'Enter' && e.ctrlKey) { letter.remove(); document.title = 'SENT'; } });
+</script>""",
+    "/framed": """<title>Framed</title><iframe id=f src="{other}/letter" style="width:500px;height:200px"></iframe>""",
+    "/hears": "<title>Hears</title>" + STOPPER % "'pointerdown','keydown','pointermove','wheel','mousedown'"
+              + "<button onclick=\"document.title = 'pressed'\">Hello</button><input id=i aria-label=Box>",
+    "/deaf": "<title>Deaf</title>" + STOPPER % "'pointerdown','pointermove','pointerrawupdate','pointerup','mousemove'"
+             + "<button onclick=\"document.title = 'pressed'\">Hello</button><input id=i aria-label=Box>",
+    "/busy": """<title>Busy</title><button>Quiet</button><script>function hang(ms) { setTimeout(function () {
+var t = performance.now(); while (performance.now() - t < ms); }, 20); }</script>""",
+    "/opens": """<title>Opens</title><a href="/two" target=_blank>In a new tab</a>""",
+    # Send stands 20 px above the foot of the window, in a page, in a box, in a frame, fixed, and at the very end
+    "/low": """<title>Low</title><body style="margin:0"><div style="height:calc(100vh - 60px)"></div>
+<button id=send style="height:40px">Send</button><div style="height:1500px"></div>""",
+    "/lowbox": """<title>Low box</title><style>html, body { margin:0; height:100%; overflow:hidden }</style>
+<div id=box style="height:100vh;overflow:auto"><div style="height:calc(100vh - 60px)"></div>
+<button id=send style="height:40px">Send</button><div style="height:900px"></div></div>""",
+    "/lowframe": """<title>Low frame</title><body style="margin:0"><div style="height:calc(100vh - 300px)"></div>
+<iframe id=f src="{other}/lowinside" style="height:290px;border:0;width:400px"></iframe><div style="height:900px"></div>""",
+    "/lowinside": """<body style="margin:0"><div style="height:240px"></div><button id=send style="height:40px">Send</button>""",
+    "/lowfixed": """<title>Low fixed</title><body style="margin:0"><div style="height:2500px"></div>
+<button id=send style="position:fixed;bottom:20px;left:20px;height:40px">Send</button>""",
+    "/lowsticky": """<title>Low sticky</title><body style="margin:0"><div><div style="height:2500px"></div>
+<button id=send style="position:sticky;bottom:20px;height:40px">Send</button></div>""",
+    "/lowend": """<title>Low end</title><body style="margin:0"><div style="height:calc(100vh - 60px)"></div>
+<button id=go style="height:40px" onclick="document.title = 'pressed'">Go on</button>""",
+}
+
+
+class Mouse:
+    """What the compositor says of the mouse: at once, `late` seconds after it was asked, or nothing at all."""
+
+    def __init__(self):
+        self.at, self.late, self.silent = [100, 100], 0.0, False
+
+    def __call__(self):
+        if self.silent:
+            return None
+        time.sleep(self.late)
+        return tuple(self.at)
+
+    def flick(self, person, far: int = 300) -> None:
+        """The person's mouse goes a long way: the compositor knows at once, the page sees it pass."""
+        self.at[0] += far
+        for i in range(1, 5):
+            person.move(420 + far * i / 4, 300 + 10 * i)
+
+
+@pytest.fixture(scope="module")
+def proc():
+    chrome = chromium.Chromium()
+    try:
+        chrome.start()
+    except chromium.ChromiumUnavailable as e:
+        pytest.skip(f"no real Chromium to test against: {e}")
+    yield chrome
+    chrome.stop()
+
+
+@pytest.fixture
+def stage(home, proc, monkeypatch):
+    monkeypatch.setattr(hands, "GRACE_S", 0.0)
+    monkeypatch.setattr(hands, "WHEEL_GRACE_S", 0.0)
+    monkeypatch.setattr(hands, "STILL_DWELL_S", 0.05)
+    other, mouse = [""], Mouse()
+
+    def page(path, query):
+        if path == "/wait":
+            time.sleep(1.5)
+        if path not in PAGES:
+            return 200, "<title>Waited</title>"
+        return 200, "<!doctype html><html lang=en>" + PAGES[path].replace("{other}", other[0])
+    made = Stage(proc, page, cursor=mouse)
+    made.mouse, other[0] = mouse, made.other
+    yield made
+    made.close()
+
+
+def refused(act) -> browserd.BrowserdError:
+    with pytest.raises(browserd.BrowserdError) as e:
+        act()
+    return e.value
+
+
+def hand_of(stage) -> hands.Hand:
+    return stage.runner.call(lambda: stage.service.hands.hand)
+
+
+# -- a mouse that moved, and a compositor that is slow to say so --
+
+@pytest.mark.parametrize("how", ["quick", "late", "never", "silent", "silent from the start"])
+def test_a_mouse_that_moved_stops_the_press_however_the_compositor_answers(stage, how):
+    mouse = stage.mouse
+    mouse.silent = how == "silent from the start"
+    stage.open("/", still=False)
+    ref, p = stage.ref("Add to basket"), stage.person()
+    p.move(420, 300)
+    time.sleep(0.2)
+    going = stage.doing(lambda: stage.hand("click", ref=ref), when="click")
+    mouse.late, mouse.silent = {"late": 0.9, "never": 4.0}.get(how, 0.0), how.startswith("silent")
+    began = time.monotonic()
+    mouse.flick(p)
+    e = refused(going.result)
+    assert e.code == "taken" and e.went is None and time.monotonic() - began < 2.5
+    time.sleep(0.3)
+    assert stage.js("out.textContent") == "" and stage.state()["holder"] == "person"
+
+
+@pytest.mark.parametrize("how", [0.0, 0.5, None])
+def test_a_bump_of_the_mouse_holds_the_press_back_and_does_not_stop_it(stage, how):
+    stage.open("/", still=False)
+    ref, p = stage.ref("Add to basket"), stage.person()
+    going = stage.doing(lambda: stage.hand("click", ref=ref), when="click")
+    stage.mouse.late, stage.mouse.silent = how or 0.0, how is None
+    stage.mouse.at[0] += 4
+    p.move(420, 300)
+    p.move(424, 302)
+    assert going.result()["done"] is True and stage.js("out.textContent") == "1 in the basket"
+    assert stage.state()["holder"] == "machine"
+
+
+def test_a_mouse_that_moves_while_the_act_begins_is_not_taken_for_one_at_rest(stage):
+    """The act asks where the mouse is first. A slow answer is where the mouse has gone, not where it was."""
+    stage.open("/", still=False)
+    ref, p = stage.ref("Add to basket"), stage.person()
+    stage.mouse.late = 0.6
+    going = stage.doing(lambda: stage.hand("click", ref=ref))
+    time.sleep(0.1)
+    stage.mouse.flick(p)
+    assert refused(going.result).code == "taken"
+    assert stage.js("out.textContent") == ""
+
+
+@pytest.mark.parametrize("late", [0.0, 0.9])
+def test_words_and_keys_wait_for_the_compositor_too(stage, late):
+    stage.open("/", still=False)
+    text, p = stage.look(), stage.person()
+    going = stage.doing(lambda: stage.hand("type", ref=stage.ref("Notes", text), text="word " * 100), when="type")
+    until(lambda: len(stage.js("area.value")) > 5, 5, "the first words")
+    stage.mouse.late = late
+    stage.mouse.flick(p)
+    wrote = len(stage.js("area.value"))
+    assert refused(going.result).code == "taken"
+    assert len(stage.js("area.value")) <= wrote + 20         # (what was on its way as the mouse began to move)
+
+
+# -- what had been done by then --
+
+@pytest.mark.parametrize("what, act, went", [
+    ("click", {"ref": "Add to basket"}, {"kind": "click", "name": "Add to basket"}),
+    ("type", {"ref": "Your name", "text": "sesame"}, {"kind": "type", "name": "Your name"}),
+    ("type", {"ref": "Find it", "text": "sesame", "enter": True}, {"kind": "key", "name": "Enter"}),
+    ("key", {"key": "Enter"}, {"kind": "key", "name": "Enter"})])
+def test_an_act_that_was_stopped_after_it_was_done_says_so(stage, what, act, went):
+    stage.open("/slow")
+    text, p = stage.look(), stage.person()
+    if "ref" in act:
+        act = {**act, "ref": stage.ref(act["ref"], text)}
+    else:
+        stage.js("q.focus()")
+    going = stage.doing(lambda: stage.hand(what, **act), when=what)
+    until(lambda: hand_of(stage).went == went, 5, "it to be done")
+    p.key("a", "KeyA", 65, "a")
+    e = refused(going.result)
+    assert (e.code, str(e), e.went) == ("taken", "The person has the browser.", went)
+    assert "sesame" not in str(e.went)
+    assert refused(lambda: stage.hand("look")).went is None      # and only that act says it
+
+
+def test_an_act_that_was_stopped_before_it_was_done_does_not_say_that_it_was(stage):
+    stage.open("/", still=False)
+    text, p = stage.look(), stage.person()
+    for what, act in (("click", {"ref": "Add to basket"}), ("type", {"ref": "Name", "text": "x"})):
+        args = {**act, "ref": stage.ref(act["ref"], text)}
+        going = stage.doing(lambda what=what, args=args: stage.hand(what, **args), when=what)
+        p.key("a", "KeyA", 65, "a")
+        e = refused(going.result)
+        assert (e.code, e.went) == ("taken", None)
+        stage.open("/", still=False)
+        text, p = stage.look(), stage.person()
+    e = refused(lambda: stage.hand("click", ref="e999"))
+    assert (e.code, e.went) == ("stale", None)
+
+
+def test_the_end_says_it_too(stage):
+    stage.open("/slow")
+    ref = stage.ref("Add to basket")
+    going = stage.doing(lambda: stage.hand("click", ref=ref), when="click")
+    until(lambda: stage.js("out.textContent") == "1", 5, "the press")
+    stage.hand("end")
+    e = refused(going.result)
+    assert (e.code, e.went) == ("no_hand", {"kind": "click", "name": "Add to basket"})
+
+
+# -- where the page goes, and who sent it there --
+
+def back(p) -> None:
+    """The Back button of the browser's own bar."""
+    history = p.call("Page.getNavigationHistory")
+    p.call("Page.navigateToHistoryEntry", entryId=history["entries"][history["currentIndex"] - 1]["id"])
+
+
+@pytest.mark.parametrize("how", ["address", "reload", "back", "address inside the page"])
+def test_a_page_the_person_goes_to_is_theirs_right_after_an_act_too(stage, how):
+    stage.open("/two")
+    stage.hand("open", url=stage.site.base + "/one")
+    stage.hand("click", ref=stage.ref("Quiet"))
+    p, two = stage.person(), stage.site.base + "/two"
+    if how == "back":
+        back(p)
+    elif how == "reload":
+        p.call("Page.reload")
+    else:
+        p.call("Page.navigate", url=two if how == "address" else stage.site.base + "/one#there")
+    until(lambda: stage.state()["holder"] == "person", 1.5, "the person to have it")
+    assert stage.state()["why"] == "took" and stage.refused("click", ref="e1").code == "taken"
+    want = two if how in ("address", "back") else stage.site.base + "/one"
+    until(lambda: [d.get("url") for d in stage.state()["did"]] == [want], 3, "the page they went to")
+
+
+def test_a_page_the_person_goes_to_stops_a_glide(stage):
+    stage.open("/", still=False)
+    ref, p = stage.ref("Add to basket"), stage.person()
+    going = stage.doing(lambda: stage.hand("click", ref=ref), when="click")
+    p.call("Page.navigate", url=stage.site.base + "/two")
+    e = refused(going.result)
+    assert (e.code, e.went) == ("taken", None)
+
+
+@pytest.mark.parametrize("what", ["On to two", "Go back", "More", "Out of here", "Out unseen"])
+def test_a_page_that_goes_somewhere_by_itself_after_a_press_is_not_the_person(stage, what):
+    """Also from inside a frame of another site, and with its own history.back()."""
+    stage.open("/two")
+    stage.hand("open", url=stage.site.base + "/one")
+    got = stage.hand("click", ref=stage.ref(what))
+    assert "navigated" in got["happened"], got
+    time.sleep(0.3)
+    assert (stage.state()["holder"], stage.state()["did"]) == ("machine", [])
+    stage.hand("open", url=stage.site.base + "/one#part")       # nor is one of ours that stays on the page
+    stage.hand("open", url=stage.site.base + "/one#other")
+    time.sleep(0.2)
+    assert stage.state()["holder"] == "machine"
+    stage.person().call("Page.navigate", url=stage.site.base + "/two")
+    until(lambda: stage.state()["holder"] == "person", 1.5, "and the next one is theirs all the same")
+
+
+# -- the button that waited --
+
+def wait_at_send(stage, path="/letter"):
+    stage.open(path)
+    assert stage.hand("click", ref=stage.ref('"Send"'))["stop"] == {"why": "leaving", "button": "Send"}
+    assert stage.state()["wants"] == "Send"
+    return stage.person()
+
+
+def ctrl_enter(p) -> None:
+    p.call("Input.dispatchKeyEvent", type="rawKeyDown", key="Enter", code="Enter", windowsVirtualKeyCode=13,
+           modifiers=2)
+    p.call("Input.dispatchKeyEvent", type="keyUp", key="Enter", code="Enter", windowsVirtualKeyCode=13, modifiers=2)
+
+
+GONE = {"did": "gone", "name": "Send"}
+
+
+@pytest.mark.parametrize("how", ["sent with a key", "discarded", "put out of sight", "its page left"])
+def test_a_button_that_goes_without_a_press_on_it_is_not_waited_for(stage, how):
+    p = wait_at_send(stage)
+    if how == "sent with a key":
+        ctrl_enter(p)
+        assert stage.js("document.title") == "SENT"
+    elif how == "discarded":
+        p.press("#away")
+    else:
+        p.key("a", "KeyA", 65, "a")
+        stage.js("place.style.display = 'none'" if how == "put out of sight" else "location = '/two'")
+    if how != "its page left":
+        time.sleep(0.7)
+        assert stage.state()["wants"] == "Send"             # (it could be drawn again)
+    until(lambda: stage.state()["wants"] is None, 3, "nobody to wait for it")
+    state = stage.state()
+    assert (state["holder"], state["why"]) == ("person", "gone") and GONE in state["did"]
+    until(lambda: stage.js(HOSTS) == 0, 2, "the pointer to go")
+
+
+def test_a_button_in_a_frame_of_another_site_that_goes_is_noticed_too(stage):
+    wait_at_send(stage, "/framed")
+    x, y = stage.person().middle("#f")
+    stage.person().click(x + 200, y + 80)
+    until(lambda: stage.state()["holder"] == "person", 2, "their press")
+    stage.js("f.remove()")
+    until(lambda: stage.state()["wants"] is None, 3, "nobody to wait for it")
+    assert stage.state()["why"] == "gone" and stage.state()["did"][-1] == GONE
+
+
+def test_what_the_machine_put_away_itself_is_no_riddle(stage):
+    wait_at_send(stage)
+    stage.hand("click", ref=stage.ref("Discard"))
+    until(lambda: stage.state()["wants"] is None, 4, "nobody to wait for it")
+    assert (stage.state()["holder"], stage.state()["why"], stage.state()["did"]) == ("machine", None, [])
+
+
+def test_a_button_drawn_anew_goes_on_waiting_and_the_press_on_it_counts(stage):
+    """Its name has marks in it that draw as nothing, which are not in the name the hands go by."""
+    p = wait_at_send(stage)
+    stage.js("draw('\\u202aSend\\u202c')")
+    stage.js("place.style.marginTop = '90px'")
+    time.sleep(handpage.GONE_S + 0.5)
+    assert stage.state()["wants"] == "Send" and stage.state()["holder"] == "machine"
+    y = p.middle("#send")[1]
+    until(lambda: abs(stage.drawn()["pointer"]["y"] - y) < 2, 2, "the pointer to be on the new one")
+    assert stage.drawn()["label"] == "Yours: Send"
+    p.press("#send")
+    until(lambda: stage.state()["why"] == "pressed", 2, "their press")
+    assert stage.state()["wants"] is None and GONE not in stage.state()["did"]
+    assert stage.js("document.title") == "SENT"
+
+
+def test_another_button_of_the_same_name_does_not_take_its_place(stage):
+    p = wait_at_send(stage)
+    p.key("a", "KeyA", 65, "a")
+    stage.js("send.insertAdjacentHTML('afterend', '<button hidden>Send</button>')")
+    stage.open("/letter")
+    stage.js("place.insertAdjacentHTML('afterend', '<button>Send</button>')")       # it was there before
+    assert stage.hand("click", ref=stage.ref('"Send"'))["stop"]["button"] == "Send"
+    ctrl_enter(stage.person())
+    until(lambda: stage.state()["why"] == "gone", 3, "it to be gone")
+
+
+# -- a page that was open before the hands were --
+
+def borrowed(stage, path: str) -> None:
+    tab = stage.proc.devtools.new_tab(stage.site.base + path)
+    stage.proc.devtools.activate(tab["id"])
+    until(lambda: stage.js("document.readyState", tab["id"]) == "complete", 5, "their page")
+    stage.begin()
+    assert stage.hand("look")["own"] is False and stage.tab == tab["id"]
+
+
+@pytest.mark.parametrize("act", [lambda p: p.click(400, 300), lambda p: p.key("a", "KeyA", 65, "a"),
+                                 lambda p: p.key("ArrowDown", "ArrowDown", 40)], ids=["press", "key", "arrow"])
+def test_a_page_that_keeps_events_to_itself_does_not_hide_the_person(stage, act):
+    borrowed(stage, "/hears")
+    assert stage.hand("type", ref=stage.ref("Box"), text="mine")["done"] is True
+    assert stage.hand("key", key="End")["done"] is True and stage.state()["holder"] == "machine"
+    time.sleep(1.1)             # (a key let go just after the window got the keyboard may be another window's)
+    act(stage.person())
+    until(lambda: stage.state()["holder"] == "person", 1.5, "the person to have it")
+
+
+def test_a_mouse_a_page_keeps_to_itself_is_noticed_too(stage):
+    borrowed(stage, "/hears")
+    assert stage.hand("click", ref=stage.ref("Hello"))["done"] is True
+    stage.mouse.flick(stage.person())
+    until(lambda: stage.state()["holder"] == "person", 1.5, "the person to have it")
+
+
+def test_the_hands_stay_off_a_page_where_nobody_would_be_heard(stage):
+    borrowed(stage, "/deaf")
+    text = stage.look()
+    for op, args in (("click", {"ref": stage.ref("Hello", text)}),
+                     ("type", {"ref": stage.ref("Box", text), "text": "x"})):
+        e = stage.refused(op, **args)
+        assert e.code == "refused" and "keeps the mouse to itself" in str(e)
+    assert stage.js("document.title + i.value") == "Deaf"
+
+
+def test_in_a_page_of_the_hands_own_the_listener_comes_first(stage):
+    """So one event of each gesture will do, and a key let go here that was pressed elsewhere says nothing."""
+    stage.open("/two")
+    stage.hand("open", url=stage.site.base + "/deaf")
+    assert stage.hand("click", ref=stage.ref("Hello"))["page"]["title"] == "pressed"
+    p = stage.person()
+    p.call("Input.dispatchKeyEvent", type="keyUp", key="Enter", code="Enter", windowsVirtualKeyCode=13)
+    time.sleep(0.2)
+    assert stage.state()["holder"] == "machine"
+    p.click(400, 300)
+    until(lambda: stage.state()["holder"] == "person", 1.5, "the person to have it")
+
+
+# -- letting go of a tab --
+
+def test_a_page_that_is_busy_as_the_hands_end_loses_the_frame_when_it_is_free(stage):
+    stage.open("/busy")
+    p, tab = stage.person(), stage.tab
+    assert stage.js(HOSTS) == 1
+    stage.js("hang(3000)")
+    time.sleep(0.1)
+    began = time.monotonic()
+    stage.hand("end")
+    assert time.monotonic() - began < 2.8           # nobody waits for the page
+    assert p.evaluate(HOSTS) == 0, tab
+
+
+def test_a_takeover_in_the_middle_of_a_change_of_tabs_closes_the_old_one_all_the_same(stage, monkeypatch):
+    stage.open("/opens")
+    ref, old, first = stage.ref("In a new tab"), hand_of(stage).tab, stage.tab
+    closing, close = threading.Event(), handtab.HandTab.close
+
+    async def slowly(tab):
+        if tab is old:
+            closing.set()
+            await asyncio.sleep(0.3)
+        await close(tab)
+    monkeypatch.setattr(handtab.HandTab, "close", slowly)
+    going = stage.doing(lambda: stage.hand("click", ref=ref), when="click")
+    assert closing.wait(5)
+    stage.runner.call(lambda: stage.service.hands.hand.take("took"))
+    e = refused(going.result)
+    assert (e.code, e.went) == ("taken", {"kind": "click", "name": "In a new tab"})
+    until(lambda: old.s.closed and old.s._reader.done(), 3, "the old connection to close")
+    assert stage.js(HOSTS, first) == 0
+
+
+# -- whose the page of a Slack setup is --
+
+def test_the_page_of_a_slack_setup_is_the_persons_again_when_nobody_has_asked_about_it_for_a_while(
+        stage, monkeypatch):
+    stage.ask("open", url=stage.site.base + "/two")
+    monkeypatch.setattr(service, "SETUP_S", 1.0)
+    for _ in range(4):
+        time.sleep(0.5)
+        assert "Two" in stage.ask("read")["text"]           # the setup looks at its page
+        stage.begin()
+        assert "Slack" in str(stage.refused("look"))
+    time.sleep(1.1)
+    assert stage.hand("look")["page"]["title"] == "Two"
+    assert "Two" in stage.ask("read")["text"]                # and "the page opened last" is still that one
+
+
+# -- under the bar --
+
+@pytest.mark.parametrize("path, where", [("/low", "send"), ("/lowbox", "send"), ("/lowframe", "f")])
+@pytest.mark.parametrize("still", [True, False])
+def test_what_waits_for_the_person_is_brought_out_from_under_the_bar(stage, path, where, still):
+    stage.open(path, still=still)
+    assert stage.hand("click", ref=stage.ref("Send"))["stop"]["button"] == "Send"
+    foot = stage.js("innerHeight") - handtab.FOOT_PX
+    time.sleep(0.5)
+    end = stage.js(f"{where}.getBoundingClientRect().bottom") - (10 if where == "f" else 0)
+    assert foot - 40 < end <= foot, "just above it, and no further"
+    assert stage.drawn()["pointer"]["y"] < foot and stage.drawn()["label"] == "Yours: Send"
+
+
+@pytest.mark.parametrize("path, scrolled", [("/lowfixed", 0), ("/lowsticky", 0), ("/lowend", 0)])
+def test_what_cannot_be_brought_up_is_pressed_where_it_is(stage, path, scrolled):
+    stage.open(path)
+    if path == "/lowend":
+        assert stage.hand("click", ref=stage.ref("Go on"))["page"]["title"] == "pressed"
+    else:
+        assert stage.hand("click", ref=stage.ref("Send"))["stop"]["button"] == "Send"
+        y = stage.person().middle("#send")[1]
+        assert abs(stage.drawn()["pointer"]["y"] - y) < 2 and y > stage.js("innerHeight") - handtab.FOOT_PX
+    assert stage.js("scrollY") == scrolled
+
+
+# -- the whole of it, at random --
+
+def takeovers(stage, monkeypatch, rounds: int, seed: int) -> dict:
+    """The person reaches for the page at random moments of a click, a glide and a typing. Notes when they were
+    heard and everything the machine sent, by the same clock, and fails when anything went out after."""
+    heard, out, tally = [], [], {"after the press": 0, "before it": 0}
+    really_hears, puts = hands.Hand._heard, cdp.Session.burst
+
+    def hears(hand, m):
+        heard.append((time.monotonic(), m.get("k")))
+        really_hears(hand, m)
+
+    def burst(session, calls, sid=None):
+        out.extend((time.monotonic(), method, params.get("type"))
+                   for method, params in calls if method.startswith("Input."))
+        return puts(session, calls, sid)
+    monkeypatch.setattr(hands.Hand, "_heard", hears)
+    monkeypatch.setattr(cdp.Session, "burst", burst)
+    dice, mouse = random.Random(seed), stage.mouse
+    reach = {"press": lambda p: p.click(700, 500), "key": lambda p: p.key("a", "KeyA", 65, "a"),
+             "wheel": lambda p: p.wheel(700, 500), "move": mouse.flick}
+    for i in range(rounds):
+        cursor, act = ("quick", "late", "silent")[i % 3], ("move", "press", "key", "wheel")[i // 3 % 4]
+        mouse.late, mouse.silent = 0.0, cursor == "silent"
+        stage.open("/", still=False)
+        text, p = stage.look(), stage.person()
+        typing = dice.random() < 0.4
+        ref = stage.ref("Notes" if typing else "Add to basket", text)
+        del heard[:], out[:]
+        going = stage.doing(lambda typing=typing, ref=ref: stage.hand(
+            "type", ref=ref, text="some words of a letter " * 9) if typing else stage.hand("click", ref=ref))
+        time.sleep(dice.random() * (1.6 if typing else 0.75))
+        mouse.late = dice.uniform(0.2, 1.1) if cursor == "late" else 0.0
+        reach[act](p)
+        case = (i, cursor, act, "type" if typing else "click")
+        try:
+            going.result()
+            done = True
+        except browserd.BrowserdError as e:
+            assert e.code == "taken", case
+            done = False
+        until(lambda: stage.state()["holder"] == "person", 3, f"the person to have it {case}")
+        time.sleep(0.1)
+        # A move is the person's from the first the page tells of it when the compositor can say how far it went,
+        # and from the second when only the page can.
+        told = [t for t, k in heard if k in ("press", "key", "wheel", "move")]
+        first = told[1 if act == "move" and cursor == "silent" else 0]
+        late = [(round(t - first, 4), method, kind) for t, method, kind in out if t > first]
+        assert not late, f"{case}: {late}"
+        pressed = any(kind == "mousePressed" for _t, _m, kind in out)
+        if not typing:
+            assert stage.js("out.textContent") == ("1 in the basket" if pressed else ""), case
+        tally["after the press" if done or pressed else "before it"] += 1
+    return tally
+
+
+def test_nothing_of_the_machines_goes_out_after_the_person_was_heard(stage, monkeypatch):
+    tally = takeovers(stage, monkeypatch, 12, seed=7)
+    assert sum(tally.values()) == 12
+
+
+# -- without a browser --
+
+def test_a_burst_has_gone_out_when_it_returns():
+    """So nothing that is heard after the last look at who has the browser can come before it."""
+    class Wire:
+        closed, sent = False, []
+
+        async def recv(self):
+            await asyncio.sleep(60)
+
+        def send_now(self, text):
+            self.sent.append(text)
+
+        async def close(self):
+            pass
+
+    async def go():
+        session = cdp.Session("T", Wire(), lambda *a: None)
+        answers = session.burst([("One", {}), ("Two", {})])
+        assert ['"One"' in Wire.sent[0], '"Two"' in Wire.sent[1], len(answers)] == [True, True, 2]
+        await session.close()
+    asyncio.run(go())
+
+
+def test_the_guards_table_is_read_as_the_service_starts_and_not_for_the_first_hand(home, monkeypatch):
+    read, load = [], leaving.load
+
+    def slowly(*args):
+        read.append(time.monotonic())
+        time.sleep(0.3)
+        return load(*args)
+    monkeypatch.setattr(leaving, "load", slowly)
+    chrome = FakeChrome().start()
+    runner = ServiceThread(service.Service(devtools=browser.DevTools(port=chrome.port), connect=FakeConnect(),
+                                           in_turn=lambda pid: False)).start()
+    try:
+        until(lambda: read, 2, "the table to be read with no hand there")
+        browserd.request("hands_begin", hand=HAND)              # waits for that, and does not read beside it
+        assert all(later - earlier >= 0.3 for earlier, later in itertools.pairwise(read))
+    finally:
+        runner.stop()
+        chrome.stop()
+
+
+def test_what_had_gone_out_reaches_whoever_asked():
+    went = {"kind": "click", "name": "Add to basket"}
+    for msg, want in (({"ok": False, "error": "No.", "code": "taken", "went": went}, went),
+                      ({"ok": False, "error": "No.", "code": "taken"}, None),
+                      ({"ok": False, "error": "No.", "code": "taken", "went": "yes"}, None)):
+        with pytest.raises(browserd.BrowserdError) as e:
+            browserd._result(msg)
+        assert (e.value.went, e.value.code) == (want, "taken")

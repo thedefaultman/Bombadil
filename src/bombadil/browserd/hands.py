@@ -13,13 +13,19 @@ Why it is shaped this way:
   and a mouse that has really moved does too: the act that is running is stopped where it is, whatever it was
   in the middle of, and nothing more is done with this hand. A page that slides in under a resting mouse makes
   moves of its own, so a move counts only when the compositor's cursor has gone `MOVE_PX` from where it was
-  (without Hyprland the page's own numbers have to do), and not in the first moments after the panel or a tab
-  came to the front.
+  (when Hyprland does not say, the page's own numbers have to do), and not in the first moments after the panel
+  or a tab came to the front.
+- Nothing of the machine's goes out while it is not known whose a move was (`_sure`, which HandTab asks before
+  every input). A compositor that is slow to answer holds the press back; it never lets it through.
+- An act that was stopped after its press, key or words had gone out says so (`went`), or it would be done
+  again.
 - The machine shows what it does before it does it. The pointer glides, waits a moment, and presses where it
   is seen to be. `doing` is set as the glide starts, so the line above the pill says it in time.
 - A button that reaches other people is not pressed. What is under the point is looked up and judged
   (leaving.py) before the glide and again right before the press, because a page can change in between. The
   pointer stays on it, labelled "Yours: Send"; the person's own press on it is noticed and lets it go.
+  When the button goes without a press on it (sent with a key, or discarded), nobody knows which it was, and
+  that is what is said.
 - A sign-in, a code, a puzzle, a card, a file and a question the page asks are the person's: the hand goes
   over.
 - What the person did is told as pages and the names of what they pressed. Nothing that was typed is ever in
@@ -61,6 +67,9 @@ WHEEL_S = 1800.0            # and one the person has had for this long
 MOVE_PX = 8                 # a mouse moved this far is a hand on it; less is a bumped table
 GRACE_S = 1.2               # moves do not count for this long after the panel slid in or a tab came up
 WHEEL_GRACE_S = 0.3         # nor does the end of a flick on a touchpad
+SURE_S = 1.5                # the compositor has this long to say whether a mouse that seems to have moved has
+FLICK_S = 0.06              # and without one, a mouse that has begun to move shows in this time how far it goes
+BACK_S = 3.0                # a page may go back by itself this long after a press of the machine's
 GLIDE_S = 0.35
 DWELL_S = 0.18              # the pointer is seen to be there before it presses
 STILL_DWELL_S = 0.4         # with no glide to follow it is there a little longer
@@ -116,7 +125,10 @@ NOT_OPENED = "That page did not open."
 NOT_ERASED = "That key works only in a box to write in. To remove something else, use the page's own button."
 SPEAKS = "That page does not answer. It may be showing a message that waits for the user."
 MOVED_ON = "The page went on to something else while it was typed in. Look again."
+FIDGETS = "The mouse did not keep still, so nothing was pressed. Try again."
 SLACKS = "Slack is being connected in that page, so the hands stay off it."
+DEAF = ("That page keeps the mouse to itself, so the hands would not notice the user reaching for it, and they stay "
+        "off it.")
 THIS_BUTTON = "this button"
 
 _HAND = re.compile(r"[a-f0-9]{8,64}")
@@ -177,7 +189,8 @@ class Hand:
         self.refs = look.Refs()
         self.typed = False                  # wrote words in a box of this page that is no search
         self._back: list[tuple[str, bool]] = []     # the tabs a page of ours came from, the last one last
-        self._wanted: dict | None = None    # the button that waits: its element, name and whether it is a key
+        self.went: dict | None = None       # what the act that runs has already done, for when it is stopped
+        self._wanted: dict | None = None    # the button that waits: its element, and what had been done by then
         self._at: dict | None = None        # where the pointer is
         self._alert = ""
         self._alerts = 0
@@ -186,10 +199,15 @@ class Hand:
         self._rest: asyncio.Task | None = None
         self._news = asyncio.Event()
         self._base: tuple[int, int] | None = None       # the compositor's cursor when the act began
-        self._first: tuple[float, float] | None = None  # the first move the page told of since
-        self._confirming = self._more = self._rebasing = False
+        self._spread: list[float] | None = None         # the page's own numbers since: the box round every move
+        self._moves, self._moved_at = 0, -1e9
+        self._confirming: asyncio.Task | None = None
+        self._more = self._rebasing = False
         self._quiet_until = self._wheel_until = 0.0
+        self._inputs = 0                    # how often the machine has pressed, typed or turned the wheel
+        self._put = False                   # it has in the act that runs, or did in the last one
         self._acted = -1e9
+        self._hears: set[tuple[str | None, str]] = set()    # the frames where a mouse is known to be heard
         self._page = ""                     # the last page noted in `did`, so that it is there once
         self._kept = self._now()
         self._asked = self._now()
@@ -325,8 +343,11 @@ class Hand:
             self._heard(data)
         elif what == "left":
             self.refs.drop(data)
+            self._hears = {h for h in self._hears if data not in (None, h[1])}
             if self._wanted is not None and data in (None, self._wanted["el"].frame):
-                self._unwant()
+                self._vanished()
+        elif what == "leaving":
+            self._leaves(data)
         elif what == "navigated":
             self._went(tab, data)
         elif what == "kin":
@@ -334,22 +355,31 @@ class Hand:
                 self._note_page(data["url"], data["tab"])
         elif what == "gone":
             if self._work is None:      # (an act finds out for itself: a window can close itself)
-                self.take("closed")
-                self._changed_page_gone()
+                self._closed()
         elif what == "dialog":
             if self._work is None and self.holder == "machine" and (tab.dialog or {}).get("type") != "alert":
                 self.take("dialog")
         elif what == "answered" and self.holder == "person":
             self.hands.spawn(self._let_go())        # nothing could be taken off the page while it was asking
 
-    def _changed_page_gone(self) -> None:
-        if self.wants is not None:
+    def _closed(self) -> None:
+        if self.holder == "person":
+            self._vanished()
+        elif self.wants is not None:        # (nobody touched the page, so nobody sent anything)
             self._unwant()
+        self.take("closed")
 
     def _heard(self, m: dict) -> None:
         kind = m.get("k")
         if kind == "wanted":
             self._pressed()
+            return
+        if kind == "gone":
+            self._vanished()
+            return
+        if kind == "back":
+            if self._wanted is not None:
+                self.hands.spawn(self._again())
             return
         if kind == "scroll":
             if self._wanted is not None and self._work is None:
@@ -363,6 +393,8 @@ class Hand:
                 self._note_click(m.get("what"))
         elif self.holder == "person":
             return
+        elif kind == "went":        # Back or Forward in the browser's own bar
+            self._leaves({"asked": False, "back": False})
         elif kind == "wheel":
             if now >= self._wheel_until:
                 self.take("took")
@@ -373,54 +405,126 @@ class Hand:
 
     def _moved(self, x, y, now: float) -> None:
         if now < self._quiet_until:         # the panel or the tab moved, or the person has not looked up yet
-            self._first = None
+            self._spread = None
             if not self._rebasing:
                 self._rebasing = True
                 self.hands.spawn(self._rebase())
             return
+        if isinstance(x, (int, float)) and isinstance(y, (int, float)):
+            a, b, c, d = self._spread or (x, y, x, y)
+            self._spread = [min(a, x), min(b, y), max(c, x), max(d, y)]
+        elif self._base is None:
+            return
+        self._moves, self._moved_at = self._moves + 1, now
         if self._base is not None:
             self._more = True
-            if not self._confirming:
-                self._confirming = True
-                self.hands.spawn(self._confirm())
-            return
-        if not isinstance(x, (int, float)) or not isinstance(y, (int, float)):
-            return
-        if self._first is None:
-            self._first = (x, y)
-        elif max(abs(x - self._first[0]), abs(y - self._first[1])) >= MOVE_PX:
+            if self._confirming is None:
+                self._confirming = self.hands.spawn(self._confirm())
+        elif self._strayed():
             self.take("took")
 
+    def _strayed(self) -> bool:
+        """The page's own numbers: were two of the moves it saw since the act began far enough apart?"""
+        s = self._spread
+        return s is not None and max(s[2] - s[0], s[3] - s[1]) >= MOVE_PX
+
+    def _is_moved(self, now: tuple[int, int] | None, base: tuple[int, int] | None) -> bool:
+        """The page saw the mouse move: did the mouse, or only the page under it? The compositor knows. When it
+        does not say, the page's numbers have to do: a move that nobody could look up is not forgotten."""
+        if now is None or base is None:
+            return self._strayed()
+        return max(abs(now[0] - base[0]), abs(now[1] - base[1])) >= MOVE_PX
+
     async def _confirm(self) -> None:
-        """The page saw the mouse move: did the mouse, or only the page under it? One look at a time, and none
-        when nothing moves."""
+        """One look at a time, and none when nothing moves."""
         try:
             while self._more and self.holder == "machine" and not self.ended:
                 self._more = False
-                now, base = await self.hands.where(), self._base
+                base = self._base           # (a new one may be taken while the compositor is asked)
+                now = await self.hands.where()
                 if self.holder != "machine" or self.ended:
                     return
-                if now is not None and base is not None and (
-                        max(abs(now[0] - base[0]), abs(now[1] - base[1])) >= MOVE_PX):
+                if self._is_moved(now, base):
                     self.take("took")
         finally:
-            self._confirming = False
+            self._confirming = None
 
     async def _rebase(self) -> None:
         try:
             await asyncio.sleep(max(0.0, self._quiet_until - self._now()))
+            self._base = None               # (where the mouse was before all that says nothing now)
             await self._baseline()
         finally:
             self._rebasing = False
 
     async def _baseline(self) -> None:
-        self._first = None
-        self._base = await self.hands.where()
+        """Where the mouse is as something begins. When it moves over the page while the compositor is asked, the
+        answer is no place it rests at: that is a move like any other."""
+        base, moves, self._spread = self._base, self._moves, None
+        now = await self.hands.where()
+        if self._moves != moves and self.holder == "machine" and not self.ended and self._is_moved(now, base):
+            self.take("took")
+        self._base = now
 
     def _panel_moved(self) -> None:
         now = self._now()
         self._quiet_until, self._wheel_until = now + GRACE_S, now + WHEEL_GRACE_S
-        self._first = None
+        self._spread = None
+
+    async def _sure(self) -> bool:
+        """Is the browser still the machine's? Asked right before anything of the machine's goes out, and raises
+        when it is not. While it is not known whose a move was this waits for the compositor, for `SURE_S` at
+        most; without one it waits to see where a mouse that has only just begun to move is going. True when it
+        had to wait: what was looked at before that is old by now. Else it has not let go of the loop at all, so
+        nothing can have been heard since."""
+        waited, until = False, self._now() + SURE_S
+        while self.holder == "machine" and not self.ended:
+            now, asking = self._now(), self._confirming
+            if asking is None and (self._base is not None or now - self._moved_at >= FLICK_S):
+                break
+            if now >= until:
+                if self._strayed():
+                    self.take("took")
+                break
+            waited = True
+            if asking is not None:
+                await asyncio.wait({asking}, timeout=until - now)
+            else:
+                await asyncio.sleep(0.02)
+        self.may()
+        return waited
+
+    def _sent(self, what: str, key: str = "") -> None:
+        """Something of the machine's has just gone out: from here on a stop comes too late for it."""
+        if what == "move":
+            return
+        self._inputs += 1
+        self._put = True
+        verb, name = (self.doing or {}).get("verb"), (self.doing or {}).get("name", "")
+        if what == "press" and verb == "click":
+            self.went = {"kind": "click", "name": name}
+        elif what == "words" or (key == "Backspace" and verb == "type"):    # (that is how a box is emptied)
+            self.went = {"kind": "type", "name": name}
+        elif what == "key" and (verb == "key" or key == "Enter"):
+            self.went = {"kind": "key", "name": name if verb == "key" else key}
+
+    async def _listens(self, spot: Spot) -> None:
+        """Would the person be heard where the machine is about to press? A page that was open before the hands
+        came can keep every event to itself. The machine's own mouse shows it: where that is not heard, nobody's
+        is, and the hands stay off."""
+        el, tab = spot.el, self.tab
+        if (el.sid, el.frame) in self._hears:
+            return
+        for wait in (0.0, 0.0, 0.2):
+            if wait:
+                await asyncio.sleep(wait)
+            got = await tab.run("heard", None, el.frame, el.sid)
+            if not isinstance(got, dict) or got.get("mine") or not got.get("late"):
+                self._hears.add((el.sid, el.frame))
+                return
+            await tab.hover(spot.x, spot.y)
+        if not (await tab.run("heard", None, el.frame, el.sid) or {}).get("mine"):
+            raise Refusal(REFUSED, DEAF)
 
     async def _out_of_sight(self) -> None:
         """The page is not on the screen any more, and it was not an act that did it."""
@@ -473,13 +577,21 @@ class Hand:
     def _went(self, tab: HandTab, data: dict) -> None:
         if not data["within"]:
             self.typed = False
+        if self.holder == "machine":
+            self._leaves(data)
         if self.holder == "person":
             self._note_page(tab.url, tab.id)
-        elif not data["asked"] and self._work is None and self._now() - self._acted > 3.0:
-            # Nobody but the person goes somewhere from the address bar, or with Back or Reload.
+
+    def _leaves(self, data: dict) -> None:
+        """The page goes somewhere, or has gone. When neither it nor the machine asked for that it was the person,
+        from the address bar or with Back or Reload, whatever the machine is in the middle of. Only a page that
+        goes back by itself looks the same, and it does that after a press."""
+        if data["asked"] or self.holder != "machine":
+            return
+        lately = self._put and (self._work is not None or self._now() - self._acted < BACK_S)
+        if not (data["back"] and lately):
             self.take("took")
-            self._page = ""
-            self._note_page(tab.url, tab.id)
+            self._page = ""             # (the same page, loaded again, is told of too)
 
     # -- the button that waits for the person --
 
@@ -492,6 +604,31 @@ class Hand:
         else:
             self.why = "pressed"
         self._unwant()
+
+    def _vanished(self) -> None:
+        """The button that waited is not on the page any more, and nobody was seen to press it. The person may have
+        sent the thing with a key, or thrown it away: that it is gone is all that can be said. When the machine
+        has done something since, it was that."""
+        if self._wanted is None:
+            return
+        if self.holder == "person" or self._wanted["inputs"] == self._inputs:
+            self.did.append({"did": "gone", "name": self.wants})
+            del self.did[:-MAX_DID]
+        if self.holder == "person":
+            self.why = "gone"
+        self._unwant()
+
+    async def _again(self) -> None:
+        """The page has drawn the button that waits anew: it is the new one that waits now."""
+        wanted, tab = self._wanted, self.tab
+        if wanted is None or tab is None or tab.gone:
+            return
+        with contextlib.suppress(cdp.CdpError, Asked):
+            el = await tab.waiting(wanted["el"])
+            if el is not None and self._wanted is wanted:
+                wanted["el"] = el
+                if self._work is None:
+                    await self._to_wanted()
 
     def _unwant(self, tell: bool = True) -> None:
         wanted, self._wanted, self.wants = self._wanted, None, None
@@ -548,6 +685,7 @@ class Hand:
             if self._rest is not None:
                 self._rest.cancel()
             self._alert, self._alerts = "", 0
+            self.went, self._put = None, False
             task = self._work = asyncio.ensure_future(self._through_dialogs(work))
             try:
                 await asyncio.wait({task}, timeout=max(0.1, until - self._now()))
@@ -555,7 +693,12 @@ class Hand:
                 if not task.done():
                     task.cancel()
                     await asyncio.wait({task}, timeout=3.0)
-            return self._outcome(task)
+            try:
+                return self._outcome(task)
+            except Refusal as e:
+                # (the others say that it could not be done, and it was not)
+                e.went = self.went if e.code in (TAKEN, HIDDEN, NO_HAND, NO_TAB, PAGE) else None
+                raise
         finally:
             self._work = None
             self._acted = self._now()
@@ -598,8 +741,7 @@ class Hand:
         if isinstance(error, Covered):
             raise Refusal(COVERED, IS_COVERED)
         if isinstance(error, cdp.Gone):
-            self.take("closed")
-            self._changed_page_gone()
+            self._closed()
             raise Refusal(NO_TAB, GONE)
         if isinstance(error, (cdp.Timeout, Asked)):
             raise Refusal(PAGE, NOT_ANSWERING)
@@ -671,6 +813,7 @@ class Hand:
                 raise Refusal(TAKEN, IS_TAKEN)
             await asyncio.sleep(0.15)       # it is only just coming to the front
         await self._baseline()
+        self.may()
         tab.held = True
         await tab.run("hold", {"up": True})
 
@@ -687,15 +830,18 @@ class Hand:
             raise Refusal(PAGE, SPEAKS) from None
         except (cdp.CdpError, OSError, ValueError, ws.WebSocketError):
             raise Refusal(NO_TAB, "That page cannot be reached just now.") from None
+        new.clear, new.sent = self._sure, self._sent
         old, self.tab = self.tab, new
         self.refs.drop(None)
+        self._hears.clear()
         self.typed = False
         if self._wanted is not None:
             self._wanted, self.wants = None, None
             self._changed()
         if old is not None:
             self._back = [*self._back, (old.id, old.own)][-4:] if keep else []
-            await old.close()
+            # A takeover in this moment stops the act and not the letting go.
+            await asyncio.shield(self.hands.spawn(old.close()))
         self._panel_moved()
         new.held = True
         page = await new.page()
@@ -763,6 +909,7 @@ class Hand:
         dwell = (STILL_DWELL_S if self.still else DWELL_S) if dwell is None else dwell
         if dwell:
             await asyncio.sleep(dwell)
+            await self._listens(spot)
 
     async def _aim(self, el: El) -> tuple[Spot, str]:
         """Where the element is and what it is, and its name as a person would say it."""
@@ -857,7 +1004,7 @@ class Hand:
             await self._glide(spot, label)
             await self.tab.on(spot.control or spot.object, "want", {"name": name, "enter": key}, spot.el.sid)
             await self._wait_there(spot, label)
-            self._wanted = {"el": spot.el, "enter": key}
+            self._wanted = {"el": spot.el, "enter": key, "inputs": self._inputs}
         self.wants = name
         self._changed()
         return await self._answer(False, stop=answer)
@@ -1028,14 +1175,20 @@ class Hand:
         try:
             await tab.watch(frames)
             # Looked up and judged once more with nothing between it and the press: the page had time to
-            # change.
-            now = await tab.locate(spot.el, scroll=False)
-            await tab.look_round(now)
-            stop = self._judge("click", now.about)
-            if stop is not None:
-                return await self._stopped(stop, now, self._name(now.about.get("name") or ""))
-            if now.other:
-                raise Refusal(STALE, IS_OTHER)
+            # change. And again when the mouse moved meanwhile and it took a while to know whose move it was.
+            for _ in range(5):
+                await self._sure()
+                now = await tab.locate(spot.el, scroll=False)
+                await tab.look_round(now)
+                stop = self._judge("click", now.about)
+                if stop is not None:
+                    return await self._stopped(stop, now, self._name(now.about.get("name") or ""))
+                if now.other:
+                    raise Refusal(STALE, IS_OTHER)
+                if not await self._sure():
+                    break
+            else:
+                raise Refusal(PAGE, FIDGETS)
             await tab.press(now.x, now.y)
             return await self._after(frames, differs)
         finally:
@@ -1108,6 +1261,8 @@ class Hand:
         if await tab.is_other(el):
             raise Refusal(STALE, IS_OTHER)
         await tab.watch([(el.sid, el.frame)])
+        await self._sure()
+        self._sent("words")                 # (no input, but the page is told of it all the same)
         if kind["kind"] == "select":
             again = await tab.on(handle, "choose", {"text": words, "look": True}, el.sid)
             stop = await self._choosing(el, handle, again.get("name") or said)
@@ -1150,6 +1305,7 @@ class Hand:
         if not text and not add and not await tab.on(handle, "empty", None, el.sid):
             await tab.key(*KEYS["Backspace"])
         for piece in self._pieces(text):
+            await self._sure()
             if not await self._past_alerts(lambda: tab.focused(handle, el)):
                 raise Refusal(PAGE, MOVED_ON)
             try:
@@ -1249,10 +1405,14 @@ class Hand:
                     or await tab.on(handle, "state", None, el.sid) != before)
         tab.begin()
         await tab.watch(frames)
+        await self._sure()
         if judged and self._judge("enter", await tab.about(handle, el.sid, el.frame)) is not None:
             raise Refusal(PAGE, MOVED_ON)
         await tab.choosers(True)
         try:
+            while judged and await self._sure():        # it took a while to know whose the mouse was
+                if self._judge("enter", await tab.about(handle, el.sid, el.frame)) is not None:
+                    raise Refusal(PAGE, MOVED_ON)
             await tab.key(*key)
             return await self._after(frames, differs)
         finally:
@@ -1328,6 +1488,7 @@ class Hands:
         self.hand: Hand | None = None
         self._tasks: set[asyncio.Task] = set()
         self._beginning = asyncio.Lock()
+        self._warming: asyncio.Task | None = None
         self._broken = ""
 
     def _cursor(self) -> tuple[int, int] | None:
@@ -1344,6 +1505,12 @@ class Hands:
         if not task.cancelled() and task.exception() is not None \
                 and not isinstance(task.exception(), (cdp.CdpError, Asked, Stale, Covered, Refusal)):
             self.log(f"hands: {type(task.exception()).__name__}")
+
+    def warm(self) -> None:
+        """Reads the guard's table before anybody needs it: on a slow computer that takes seconds, and the first
+        hand has five."""
+        if self.guard is None:
+            self._warming = self.spawn(asyncio.to_thread(leaving.load))
 
     async def close(self) -> None:
         """The service stops: nothing of ours is left on a page."""
@@ -1436,6 +1603,8 @@ class Hands:
         async with self._beginning:
             if self.hand is not None:
                 await self.hand.end()
+            if self._warming is not None and not self._warming.done():
+                await asyncio.wait({self._warming})         # (not a second reading beside the first)
             guard = self.guard or await asyncio.to_thread(leaving.load)
             broken = getattr(guard, "broken", "")
             if broken != self._broken:      # said once: from then on every button is the person's
