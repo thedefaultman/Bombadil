@@ -70,6 +70,9 @@ SIGNIN = ("https://claude.com/cai/oauth/authorize?code=true&client_id=9d1c250a-e
           "&state=G85xIrldESHXAlDvUTWVQPrEjnVEtE0bIWkEtFWzXUs#frag")
 
 
+CALL = "https://meet.google.com/abc-defg-hij"
+
+
 def test_a_sign_in_page_opens_whole_in_a_new_tab(devtools):
     assert devtools.up
     tab = browser.open_url(SIGNIN, hyprland=NoHyprland(), devtools=devtools)
@@ -157,6 +160,67 @@ def test_a_browser_that_closes_as_it_starts_is_an_error(monkeypatch):
     with pytest.raises(RuntimeError, match="closed as it started"):
         browser.open_url(SIGNIN, hyprland=NoHyprland(), devtools=browser.DevTools(port=9),
                          spawn=lambda *a, **k: None, wait=20)
+
+
+@pytest.mark.parametrize("listed, got", [
+    ([CALL], None),                                                  # the page itself is still to come
+    ([CALL, "https://login.example.com/form"], 1),                   # it was sent on at once
+    ([CALL, SIGNIN], 1), (["https://x.test/", SIGNIN], 1), (["https://x.test/"], 0),
+    (["https://teams.microsoft.com/dl/launcher/launcher.html?type=meet", "https://login.example.com/form"], 1),
+])
+@pytest.mark.parametrize("slow", [0, 4.0])
+def test_a_call_joined_while_the_browser_starts_is_not_the_page_that_was_asked_for(monkeypatch, listed, got, slow):
+    monkeypatch.setattr(browser, "running", lambda: False)
+    monkeypatch.setattr(browser.shutil, "which", lambda b: "/usr/bin/chromium")
+    monkeypatch.setattr(browser.time, "sleep", lambda s: None)
+    monkeypatch.setattr(browser, "running", lambda: started)
+    clock = iter(x * 0.1 for x in range(1, 2000))
+    monkeypatch.setattr(browser.time, "monotonic", lambda: next(clock))
+    started, looks = False, []
+
+    class Starting:
+        up = False
+
+        def tabs(self):
+            if browser.time.monotonic() < slow:
+                raise ConnectionRefusedError("its port is not there yet")
+            looks.append(1)
+            urls = listed if len(looks) < 4 else [*listed, SIGNIN]
+            return [{"id": f"T{i}", "type": "page", "url": u} for i, u in enumerate(urls)]
+
+        def activate(self, tab_id):
+            pass
+
+    def spawn(*a, **k):
+        nonlocal started
+        started = True
+    tab = browser.open_url(SIGNIN, hyprland=NoHyprland(), devtools=Starting(), spawn=spawn, wait=20)
+    assert tab["id"] == f"T{1 if got is None else got}"
+
+
+@pytest.mark.parametrize("called_off", [False, True])
+def test_a_page_of_a_calls_service_that_is_listed_last_of_all_is_still_the_page(monkeypatch, called_off):
+    """The wait ends before the seconds do in which another page could come."""
+    monkeypatch.setattr(browser.shutil, "which", lambda b: "/usr/bin/chromium")
+    monkeypatch.setattr(browser.time, "sleep", lambda s: None)
+    monkeypatch.setattr(browser, "running", lambda: bool(spawned))
+    clock = iter(x * 0.1 for x in range(1, 2000))
+    monkeypatch.setattr(browser.time, "monotonic", lambda: next(clock))
+    spawned, closed, off = [], [], threading.Event()
+    monkeypatch.setattr(browser, "close_spare_tab", lambda devtools, tab: closed.append(tab))
+
+    class Starting:
+        up = False
+
+        def tabs(self):
+            if browser.time.monotonic() < 18:
+                raise ConnectionRefusedError("its port is not there yet")
+            if called_off:
+                off.set()
+            return [{"id": "T1", "type": "page", "url": "https://zoom.us/j/123?pwd=x#success"}]
+    tab = browser.open_url("https://zoom.us/j/123?pwd=x", hyprland=NoHyprland(), devtools=Starting(),
+                           spawn=lambda *a, **k: spawned.append(a), wait=20, abandon=off)
+    assert (tab, closed) == ((None, []) if called_off else ({"id": "T1", "type": "page", "url": "https://zoom.us/j/123?pwd=x#success"}, []))
 
 
 def test_a_page_nobody_wants_any_more_never_slides_the_panel_in(devtools, monkeypatch):

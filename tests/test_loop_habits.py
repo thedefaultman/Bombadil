@@ -53,6 +53,13 @@ def test_only_what_he_typed_counts(origin):
     assert habits.counted(req("tidy downloads", origin=origin)) == (False, "origin")
 
 
+@pytest.mark.parametrize("text", ["continue", "Continue.", "go on", "please carry on", "[from app tracker] keep going"])
+def test_going_on_with_an_ask_is_no_ask(text):
+    """Continue on the browser's row says "continue" for them, each time they hand the browser back."""
+    assert habits.counted(req(text)) == (False, "answer")
+    assert habits.counted(req("continue the backup of my photos")) == (True, "")
+
+
 def test_empty_shell_and_sign_in():
     assert habits.counted(req("")) == (False, "empty")
     assert habits.counted(req("[from app tracker]   ")) == (False, "empty")

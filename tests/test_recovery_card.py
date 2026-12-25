@@ -4,6 +4,7 @@ that went back. The key command and agentd are stand-ins."""
 import asyncio
 import json
 import subprocess
+from types import SimpleNamespace
 
 import pytest
 
@@ -297,3 +298,11 @@ async def test_a_process_of_a_turn_gets_no_key_and_makes_none_over_the_socket(ho
     reading.cancel()
     writer.close()
     server.cancel()
+
+
+@pytest.mark.asyncio
+async def test_while_the_browser_is_the_persons_the_line_says_when_the_card_comes():
+    agentd, keys = Agentd("bar"), Keys()
+    agentd.hands = SimpleNamespace(wheel={"on": True})
+    ok, text = await card(agentd, keys).word("showkey")
+    assert ok and text == "Your recovery key is on the card when you are done with the browser."

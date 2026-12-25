@@ -1,6 +1,7 @@
-"""The scripts bombadil-browserd runs in a page, and the only ones it ever runs.
+"""The scripts the reading half of bombadil-browserd runs in a page, and the only ones it runs there. The
+browser hands have theirs in handpage.py, made the same way.
 
-The service has no hands: it does not run what a caller sends. Each script here is a fixed function; the caller's
+The service does not run what a caller sends. Each script here is a fixed function; the caller's
 data (a word to look for, a selector, a label) reaches it as one JSON literal at the end of the expression, with
 every non-ASCII character escaped, so it can be nothing but a value. An expression is
 

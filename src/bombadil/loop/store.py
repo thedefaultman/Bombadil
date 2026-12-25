@@ -118,7 +118,7 @@ CREATE TABLE meta (
 )"""]
 
 # Why a request was not counted, for the report; "" is counted.
-REASONS = ("", "origin", "empty", "shell", "sign-in", "private", "long", *habits.FRICTION, "never", "error")
+REASONS = ("", "origin", "empty", "shell", "sign-in", "answer", "private", "long", *habits.FRICTION, "never", "error")
 _UNGROUPED = ("never", *habits.FRICTION)        # asks that may belong to no group: its aging cannot reach them
 _TEXT_KEPT = ("", *_UNGROUPED)                  # the words of anything else are not stored at all
 

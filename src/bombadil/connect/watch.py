@@ -793,6 +793,10 @@ class Says:
         """The setup of this service that is under way."""
         return self._flows.get(service)
 
+    def any_walk(self) -> bool:
+        """Is a setup under way that has the browser?"""
+        return bool(self._flows)
+
     async def walk(self, service: str, title: str, setup: Callable,
                    ended: Callable[[str, str, int], Awaitable] | None = None) -> tuple[bool, str]:
         """Start `setup(connection_id, say, cancelled)` for a new connection of `service`, in a thread, with one line

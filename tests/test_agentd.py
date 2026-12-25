@@ -1373,11 +1373,34 @@ async def test_the_brain_learns_a_turns_scope_before_its_cli_starts(home, monkey
     await _ask(w, "hello")
     await _read_until(r, "turn_end")
     row = _rows()[-1]
-    assert row["unit"] == f"bombadil-turn-{os.getpid()}-1-{int(row['started'])}"
+    name, _, began = row["unit"].rpartition("-")
+    assert name == f"bombadil-turn-{os.getpid()}-1" and abs(int(began) / 1000 - row["started"]) < 0.01
     notes = await noted.wait(2)
     assert notes[0][1]["unit"] == row["unit"]
     w.close()
     server.cancel()
+
+
+@pytest.mark.asyncio
+async def test_two_turns_with_one_number_in_one_second_have_scopes_of_their_own(home, monkeypatch):
+    """systemd refuses a name whose last scope it has not put away yet, and the turn is over as it starts. The tests
+    start many a first turn in one process."""
+    from bombadil import procs
+    units = []
+    monkeypatch.setattr(agentd.brain_client, "notify", lambda *a, **k: True)
+    monkeypatch.setattr(procs, "scope_supported", lambda: True)
+    monkeypatch.setattr(procs, "in_scope", lambda cmd, unit: units.append(unit) or cmd)
+    second = int(time.time())
+    monkeypatch.setattr(agentd.time, "time", lambda: second + len(units) * 0.05)
+    for _ in range(2):
+        d = agentd.AgentD(providers.Fake("x"), agentd._NoSnapshots())
+        server, r, w = await _start(d)
+        await _ask(w, "hello")
+        await _read_until(r, "turn_end")
+        paths.turns_log().unlink()
+        w.close()
+        server.cancel()
+    assert len(units) == 2 and len({u.rpartition("-")[0] for u in units}) == 1 and len(set(units)) == 2
 
 
 class ScriptedCodex(providers.Codex):

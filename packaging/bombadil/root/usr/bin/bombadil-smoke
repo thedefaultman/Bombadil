@@ -615,6 +615,93 @@ browserd_up() {
   as_user python3 -c 'import sys; sys.path.insert(0, "/usr/share/bombadil/src"); from bombadil.browserd import client
 r = client.request("status", 5); print(r, flush=True); sys.exit(not isinstance(r.get("up"), bool))'
 }
+# The hands in the browser (docs/CONNECT.md, "The browser hands"), on the real panel and under the real compositor's
+# mouse, which no other test has. They are asked of the browser service itself, as agentd asks: a turn would need a
+# model, and the service refuses only a process that is inside one. Their page is made here and served by this machine,
+# so nothing waits for a site. A hand nobody asks about is over after 45 seconds, so the steps follow on each other.
+hands=50fe50fe50fe50fe   # what these hands are called, as agentd would give a turn's a name
+hands_port=47812
+hands_page() {
+  install -d /tmp/smoke-hands && cat >/tmp/smoke-hands/index.html <<'HTML'
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Smoke hands</title>
+<body style="font: 24px sans-serif; margin: 60px"><h1>A page for the hands</h1>
+<p><button style="font: inherit" onclick="this.nextElementSibling.textContent = 'counted ' + (++n)">Count up</button>
+<span>counted 0</span></p>
+<p><button style="font: inherit" onclick="this.nextElementSibling.textContent = 'it went out'">Send</button>
+<span>nothing was sent</span></p>
+<script>var n = 0</script>
+HTML
+}
+# hands_do STEP: one step of the hands, asked by a process of the person's. It prints what the service answered.
+hands_do() {
+  as_user python3 - "$1" "$hands" "http://127.0.0.1:$hands_port/" <<'PY'
+import sys
+sys.path.insert(0, "/usr/share/bombadil/src")
+from bombadil.browserd import client
+step, hand, url = sys.argv[1:]
+
+def ask(op, **args):
+    got = client.request("hands_" + op, 50, hand=hand, **args)   # (an act of theirs is at most 40 s)
+    print(op, got, flush=True)
+    return got
+
+def refusal(op, **args):
+    try:
+        ask(op, **args)
+    except client.BrowserdError as e:
+        print(op, "refused:", e.code, e, flush=True)
+        return e.code
+
+def state():
+    return ask("watch", seen=-1, seconds=0)
+
+def press(name):
+    lines = [line for line in ask("look")["text"].splitlines() if f'"{name}"' in line and "[e" in line]
+    return ask("click", ref=lines[0].split("[")[1].split("]")[0])
+
+def opens():
+    ask("begin")
+    got = ask("open", url=url)
+    return got["done"] and got["own"] and got["page"]["title"] == "Smoke hands"
+
+def clicks():
+    return press("Count up")["done"] and "counted 1" in ask("read")["text"]
+
+def stops():      # the pointer waits on Send, the page never hears a press, and the browser is still the machine's
+    got, words, now = press("Send"), ask("read")["text"], state()
+    return (not got["done"] and got["stop"] == {"why": "leaving", "button": "Send"}
+            and "nothing was sent" in words and (now["holder"], now["wants"]) == ("machine", "Send"))
+
+def taken():
+    now = state()
+    return (now["holder"], now["why"]) == ("person", "took")
+
+def stays_off():
+    return refusal("look") == "taken"
+
+def ends():
+    return ask("end") == {} and refusal("watch", seen=0, seconds=0) == "no_hand"
+
+sys.exit(not {f.__name__: f for f in (opens, clicks, stops, taken, stays_off, ends)}[step]())
+PY
+}
+# Four places over the browser's window, "X Y" a line, away from its edges and from each other.
+hands_spots() { hypr_json clients | python3 -c 'import json, sys
+w = next(c for c in json.load(sys.stdin) if c["class"] == "bombadil-browser" and c["workspace"]["name"] == "special:browser")
+for x, y in ((0.35, 0.5), (0.5, 0.4), (0.4, 0.6), (0.6, 0.5)): print(int(w["at"][0] + w["size"][0] * x), int(w["at"][1] + w["size"][1] * y))'; }
+mouse_at() { hypr_json cursorpos | python3 -c 'import json, sys; at = json.load(sys.stdin); print(at["x"], at["y"])'; }
+mouse_to() { hypr_do "hl.dsp.cursor.move({ x = $1, y = $2 })"; }
+mouse_is_at() { local now; now=$(mouse_at); echo "the mouse is at ${now:-?}, and was at ${1:-?}"; [[ -n "$now" && "$now" == "$1" ]]; }
+# The compositor's mouse goes over the page, as the person's would: from then on the browser is theirs.
+hands_mouse_takes_over() {
+  local spot spots; mapfile -t spots < <(hands_spots)
+  for spot in "${spots[@]}"; do
+    mouse_to "${spot% *}" "${spot#* }" || return 1
+    sleep 1
+    hands_do taken && return 0
+  done
+  return 1
+}
 # The directory is its own user's and closed to everyone else, so the person's processes cannot list it. They can still
 # `sudo` on this image (sudoers.d/bombadil), so this is what the unit keeps, not yet a wall against an agent that runs as them.
 connect_state_closed() { [[ "$(stat -c %U:%a /var/lib/bombadil-connect)" == bombadil-connect:700 ]] && ! as_user ls /var/lib/bombadil-connect; }
@@ -662,6 +749,29 @@ if [[ -z "$round_trip" ]]; then
   check connect-connections-listed wait_for 30 connect_says connections 'r["connections"]'
   check connect-messages-listed wait_for 30 connect_says messages 'r["messages"]'
   check connect-unit-restored restore_connect
+
+  # The hands. The page counts with a harmless button and says so when its Send was pressed. The machine's own press
+  # must not move the person's mouse (it would look like the person reaching for the page), and the mouse goes back
+  # where it was afterwards, so that what follows finds the screen as it did before.
+  wait_for 240 calm || say "NOTE the machine was still busy when the hands went on the page"
+  hands_page
+  python3 -m http.server --bind 127.0.0.1 --directory /tmp/smoke-hands "$hands_port" >/dev/null 2>&1 &
+  hands_server=$!
+  sleep 1
+  check hands-open-a-page wait_for 2 hands_do opens
+  check hands-panel-shown wait_for 30 special_shown browser
+  mouse=$(mouse_at)
+  check hands-click-a-button hands_do clicks
+  check hands-leave-the-mouse-alone mouse_is_at "$mouse"
+  check hands-stop-at-send hands_do stops
+  shot hands   # the orange frame, and the pointer on the button with "Yours: Send"
+  check hands-mouse-takes-over hands_mouse_takes_over
+  check hands-stay-off hands_do stays_off
+  check hands-end hands_do ends
+  kill "$hands_server" 2>/dev/null
+  [[ -z "$mouse" ]] || mouse_to "${mouse% *}" "${mouse#* }"
+  check hands-browser-hide mcp_call hide_panel '{"name":"browser"}'
+  check hands-browser-away wait_for 30 drawer_away browser
 fi
 
 

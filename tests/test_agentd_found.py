@@ -253,3 +253,17 @@ async def test_a_past_ask_whose_steps_are_gone_says_so_and_the_chips_come_back(h
     assert "not on this computer" in [m for m in msgs if m.get("kind") == "local"][-1]["text"]
     assert msgs[-1] == found and [i for i, _p in d.pending] == [1, 2]
     await _stop(server, w)
+
+
+@pytest.mark.asyncio
+async def test_continue_is_not_looked_for(home):
+    """Continue on the browser's row says that one word every time, so every earlier press of it would be found,
+    and a press on such a chip lets go of the "continue" that waits."""
+    _past_ask("continue")
+    _cli, _, d, server, r, w, _ = await _rest_with(home)
+    await _ask(w, "continue")
+    await _ask(w, "the march invoice")
+    found = (await _until(r, _found))[-1]
+    assert found["prompt"] == "the march invoice"
+    assert [p for _i, p in d.pending][-2:] == ["continue", "the march invoice"]
+    await _stop(server, w)

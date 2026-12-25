@@ -201,7 +201,18 @@ def test_only_what_is_the_key_of_a_private_link_is_hidden():
     assert service.hide_tokens(cloud) == cloud.replace("Ab3dE5gH7jK9mN2p", "[link hidden]")
 
 
-@pytest.mark.parametrize("piece", ["private-", "owa/calendar/", "owa/calendar/x", "authtoken=", "private-0a1b2c3"])
+def test_the_key_of_an_outlook_link_is_hidden_when_the_end_of_the_link_was_cut_off():
+    link = calendar_pages.outlook_link("Work")
+    key = link.split("/")[-2]
+    for end in range(link.index(key) + 16, len(link) + 1):
+        assert service.hide_tokens(link[:end]) == link[:link.index("owa/calendar/") + 13] + "[link hidden]", end
+    for plain in ("https://outlook.office365.com/owa/calendar/Acme@example.com/bookings/s/4f",
+                  "https://outlook.office.com/owa/calendar/publish/overview"):
+        assert service.hide_tokens(plain) == plain
+
+
+@pytest.mark.parametrize("piece", ["private-", "owa/calendar/", "owa/calendar/x", "authtoken=", "private-0a1b2c3",
+                                   "owa/calendar/x/", "owa/calendar/" + "x" * 299])
 def test_hiding_keys_in_the_longest_text_there_is_takes_no_time(piece):
     text = piece * (overlay.MAX_TEXT // len(piece))
     started = time.monotonic()
