@@ -38,6 +38,19 @@ def test_use_claude_still_picks_the_provider():
     assert (a.kind, a.target) == ("provider", "claude")
 
 
+@pytest.mark.parametrize("text", ["use codex", "use openai", "Switch to OpenAI", "sign in to openai", "use chatgpt",
+                                  "use openai codex"])
+def test_the_names_people_call_codex_by_all_pick_it(text):
+    a = launcher.match(text, [])
+    assert (a.kind, a.target, a.title) == ("provider", "codex", "Codex")
+
+
+def test_pause_and_resume_know_the_same_names():
+    for verb in ("pause", "resume"):
+        a = launcher.match(f"{verb} openai", [])
+        assert (a.kind, a.target, a.verb, a.title) == ("rest", "codex", verb, "Codex")
+
+
 def test_an_app_whose_name_starts_with_pause_still_opens(home):
     from bombadil import apps
     apps.create("Pause Music", "import QtQuick\nItem {}\n")

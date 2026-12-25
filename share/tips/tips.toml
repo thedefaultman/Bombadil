@@ -4,7 +4,8 @@
 #   id          unique, kebab-case, never reused once shipped
 #   section     start | work | code | machine
 #   order       a whole number, fixed inside its section
-#   line        one line, at most 272 px at 13 px Inter; {app}, {project} and {ai} are filled from the machine
+#   line        one line, at most 272 px at 13 px Inter; {app}, {project} and {ai} are filled from the machine,
+#               here, in words and in every text of a beat (a scene names the AI that is in use)
 #   words       exactly what the button puts in the pill ("" when the tip has no button)
 #   marks       words or keys drawn as marks in place of a button
 #   needs       what the machine must be able to do before the tip shows anywhere
@@ -370,15 +371,15 @@ card = true
 tried_when = ["local:rest"]
 captions = ["You ask", "It works", "You have it"]
 beats = [
-  { type = "pause Claude" },
+  { type = "pause {ai}" },
   { key = "enter", phase = 1 },
-  { stone = "resting", line = "Claude is paused. Your apps and files still work.", tag = "template" },
+  { stone = "resting", line = "{ai} is paused. Your apps and files still work.", tag = "template" },
   { type = "tidy my downloads" },
   { key = "enter" },
-  { queue = ["tidy my downloads"], wait = "paused", line = "Kept until you resume Claude. Nothing on this computer matches.", tag = "template" },
-  { type = "resume claude", phase = 2 },
+  { queue = ["tidy my downloads"], wait = "paused", line = "Kept until you resume {ai}. Nothing on this computer matches.", tag = "template" },
+  { type = "resume {ai}", phase = 2 },
   { key = "enter" },
-  { queue = [], stone = "rest", line = "Claude is back. Running your waiting ask.", tag = "template" },
+  { queue = [], stone = "rest", line = "{ai} is back. Running your waiting ask.", tag = "template" },
   { hold = 600 },
 ]
 

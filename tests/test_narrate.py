@@ -59,6 +59,72 @@ def test_shell_commands_in_plain_words(command, text, risk):
         assert step.command == " ".join(narrate._unwrap(command).split())
 
 
+@pytest.mark.parametrize("command, text, files", [
+    # Codex has no Read tool: it reads with sed, nl and their like.
+    ("""/bin/bash -lc "sed -n '1,200p' /home/user/notes.txt\"""", "Reading notes.txt", ["notes.txt"]),
+    ("""/bin/bash -lc "nl -ba main.py | sed -n '1,200p'\"""", "Reading main.py", ["main.py"]),
+    ("/bin/bash -lc 'sed -n 1,50p -- README.md'", "Reading README.md", ["README.md"]),
+    ("/bin/bash -lc 'sed -E -n -e 1p -e 3p a.txt b.txt'", "Reading b.txt", ["a.txt", "b.txt"]),
+    ("/bin/bash -lc 'nl -b a -w 3 -s : main.py'", "Reading main.py", ["main.py"]),
+    ("/bin/bash -lc 'tac log.txt | head -n 20'", "Reading log.txt", ["log.txt"]),
+    # Its own input is not a file it read, and neither is the number after -n.
+    ("/bin/bash -lc 'frobnicate | head -n 20'", "Running frobnicate", []),
+    ("/bin/bash -lc 'rg --files'", "Looking through files", []),
+    ("/bin/bash -lc 'rg --files src'", "Looking through files", []),
+    ("/bin/bash -lc 'rg --files . | head -n 50'", "Looking through files", []),
+    ("/bin/bash -lc 'git ls-files'", "Looking through files", []),
+    ("""/bin/bash -lc "git grep -n 'def main'\"""", "Searching for “def main”", []),
+    ("/bin/bash -lc 'rg TODO src'", "Searching for “TODO”", []),
+])
+def test_the_ways_codex_reads_and_lists_are_said_as_reads(home, command, text, files):
+    step = narrate.shell_step(command)
+    assert (step.text, step.done, step.risk) == (text, None, None)
+    assert [r.label for r in narrate.tool_reads("Bash", {"command": command})] == files
+
+
+def test_what_a_reader_writes_out_or_edits_is_still_a_change():
+    out = narrate.shell_step("/bin/bash -lc 'sed -n 1,5p a.txt > b.txt'")
+    assert (out.text, out.done) == ("Writing b.txt", "Wrote b.txt")
+    assert narrate.shell_step("nl a.txt > ~/numbered.txt").done == "Wrote numbered.txt"
+    edit = narrate.shell_step("sed -i 's/a/b/' a.txt")
+    assert (edit.text, edit.done) == ("Editing a.txt", "Edited a.txt")
+    assert narrate.command_reads("sed -i 's/a/b/' a.txt") == []
+
+
+def test_the_paths_a_command_reads_are_the_ones_a_turn_can_record(home):
+    paths_of = narrate.read_paths
+    assert paths_of("/bin/bash -lc \"sed -n '1,200p' /home/user/notes.txt\"") == ["/home/user/notes.txt"]
+    assert paths_of("nl -ba main.py | sed -n '1,200p'; cat ./main.py") == ["main.py"]
+    # ~ and $HOME are the home folder, and a relative file after a cd is in the folder cd went to.
+    assert paths_of("cat ~/a.txt $HOME/b.txt") == [str(home / "a.txt"), str(home / "b.txt")]
+    assert paths_of("cd /tmp/x && sed -n 1p a.txt && cd sub && cat b.txt") == ["/tmp/x/a.txt", "/tmp/x/sub/b.txt"]
+    assert paths_of("sudo sh -c 'cd /etc && cat hosts'") == ["/etc/hosts"]
+    # What cannot be named is left out, never guessed.
+    assert paths_of('cd "$SOMEWHERE" && cat a.txt /etc/hostname') == ["/etc/hostname"]
+    assert paths_of("cat *.log $FILE ~no-such-user/x /dev/null") == []
+    assert paths_of("ls -la && rg --files && git ls-files") == []
+    assert paths_of("sed -i s/a/b/ a.txt && echo done > b.txt") == []
+
+
+@pytest.mark.parametrize("name, text", [("ImageGen", "Making a picture"), ("ViewImage", "Looking at a picture")])
+def test_codex_picture_tools_have_plain_words(name, text):
+    step = narrate.tool_step(name, {})
+    assert (step.text, step.done, step.risk) == (text, None, None)
+
+
+# The forms `codex exec --json` wrote for these commands (Codex 0.180.0): single or double quotes, or both
+# glued together, with the backslashes and dollar signs inside kept as typed.
+@pytest.mark.parametrize("wrapped, inner", [
+    ("""/bin/bash -lc "sed -n '1,2p' notes.txt\"""", "sed -n '1,2p' notes.txt"),
+    ("""/bin/bash -lc "cat <<'EOF' > notes2.txt\nit's "'$HOME\nEOF'""", "cat <<'EOF' > notes2.txt\nit's $HOME\nEOF"),
+    (r"""/bin/bash -lc "printf '%s\\n' \"a b\" 'c'""" + "\nsed -n 1p notes.txt\"",
+     "printf '%s\\n' \"a b\" 'c'\nsed -n 1p notes.txt"),
+    (r"""/bin/bash -lc "echo 'a'\\''b' \"c\\\"d\" "'$(pwd)'""", "echo 'a'\\''b' \"c\\\"d\" $(pwd)"),
+])
+def test_codex_quoted_commands_are_unwrapped_as_typed(wrapped, inner):
+    assert narrate._unwrap(wrapped) == inner
+
+
 def test_unknown_commands_use_the_description_or_the_program():
     assert narrate.shell_step("frobnicate --all", "Install frobnicator plugins").text == "Installing frobnicator plugins"
     assert narrate.shell_step("frobnicate --all", "Frobnicator plugin run").text == "Running frobnicate"

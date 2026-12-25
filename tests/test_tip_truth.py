@@ -11,6 +11,7 @@ shows it. What the code cannot be asked is named below, one string at a time, wi
 import difflib
 import re
 from collections import Counter
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -24,9 +25,12 @@ from test_pill_qml import bar  # noqa: F401  (a fixture)
 from test_widgets_card_qml import card as widgets_card  # noqa: F401  (a fixture)
 
 from bombadil import desk as desk_module
-from bombadil import launcher, narrate, paths, tip_scene, tips
+from bombadil import launcher, narrate, paths, rest, tip_scene, tips
 
-ROWS, PROBLEMS = tips.load_rows(paths.tips_table().read_text(encoding="utf-8"))
+TABLE_ROWS, PROBLEMS = tips.load_rows(paths.tips_table().read_text(encoding="utf-8"))
+# The scenes as a machine with the example's names shows them: tips.resolve fills a beat's {ai} from the machine.
+EXAMPLE_MACHINE = tips.Facts(ai=tt.EXAMPLE["ai"], app=tt.EXAMPLE["app"], project=tt.EXAMPLE["project"])
+ROWS = [replace(r, beats=tips.fill_beats(r.beats, EXAMPLE_MACHINE)) for r in TABLE_ROWS]
 BY_ID = {r.id: r for r in ROWS}
 
 
@@ -332,6 +336,20 @@ def test_a_waiting_ask_is_one_the_person_typed_and_says_why_it_waits_in_the_chip
     assert all(b.get("queue") in (None, [], queued["queue"]) for b in beats)
 
 
+def test_the_pause_scene_says_what_the_code_says_for_the_ai_in_use():
+    """On a Codex machine the scene types "pause Codex" and shows Codex's lines, not Claude's."""
+    row = next(r for r in TABLE_ROWS if r.id == "pause")
+    shown = tips.resolve(row, tips.Facts(ai="Codex"))
+    gone = rest.Rest("codex", "hand")
+    words = rest.words(gone, "Codex")
+    assert [b["line"] for b in shown.beats if b.get("line")] == [
+        words["line"], rest.kept(gone, "Codex", False), rest.back("Codex", 1)]
+    assert next(b["wait"] for b in shown.beats if b.get("wait")) == words["wait"]
+    for typed in (b["type"] for b in shown.beats if "type" in b and b["type"] != "tidy my downloads"):
+        action = launcher.match(typed, [], busy=True)
+        assert (action.kind, action.target) == ("rest", "codex"), typed
+
+
 def test_the_reason_the_scene_shows_is_what_why_answers_with(said):
     line = next(b["line"] for b in BY_ID["why"].beats if b.get("tag") == "model")
     assert narrate.reason_from(line) == line                         # one plain sentence, as the narrator keeps it
@@ -345,11 +363,11 @@ def filled(words):
 
 
 # What else a scene types besides the tip's words: the ask a stop or an undo is of, what waits, what follows.
-EXTRA = {"esc": {"install docker and set it up"}, "pause": {"tidy my downloads", "resume claude"},
+EXTRA = {"esc": {"install docker and set it up"}, "pause": {"tidy my downloads", "resume Claude"},
          "whyhere": {"brain"}, "undo": {"install htop"}, "lock": {"set a password"}}
 # Where a typed string goes: the launcher's action, or "model" for a sentence for the agent.
 GOES = {"How am I connected?": "picture", "Where did my disk go?": "picture", "How's the machine?": "widget",
-        "pause Claude": "rest", "resume claude": "rest", "undo": "undo", "desk": "desk", "brain": "brain",
+        "pause Claude": "rest", "resume Claude": "rest", "undo": "undo", "desk": "desk", "brain": "brain",
         "where did this come from?": "whyhere", "why": "why", "!uname -r": "bang", "widgets": "widgets",
         "this computer": "picture", "lock": "lock", "set a password": "password", "bluetooth": "bluetooth"}
 

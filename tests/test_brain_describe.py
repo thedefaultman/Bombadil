@@ -322,8 +322,16 @@ def test_describe_commands_answer_once_with_nothing_else_to_do():
     assert "--safe-mode" in claude
     assert "--mcp-config" not in claude and "--dangerously-skip-permissions" not in claude
     assert providers.Claude("x", model="opus").describe_command(model="sonnet")[3] == "sonnet"
-    assert providers.Codex("x").describe_command() == ["codex", "exec", "--skip-git-repo-check", "--sandbox",
-                                                       "read-only", "-"]
+    codex = providers.Codex("x").describe_command()
+    assert codex[:2] == ["codex", "exec"] and codex[-1] == "-" and "--skip-git-repo-check" in codex
+    assert codex[codex.index("--sandbox") + 1] == "read-only"
+    assert "--dangerously-bypass-approvals-and-sandbox" not in codex
+    # Fenced as the Claude one is: no shell, no subagents, nothing of the person's config (their MCP
+    # servers), no apps, plugins or web, and no session saved with what it was shown.
+    off = {codex[i + 1] for i, a in enumerate(codex[:-1]) if a == "--disable"}
+    assert {"shell_tool", "view_image", "goals", "apps", "plugins"} <= off
+    assert {"--ignore-user-config", "--no-subagents", "--ephemeral"} <= set(codex)
+    assert codex[codex.index("--web-search") + 1] == "disabled"
     assert providers.Codex("x").describe_command("gpt-mini")[-3:] == ["--model", "gpt-mini", "-"]
 
 

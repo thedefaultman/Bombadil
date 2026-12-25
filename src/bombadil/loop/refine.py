@@ -15,15 +15,18 @@ Everything around the call is fixed and local:
 Blocking: a call can take up to the timeout. The loop service runs it from a thread while they are
 away; it is never on a turn's path.
 
-NOT CHECKED AGAINST A REAL CLI (none is installed where this was written, and each needs a login):
-the exact flags in `oneshot_command` (claude: --tools "", --strict-mcp-config with an empty
---mcp-config, --no-session-persistence, --model haiku; codex: exec --sandbox read-only), the shape
-of the JSON each CLI prints, whether codex still starts the MCP servers of their own config, and
-that either model answers the requested shape. Try both providers by hand on the VM before turning
-it on; a wrong flag only makes a call fail, it cannot do harm.
+Codex's command is the describer's own (`providers.Codex.describe_command`), so there is one fence:
+no shell and no MCP servers of theirs, nothing changed and no session saved. The call is marked as
+the machine's own (BOMBADIL_OS=1), so the coding tools' managed hooks do not show it as a session.
+
+NOT CHECKED AGAINST A REAL LOGIN: Claude's flags and the JSON it prints were written without the
+CLI, Codex's command and output were run only against a scripted API, and nothing has seen a model
+answer the requested shape. Try both providers by hand on the VM before turning it on; a wrong flag
+only makes a call fail, it cannot do harm.
 """
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -304,18 +307,19 @@ def oneshot_command(provider_name: str, model: str | None = None) -> list[str] |
     """The headless one-shot command for a provider, the prompt to go in on stdin (as agentd's
     turns do, so a prompt that starts with "-" is never read as a flag). None for a provider
     that is not claude or codex. No tools, no MCP, nothing written: a model that only answers.
-    See the note at the top of this file about what has not been checked against the real CLIs."""
+    Codex's is the describer's (`describe_command`) with `--json` for the reply. See the note at the
+    top of this file about what has not been checked against a real login."""
     if provider_name == "claude":
         cmd = [providers.Claude.binary, "-p", "--output-format", "json", "--tools", "",
                "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--no-session-persistence"]
     elif provider_name == "codex":
-        cmd = [providers.Codex.binary, "exec", "--json", "--sandbox", "read-only", "--skip-git-repo-check"]
+        cmd = providers.Codex("").describe_command(model)
+        cmd.insert(cmd.index("exec") + 1, "--json")
+        return cmd
     else:
         return None
     if model:
         cmd += ["--model", model]
-    if provider_name == "codex":
-        cmd.append("-")
     return cmd
 
 
@@ -366,7 +370,7 @@ def run(provider_name: str, prompt: str, timeout: float = TIMEOUT, runner=subpro
         cwd = paths.loop_dir()
         cwd.mkdir(parents=True, exist_ok=True)
         r = runner(cmd, input=prompt, capture_output=True, text=True, encoding="utf-8", errors="replace",
-                   timeout=timeout, check=False, cwd=str(cwd))
+                   timeout=timeout, check=False, cwd=str(cwd), env={**os.environ, "BOMBADIL_OS": "1"})
         out = r.stdout
         if isinstance(out, bytes):
             out = out.decode("utf-8", errors="replace")

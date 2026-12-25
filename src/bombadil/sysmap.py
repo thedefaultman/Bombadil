@@ -180,6 +180,8 @@ def _result(kind: str, spec: dict, facts: list[dict], highlight=None, say: str |
 
 _TUNNEL_RE = re.compile(r"^(wg|tun|tap|tailscale|ppp|vpn|zt)\w*")
 PROVIDER_HOSTS = {"claude": ("Claude", "api.anthropic.com"), "codex": ("Codex", "api.openai.com")}
+# Codex signed in with a ChatGPT account talks to chatgpt.com; only an API key talks to api.openai.com.
+CODEX_ACCOUNT_HOST = "chatgpt.com"
 
 
 def nmcli_fields(line: str) -> list[str]:
@@ -258,6 +260,24 @@ def _tcp_ms(host: str, port: int = 443, timeout: float = PROBE_BUDGET - 0.4) -> 
     return None
 
 
+def provider_host(provider: str, read: Callable[[str], str | None]) -> tuple[str, str]:
+    """The brand and the host the network picture ends with: the host this machine's turns go to."""
+    brand, host = PROVIDER_HOSTS.get(provider, PROVIDER_HOSTS["claude"])
+    if provider == "codex" and not _codex_has_only_a_key(read):
+        host = CODEX_ACCOUNT_HOST
+    return brand, host
+
+
+def _codex_has_only_a_key(read: Callable[[str], str | None]) -> bool:
+    """Whether Codex's own sign-in file holds an API key and no account's tokens."""
+    from . import providers  # here: providers.py is the one place that knows where the file is
+    try:
+        saved = json.loads(read(str(providers.Codex("").credentials)) or "{}")
+        return bool(saved.get("OPENAI_API_KEY")) and not saved.get("tokens")
+    except (ValueError, AttributeError):
+        return False
+
+
 def capture_network(run_: Run = run, probe: Callable[[str], int | None] | None = None,
                     read: Callable[[str], str | None] | None = None, provider: str = "claude",
                     budget: float = BUDGET, wireless: Callable[[str], bool] | None = None,
@@ -266,13 +286,13 @@ def capture_network(run_: Run = run, probe: Callable[[str], int | None] | None =
     and a real connection to the provider's host. The first broken link is red, with one sentence.
     The connection is given `probe_budget` when there is a link to reach it over (a cold DNS cache
     makes the first lookup slow); the rest answers within `budget`."""
-    brand, host = PROVIDER_HOSTS.get(provider, PROVIDER_HOSTS["claude"])
+    read = read or _read_text
+    brand, host = provider_host(provider, read)
     # The check gets the time the capture will wait for it (less the lookup's own share), which is what a
     # BOMBADIL_BUDGET_SCALE raises: a slow-failing first lookup may then be tried again, and a slow
     # connect finishes. Never less than the usual 1.2 s (a receipt's snapshot waits only half a second
     # for it, but lets the check run on).
     probe = probe or (lambda h: _tcp_ms(h, timeout=max(PROBE_BUDGET, probe_budget) - 0.4))
-    read = read or _read_text
     wireless = wireless or (lambda dev: Path(f"/sys/class/net/{dev}/wireless").exists())
     t0 = time.monotonic()
     probing = _POOL.submit(lambda: probe(host))

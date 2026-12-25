@@ -118,7 +118,8 @@ KEPT_VERBS = ((("stop watching", "forget"), "stop", True), (("pause",), "pause",
 # Signing in to the AI, and switching which AI runs the machine; agentd does these itself.
 SIGNIN_WORDS = ["sign in", "log in", "login", "signin", "sign in again", "log in again", "sign me in",
                 "log me in"]
-PROVIDER_WORDS = {"claude": ["claude", "claude code", "anthropic"], "codex": ["codex", "openai codex", "chatgpt"]}
+PROVIDER_WORDS = {"claude": ["claude", "claude code", "anthropic"],
+                  "codex": ["codex", "openai codex", "openai", "chatgpt"]}
 PROVIDER_VERBS = ("use", "switch to", "change to", "sign in to", "log in to", "sign into", "log into",
                   "sign in with", "log in with")
 # Resting the AI by hand and ending it ("pause claude", "resume the ai"; agentd does these itself).

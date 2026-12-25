@@ -105,7 +105,9 @@ A tip is shown only where every gate in `needs` is met (the brief's rule 2). `Fa
 
 `{app}` is the title of the newest app in `~/Apps` (the one whose `main.qml` was written last), falling back to
 its folder name. `{project}` is the newest folder in `~/Projects` (a dot folder is not one). `{ai}` is the name of
-the AI in use. A tip whose placeholder cannot be filled is not backed.
+the AI in use. They are filled in the line, in the words and in every text of the beats, so a scene names the AI
+the person uses ("pause {ai}", "{ai} is paused."): a beat never names an AI itself. A tip whose placeholder cannot
+be filled is not backed.
 
 The names come from the machine, and a name goes into the pill as words: an app the AI wrote could be called
 anything. So a name is used only when it starts with a letter or a digit (never `!` or `~`, which would turn it
