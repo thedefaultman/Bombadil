@@ -448,6 +448,8 @@ typing = "signin"
 #   chosen    acts that count for a tick box and a radio button too, and for any choice in a form, when they are the
 #             whole name. One of more than one word counts also when the name goes on ("Share with my team").
 #   quiet     begin like an act and are none ("Sign in"). "post #" is Post with only a number after it.
+#   makes     acts that are none when what they make or change is one of `own`, the person's own things that nobody
+#             else hears of ("Create a new token", "Update my address")
 #   after     words that make a thing of the act before them when the name ends there ("Publish history")
 #   things    acts that are things too, and `about` what is said of a thing ("Order details", "Post title")
 #   turns     turn the act right before them round ("Dela inte")
@@ -563,8 +565,22 @@ quiet = [
   "update basket", "update cart", "update bag", "update quantity", "update total", "update results", "update settings",
   "update my settings", "update preferences", "update my preferences", "update filters", "update search", "update view",
   "deposit protection", "finish later", "tip of the day", "follow requests",
-  "resolve conflicts", "reopen closed tab",
+  "resolve conflicts", "reopen closed tab", "update my details", "update your details", "confirm password",
+  "confirm selection", "confirm choice", "confirm choices", "confirm my choices", "confirm dates", "confirm filters",
+  "done editing", "finish editing", "finish setup", "complete setup", "finish tour",
 ]
+makes = ["create", "update"]
+own = ["token", "tokens", "access token", "personal access token", "api token", "auth token", "fine-grained token",
+       "app token", "key", "api key", "access key", "secret key", "ssh key", "gpg key", "deploy key", "secret",
+       "client secret", "app password", "password", "passphrase", "passkey", "account", "profile", "profile picture",
+       "profile photo", "picture", "photo", "avatar", "bio", "name", "display name", "username", "email", "email address",
+       "address", "delivery address", "shipping address", "billing address", "phone", "phone number", "mobile number",
+       "personal details", "contact details", "account details", "personal information", "contact information",
+       "payment method", "list", "to-do list", "shopping list", "wish list", "wishlist", "reading list", "watchlist",
+       "playlist", "folder", "subfolder", "directory", "file", "document", "note", "notebook", "draft", "copy",
+       "duplicate", "spreadsheet", "presentation", "label", "tag", "category", "filter", "rule", "template",
+       "signature", "shortcut", "bookmark", "collection", "view", "backup", "reminder", "alarm", "alert", "price alert",
+       "job alert", "search alert"]
 after = ["settings", "setting", "preferences", "history", "date", "options", "count", "counts", "stats", "statistics",
          "menu", "tracking", "tracker", "guidelines", "policy", "faq", "logo", "logos"]
 things = ["post", "order", "purchase", "book", "transfer", "call", "bid", "vote", "reserve", "comment", "message",
@@ -647,6 +663,11 @@ inside = ["erstellen", "anlegen", "antworten", "kommentieren", "kommentar hinzuf
 dialog = ["löschen", "entfernen"]
 yes = ["ja", "ok", "okay", "bestätigen", "weiter", "fortfahren"]
 onward = ["ok", "okay", "weiter", "fortfahren"]
+makes = ["erstellen", "anlegen", "aktualisieren"]
+own = ["token", "zugriffstoken", "api-token", "schlüssel", "api-schlüssel", "ssh-schlüssel", "passwort", "kennwort",
+       "konto", "profil", "profilbild", "adresse", "lieferadresse", "e-mail-adresse", "telefonnummer", "liste",
+       "merkliste", "einkaufsliste", "playlist", "ordner", "unterordner", "datei", "dokument", "notiz", "entwurf",
+       "kopie", "label", "tag", "filter", "regel", "vorlage", "signatur", "lesezeichen", "sammlung", "erinnerung"]
 final = ["absenden", "abschicken", "einreichen", "übermitteln", "veröffentlichen", "jetzt senden", "jetzt bezahlen",
          "jetzt zahlen", "jetzt kaufen", "jetzt bestellen", "jetzt überweisen", "löschen", "wirklich", "sicher"]
 quiet = ["teilen durch", "folgen #", "senden rückgängig", "ordnen nach", "speicherplatz freigeben",
@@ -693,6 +714,11 @@ inside = ["créer", "répondre", "commenter", "ajouter un commentaire", "enregis
 dialog = ["supprimer", "retirer", "effacer"]
 yes = ["oui", "ok", "d'accord", "confirmer", "continuer", "valider"]
 onward = ["ok", "continuer"]
+makes = ["créer", "mettre à jour"]
+own = ["jeton", "jeton d'accès", "clé", "clé api", "clé ssh", "mot de passe", "compte", "profil", "photo de profil",
+       "adresse", "adresse e-mail", "numéro de téléphone", "liste", "liste d'envies", "playlist", "dossier",
+       "sous-dossier", "fichier", "document", "note", "brouillon", "copie", "libellé", "étiquette", "filtre", "règle",
+       "modèle", "signature", "favori", "collection", "rappel", "alerte"]
 final = ["soumettre", "publier", "envoyer maintenant", "envoyer votre", "envoyer la", "envoyer le", "envoyer ce",
          "envoyer cette", "l'envoyer", "payer maintenant", "supprimer", "sûr", "sûre", "vraiment"]
 quiet = ["suivre ma commande", "suivre mon colis", "suivre la commande", "suivre le colis", "suivre un colis",
@@ -737,6 +763,11 @@ inside = ["crear", "responder", "comentar", "añadir comentario", "guardar y cer
 dialog = ["eliminar", "borrar", "quitar"]
 yes = ["sí", "ok", "vale", "de acuerdo", "confirmar", "continuar", "aceptar"]
 onward = ["ok", "vale", "continuar"]
+makes = ["crear", "actualizar"]
+own = ["token", "token de acceso", "clave", "clave api", "clave de api", "clave ssh", "contraseña", "cuenta", "perfil",
+       "foto de perfil", "dirección", "correo electrónico", "número de teléfono", "lista", "lista de deseos",
+       "lista de reproducción", "carpeta", "subcarpeta", "archivo", "documento", "nota", "borrador", "copia", "etiqueta",
+       "filtro", "regla", "plantilla", "firma", "marcador", "colección", "recordatorio", "alerta"]
 final = ["publicar", "entregar", "enviar ahora", "enviarlo", "enviarla", "enviar su", "enviar tu", "enviar la",
          "enviar el", "enviar este", "enviar esta", "pagar ahora", "eliminar", "borrar", "seguro", "segura"]
 quiet = ["seguir comprando", "seguir leyendo", "seguir viendo", "seguir sin", "seguir editando", "seguir navegando",

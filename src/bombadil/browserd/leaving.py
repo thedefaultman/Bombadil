@@ -297,6 +297,9 @@ class _Where:
 # What stands before a thing that an act is done to: "Post a status" is an act, "Order delivery history" is a thing.
 _ITS = frozenset(("a", "an", "the", "my", "your", "our", "this", "that", "these", "those", "new"))
 _OF = frozenset(("of", "by", "for", "from", "in"))
+# And before one of the person's own things, in the languages that have a list of them.
+_NEW = _ITS | {"another", "un", "une", "le", "la", "l", "mon", "ma", "votre", "nouveau", "nouvelle", "una", "el", "mi",
+               "su", "nuevo", "nueva", "ein", "eine", "einen", "mein", "meine", "meinen", "neu", "neue", "neuen", "neues"}
 
 
 class _Words:
@@ -315,6 +318,7 @@ class _Words:
         self.acts, self.inside, self.dialog = (_Phrases(phrases(k)) for k in ("acts", "inside", "dialog"))
         self.yes, self.leads, self.quiet = (_Phrases(phrases(k)) for k in ("yes", "leads", "quiet"))
         self.final = _Phrases(phrases("final"))
+        self.makes, self.own = frozenset(phrases("makes")), frozenset(phrases("own"))
         self.opens, self.objects = _Phrases(phrases("opens")), _Phrases(phrases("objects"))
         self.numbered = frozenset(_phrase(p[:-1]) for p in spec.get("quiet", ()) if p.endswith("#"))
         self.after, self.about, self.turns, self.nots = (frozenset(w for p in phrases(k) for w in p)
@@ -349,6 +353,8 @@ class _Words:
         n = self.quiet.longest(words, i)
         if not where.inside:
             n = max(n, self.opens.longest(words, i))
+        if n < len(p) and p in self.makes:
+            n = self._is_own(words, i, p)
         if n >= len(p):
             return n
         rest = words[i + len(p):]
@@ -361,6 +367,19 @@ class _Words:
         if prose:
             return (len(p) + 1) * (rest[0] in self.after or (p in self.things and rest[0] in self.about))
         return 0 if where.writes else (len(p) + 1) * self._is_thing(p, rest)
+
+    def _is_own(self, words: Phrase, i: int, p: Phrase) -> int:
+        """Whether what is made or changed is the person's own and nobody hears of it: "Create a new token". The whole of
+        what is said of it has to be that: not "Create token for alex", nor "Update list and share it"."""
+        rest = words[i + len(p):]
+        rest = rest[:rest.index(AND)] if AND in rest else rest
+        thing = rest
+        if not rest and self.all_last:         # "Neuen Ordner erstellen"
+            thing = words[:i]
+            thing = thing[len(thing) - thing[::-1].index(AND):] if AND in thing else thing
+        while thing and thing[0] in _NEW:
+            thing = thing[1:]
+        return (len(p) + len(rest)) * (thing in self.own)
 
     def _is_thing(self, p: Phrase, rest: Phrase) -> bool:
         """Whether what is after an act, to the end of the name, makes a thing of it: "Order history", "Post title"."""
@@ -1120,9 +1139,9 @@ class _Wrong(Exception):
     """What is wrong with the table: one plain sentence."""
 
 
-_LISTS = ("acts", "inside", "dialog", "yes", "onward", "final", "opens", "opened", "pages", "money", "wares", "chosen", "quiet", "after",
+_LISTS = ("acts", "inside", "dialog", "yes", "onward", "final", "makes", "own", "opens", "opened", "pages", "money", "wares", "chosen", "quiet", "after",
           "turns", "things", "about", "leads", "joins", "nots", "local", "objects", "tails", "codes")
-_ONLY_SPACED = ("onward", "final", "opens", "opened", "objects", "things", "about", "turns", "leads", "nots", "local", "last")
+_ONLY_SPACED = ("onward", "final", "makes", "own", "opens", "opened", "objects", "things", "about", "turns", "leads", "nots", "local", "last")
 _HOST = re.compile(r"(?:\*\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*(?:\.\*)?")
 _CODE = re.compile(r"[a-z]{2,3}")
 _BOX_LISTS = ("signin", "signin_paths", "code", "code_alone", "pay", "search", "search_buttons", "search_submits",
@@ -1234,7 +1253,7 @@ def _checked(raw: dict, where: str) -> dict:
         if spec.get("last", "all") != "all":
             words(spec, at, "last")
         acting = {_phrase(w) for k in ("acts", "inside", "dialog") for w in spec.get(k, ())}
-        for key in ("things", "pages", "chosen", *(("last",) if spec.get("last", "all") != "all" else ())):
+        for key in ("things", "pages", "chosen", "makes", *(("last",) if spec.get("last", "all") != "all" else ())):
             for word in spec.get(key, ()):
                 if _phrase(word) not in acting:
                     bad(f"{at} {key} has {word!r}, which is not in acts, inside or dialog.")

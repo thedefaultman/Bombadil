@@ -1077,6 +1077,27 @@ def test_there_are_many_of_both():
     assert sum(len(_names(g)) for g in STOPPING.values()) >= 100
 
 
+def test_what_a_person_makes_for_themselves_is_not_theirs_to_press():
+    own = {"en": """Create token; Create a new token; Create personal access token; Create API key; Create new secret key;
+        Create folder; Create list; Create wish list; Create playlist; Create label; Create filter; Create password;
+        Create your account; Create a copy; Update profile; Update password; Update my address;
+        Update profile picture; Finish editing; Finish setup; Confirm selection; Confirm dates""",
+           "de": "Token erstellen; Neuen Ordner erstellen; Passwort aktualisieren; Liste anlegen",
+           "fr": "Créer un jeton; Créer un nouveau dossier; Mettre à jour le profil",
+           "es": "Crear una carpeta; Actualizar contraseña; Crear token"}
+    theirs = {"en": """Create; Update; Create issue; Create event; Create poll; Create group; Create token for alex;
+        Create list and share it; Update and send; Update event; Update invitation; Create playlist with alex;
+        Create document request; Update ticket""",
+              "de": "Erstellen; Termin erstellen; Ordner erstellen und teilen; Einladung aktualisieren",
+              "fr": "Créer un événement; Créer un dossier et partager", "es": "Crear evento; Crear lista y compartir"}
+    form = {"form": True, "submit": True, "form_writes": True, "typed": True}
+    for more in (form, {"typed": True, "dialog": "Some words"}):
+        for lang, names in own.items():
+            assert [n for n in _names(names) if TABLE.click(button(n, lang=lang, **more))] == [], lang
+        for lang, names in theirs.items():
+            assert [n for n in _names(names) if not TABLE.click(button(n, lang=lang, **more))] == [], lang
+
+
 def test_a_page_with_words_in_it_makes_more_buttons_the_persons():
     names = _names(WITH_WORDS)
     assert [n for n in names if TABLE.click(button(n))] == []
