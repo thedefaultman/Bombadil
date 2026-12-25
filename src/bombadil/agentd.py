@@ -612,6 +612,7 @@ class AgentD:
         self._wheel_at = 0                          # the last ask made before the row said that
         self._asked_before = False                  # the running turn is an ask of theirs from before that
         self._browsed = False                       # the running turn used a browser tool (`_safely`)
+        self._showing = False                       # the browser is on its way back to the screen
         # Promises and watchers (standing.py keeps them as systemd units): the lines they say, and the one list of
         # what runs on its own.
         self.autopilot = Autopilot(
@@ -4289,11 +4290,18 @@ class AgentD:
         return ev
 
     async def _show_browser(self):
-        """The row's words were pressed: the browser is on the screen again. Nothing happens when it is already."""
+        """The row's words were pressed: the browser is on the screen again. Nothing happens when it is there
+        already, nor for a second press on the way: Hyprland only flips a panel, and two presses that both
+        find it away put it away."""
+        if self._showing:
+            return
+        self._showing = True
         try:
             await asyncio.to_thread(self.panel.show)
         except (OSError, RuntimeError, ValueError) as e:
             print(f"agentd: show the browser: {type(e).__name__}: {e}", file=sys.stderr)
+        finally:
+            self._showing = False
 
     def _hides_browser(self, ev: dict):
         """The agent puts another panel or an app of its own in front of the browser. The browser service sees

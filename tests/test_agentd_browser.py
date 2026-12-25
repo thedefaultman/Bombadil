@@ -36,7 +36,7 @@ from test_agentd import (
 from test_agentd_connect import Panel, until
 from test_mail_agentd import _call, _files_under, _result, _says
 
-from bombadil import agentd, mcp_server, paths, procs, rest, watch
+from bombadil import agentd, hypr, mcp_server, paths, procs, rest, watch
 from bombadil.browserd import tools as browser_tools
 
 # A CLI that says what it was asked and waits: until the test wants the turn to end, or Stop comes.
@@ -407,6 +407,41 @@ async def test_a_press_on_the_rows_words_shows_the_browser_only_while_the_row_is
         await _say(bar.w, {"type": "wheel", "op": "show"})
         await until(lambda: shown == [True])
         assert bar.d.hands.wheel["on"] and browserd.hand is not None
+        await bar.end()
+
+
+@pytest.mark.asyncio
+async def test_two_quick_presses_on_the_rows_words_do_not_put_the_browser_away_again(browserd, person):
+    """Hyprland only flips a panel. On a busy machine both presses would find it away, and flip it twice."""
+    class Slow(hypr.Hyprland):
+        available, shows, flips = True, False, 0
+
+        def _panel_has_window(self, name):
+            return True
+
+        def request(self, command, timeout=10):
+            on = "special:browser" if self.shows else ""
+            time.sleep(0.3)
+            return json.dumps([{"specialWorkspace": {"name": on}}])
+
+        def dispatch(self, lua):
+            self.shows, self.flips = not self.shows, self.flips + 1
+
+    async with Bar() as bar:
+        screen = Slow()
+        bar.d.panel.show = lambda: screen.panel("browser", show=True)
+        await bar.ask("look at this page")
+        await bar.tool("look")
+        browserd.takes()
+        await bar.hears(lambda m: m == ROW)
+        await _say(bar.w, {"type": "wheel", "op": "show"})
+        await asyncio.sleep(0.1)
+        await _say(bar.w, {"type": "wheel", "op": "show"})
+        await asyncio.sleep(0.8)
+        assert (screen.shows, screen.flips) == (True, 1)
+        screen.shows = False                    # they put it away, and press again
+        await _say(bar.w, {"type": "wheel", "op": "show"})
+        await until(lambda: screen.shows)
         await bar.end()
 
 
