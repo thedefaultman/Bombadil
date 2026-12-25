@@ -33,7 +33,7 @@ Rectangle {
 
     // How a voice would greet you, with the name typed so far ("{n}" is ", Name" or nothing).
     function sample(voice) {
-        // A name ending in a dot ("Daniel Z.") meets the template's own full stop: one is enough.
+        // A name ending in a dot ("Morgan Z.") meets the template's own full stop: one is enough.
         return String(voice && voice.card || "").split("{n}").join(typed !== "" ? ", " + typed : "")
             .replace(/\.\.(?!\.)/g, ".")
     }

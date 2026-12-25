@@ -20,7 +20,7 @@ def is_talk(step) -> bool:
 
 
 @pytest.mark.parametrize("name, args", [
-    ("Write", {"content": 'name = "Dan"\nvoice = "plain"\ngreet = true\n'}),
+    ("Write", {"content": 'name = "Sam"\nvoice = "plain"\ngreet = true\n'}),
     ("Edit", {"old_string": "merry", "new_string": "plain"}),
     ("MultiEdit", {"edits": [{"old_string": "a", "new_string": "b"}]}),
 ])
@@ -81,12 +81,12 @@ def test_while_the_path_is_still_being_written(home):
 
 
 @pytest.mark.parametrize("command", [
-    "cat > {p} <<EOF\nname = \"Dan\"\nvoice = \"plain\"\nEOF",
+    "cat > {p} <<EOF\nname = \"Sam\"\nvoice = \"plain\"\nEOF",
     "echo 'voice = \"plain\"' > {p}",
-    "printf 'name = \"Dan\"\\n' >> {p}",
+    "printf 'name = \"Sam\"\\n' >> {p}",
     "sed -i 's/merry/plain/' {p}",
     "sed -i -e 's/merry/plain/' {p}",
-    "echo 'name = \"Dan\"' | tee {p}",
+    "echo 'name = \"Sam\"' | tee {p}",
     "echo 'x' | tee -a {p}",
     "bash -lc \"sed -i 's/merry/plain/' {p}\"",
     "cd ~ && sed -i 's/merry/plain/' {p} && echo done",

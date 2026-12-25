@@ -641,7 +641,7 @@ def test_pacman_log_missing_is_quiet(home, ing, capsys):
 def test_memory_first_existing_file_wins_and_facts_follow_its_lines(home, ing):
     mem = home / ".bombadil" / "memory.md"
     mem.parent.mkdir()
-    mem.write_text("# About Daniel\n\n- Prefers Hyprland\n- Lives in Lisbon\n")
+    mem.write_text("# About Morgan\n\n- Prefers Hyprland\n- Lives in Lisbon\n")
     (home / ".claude").mkdir()
     (home / ".claude" / "CLAUDE.md").symlink_to(mem)
     m = Memory(ing)

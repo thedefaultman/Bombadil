@@ -195,9 +195,9 @@ def test_made_ignores_what_is_not_a_list_of_names():
 def test_made_feeds_the_three_days_line():
     facts = src.made([row(100, made=["Passwords", "Tracker"])], 0)
     facts += [Fact("updates", "updates", "214 updates are waiting", "214/0", True)]
-    g = build("return", Persona("Daniel", "merry"), datetime(2026, 9, 30, 8, 40, tzinfo=UTC), facts=facts,
+    g = build("return", Persona("Morgan", "merry"), datetime(2026, 9, 30, 8, 40, tzinfo=UTC), facts=facts,
               away=8 * 86400, ledger=Ledger(last_boot_day="2026-09-20"))
-    assert g.text == ("Welcome back, Daniel. Since last time you built Passwords and Tracker, "
+    assert g.text == ("Welcome back, Morgan. Since last time you built Passwords and Tracker, "
                       "and 214 updates are waiting.")
 
 
@@ -259,13 +259,13 @@ def test_updates_with_no_file_or_a_folder_or_bad_bytes(home, tmp_path, monkeypat
 def test_the_updates_count_is_said_again_when_it_changes_and_after_a_week(tmp_path):
     f = tmp_path / "u.json"
     write_json(f, {"count": 214, "security": 4})
-    p, led = Persona("Daniel", "plain"), Ledger(last_boot_day="2026-09-29")
+    p, led = Persona("Morgan", "plain"), Ledger(last_boot_day="2026-09-29")
     now = datetime(2026, 9, 30, 8, 40, tzinfo=UTC)
     g = build("boot", p, now, facts=src.updates(f), ledger=led)
-    assert g.text == "Good morning, Daniel. 214 updates are waiting, 4 of them security fixes."
+    assert g.text == "Good morning, Morgan. 214 updates are waiting, 4 of them security fixes."
     commit(led, g, now)
     later = datetime(2026, 10, 1, 8, 40, tzinfo=UTC)
-    assert build("boot", p, later, facts=src.updates(f), ledger=led).text == "Good morning, Daniel."
+    assert build("boot", p, later, facts=src.updates(f), ledger=led).text == "Good morning, Morgan."
     write_json(f, {"count": 215, "security": 4})
     assert "215 updates" in build("boot", p, later, facts=src.updates(f), ledger=led).text
     write_json(f, {"count": 214, "security": 4})
@@ -383,14 +383,14 @@ def test_a_stop_is_said_again_after_a_later_one_and_not_at_every_boot_until_the_
     path = registry(tmp_path, [cut_off(since=100)])
     led = Ledger(last_boot_day="2026-09-30")
     now = datetime(2026, 9, 30, 8, 40, tzinfo=UTC)
-    g = build("boot", Persona("Daniel", "quiet"), now, facts=src.dev(path, NOW, 0, boot=NEW), ledger=led)
+    g = build("boot", Persona("Morgan", "quiet"), now, facts=src.dev(path, NOW, 0, boot=NEW), ledger=led)
     assert g.text == "batch was stopped by the restart."
     commit(led, g, now)
     # the next boot: the file still holds the same state, so the same stop is not said twice
-    assert build("boot", Persona("Daniel", "quiet"), now, facts=src.dev(path, NOW, 0, boot="a-third"), ledger=led) is None
+    assert build("boot", Persona("Morgan", "quiet"), now, facts=src.dev(path, NOW, 0, boot="a-third"), ledger=led) is None
     # the session was used and cut off again: its state changed, so it is news
     path = registry(tmp_path, [cut_off(since=900)])
-    assert build("boot", Persona("Daniel", "quiet"), now, facts=src.dev(path, NOW, 0, boot="a-third"), ledger=led)
+    assert build("boot", Persona("Morgan", "quiet"), now, facts=src.dev(path, NOW, 0, boot="a-third"), ledger=led)
 
 
 def test_a_long_session_title_is_cut_at_forty_characters_and_the_line_stays_one_row(tmp_path):
@@ -404,10 +404,10 @@ def test_a_long_session_title_is_cut_at_forty_characters_and_the_line_stays_one_
     for state in ("done", "failed"):
         (f,) = src.dev(registry(tmp_path, [session(title="x" * 63, state=state)]), NOW, NOW - 200)
         assert f.text.startswith("x" * 40 + " ") and len(f.text) <= 60
-    g = build("boot", Persona("Daniel", "merry"), datetime(2026, 9, 30, 8, 40, tzinfo=UTC), ledger=Ledger(
+    g = build("boot", Persona("Morgan", "merry"), datetime(2026, 9, 30, 8, 40, tzinfo=UTC), ledger=Ledger(
         last_boot_day="2026-09-30"), facts=src.dev(registry(tmp_path, [cut_off(
             title="x" * 63, progress={"done": 14, "total": 20})]), NOW, 0, boot=NEW))
-    assert g.text == "Welcome, Daniel. " + "x" * 40 + " was stopped by the restart at 14 of 20."
+    assert g.text == "Welcome, Morgan. " + "x" * 40 + " was stopped by the restart at 14 of 20."
     assert len(g.text) <= 100
 
 
@@ -506,28 +506,28 @@ def test_a_stopped_session_leads_the_boot_line_as_decided(tmp_path):
                                        progress={"done": 14, "total": 20})])
     now = datetime(2026, 9, 30, 8, 40, tzinfo=UTC)
     led = Ledger(last_boot_day="2026-09-30")
-    assert build("boot", Persona("Daniel", "merry"), now, facts=src.dev(path, NOW, 0), ledger=led).text == (
-        "Welcome, Daniel. batch was stopped by the restart at 14 of 20.")
-    g = build("boot", Persona("Daniel", "quiet"), now, facts=src.dev(path, NOW, 0), ledger=led)
+    assert build("boot", Persona("Morgan", "merry"), now, facts=src.dev(path, NOW, 0), ledger=led).text == (
+        "Welcome, Morgan. batch was stopped by the restart at 14 of 20.")
+    g = build("boot", Persona("Morgan", "quiet"), now, facts=src.dev(path, NOW, 0), ledger=led)
     assert g.text == "batch was stopped by the restart at 14 of 20."
     commit(led, g, now)  # said once: the same stop is not said at the next boot
-    assert build("boot", Persona("Daniel", "quiet"), now, facts=src.dev(path, NOW, 0), ledger=led) is None
+    assert build("boot", Persona("Morgan", "quiet"), now, facts=src.dev(path, NOW, 0), ledger=led) is None
 
 
 def test_a_new_stop_of_the_same_session_is_said_again(tmp_path):
     path = registry(tmp_path, [session(title="batch", state="asleep", last="Stopped by a restart", since=100)])
     led = Ledger(last_boot_day="2026-09-30")
     now = datetime(2026, 9, 30, 8, 40, tzinfo=UTC)
-    commit(led, build("boot", Persona("Daniel", "quiet"), now, facts=src.dev(path, NOW, 0), ledger=led), now)
+    commit(led, build("boot", Persona("Morgan", "quiet"), now, facts=src.dev(path, NOW, 0), ledger=led), now)
     path = registry(tmp_path, [session(title="batch", state="asleep", last="Stopped by a restart", since=900)])
-    assert build("boot", Persona("Daniel", "quiet"), now, facts=src.dev(path, NOW, 0), ledger=led) is not None
+    assert build("boot", Persona("Morgan", "quiet"), now, facts=src.dev(path, NOW, 0), ledger=led) is not None
 
 
 # putbacks have no reader yet, but the line they make is decided
 
 def test_a_putback_fact_needs_no_reader_to_be_said():
     f = Fact("putback:1", "putback", "That change cut the network, so I put it back. Redo it?")
-    g = build("boot", Persona("Daniel", "quiet"), datetime(2026, 9, 30, 8, 40, tzinfo=UTC), facts=[f])
+    g = build("boot", Persona("Morgan", "quiet"), datetime(2026, 9, 30, 8, 40, tzinfo=UTC), facts=[f])
     assert g.text == f.text
 
 
@@ -541,7 +541,7 @@ def test_the_turn_reader_end_to_end(home):
     since = src.boots(rows)
     assert since == t - 2000
     facts = src.turns(rows, t - 4000, now=now)
-    g = build("return", Persona("Daniel", "merry"), now, facts=facts, away=3600,
+    g = build("return", Persona("Morgan", "merry"), now, facts=facts, away=3600,
               ledger=Ledger(last_boot_day="2026-09-30"))
     assert g.text == "While you were away: installed ffmpeg."
 

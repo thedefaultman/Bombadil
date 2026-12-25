@@ -245,16 +245,16 @@ def test_the_card_takes_the_keyboard_from_the_pill_and_a_name_never_reaches_it(b
     bar.ask()
     bar.take_keys()
     assert bar.field.property("activeFocus") and not pill_input.property("activeFocus")
-    bar.type("Daniel")
-    assert bar.field.property("text") == "Daniel" and pill_input.property("text") == ""
+    bar.type("Morgan")
+    assert bar.field.property("text") == "Morgan" and pill_input.property("text") == ""
 
 
 def test_the_samples_rewrite_as_the_name_is_typed(card):
-    card.type("Dan")
-    assert card.samples() == ["Welcome, Dan. Let's go for a walk!", "Welcome, Dan.",
+    card.type("Sam")
+    assert card.samples() == ["Welcome, Sam. Let's go for a walk!", "Welcome, Sam.",
                               "Nothing on an ordinary morning, only news."]
-    card.type("iel")
-    assert card.samples()[1] == "Welcome, Daniel."
+    card.type("son")
+    assert card.samples()[1] == "Welcome, Samson."
     card.snap("card-2-typed")
     for _ in range(6):
         card.key(QtCore.Qt.Key_Backspace)
@@ -297,8 +297,8 @@ def test_tab_and_shift_tab_move_the_highlight_and_the_field_keeps_the_keys(card)
 
 
 def test_a_name_that_ends_in_a_dot_does_not_double_the_full_stop_in_the_samples(card):
-    card.type("Daniel Z.")
-    assert card.samples()[:2] == ["Welcome, Daniel Z. Let's go for a walk!", "Welcome, Daniel Z."]
+    card.type("Morgan Z.")
+    assert card.samples()[:2] == ["Welcome, Morgan Z. Let's go for a walk!", "Welcome, Morgan Z."]
 
 
 def test_each_row_reads_back_how_its_voice_ends_a_reply(card):
@@ -317,11 +317,11 @@ def test_every_text_in_the_card_is_plain_text_because_names_and_samples_come_fro
 
 
 def test_enter_answers_with_the_name_and_the_highlighted_voice(card):
-    card.type("Dan")
+    card.type("Sam")
     card.key(QtCore.Qt.Key_Down)
     before = len(card.sent)
     card.key(QtCore.Qt.Key_Return)
-    assert card.sent[before:] == [{"type": "persona", "name": "Dan", "voice": "plain"}]
+    assert card.sent[before:] == [{"type": "persona", "name": "Sam", "voice": "plain"}]
     assert not card.shown and card.pill.property("personaAsk") is None
     assert card.win.property("closes") == 1
     card.key(QtCore.Qt.Key_Return)   # the card is gone: a second Enter says nothing
@@ -329,9 +329,9 @@ def test_enter_answers_with_the_name_and_the_highlighted_voice(card):
 
 
 def test_the_keypad_enter_answers_too(card):
-    card.type("Dan")
+    card.type("Sam")
     card.key(QtCore.Qt.Key_Enter)
-    assert card.sent[-1] == {"type": "persona", "name": "Dan", "voice": "merry"}
+    assert card.sent[-1] == {"type": "persona", "name": "Sam", "voice": "merry"}
 
 
 def test_enter_with_nothing_typed_keeps_merry_and_no_name(card):
@@ -341,7 +341,7 @@ def test_enter_with_nothing_typed_keeps_merry_and_no_name(card):
 
 
 def test_esc_skips_and_folds_the_card(card):
-    card.type("Dan")
+    card.type("Sam")
     before = len(card.sent)
     card.key(QtCore.Qt.Key_Escape)
     assert card.sent[before:] == [{"type": "persona_skip"}]
@@ -357,9 +357,9 @@ def test_a_click_picks_a_row_and_asks_for_the_keyboard(card):
     assert card.field.property("activeFocus")   # the row never holds the keys
     card.click(card.rows[1])
     assert card.chosen() == ["plain"]
-    card.type("Dan")
+    card.type("Sam")
     card.key(QtCore.Qt.Key_Return)
-    assert card.sent[-1] == {"type": "persona", "name": "Dan", "voice": "plain"}
+    assert card.sent[-1] == {"type": "persona", "name": "Sam", "voice": "plain"}
 
 
 def test_a_click_on_the_field_asks_for_the_keyboard_and_focuses_it(bar):
@@ -373,16 +373,16 @@ def test_a_click_on_the_field_asks_for_the_keyboard_and_focuses_it(bar):
 
 
 def test_the_field_takes_only_what_a_name_may_hold(card):
-    card.type("1Dan@!/")
-    assert card.field.property("text") == "Dan"
-    card.type("iel O'Neil-Smith.")
-    assert card.field.property("text") == "Daniel O'Neil-Smith."
+    card.type("1Sam@!/")
+    assert card.field.property("text") == "Sam"
+    card.type("son O'Neil-Smith.")
+    assert card.field.property("text") == "Samson O'Neil-Smith."
     card.type("x" * 10)
     assert len(card.field.property("text")) == 24   # maximumLength
     for _ in range(24):
         card.key(QtCore.Qt.Key_Backspace)
-    card.type(" Dan")
-    assert card.field.property("text") == "Dan"   # never starts with a space
+    card.type(" Sam")
+    assert card.field.property("text") == "Sam"   # never starts with a space
     card.key(QtCore.Qt.Key_Backspace)
     card.key(QtCore.Qt.Key_Backspace)
     card.key(QtCore.Qt.Key_Backspace)
@@ -407,13 +407,13 @@ def test_more_than_three_words_is_refused_with_a_plain_hint_until_it_is_edited(c
 
 
 def test_a_persona_message_from_another_bar_folds_the_card(card):
-    card.send(type="persona", name="Dan", voice="plain", greet=True)
+    card.send(type="persona", name="Sam", voice="plain", greet=True)
     assert not card.shown and card.pill.property("personaAsk") is None
     assert [m for m in card.sent if m["type"].startswith("persona")] == []   # we answered nothing
 
 
 def test_a_lost_socket_drops_the_card_and_the_reask_starts_fresh(card):
-    card.type("Dan")
+    card.type("Sam")
     card.key(QtCore.Qt.Key_Down)
     card.call("lost")
     assert not card.shown
@@ -425,14 +425,14 @@ def test_a_lost_socket_drops_the_card_and_the_reask_starts_fresh(card):
 
 
 def test_asked_again_with_the_current_name_and_voice_filled_in(bar):
-    bar.ask(line="Pick a voice, or press Esc.", name="Dan", voice="plain", current=True)
+    bar.ask(line="Pick a voice, or press Esc.", name="Sam", voice="plain", current=True)
     assert bar.item("cardLine").property("text") == "Pick a voice, or press Esc."
-    assert bar.field.property("text") == "Dan" and bar.chosen() == ["plain"]
-    assert bar.samples()[0] == "Welcome, Dan. Let's go for a walk!"
+    assert bar.field.property("text") == "Sam" and bar.chosen() == ["plain"]
+    assert bar.samples()[0] == "Welcome, Sam. Let's go for a walk!"
     assert bar.hint().startswith("Enter keeps Plain")
     bar.take_keys()
     bar.key(QtCore.Qt.Key_Return)
-    assert bar.sent[-1] == {"type": "persona", "name": "Dan", "voice": "plain"}
+    assert bar.sent[-1] == {"type": "persona", "name": "Sam", "voice": "plain"}
 
 
 def test_a_prompt_from_the_pill_folds_the_card_and_runs(card):
@@ -453,10 +453,10 @@ def test_a_prompt_that_goes_nowhere_leaves_the_card(bar):
 
 def test_a_welcome_yields_to_the_card_and_the_card_clears_a_welcome(bar):
     bar.ask()
-    bar.send(type="welcome", id=1, text="Welcome, Daniel.", first=True)
+    bar.send(type="welcome", id=1, text="Welcome, Morgan.", first=True)
     assert bar.pill.property("mode") == "idle" and [m for m in bar.sent if m["type"] == "welcomed"] == []
     bar.call("personaSkip")
-    bar.send(type="welcome", id=2, text="Welcome, Daniel. Let's go for a walk!", first=True)
+    bar.send(type="welcome", id=2, text="Welcome, Morgan. Let's go for a walk!", first=True)
     assert bar.pill.property("mode") == "welcome"
     bar.ask()
     assert bar.pill.property("mode") == "idle" and bar.shown   # the card has its own line
@@ -475,10 +475,10 @@ def test_the_card_still_answers_when_agentd_sent_no_voices(bar):
     bar.ask(voices=[], voice="")
     assert bar.items("voiceRow") == [] and bar.hint() == "Enter saves · Esc skips"
     bar.take_keys()
-    bar.type("Dan")
+    bar.type("Sam")
     bar.key(QtCore.Qt.Key_Down)   # nothing to move
     bar.key(QtCore.Qt.Key_Return)
-    assert bar.sent[-1] == {"type": "persona", "name": "Dan", "voice": "merry"}
+    assert bar.sent[-1] == {"type": "persona", "name": "Sam", "voice": "merry"}
     bar.ask(voices=None, line="")
     assert bar.item("cardLine").property("text") == "What should I call you?"
 
@@ -490,11 +490,11 @@ def test_the_shipped_voice_samples_fill_in_the_typed_name(bar):
     bar.ask(voices=voices)
     bar.take_keys()
     assert bar.chosen() == [persona.DEFAULT_VOICE]
-    bar.type("Daniel")
+    bar.type("Morgan")
     shown = bar.samples()
     assert len(shown) == len(voices)
     for v, text in zip(voices, shown, strict=True):
-        assert text == v["card"].replace("{n}", ", Daniel") and "{" not in text and len(text) <= 100
+        assert text == v["card"].replace("{n}", ", Morgan") and "{" not in text and len(text) <= 100
     assert [it.property("text") for it in bar.items("voiceName")] == [v["name"] for v in voices]
 
 
@@ -524,14 +524,14 @@ def test_every_string_on_the_card_keeps_the_briefs_rules(bar):
 def test_the_card_loads_and_runs_without_qml_warnings(bar):
     bar.ask()
     bar.take_keys()
-    bar.type("Daniel")
+    bar.type("Morgan")
     bar.key(QtCore.Qt.Key_Down)
     bar.click(bar.rows[0])
     bar.key(QtCore.Qt.Key_Return)
-    bar.ask(name="Dan", voice="quiet", current=True)
+    bar.ask(name="Sam", voice="quiet", current=True)
     bar.key(QtCore.Qt.Key_Escape)
     bar.ask(voices=[])
-    bar.send(type="persona", name="Dan", voice="quiet", greet=True)
+    bar.send(type="persona", name="Sam", voice="quiet", greet=True)
     bar.ask()
     bar.call("lost")
     bar.win.setProperty("here", False)

@@ -167,7 +167,7 @@ def _slug(text: str) -> str:
 
 
 def suggest_hostname(seed: str, model: str | None = None, name: str | None = None) -> str:
-    """The computer name the install card offers: a readable one from the maker's model ("daniels-thinkpad"),
+    """The computer name the install card offers: a readable one from the maker's model ("morgans-thinkpad"),
     else bombadil- and four characters of `seed` (the machine id), which differ from one machine to the next
     where a fixed name would collide on a shared network."""
     fallback = "bombadil-" + (_slug(seed)[:4] or "home")

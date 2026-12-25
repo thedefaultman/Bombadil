@@ -23,7 +23,7 @@ def test_the_word_voice_opens_the_card_locally(home, text):
 
 
 @pytest.mark.parametrize("text", [
-    "change my voice", "be less chatty", "call me Dan", "voice card", "what is my voice", "the voice",
+    "change my voice", "be less chatty", "call me Sam", "voice card", "what is my voice", "the voice",
     "turn the voice down", "use the merry voice", "!voice", "close voice", "hide voice", "voicemail", "voices",
     "open the voice card", "голос voice",
 ])
@@ -51,7 +51,7 @@ def test_a_button_can_send_the_word_by_name():
 @pytest.mark.asyncio
 async def test_bombadil_ask_voice_prints_its_done_text_and_opens_the_card(home, monkeypatch):
     monkeypatch.setenv("BOMBADIL_GREET_DELAY", "0")
-    persona.save("Dan", "plain")
+    persona.save("Sam", "plain")
     d = agentd.AgentD(providers.Fake("x"), agentd._NoSnapshots())
     server = asyncio.create_task(d.serve())
     try:
@@ -74,7 +74,7 @@ async def test_bombadil_ask_voice_prints_its_done_text_and_opens_the_card(home, 
             seen.append(msg)
             if msg.get("type") == "persona_ask":
                 break
-        assert (msg["current"], msg["name"], msg["voice"]) == (True, "Dan", "plain")
+        assert (msg["current"], msg["name"], msg["voice"]) == (True, "Sam", "plain")
         w.close()
     finally:
         server.cancel()
@@ -84,7 +84,7 @@ async def test_bombadil_ask_voice_prints_its_done_text_and_opens_the_card(home, 
 
 @pytest.mark.asyncio
 async def test_bombadil_ask_voice_with_no_bar_says_so_and_fails(home, monkeypatch):
-    persona.save("Dan", "plain")
+    persona.save("Sam", "plain")
     d = agentd.AgentD(providers.Fake("x"), agentd._NoSnapshots())
     server = asyncio.create_task(d.serve())
     try:

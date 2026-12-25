@@ -983,7 +983,7 @@ def test_sign_in_and_the_persons_settings_are_byte_identical_and_never_offered(p
         ".claude/settings.json": b'{"model": "opus"}',
         ".claude/projects/p/s.jsonl": b"{}\n",
         ".codex/auth.json": b'{"OPENAI_API_KEY": "k"}',
-        ".config/bombadil/persona.toml": b'name = "Dan"\n',
+        ".config/bombadil/persona.toml": b'name = "Sam"\n',
         ".config/bombadil/desk.toml": b"[desk]\n",
     }
     for rel, data in have.items():

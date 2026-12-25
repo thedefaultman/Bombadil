@@ -843,8 +843,8 @@ if [[ "$mode" =~ ^(install|live|)$ && ! -e "$signin_config" ]]; then
   check voice-panel-away wait_for 90 panel_away
   shot voice-card
   shot voice-card-settled   # the same card a few seconds on: whole, and not still growing
-  keys shift+d a n i e l ret
-  check voice-name-saved wait_for 60 persona_has '^name = "Daniel"'
+  keys shift+m o r g a n ret
+  check voice-name-saved wait_for 60 persona_has '^name = "Morgan"'
   check voice-default-merry persona_has '^voice = "merry"'
   shot voice-saved
   # `bombadil pill` is what the Super bind runs. A tap and a word sent right after it race each other under

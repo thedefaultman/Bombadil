@@ -335,7 +335,7 @@ def test_a_row_filled_anew_since_the_look_is_not_pressed(stage):
     stage.open("/files")
     text = stage.look()
     stage.js("b.textContent = 'Remove draft to kim'; g.setAttribute('aria-label', 'Grade for Cem');"
-             "p.setAttribute('aria-label', 'Group of Dan')")
+             "p.setAttribute('aria-label', 'Group of Sam')")
     assert refused(stage, "click", ref=stage.ref("Remove draft to alex", text)) == OTHER
     assert refused(stage, "type", ref=stage.ref("Grade for Ann", text), text="7") == OTHER
     assert refused(stage, "type", ref=stage.ref("Group of Bob", text), text="Two") == OTHER

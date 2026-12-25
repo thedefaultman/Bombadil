@@ -59,7 +59,7 @@ Window {
 }
 """
 
-GREETING = "Good morning, Daniel. Where to today?"
+GREETING = "Good morning, Morgan. Where to today?"
 
 
 @pytest.fixture(scope="module")
@@ -201,7 +201,7 @@ def test_welcome_waits_for_a_touch_then_fades_and_a_prompt_replaces_it(bar):
     bar.call("touched")
     bar.pump(0.8)
     assert bar.mode == "idle" and bar.text() == ""
-    bar.welcome(text="Welcome, Daniel.", id=2)
+    bar.welcome(text="Welcome, Morgan.", id=2)
     bar.call("submit", "hello")
     assert bar.text() == "On it"
 

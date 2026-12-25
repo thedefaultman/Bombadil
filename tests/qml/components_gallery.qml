@@ -12,7 +12,7 @@ Item {
 
     readonly property var entries: [
         { id: 1, title: "GitHub", subtitle: "sam@example.com", icon: "globe", when: "2 days ago" },
-        { id: 2, title: "Arch Wiki", subtitle: "daniel", icon: "globe", when: "yesterday" },
+        { id: 2, title: "Arch Wiki", subtitle: "morgan", icon: "globe", when: "yesterday" },
         { id: 3, title: "Router admin", subtitle: "admin", icon: "wifi", when: "5 min ago" },
         { id: 4, title: "SSH key passphrase", icon: "key", when: "3 Sep" },
         { id: 5, title: "Bank", subtitle: "a long user name that gets elided at the edge", icon: "lock", when: "1 Aug" }
@@ -22,7 +22,7 @@ Item {
                        "systemd", "kitty", "code", "Xwayland", "wireplumber", "dbus-broker"]
         const out = []
         for (let i = 0; i < 500; i++)
-            out.push({ pid: 1000 + i * 7, name: names[i % names.length], user: i % 5 ? "daniel" : "root",
+            out.push({ pid: 1000 + i * 7, name: names[i % names.length], user: i % 5 ? "morgan" : "root",
                        cpu: (i * 37 % 100) / 400, rss: Math.round(4096 * Math.pow(2, (i * 7919 % 500) / 26)),
                        state: i % 9 ? "S" : "R" })
         return out
@@ -307,7 +307,7 @@ Item {
                 title: "Form"
                 Form {
                     Field { label: "Website"; required: true; TextField { placeholderText: "github.com" } }
-                    Field { label: "Username"; hint: "Email or login name"; TextField { text: "daniel" } }
+                    Field { label: "Username"; hint: "Email or login name"; TextField { text: "morgan" } }
                     Field { label: "Password"; error: "Too weak: add length or symbols"; PasswordField { text: "hunter22"; showStrength: true } }
                     Field { label: "Remember on this device"; Switch { checked: true } }
                 }

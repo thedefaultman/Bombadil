@@ -122,7 +122,7 @@ def test_the_shipped_carry_list_is_valid_and_has_the_sign_in():
 
 
 def test_the_shell_assignments_are_quoted_so_an_eval_cannot_run_a_value(zones):
-    p = plan(zones, disk="/dev/vda", carry=["Apps"], hostname="daniels-laptop", encrypt=False)
+    p = plan(zones, disk="/dev/vda", carry=["Apps"], hostname="morgans-laptop", encrypt=False)
     out = installplan.shell_assignments(p)
     assert "P_DISK=/dev/vda" in out and "P_ENCRYPT=no" in out and "P_CARRY=(Apps)" in out
     p["carry"] = ["a b", "it's"]
@@ -152,15 +152,15 @@ def test_run_as_a_module_it_prints_assignments_and_a_bad_plan_exits_2(tmp_path, 
 
 
 @pytest.mark.parametrize("model,name,seed,expected", [
-    ("ThinkPad T480", "Daniel", "4dd00922", "daniels-thinkpad"),
+    ("ThinkPad T480", "Morgan", "4dd00922", "morgans-thinkpad"),
     ("ThinkPad T480", None, "4dd00922", "thinkpad"),
     ("XPS 13 9310", "Ana María", "9f3a1b", "ana-marias-xps"),
-    ("Standard PC (Q35 + ICH9, 2009)", "Daniel", "4dd00922", "bombadil-4dd0"),
+    ("Standard PC (Q35 + ICH9, 2009)", "Morgan", "4dd00922", "bombadil-4dd0"),
     ("To be filled by O.E.M.", None, "a1b2c3", "bombadil-a1b2"),
-    (None, "Daniel", "4dd00922", "bombadil-4dd0"),
-    ("20L5CTO1WW", "Daniel", "abcdef", "bombadil-abcd"),
+    (None, "Morgan", "4dd00922", "bombadil-4dd0"),
+    ("20L5CTO1WW", "Morgan", "abcdef", "bombadil-abcd"),
     ("", None, "", "bombadil-home"),
-    ("pc-i440fx-noble-v2", "Daniel", "77aa11", "bombadil-77aa"),
+    ("pc-i440fx-noble-v2", "Morgan", "77aa11", "bombadil-77aa"),
     ("pc-q35-9.2", None, "77aa11", "bombadil-77aa"),
 ])
 def test_the_name_the_card_offers_is_readable_when_the_maker_gave_a_model_and_distinct_when_not(model, name, seed, expected):
