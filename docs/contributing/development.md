@@ -1375,7 +1375,10 @@ scripts share iso`, `scripts/dev-session.sh`, `tests/desktop/run.sh`, `scripts/b
    reset every `BOMBADIL_*` variable: see Isolation under Conventions. Write it to pass for any account on any
    machine: GitHub's `suite` job runs as an ordinary user rather than root, with its own time zone and newer
    Python and Node. Take a uid from `os.getuid()`, give a stand-in for a tool that answers from the machine it
-   runs on (`timedatectl`), and open a file that a tool wrote closed (`chmod`) before reading it.
+   runs on (`timedatectl`), and open a file that a tool wrote closed (`chmod`) before reading it. In code, do not
+   only `wait()` for a child process that may have more to say: in Python 3.14, as before 3.12, that wait can last
+   until its output has been read to the end (`CalendarDriver._read` reads it, `_exited` in `agentd.py` looks at the
+   exit code).
 3. For agentd, mark the test `@pytest.mark.asyncio`, build `agentd.AgentD(providers.Fake("x"),
    agentd._NoSnapshots())`, serve it with `_start(d)`, send with `_ask(w, "text")` and read with
    `_read_until(r, "turn_end")`; end with `w.close()` and `server.cancel()`. `_start` reads the four
@@ -1626,7 +1629,8 @@ Each of these was verified in the files named. Defects of the product are in
   `mcp` by `src/bombadil/connect/mcpconn.py`, and four test files import them at module level
   (`tests/test_connect_slack.py`, `tests/test_connect_mcp.py`, `tests/test_connect_calendar.py` and
   `tests/test_connect_e2e.py`), but no extra declares them (`pyproject.toml`): without them `pytest` ends with four
-  collection errors and runs no test (checked on 2026-12-25).
+  collection errors and runs no test (checked on 2026-12-25). GitHub's `suite` job installs both, so it runs those
+  files too.
 - `tests/test_mcp_server.py` leaves a stand-in server that raises `BrokenPipeError` after its test, which
   pytest reports as a warning in every run. The stand-in browser in `tests/test_signin.py` sometimes leaves
   an `http.client.IncompleteRead` in its `_browse` thread, which pytest reports as a second warning.

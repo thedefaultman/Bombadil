@@ -534,6 +534,8 @@ class CalendarDriver(Driver):
             if child is not None and child.returncode is None:
                 with contextlib.suppress(ProcessLookupError):
                     child.kill()
+                while await child.stdout.read(1 << 18):      # (in Python 3.14 wait() is not over before what it said
+                    pass                                     # has been read to its end)
                 await child.wait()
         answer = answer if isinstance(answer, dict) else {}
         result = answer.get("result") if answer.get("ok") is True else None
