@@ -396,8 +396,10 @@ def parse_state(text: str | None, all_ids=()) -> State:
 
 def local_keys(kind: str, target: str = "", verb: str = "open") -> tuple[str, ...]:
     """What a launcher action that ran well leaves for `tried_when`. Only what the person asked to see counts:
-    closing an app, hiding a widget or resuming the AI teaches nothing that a tip shows."""
-    if (kind in ("app", "panel", "widget", "mail") and verb != "open") or (kind == "rest" and verb != "pause"):
+    closing an app, hiding a widget or resuming the AI teaches nothing that a tip shows. A note counts when one
+    was written, not when the notes were only opened."""
+    if (kind in ("app", "panel", "widget", "mail") and verb != "open") or (kind == "rest" and verb != "pause") or (
+            kind == "note" and verb != "add"):
         return ()
     return (f"local:{kind}", f"local:{kind}:{target}") if target else (f"local:{kind}",)
 

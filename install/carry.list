@@ -21,5 +21,7 @@
 .local/state/bombadil/standing
 # The apps made on the stick.
 Apps
+# The notes typed on the stick ("note:" in the pill): plain Markdown files, one per meeting or day.
+Notes
 # The browser's own profile.
 .config/chromium

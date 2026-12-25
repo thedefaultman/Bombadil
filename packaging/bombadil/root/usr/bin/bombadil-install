@@ -702,7 +702,7 @@ carry() {
     [[ "$mode" == refresh && ( -e "$dst" || -L "$dst" ) && ! -d "$dst" ]] && continue
     mkdir -p "$(dirname "$dst")"
     if [[ -d "$src" ]]; then
-      if [[ "$mode" == refresh && -d "$dst" && -n "$(ls -A "$dst" 2>/dev/null)" ]]; then continue; fi
+      if [[ "$mode" == refresh && -d "$dst" && -n "$(ls -A "$dst" 2>/dev/null)" ]]; then [[ "$rel" != Notes ]] || carry_notes "$src" "$dst"; continue; fi
       mkdir -p "$dst"; cp -aT "$src" "$dst"
     else
       cp -a "$src" "$dst"
@@ -1281,6 +1281,23 @@ run() {
   fi
   if runs_from_memory; then say "Installed. Take out the USB stick, then Restart."
   else say "Installed. Restart, and take out the USB stick when the screen goes dark."; fi
+}
+
+# A refresh keeps this computer's notes. The stick's join them: one whose name is taken comes beside it.
+carry_notes() {
+  local src=$1 dst=$2 f name ext
+  for f in "$src"/*; do
+    [[ -e "$f" || -L "$f" ]] || continue
+    name=${f##*/}
+    if [[ -e "$dst/$name" || -L "$dst/$name" ]]; then
+      [[ -f "$f" ]] || continue
+      cmp -s -- "$f" "$dst/$name" && continue
+      ext=""; [[ "$name" == *.* ]] && ext=".${name##*.}"
+      name="${name%.*} (from the USB stick)$ext"
+      [[ -e "$dst/$name" || -L "$dst/$name" ]] && continue
+    fi
+    cp -a -- "$f" "$dst/$name"
+  done
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then

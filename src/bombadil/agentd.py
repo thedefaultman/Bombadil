@@ -13,6 +13,9 @@ Client -> daemon:  {"type": "prompt", "text": "..."}   a turn, or a launcher wor
                    {"type": "cancel"}                   the same as stop
                    {"type": "unqueue", "turn": n}       drop a prompt still waiting its turn
                    {"type": "local", "action": "undo"}  a launcher action by name (the Undo button)
+                   {"type": "note", "op": "undo", "id": s}
+                                                        the Undo under a "note:" line's answer, from the person
+                                                        only; the line's "local" event carried it as "undo_msg"
                    {"type": "offer", "turn": n, "id": "restart"|"back"|"finish"|"anyway"}
                                                         a button under an update's closing line, from the
                                                         person only (turn_end said which with "offers")
@@ -305,6 +308,7 @@ import functools
 import json
 import os
 import re
+import secrets
 import signal
 import socket
 import struct
@@ -314,10 +318,11 @@ import time
 import urllib.parse
 from collections import deque
 from dataclasses import dataclass, field, replace
+from datetime import datetime
 from pathlib import Path
 
 from . import (agenda, autopilot, browser, cards, config, dev, finder, greet, holding, homefix, hypr, launcher, narrate,
-               notifications, outbox, paths, persona, procs, providers, recovery_card, rest, routines, signin,
+               notes, notifications, outbox, paths, persona, procs, providers, recovery_card, rest, routines, signin,
                snapshots, sysmap, version, voice, watch)
 from . import updates
 from .autopilot import Autopilot
@@ -348,6 +353,9 @@ from .vitals import Vitals
 # Provider events that only feed the live line; clients get the "status" events made from them.
 LINE_ONLY = {"tool_start", "tool_input", "text_delta", "thinking", "message_start"}
 _WHO = re.compile(r"[a-z][a-z0-9_-]{0,23}")   # a helper's name in "asked_by"
+# Messages that are a person's press: something done since a note, so a typed "undo" is no longer about it.
+PRESSES = frozenset({"stop", "cancel", "unqueue", "found_open", "offer", "updates", "local", "open", "details",
+                     "press", "card_action", "notice_action", "notice_dismiss"})
 LEDGER_V = 2
 # The launcher actions whose row says which way they went ("open", "close", "hide", "keep", "start"); the rest name
 # themselves ("undo", "lock").
@@ -514,6 +522,15 @@ class AgentD:
         self.plan_msg: dict | None = None           # the running turn's latest plan event
         self.asked_by: dict[int, str] = {}          # queued turn -> who asked, when not the person typing
         self.notes: list[str] = []                 # what happened without the model since its last turn
+        self._noting = asyncio.Lock()               # "note:" lines are written in the order they were typed
+        self._noted: dict[str, notes.Note | None] = {}     # the newest of them, by id, for their line's Undo; None once back
+        # The last "note:" the person typed and the moment of it (_mark): while nothing else has been done since, a typed
+        # "undo" is about it (no restore point of /home is behind a note, and none of the machine's is about it). No
+        # note is one that did not happen: its "undo" says so, and only the one after it is the machine's.
+        self._last_note: tuple[notes.Note | None, tuple[int, int, float]] | None = None
+        self._acts = 0         # what the person has typed or pressed, as it came in (a typed "undo" and "note" aside)
+        self._edges = 0        # turns that have started or ended, but for one that "undo" itself had to stop
+        self._undoing = False  # True while it stops that one
         self.turn_logs: dict[int, Path] = {}
         self._entries_key = None
         self._clock_gap = time.time() - time.monotonic()     # how far the two are apart while nothing moves the clock
@@ -836,6 +853,8 @@ class AgentD:
 
     async def handle(self, msg: dict, writer: asyncio.StreamWriter):
         t = msg.get("type")
+        if t in PRESSES and writer is not None and await self._persons(writer):
+            self._acts += 1     # the person did something else: "undo" is no longer about a note
         if t == "prompt":
             text = str(msg.get("text", "")).strip()
             if not text:
@@ -845,6 +864,8 @@ class AgentD:
                 typed = "" if msg.get("asked_by") or _app_of(text) else mail_tools.typed_words(text)
                 if typed != text:    # what the screen showed may have blank lines in it: the last words are the person's
                     typed = typed.rpartition("\n\n")[2]
+                if writer is not None and not msg.get("asked_by") and await self._persons(writer):
+                    self._acts += 1
                 await self._calendar_link(calendar_setup.private_link(typed), writer)
                 return
             origin = _origin(msg, text)
@@ -856,6 +877,15 @@ class AgentD:
             if not asked_here and not msg.get("asked_by") and _app_of(text) is None and await self._persons(writer):
                 self._tips_typed(text)   # the person typed in the pill: a day of use, perhaps a tip tried
             action = await self._match(text)
+            mine = not msg.get("asked_by") and writer is not None and await self._persons(writer)
+            if action is not None and action.kind == "note" and action.verb == "add" and not mine:
+                action = None     # a note is the person's own line: what a helper or a turn asks is a request
+            mark = None
+            if mine:     # counted here, as it came in, so that nothing that takes longer can change the order
+                if not (action is not None and (action.kind == "undo" or
+                                                (action.kind == "note" and action.verb == "open"))):
+                    self._acts += 1
+                mark = self._mark()
             if action is None and launcher.is_send_word(text):
                 draft = await self._draft_waiting()
                 if draft is not None:   # "send it" is not a send: the press is the person's
@@ -899,7 +929,7 @@ class AgentD:
                 action = launcher.Action("provider", name) if name else None
             if action is not None:
                 await self._send(writer, {"type": "local", "action": action.kind})
-                self._background(self.local(action, text))
+                self._background(self.local(action, text, mark=mark))
                 return
             who = msg.get("asked_by")
             who = who if isinstance(who, str) and _WHO.fullmatch(who) else None
@@ -946,6 +976,8 @@ class AgentD:
             # No button makes or shows a recovery key: only words the person typed do, checked above.
             if action is not None and action.kind not in ("newkey", "showkey"):
                 self._background(self.local(action, str(msg.get("action")), via="button"))
+        elif t == "note":
+            self._background(self._note_press(msg, writer))
         elif t == "details":
             self._background(self.details(msg.get("turn")))
         elif t == "close_details":
@@ -1437,6 +1469,7 @@ class AgentD:
         elif op == "seen" and self.away.seen():
             await self.broadcast(self.away.message())
         elif op == "undo" and await self._persons(writer):
+            self._acts += 1
             self._background(self._away_undo(str(msg.get("key") or "")))
 
     async def _away_back(self, since: float):
@@ -1457,7 +1490,7 @@ class AgentD:
                              text="That is undone already, once you restart." if self.launcher.undo_waits() else
                              "Something else ran after it. “undo” takes back the last thing first.")
             return
-        await self.local(launcher.Action("undo"), "undo")
+        await self.local(launcher.Action("undo"), "undo", via="button")     # a press: that turn, never a note
 
     def _vitals_asked(self, widget: str):
         """Desk.on_ask, from a worker thread: "show machine" raises the card even when nothing is wrong."""
@@ -2696,7 +2729,9 @@ class AgentD:
 
     # -- things that never wait for the model --
 
-    async def local(self, action: launcher.Action, typed: str, via: str = "typed"):
+    async def local(self, action: launcher.Action, typed: str, via: str = "typed",
+                    mark: tuple[int, int, float] | None = None):
+        """Do a launcher action. `mark` is the moment the person typed it (_mark), and None when it was not them."""
         if action.kind == "model":
             ok, text = self._switch_model(action.target)
             await self.event("local", turn=None, action="model", target=action.target, phase="done", ok=ok,
@@ -2734,6 +2769,11 @@ class AgentD:
             return
         if action.kind in ("messages", "connect"):
             await self._connect_word(action, typed, via)
+            return
+        if action.kind == "note":
+            await self._note(action, typed, via, mark)
+            return
+        if action.kind == "undo" and mark is not None and await self._note_undo(typed, mark):
             return
         if action.kind in ("update", "updates"):
             if action.kind == "update":
@@ -2782,9 +2822,13 @@ class AgentD:
             try:
                 async with self._exclusive:
                     if self.current is not None:
-                        await self.stop()
-                        while self.current is not None:
-                            await asyncio.sleep(0.05)
+                        self._undoing = True
+                        try:
+                            await self.stop()
+                            while self.current is not None:
+                                await asyncio.sleep(0.05)
+                        finally:
+                            self._undoing = False
                     if await asyncio.to_thread(_pacman_installing):
                         await self.event("local", turn=None, action=action.kind, phase="done", ok=False,
                                          text=update_turn.BUSY)
@@ -2863,6 +2907,115 @@ class AgentD:
     def _log_stop(self, typed: str, via: str, of: str | None, text: str):
         self._log_line({"t": time.time(), "kind": "local", "prompt": typed, "action": "stop", "target": "",
                         "result": text, "ok": True, **_local_keys(launcher.Action("stop"), "stop", via, of)})
+
+    # -- notes --
+
+    def _mark(self) -> tuple[int, int, float]:
+        """A moment, in what the person had done and what turns had run by then, and in time that sleep counts."""
+        return self._acts, self._edges, time.clock_gettime(time.CLOCK_BOOTTIME)
+
+    async def _note(self, action: launcher.Action, typed: str, via: str,
+                    mark: tuple[int, int, float] | None = None):
+        """A "note:" line is added to the notes of the meeting happening now, or to today's file, and "note" opens
+        that file (notes.py). No model, no restore point and no turn; the line has its own Undo."""
+        when = datetime.fromtimestamp(time.time())     # noqa: DTZ006  (the person's own clock, when it was typed)
+        adding = action.verb == "add"
+        made = None
+        async with self._noting:     # taken before anything waits, so an "undo" typed after this one waits for it
+            await self.event("local", turn=None, action="note", verb=action.verb, target="", phase="start",
+                             text=self.launcher.doing(action))
+            try:
+                meeting = await self.agenda.meeting_now()
+                place = notes.meeting_place(meeting) if meeting else notes.day_place(when)
+                if adding:
+                    made = await asyncio.to_thread(notes.add, place, action.target, when, secrets.token_hex(6))
+                    ok, text = True, f"Noted in {made.name}."
+                else:
+                    ok, text = await asyncio.to_thread(self.launcher.open_notes, place)
+            except Exception as e:  # noqa: BLE001 - one plain line, whatever broke
+                # Not the path: the meeting's title is in it.
+                why = getattr(e, "strerror", None) or launcher._reason(e)
+                ok, text = False, f"{self.launcher.failed(action)}: {why}"
+            if adding and mark is not None:     # one that was not written is still what "undo" is about, once
+                self._last_note = (made, mark)
+        extra = {}
+        if made is not None:
+            self._noted[made.id] = made
+            while len(self._noted) > 50:
+                self._noted.pop(next(iter(self._noted)))
+            extra["undo_msg"] = {"type": "note", "op": "undo", "id": made.id}
+        await self.event("local", turn=None, action="note", verb=action.verb, target="", phase="done", ok=ok,
+                         text=text, **extra)
+        opened = ok and not adding and text != notes.NONE_YET
+        if ok and adding or opened:
+            # Not the words, nor the meeting's title, which someone else wrote.
+            self.notes.append(f"{'note:' if adding else typed!r}: " + ("they wrote a note in ~/Notes" if adding
+                                                                      else "opened their notes in the drawer"))
+            self.notes = self.notes[-10:]
+        # The history is read back, by the person and by the agent, so what is logged names no meeting either.
+        logged = (f"{self.launcher.failed(action)}." if not ok else "Noted." if adding
+                  else "Showed their notes." if opened else text)
+        self._log_line({"t": time.time(), "kind": "local", "prompt": "note:" if adding else typed, "action": "note",
+                        "target": "", "result": logged, "ok": ok, **_local_keys(action, action.verb, via)})
+
+    async def _note_undo(self, typed: str, mark: tuple[int, int, float]) -> bool:
+        """A typed "undo" right after a note is about that note and nothing else. Right after means: nothing else typed
+        or pressed since, no turn started or ended since, and no more than notes.RIGHT_AFTER. A turn that was already
+        running when the note was taken goes on. True when it was that."""
+        async with self._noting:     # one still being written is the one "undo" means
+            last = self._last_note
+        if last is None:
+            return False
+        note, made = last
+        if made[:2] != mark[:2] or mark[2] - made[2] > notes.RIGHT_AFTER:
+            return False
+        self._last_note = None
+        if note is not None:
+            await self._note_back(note, typed, "typed", mark)
+        else:     # the machine is not touched for a note that did not happen: the next "undo" is
+            text = "No note to take back there. Say undo again to undo the last change."
+            await self.event("local", turn=None, action="note", verb="take", target="", phase="done", ok=False,
+                             text=text, teaches=False)
+            self._log_line({"t": time.time(), "kind": "local", "prompt": typed, "action": "note", "target": "",
+                            "result": text, "ok": False,
+                            **_local_keys(launcher.Action("note", "", "take"), "take", "typed")})
+        return True
+
+    async def _note_back(self, note: notes.Note, typed: str, via: str, mark: tuple[int, int, float]):
+        """Take one note out of its file, with the line's Undo or with "undo"."""
+        try:
+            async with self._noting:
+                if self._noted.get(note.id, note) is None:
+                    return     # taken back already: the button and "undo" both, or one message twice
+                await asyncio.to_thread(notes.take_back, note)
+                self._noted[note.id] = None
+        except OSError as e:
+            why = getattr(e, "strerror", None) or launcher._reason(e)
+            ok, text, logged = False, f"Could not take that note back: {why}.", "Could not take that note back."
+            self._last_note = (None, mark)
+        else:
+            ok, text, logged = True, f"Took it out of {note.name}.", "Took the note back."
+            if self._last_note is not None and self._last_note[0] is not None and self._last_note[0].id == note.id:
+                self._last_note = None
+        await self.event("local", turn=None, action="note", verb="take", target="", phase="done", ok=ok, text=text,
+                         teaches=False)
+        if ok:
+            self.notes.append("they took a note out of ~/Notes again")
+            self.notes = self.notes[-10:]
+        self._log_line({"t": time.time(), "kind": "local", "prompt": typed, "action": "note", "target": "",
+                        "result": logged, "ok": ok, **_local_keys(launcher.Action("note", "", "take"), "take", via)})
+
+    async def _note_press(self, msg: dict, writer: asyncio.StreamWriter):
+        """The Undo on a note's line: the person's press, not a turn's."""
+        if msg.get("op") != "undo" or not await self._persons(writer):
+            return
+        ident = str(msg.get("id"))
+        note = self._noted.get(ident)
+        if note is not None:
+            await self._note_back(note, "undo", "button", self._mark())
+        elif ident not in self._noted:     # agentd was restarted under the line, or many notes have been taken since
+            await self.event("local", turn=None, action="note", verb="take", target="", phase="done", ok=False,
+                             text="Could not take that note back. “note” opens the file.", teaches=False)
 
     # -- pictures --
 
@@ -4106,6 +4259,8 @@ class AgentD:
         """Tell every client, and log it in the turn's file. `teaches=False` keeps a local event from counting as
         evidence for Tips (it is for what a press did, which is not the person saying the word); it is not sent."""
         fields.setdefault("turn", self.current)
+        if kind == "turn_start" or (kind == "turn_end" and not self._undoing):
+            self._edges += 1      # "undo" is about the turn from here on
         msg = {"type": "event", "kind": kind, **fields}
         # A launcher action that worked is something a tip counts. (Stop is counted where a turn is really
         # stopped: "Nothing is running." is not a try.)
