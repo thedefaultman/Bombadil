@@ -216,8 +216,10 @@ _INSTALL = r"""
     say({k: 'back'});
   }
 
-  // Back and Forward in the browser's own bar. A page that calls history.back() is not the person.
-  function went(e) { if (e.isTrusted && !quiet && e.navigationType === 'traverse' && e.userInitiated) say({k: 'went'}); }
+  // Back and Forward: in the browser's own bar, or a page that calls history.back(), which is not the person.
+  function went(e) {
+    if (e.isTrusted && !quiet && e.navigationType === 'traverse') say({k: e.userInitiated ? 'went' : 'itself'});
+  }
 
   function looked() { say({k: 'seen', hidden: document.visibilityState === 'hidden'}); }
   function left(e) { if (e.persisted) off(); }     // kept for the Back button: ours must not be

@@ -304,7 +304,11 @@ class HandTab:
             if p.get("name") == handpage.BINDING:
                 with contextlib.suppress(ValueError):
                     said = json.loads(p.get("payload") or "")
-                    if isinstance(said, dict):
+                    if isinstance(said, dict) and said.get("k") == "itself":
+                        for start in (*self._starts.values(), self._within):
+                            if start is not None and start["back"]:
+                                start["asked"] = True       # (nothing else says that a page goes back by itself)
+                    elif isinstance(said, dict):
                         self.tell(self, "heard", said)
             return
         if method == "Target.attachedToTarget":
@@ -349,8 +353,9 @@ class HandTab:
         """Keeps the numbers of our own worlds, so that the last word to a page needs no question first."""
         if method == "Runtime.executionContextCreated":
             context = p.get("context") or {}
+            frame = (context.get("auxData") or {}).get("frameId")
             if context.get("name") == handpage.WORLD:
-                self.worlds[sid, (context.get("auxData") or {}).get("frameId")] = context.get("id")
+                self.worlds[sid, frame] = context.get("id")
             return
         gone = p.get("executionContextId")      # (None: every one of the session's)
         for key in [k for k, n in self.worlds.items() if k[0] == sid and gone in (None, n)]:
@@ -441,14 +446,16 @@ class HandTab:
         self.url = str(frame.get("unreachableUrl") or frame.get("url") or "")
         self.failed = bool(frame.get("unreachableUrl"))
         self.title = ""
-        self.nav, self.moved = "arrived", True
+        restored = p.get("type") == "BackForwardCacheRestore"
+        # (one that the browser had kept is there: nothing says that it has loaded)
+        self.nav, self.moved = "loaded" if restored else "arrived", True
         self._since = time.monotonic()
         self.flying.clear()
         how = self._how(self._arrived(frame.get("loaderId")))
         if not how["asked"]:
             self.tell(self, "leaving", how)
         self.tell(self, "left", None)
-        self._spawn(self._arrive(p.get("type") == "BackForwardCacheRestore"))
+        self._spawn(self._arrive(restored))
         self.tell(self, "navigated", {**how, "within": False})
 
     async def _arrive(self, restored: bool) -> None:

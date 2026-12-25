@@ -206,7 +206,7 @@ class Hand:
         self._quiet_until = self._wheel_until = 0.0
         self._inputs = 0                    # how often the machine has pressed, typed or turned the wheel
         self._put = False                   # it has in the act that runs, or did in the last one
-        self._acted = -1e9
+        self._acted = -1e9                  # when the last act that did ended
         self._hears: set[tuple[str | None, str]] = set()    # the frames where a mouse is known to be heard
         self._page = ""                     # the last page noted in `did`, so that it is there once
         self._kept = self._now()
@@ -588,7 +588,7 @@ class Hand:
         goes back by itself looks the same, and it does that after a press."""
         if data["asked"] or self.holder != "machine":
             return
-        lately = self._put and (self._work is not None or self._now() - self._acted < BACK_S)
+        lately = (self._put and self._work is not None) or self._now() - self._acted < BACK_S
         if not (data["back"] and lately):
             self.take("took")
             self._page = ""             # (the same page, loaded again, is told of too)
@@ -701,8 +701,9 @@ class Hand:
                 raise
         finally:
             self._work = None
-            self._acted = self._now()
             self._asked = self._now()
+            if self._put:
+                self._acted = self._asked
             if self.doing is not None:
                 self.doing = None
                 self._changed()

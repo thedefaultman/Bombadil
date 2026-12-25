@@ -41,6 +41,9 @@ PAGES = {
 <button onclick="history.back()">Go back</button> <button onclick="history.pushState({}, '', '/one?more')">More</button>
 <iframe title="Other site" src="{other}/inside" style="width:300px;height:60px"></iframe>""",
     "/inside": """<a href="/two" target=_top>Out of here</a> <a href="/two" target=_top rel=noreferrer>Out unseen</a>""",
+    # pages that go back by themselves long after anybody touched them, as one does when a slow save is done
+    "/late": """<title>Late</title><button onclick="setTimeout(function () { history.back(); }, 1500)">Save</button>
+<button onclick="history.pushState({}, '', '/late?in'); setTimeout(function () { history.back(); }, 1500)">Shut</button>""",
     "/two": "<title>Two</title><h1>Two</h1><button onclick=\"document.title = 'PRESSED'\">Show all</button>",
     # a letter that can be sent with a key, thrown away, put out of sight or drawn anew
     "/letter": """<title>Letter</title><div id=place></div><script>
@@ -292,6 +295,38 @@ def test_a_page_that_goes_somewhere_by_itself_after_a_press_is_not_the_person(st
     assert stage.state()["holder"] == "machine"
     stage.person().call("Page.navigate", url=stage.site.base + "/two")
     until(lambda: stage.state()["holder"] == "person", 1.5, "and the next one is theirs all the same")
+
+
+@pytest.mark.parametrize("what", ["Save", "Shut"])
+def test_a_page_that_goes_back_by_itself_long_after_a_press_is_not_the_person(stage, monkeypatch, what):
+    """The page's own word is taken for it, however long ago the machine did something."""
+    monkeypatch.setattr(hands, "BACK_S", 0.0)
+    stage.open("/two")
+    stage.hand("open", url=stage.site.base + "/late")
+    assert stage.hand("click", ref=stage.ref(what))["done"] is True
+    until(lambda: stage.js("document.title + location.search") == ("Two" if what == "Save" else "Late"), 4, "it to go")
+    time.sleep(0.3)
+    assert (stage.state()["holder"], stage.state()["did"]) == ("machine", [])
+    stage.hand("open", url=stage.site.base + "/one")
+    back(stage.person())
+    until(lambda: stage.state()["holder"] == "person", 1.5, "and the button in the bar is theirs all the same")
+
+
+def test_a_page_the_browser_had_kept_is_there_at_once(stage):
+    """Nothing ever says that such a page has loaded, and nobody waits for that. What the machine does next does
+    not make its own way back the person's either."""
+    stage.open("/two")
+    stage.hand("open", url=stage.site.base + "/late?")
+    ref = stage.ref("Save")
+    stage.js("window.setTimeout = function (f) { f(); }")
+    began = time.monotonic()
+    got = stage.hand("click", ref=ref)
+    assert (got["happened"], got["page"]["title"]) == (["navigated"], "Two")
+    for _ in range(3):
+        assert stage.hand("look")["happened"] == []
+    assert time.monotonic() - began < 3.0
+    assert "PRESSED" in stage.hand("click", ref=stage.ref("Show all"))["page"]["title"]
+    assert stage.state()["holder"] == "machine"
 
 
 # -- the button that waited --
