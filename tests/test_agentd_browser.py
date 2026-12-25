@@ -398,7 +398,9 @@ async def test_a_press_on_the_rows_words_shows_the_browser_only_while_the_row_is
         bar.d.panel.show = lambda: shown.append(bar.d.hands.wheel["on"])
         await bar.ask("look at this page")
         await bar.tool("look")
-        await _say(bar.w, {"type": "wheel", "op": "show"})
+        for msg in ({"type": "wheel", "op": "show"}, {"type": "ping"}):
+            await _say(bar.w, msg)
+        await bar.hears(lambda m: m.get("type") == "pong")      # (the one before it has been dealt with)
         browserd.takes()
         await bar.hears(lambda m: m == ROW)
         assert shown == []
