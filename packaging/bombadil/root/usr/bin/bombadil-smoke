@@ -199,6 +199,45 @@ check pacman-mirror grep -q '^Server = ' /etc/pacman.d/mirrorlist
 check agentd-status as_user bombadil status
 check claude-cli as_user claude --version
 check codex-cli as_user codex --version
+# The image installs the CLI unpinned, so a later build can bring a release that no longer takes a flag or a setting
+# Bombadil passes. The adapter then leaves it out, and the turn runs without it, so it is named here. The shipped codex
+# is also given Bombadil's own command lines, signed out and in an empty home: it ends at "not logged in" only when it
+# has taken them, and no network is needed.
+codex_takes_our_commands() {
+  as_user env PYTHONPATH=/usr/share/bombadil/src BOMBADIL_OS=1 python3 - <<'PY'
+import os, re, subprocess, sys, tempfile
+from pathlib import Path
+
+from bombadil import providers
+
+codex = providers.Codex("bombadil-os-mcp", "any-model")
+env = {k: v for k, v in os.environ.items() if k not in ("CODEX_API_KEY", "OPENAI_API_KEY")}
+refused, help_ = codex._knows()
+bad = [f"a setting it does not know: {key}" for key in sorted(refused)]
+bad += [f"codex exec has no {flag}" for flag in providers.CODEX_FLAGS if flag not in help_]
+with tempfile.TemporaryDirectory(dir="/var/tmp") as home:      # not /tmp: codex warns about a home under it
+    work = Path(home)
+    commands = {
+        "a new turn": codex.command(providers.Turn("", cwd=work), work),
+        "a resumed turn": codex.command(providers.Turn("", "00000000-0000-0000-0000-000000000000", work), work),
+        "a one-line description": codex.describe_command("any-model"),
+    }
+    for what, command in commands.items():
+        try:
+            r = subprocess.run(command, input="say hi", cwd=work, env={**env, **codex.env(), "CODEX_HOME": home},
+                               capture_output=True, text=True, timeout=60)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            bad.append(f"{what}: {type(e).__name__}")
+            continue
+        said = r.stdout + r.stderr
+        if not re.search(r"Not logged in|401 Unauthorized", said):
+            why = [x for x in said.splitlines() if x.lower().startswith("error")]
+            bad.append(f"{what}: {why[0] if why else said.strip()[-200:]}")
+print("\n".join(bad) or "codex takes Bombadil's command lines")
+sys.exit(bool(bad))
+PY
+}
+check codex-takes-our-commands codex_takes_our_commands
 check os-mcp-lists-tools bash -c 'printf "%s\n" "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}" | timeout 20 bombadil-os-mcp | grep -q show_panel'
 shot desktop
 check browser-panel mcp_call show_panel '{"name":"browser"}'

@@ -106,6 +106,18 @@ def _sendable(value) -> bool:
     return True
 
 
+def _texts(value):
+    """Every string in a beat: its values, and those of its lists and tables."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, list):
+        for v in value:
+            yield from _texts(v)
+    elif isinstance(value, dict):
+        for v in value.values():
+            yield from _texts(v)
+
+
 def parse_row(raw) -> tuple[Tip | None, list[str]]:
     """One [[tip]] table as a row, or None and what is wrong with it. A row that is not one is left out of the
     table, never half-used."""
@@ -136,7 +148,7 @@ def parse_row(raw) -> tuple[Tip | None, list[str]]:
     need(caps is not None and len(caps) == 3, "captions are not three")
     need(isinstance(beats, list) and all(isinstance(b, dict) for b in beats), "beats is not a list of tables")
     need(_sendable(beats), "beats holds a value JSON cannot carry (a date or time, say)")
-    for text in (raw.get("line"), raw.get("words", "")):
+    for text in (raw.get("line"), raw.get("words", ""), *_texts(beats)):
         if isinstance(text, str):
             need(all(p in PLACEHOLDERS for p in _PLACEHOLDER.findall(text)), f"{text!r} holds a placeholder "
                  f"other than {', '.join(PLACEHOLDERS)}")
@@ -230,18 +242,38 @@ def fill(text: str, facts: Facts) -> str | None:
     return out
 
 
+def _filled(value, facts: Facts):
+    """A beat's value with the placeholders of every string in it filled, or None when one cannot be (TOML holds
+    no None, so that is never a value)."""
+    if isinstance(value, str):
+        return fill(value, facts)
+    if isinstance(value, list):
+        out = [_filled(v, facts) for v in value]
+        return None if any(v is None for v in out) else out
+    if isinstance(value, dict):
+        out = {k: _filled(v, facts) for k, v in value.items()}
+        return None if any(v is None for v in out.values()) else out
+    return value
+
+
+def fill_beats(beats, facts: Facts) -> tuple[dict, ...] | None:
+    """A scene's beats with their placeholders filled, as `fill` does the line, or None when one cannot be."""
+    out = _filled(list(beats), facts)
+    return None if out is None else tuple(out)
+
+
 def backed(row: Tip, facts: Facts) -> bool:
     """Can this machine do what the tip says, as it says it? The brief's rule 2: a tip it cannot back is not
     shown anywhere, not even greyed."""
     return (all(facts.has(g) for g in row.needs) and fill(row.line, facts) is not None
-            and fill(row.words, facts) is not None)
+            and fill(row.words, facts) is not None and fill_beats(row.beats, facts) is not None)
 
 
 def resolve(row: Tip, facts: Facts) -> Tip | None:
     """The row with its placeholders filled, or None when the machine cannot back it."""
     if not backed(row, facts):
         return None
-    return replace(row, line=fill(row.line, facts), words=fill(row.words, facts))
+    return replace(row, line=fill(row.line, facts), words=fill(row.words, facts), beats=fill_beats(row.beats, facts))
 
 
 def listed(rows, facts: Facts) -> list[Tip]:

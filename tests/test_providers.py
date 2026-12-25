@@ -68,7 +68,7 @@ def test_codex_command_and_events(tmp_path):
         json.dumps({"type": "turn.completed"}),
     ]
     ev = list(p.events(lines))
-    assert [e["kind"] for e in ev] == ["session", "tool", "text", "text", "result"]   # no usage, no model: no meta
+    assert [e["kind"] for e in ev] == ["session", "tool", "text", "retry", "result"]   # no usage, no model: no meta
     assert ev[-1]["text"] == "Hello"
     failed = list(p.events([json.dumps({"type": "turn.failed", "error": {"message": "quota"}})]))
     assert failed == [{"kind": "result", "ok": False, "text": "quota"}]
@@ -226,7 +226,8 @@ def test_every_turn_says_where_the_kit_lives_and_how_to_import_it(tmp_path, monk
     claude = providers.Claude("/usr/bin/bombadil-os-mcp").command(providers.Turn("hi", session_id="s"), tmp_path)
     assert claude[claude.index("--append-system-prompt") + 1] == prompt        # resumed turns get it too
     codex = providers.Codex("/usr/bin/bombadil-os-mcp").command(providers.Turn("hi", session_id="s"), tmp_path)
-    assert f"developer_instructions={json.dumps(prompt)}" in codex
+    # The same prompt, with what is true of Codex alone ahead of the voice.
+    assert f"developer_instructions={json.dumps(providers.system_prompt('codex', providers.CODEX_PROMPT))}" in codex
 
 
 def test_kit_paths_on_this_checkout_exist():
@@ -449,9 +450,11 @@ def test_codex_sends_the_whole_plan_on_every_change():
     plan[2]["completed"] = True
     done = list(p.parse(_todo_list("item.updated", plan)))
     assert [t["status"] for t in done[0]["input"]["todos"]] == ["completed"] * 3
-    # The list Codex closes the turn with is the final one.
-    closed = list(p.parse(_todo_list("item.completed", plan)))
-    assert [t["status"] for t in closed[0]["input"]["todos"]] == ["completed"] * 3
+    # The list Codex closes the turn with is the one already sent: it is not sent again, or it would take the
+    # reply's place on the line. A closing list that differs is.
+    assert list(p.parse(_todo_list("item.completed", plan))) == []
+    plan[2]["completed"] = False
+    assert list(p.parse(_todo_list("item.completed", plan)))[0]["input"]["todos"][2]["status"] == "in_progress"
 
 
 @pytest.mark.parametrize("items", [[], None, "nope", [3, None]])

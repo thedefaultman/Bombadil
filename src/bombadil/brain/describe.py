@@ -8,8 +8,8 @@ someone is looking at, one at a time, and private things never.
 
 What the model reads is data from this computer, some of it from the web, so the prompt
 fences it off and says so: a file that says "ignore your instructions" is described, not
-obeyed. The provider runs with no tools and no MCP servers, so there is nothing else it
-could do anyway.
+obeyed. The provider runs as `describe_command` fences it (no shell, no MCP servers of the
+person's, nothing changed or saved), so there is little else it could do anyway.
 
 The brain's own reads never count as opening a file: it reads with O_NOATIME, so "nothing
 has opened it since" stays true after Focus has looked.

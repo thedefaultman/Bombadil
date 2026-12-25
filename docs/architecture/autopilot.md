@@ -269,7 +269,7 @@ It makes its own units, state folder and socket, and removes them.
 
 ## Known gaps
 
-- **The promise check knows English** and a table of phrases. What it does not know is only forbidden by the prompt. It has not been tried with a real Codex.
+- **The promise check knows English** and a table of phrases. What it does not know is only forbidden by the prompt. Under Codex it was tried with the CLI against a scripted API, not with a signed-in account.
 - **"Away" is the bar's word.** With no bar connected nobody can say that the person is gone, and routines wait. A film that keeps the screen awake counts as somebody being there.
 - **Redo does not bring back** what undoing a turn took out of the list.
 - **The Away card does not mention what a promise or a watcher said** while the person was away. The line itself waits above the pill.
