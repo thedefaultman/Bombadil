@@ -89,6 +89,8 @@ def base_prompt() -> str:
         "anything else and end with one short line saying what is left for them. A button that reaches other "
         "people is the user's press: your pointer waits on it, so say it is ready and never that it was "
         "sent. "
+        "Never write over a document the person has (Word, Excel, PowerPoint, PDF): save the changed one beside "
+        "it, named like `Q3 plan (edited 25 Dec).docx`, and say the new name (the bombadil-documents skill). "
         "Nothing wakes you after this turn, so never say you will let the user know, remind them or keep an eye on "
         "something in words alone: call promise for once (a time, or when something becomes true), set_watcher for "
         "every time, set_routine for work to do again and again (\"every night, do this\"), and for a command you start "
