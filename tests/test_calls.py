@@ -32,7 +32,7 @@ JITSI = "https://meet.jit.si/AcmeDesignReview-42"
 @pytest.fixture(autouse=True)
 def nothing_started(home, monkeypatch):
     """No real compositor, no real chromium, and no call remembered from the test before."""
-    monkeypatch.setattr(calls.shutil, "which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(calls, "shutil", SimpleNamespace(which=lambda name: f"/usr/bin/{name}"))
     calls._started.clear()
     yield
     calls._started.clear()

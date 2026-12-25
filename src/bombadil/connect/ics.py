@@ -463,7 +463,7 @@ class _Rule:
 # -- time zones --
 
 # Windows' names for time zones, which Outlook and Exchange write, without the words "Standard Time" (Unicode CLDR,
-# windowsZones, territory 001; the last five are names Windows no longer gives).
+# windowsZones, territory 001, a renamed place by its new name; the last five are names Windows no longer gives).
 _WINDOWS_TABLE = """
     AUS Central=Australia/Darwin; AUS Eastern=Australia/Sydney; Afghanistan=Asia/Kabul;
     Alaskan=America/Anchorage; Aleutian=America/Adak; Altai=Asia/Barnaul; Arab=Asia/Riyadh;
@@ -478,8 +478,8 @@ _WINDOWS_TABLE = """
     China=Asia/Shanghai; Cuba=America/Havana; Dateline=Etc/GMT+12; E. Africa=Africa/Nairobi;
     E. Australia=Australia/Brisbane; E. Europe=Europe/Chisinau; E. South America=America/Sao_Paulo;
     Easter Island=Pacific/Easter; Eastern=America/New_York; Eastern (Mexico)=America/Cancun;
-    Egypt=Africa/Cairo; Ekaterinburg=Asia/Yekaterinburg; FLE=Europe/Kiev; Fiji=Pacific/Fiji;
-    GMT=Europe/London; GTB=Europe/Bucharest; Georgian=Asia/Tbilisi; Greenland=America/Godthab;
+    Egypt=Africa/Cairo; Ekaterinburg=Asia/Yekaterinburg; FLE=Europe/Kyiv; Fiji=Pacific/Fiji;
+    GMT=Europe/London; GTB=Europe/Bucharest; Georgian=Asia/Tbilisi; Greenland=America/Nuuk;
     Greenwich=Atlantic/Reykjavik; Haiti=America/Port-au-Prince; Hawaiian=Pacific/Honolulu;
     India=Asia/Kolkata; Iran=Asia/Tehran; Israel=Asia/Jerusalem; Jordan=Asia/Amman;
     Kaliningrad=Europe/Kaliningrad; Korea=Asia/Seoul; Libya=Africa/Tripoli; Line Islands=Pacific/Kiritimati;
