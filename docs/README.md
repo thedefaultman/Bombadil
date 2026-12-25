@@ -34,6 +34,7 @@ Everything about how Bombadil is designed, how it is built and how to build on i
 | What keeps the session alive | Partly shipped | [session services](architecture/session-services.md) |
 | The index that writes itself | Partly shipped | [brain](architecture/brain.md), contract [BRAIN.md](BRAIN.md) |
 | One image on a computer nobody has seen, with or without NVIDIA: drivers, safe graphics, the laptop's keys, lid and power button, the lock screen, idle and sleep, and "this computer" | Partly shipped | [hardware](architecture/hardware.md) |
+| "update": Arch's packages and Bombadil's in one turn with a restore point, a line that counts, Undo and [Restart and go back], Arch's notes read first, and a quiet look that counts what waits | Shipped | [updates](architecture/updates.md) |
 | Named coding sessions and the dots above the pill | Partly shipped | [coding sessions](architecture/coding-sessions.md) |
 | A name, three voices, and the lines said when the person arrives or leaves | Partly shipped | [voice](architecture/voice.md) |
 | What a person can ask, one tip at a time, from a table the machine checks: the card on the desk, and the Tips app that plays each tip on a small copy of the screen | Shipped | [tips](architecture/tips.md), contracts [TIPS.md](TIPS.md) and [TIP-SCENES.md](TIP-SCENES.md) |
@@ -43,7 +44,7 @@ Everything about how Bombadil is designed, how it is built and how to build on i
 | Mail in its own window, with Thunderbird as the unseen engine | Partly shipped | [mail](architecture/mail.md), contract [MAIL.md](MAIL.md) |
 | Slack and the work tools (Notion, Linear, Jira, Todoist, ClickUp) as one line and one card, a reply or a ticket that leaves only on the person's press, and a service of its own that keeps the keys | Shipped | [connect](architecture/connect.md), contract [CONNECT.md](CONNECT.md) |
 | When the AI's plan runs out | Partly shipped | [poor man switch](architecture/poor-man-switch.md) |
-| Bombadil installed on a disk, encrypted or plain: the guided, planned and whole-disk install, the refresh that keeps the home folder, the GRUB screen and remote control, and Bombadil as a pacman package that an installed machine updates with `pacman -Syu` (what it owns, the migrate and homefix steps, the config split, versions); the install card and updates as a turn are designed | Partly shipped | [installed OS](architecture/installed-os.md) |
+| Bombadil installed on a disk, encrypted or plain: the guided, planned and whole-disk install, the refresh that keeps the home folder, the GRUB screen and remote control, and Bombadil as a pacman package that an installed machine updates with `pacman -Syu` (what it owns, the migrate and homefix steps, the config split, versions); the install card is designed | Partly shipped | [installed OS](architecture/installed-os.md) |
 | What the desktop costs when nothing is happening, and the watch that keeps it low | Shipped | [idle cost](architecture/idle-cost.md), contract [IDLE-COST.md](IDLE-COST.md) |
 
 A row that names a contract has a flat page in `docs/` that holds the exact wire formats, states and rules, because comments in the code point to it; the architecture page of the piece says how it works.
