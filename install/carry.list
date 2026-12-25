@@ -11,6 +11,11 @@
 # again on the disk. The log of turns and the conversation stay with the live session.
 .local/state/bombadil/desk.toml
 .local/state/bombadil/tips.json
+# What it knows about you (memory.py), and what waits for your Keep, what each turn learned and what is left unfinished.
+.bombadil
+.local/state/bombadil/memory-held.md
+.local/state/bombadil/memory-log.jsonl
+.local/state/bombadil/unfinished.jsonl
 # Promises and watchers: their systemd units, and the folder that holds each one's check (standing.py).
 .config/systemd/user
 .local/state/bombadil/standing

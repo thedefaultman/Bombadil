@@ -163,16 +163,20 @@ FocusScope {
         font.pixelSize: Kit.Theme.captionSize
         text: "0"
     }
-    // What a click on the row does: a card is opened by agentd (it knows what the row stands for); a page or a
-    // file is opened as a box of a picture opens it.
+    // What a click on the row does: a card is opened by agentd (it knows what the row stands for), and so is a coding
+    // session, which is a window; a page or a file is opened as a box of a picture opens it.
     function open(row) {
         if (!row.opens) return
+        if (row.opens.kind === "card" && String(row.opens.value).startsWith("dev:")) _letGo()
         if (row.opens.kind === "card") face.pill.cardAction(face.card.id, "open", row.id)
         else { _letGo(); face.pill.openThing(row.opens) }
     }
 
     implicitHeight: scroll.y + scroll.implicitHeight + (foot === "" ? 0 : below.height)
-    Keys.onEscapePressed: face.pill.dismissCard()
+    Keys.onEscapePressed: {
+        if (face.card.id === "holding") face.pill.closeAi()     // (the AI card came with it, from the same click)
+        face.pill.dismissCard()
+    }
 
     // The line under a day's title; the rows have one between them.
     Rectangle {
@@ -231,6 +235,9 @@ FocusScope {
                     readonly property bool openable: !!modelData.opens
                     readonly property string rowState: modelData.state || "ok"
                     readonly property bool clash: face.day && rowState === "warn"
+                    // A row about what is remembered is read whole: Keep and Forget are pressed on all of its words.
+                    readonly property bool whole: face.card.source === "holding" && face._list(modelData.actions)
+                        .some(a => a.id === "keep" || a.id === "forget")
                     objectName: "listRow"
                     Layout.fillWidth: true
                     // (a row of a day is as tall as its words, so a free stretch takes less of the card than a meeting)
@@ -334,6 +341,8 @@ FocusScope {
                                 font.weight: row.rowState === "new" ? Font.DemiBold
                                            : row.rowState === "gone" && face.day ? Font.Normal : Font.Medium
                                 textFormat: Text.PlainText
+                                wrapMode: row.whole ? Text.Wrap : Text.NoWrap
+                                maximumLineCount: row.whole ? 8 : 1
                                 elide: Text.ElideRight
                             }
                             Text {
@@ -347,8 +356,9 @@ FocusScope {
                                 font.pixelSize: Kit.Theme.smallSize
                                 textFormat: Text.PlainText
                                 wrapMode: Text.Wrap
-                                maximumLineCount: 2
-                                elide: Text.ElideRight
+                                // A held fact is never cut: Keep is pressed on all of its words.
+                                maximumLineCount: row.whole ? 1000 : 2
+                                elide: row.whole ? Text.ElideNone : Text.ElideRight
                                 Kit.Icon {
                                     id: clashMark
                                     objectName: "clashMark"

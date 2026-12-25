@@ -239,7 +239,7 @@ def validate_diagram(spec: dict) -> tuple[dict | None, list[str]]:
 # -- the kinds that come from connections: message, task, list --
 
 KINDS = ("message", "task", "list")
-CARD_SOURCES = ("connect", "notification", "mail", "calendar", "autopilot", "updates")
+CARD_SOURCES = ("connect", "notification", "mail", "calendar", "autopilot", "updates", "holding")
 REPLY_KINDS = ("slack_reply", "task_create", "task_comment", "copy")     # `copy` is no send: see the shell
 PROPOSAL_STATES = ("open", "sending", "sent", "unknown", "discarded")
 WARNING_KINDS = {
@@ -251,7 +251,8 @@ WARNING_KINDS = {
 EDITS = ("line", "text", "date")
 ACTIONS = ("open", "disconnect", "connect", "copy_open", "dismiss", "join",       # what a button may ask agentd for
            "pause", "resume", "stop",                                              # ... of a row of Autopilot (autopilot.py)
-           "update")                                                               # ... of the updates card (updates/card.py)
+           "update",                                                               # ... of the updates card (updates/card.py)
+           "keep", "forget", "done")                                               # ... of holding and memory (holding.py)
 LAYOUTS = ("day",)          # how a list is drawn when it is not a plain one: a day, with the time first
 ROW_STYLES = ("primary", "quiet")
 BUTTONS = {"slack_reply": "Send", "copy": "Copy and open", "task_create": "Create", "task_comment": "Comment"}
@@ -261,7 +262,7 @@ VIA = {"slack": "Slack", "linear": "Linear", "notion": "Notion", "jira": "Jira",
 MAX_CARD_TITLE = 80
 MAX_THREAD = 6
 MAX_ROWS = 12
-MAX_AUTOPILOT_ROWS = 40     # everything that runs on its own is in one list, which scrolls
+MAX_AUTOPILOT_ROWS = 40     # everything that runs on its own is in one list, which scrolls (as is what is held)
 MAX_ROW_ACTIONS = 2
 MAX_FIELDS = 12
 MAX_WARNINGS = 4
@@ -344,7 +345,7 @@ def _via(card: dict) -> str:
     if card.get("type") == "task":
         return VIA.get(card.get("service", ""), str(card.get("service", "")).capitalize())
     if card.get("type") == "list":
-        return "This computer" if source in ("autopilot", "updates") else "Connections"
+        return "This computer" if source in ("autopilot", "updates", "holding") else "Connections"
     return "Slack"
 
 
@@ -618,7 +619,7 @@ def validate_list(spec, now: float | None = None) -> tuple[dict | None, list[str
     if not isinstance(rows_in, list):
         errors.append("rows must be a list")
         rows_in = []
-    most = MAX_AUTOPILOT_ROWS if spec.get("source") == "autopilot" else MAX_ROWS
+    most = MAX_AUTOPILOT_ROWS if spec.get("source") in ("autopilot", "holding") else MAX_ROWS
     if len(rows_in) > most:
         errors.append(f"{len(rows_in)} rows; a list holds at most {most}")
     rows: list[dict] = []
@@ -847,7 +848,8 @@ def _twin_list(card: dict) -> str:
     lines = [card.get("title", "")]
     if day and card.get("say"):
         lines.append(card["say"])
-    words = DAY_STATE_WORDS if day else AUTOPILOT_STATE_WORDS if card.get("source") == "autopilot" else LIST_STATE_WORDS
+    words = DAY_STATE_WORDS if day else AUTOPILOT_STATE_WORDS if card.get("source") == "autopilot" else \
+        {} if card.get("source") == "holding" else LIST_STATE_WORDS      # holding's rows say it themselves
     section = ""
     for r in card.get("rows") or []:
         if r.get("section", "") != section:

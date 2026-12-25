@@ -691,23 +691,6 @@ prepare_home() {
   for rel in "${HOME_SUBVOLS[@]}"; do make_subvolume "$h/$rel"; done
 }
 
-# A refresh keeps this computer's notes. The stick's join them: one whose name is taken comes beside it.
-carry_notes() {
-  local src=$1 dst=$2 f name ext
-  for f in "$src"/*; do
-    [[ -e "$f" || -L "$f" ]] || continue
-    name=${f##*/}
-    if [[ -e "$dst/$name" || -L "$dst/$name" ]]; then
-      [[ -f "$f" ]] || continue
-      cmp -s -- "$f" "$dst/$name" && continue
-      ext=""; [[ "$name" == *.* ]] && ext=".${name##*.}"
-      name="${name%.*} (from the USB stick)$ext"
-      [[ -e "$dst/$name" || -L "$dst/$name" ]] && continue
-    fi
-    cp -a -- "$f" "$dst/$name"
-  done
-}
-
 # What comes from the stick's own home folder: the paths the carry list names that exist there.
 carry() {
   step "Bringing your things along"
@@ -719,8 +702,7 @@ carry() {
     [[ "$mode" == refresh && ( -e "$dst" || -L "$dst" ) && ! -d "$dst" ]] && continue
     mkdir -p "$(dirname "$dst")"
     if [[ -d "$src" ]]; then
-      if [[ "$mode" == refresh && "$rel" == Notes && -d "$dst" ]]; then carry_notes "$src" "$dst"; continue; fi
-      if [[ "$mode" == refresh && -d "$dst" && -n "$(ls -A "$dst" 2>/dev/null)" ]]; then continue; fi
+      if [[ "$mode" == refresh && -d "$dst" && -n "$(ls -A "$dst" 2>/dev/null)" ]]; then [[ "$rel" != Notes ]] || carry_notes "$src" "$dst"; continue; fi
       mkdir -p "$dst"; cp -aT "$src" "$dst"
     else
       cp -a "$src" "$dst"
@@ -1019,11 +1001,12 @@ record() {
     [[ -z "${recovery:-}" ]] || (umask 077; printf '%s\n' "$recovery" >"$keydir/recovery-key")
   fi
   INSTALL_JSON="$target/var/lib/bombadil/install.json" LAYOUT="$LAYOUT" VERSION_TEXT="$version" MODE="$mode" \
+    UPDATED_JSON="$target/var/lib/bombadil/updated.json" PACKAGES="${image:+$image/var/lib/pacman/local}" \
     ENCRYPTED="$encrypt" KIND="${kind:-internal}" ZONE="$zone" ZONE_SOURCE="$zone_source" \
     DRIVERS_ADDED="${drivers_added[*]:-}" \
     RECOVERY_PENDING="$([[ -s "$keydir/recovery-key" ]] && echo 1 || echo 0)" BROUGHT="$(printf '%s\n' "${stick_brought[@]:-}")" \
     KEPT_ASIDE="${old:-}" OLD_RECORD="$([[ "$mode" == refresh && -n "${old:-}" ]] && echo "$work/top/$old/var/lib/bombadil/install.json")" python3 - <<'PY'
-import json, os, time
+import glob, json, os, time
 e = os.environ
 now = time.strftime("%Y-%m-%dT%H:%M:%S%z")
 # `date` is this install or refresh; `first_installed` is the first install of this home, kept through refreshes.
@@ -1054,6 +1037,18 @@ rec = {
 with open(e["INSTALL_JSON"], "w") as f:
     json.dump(rec, f, indent=2)
     f.write("\n")
+# The packages are as old as the image, whatever day this is: the first update has to show what Arch asked for since
+# then (updates/news.py). pacman's log cannot say it: it begins with this install, or is the old system's. The day is
+# the image's own, because what the stick brought is already in the target. A copy of a running system has its mark.
+try:
+    with open(glob.glob(e["PACKAGES"] + "/filesystem-*/desc")[0]) as f:
+        lines = f.read().split("\n")
+    built = int(lines[lines.index("%INSTALLDATE%") + 1])
+    with open(e["UPDATED_JSON"], "w") as f:
+        json.dump({"updated": built}, f)
+    os.chmod(e["UPDATED_JSON"], 0o644)
+except (OSError, ValueError, IndexError):
+    pass
 PY
   chmod 644 "$target/var/lib/bombadil/install.json"
   rm -f "$target/$INCOMPLETE"
@@ -1286,6 +1281,23 @@ run() {
   fi
   if runs_from_memory; then say "Installed. Take out the USB stick, then Restart."
   else say "Installed. Restart, and take out the USB stick when the screen goes dark."; fi
+}
+
+# A refresh keeps this computer's notes. The stick's join them: one whose name is taken comes beside it.
+carry_notes() {
+  local src=$1 dst=$2 f name ext
+  for f in "$src"/*; do
+    [[ -e "$f" || -L "$f" ]] || continue
+    name=${f##*/}
+    if [[ -e "$dst/$name" || -L "$dst/$name" ]]; then
+      [[ -f "$f" ]] || continue
+      cmp -s -- "$f" "$dst/$name" && continue
+      ext=""; [[ "$name" == *.* ]] && ext=".${name##*.}"
+      name="${name%.*} (from the USB stick)$ext"
+      [[ -e "$dst/$name" || -L "$dst/$name" ]] && continue
+    fi
+    cp -a -- "$f" "$dst/$name"
+  done
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then

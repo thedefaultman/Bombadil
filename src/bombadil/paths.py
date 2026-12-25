@@ -75,6 +75,19 @@ def apps_dir() -> Path:
     return _env_path("BOMBADIL_APPS", home() / "Apps")
 
 
+def memory_file() -> Path:
+    # No override: the brain reads this file by its place (brain/witnesses.Memory), and so must agentd.
+    return home() / ".bombadil" / "memory.md"
+
+
+def claude_dir() -> Path:
+    return _env_path("CLAUDE_CONFIG_DIR", home() / ".claude")
+
+
+def codex_dir() -> Path:
+    return _env_path("CODEX_HOME", home() / ".codex")
+
+
 def share_dir() -> Path:
     return _env_path("BOMBADIL_SHARE", Path("/usr/share/bombadil"))
 

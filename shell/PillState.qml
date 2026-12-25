@@ -109,6 +109,11 @@ QtObject {
     property var kept: []
     property var offers: []          // the buttons under an update's closing line (agentd's turn_end)
     property var offerTurn: null
+    // What the turn learned about the person, forgot, or holds until they press Keep (agentd's turn_end): {id, text,
+    // from, done}. `done` is what a press made of one ("Forgotten", "Kept", "Put back").
+    property var learned: []
+    property var forgot: []
+    property var held: []
     property double keptAt: 0
     readonly property int keptFor: 10000
     property double lineAt: 0        // when the closing or local line appeared
@@ -175,6 +180,8 @@ QtObject {
     // switch. aiRows is agentd's "ai" message: [{name, title, state, text, on, enabled, current}].
     property var aiRows: []
     property bool aiOpen: false
+    property bool _holdingComing: false      // a click asked for the holding card and it has not arrived
+    property double _dropHoldingUntil: 0     // ... and the click was taken back before it did
     // Details was asked for and not put away since: the bar cannot see the drawer, so this is its
     // guess, enough to tell an Esc that should have closed something from one that had nothing to close.
     property bool drawerUp: false
@@ -244,6 +251,40 @@ QtObject {
 
     function _setQueue(q) { queue = q }
 
+    function _facts(list, most) {
+        return (list && typeof list === "object" ? Array.from(list) : []).filter(f => f && typeof f === "object"
+                && typeof f.id === "string" && typeof f.text === "string").slice(0, most || 20)
+    }
+
+    // agentd's answer to a Keep, Forget or Put back: the chip says what became of its fact.
+    function _memoryAnswer(ev) {
+        const done = ev.op === "forget" ? "Forgotten" : ev.op === "keep" ? "Kept" : ev.op === "put_back" ? "Put back" : ""
+        if (!ev.ok || !done || typeof ev.id !== "string") return
+        const mark = list => list.map(f => f.id === ev.id ? Object.assign({}, f, { done: done }) : f)
+        learned = mark(learned); forgot = mark(forgot); held = mark(held)
+        // The last of what waited for a press is answered: the line has nothing left to wait for.
+        // (Only the closing line: a later receipt's own Undo stays where it is.)
+        if (mode === "closing" && sticky && held.length > 0 && held.every(f => f.done) && !(changed && !stopped)
+                && offers.length === 0) {
+            sticky = false
+            if (!lineRead) lineAt = _now()   // (a line that had its time does not come back over a meeting's Join)
+        }
+    }
+
+    // Forget, Keep or Put back on a chip: the person's press, with the fact's id and never its words.
+    function memoryPress(op, id) {
+        if (_offline()) return
+        outgoing({ type: "memory", op: op, id: id })
+    }
+
+    // See on a chip of several: the card with everything remembered and what waits.
+    function seeMemory() {
+        if (_offline()) return
+        _noteAsk("memory", -1)
+        _dropHoldingUntil = 0
+        outgoing({ type: "holding", card: "memory" })
+    }
+
     // A picture from agentd: a whole card, a half-drawn one ("partial") or {id, gone} taking one back.
     // `refresh`: agentd drew the open card's rows again, for whoever still has it. One put away stays away.
     // `worded`: it answers a word ("how am i connected"), so the person wants it now.
@@ -260,6 +301,14 @@ QtObject {
         }
         if (cardKinds.indexOf(c.type) < 0) return
         if (c.type !== "diagram" && (typeof c.id !== "string" || c.id === "")) return   // (a face keys its box on it)
+        if (c.id === "holding" && refresh !== true) {
+            _holdingComing = false
+            if (_dropHoldingUntil !== 0 && _now() <= _dropHoldingUntil) {   // the click that asked was taken back
+                _dropHoldingUntil = 0
+                outgoing({ type: "card_action", card: "holding", action: "dismiss" })
+                return
+            }
+        }
         // A list that a turn reads out waits too when it comes into the middle of a sentence: the rest of it, and its
         // Enter, would go to the window behind. One the person asked for finds the keyboard elsewhere, or is the one
         // behind the clock, which a click opens from the middle of a sentence too. A picture that was asked for by a
@@ -526,6 +575,7 @@ QtObject {
             return
         }
         if (ev.type === "ai") { aiRows = ev.rows && typeof ev.rows === "object" ? Array.from(ev.rows) : []; return }
+        if (ev.type === "memory") { _memoryAnswer(ev); return }
         if (ev.type === "found") { _takeFound(ev); return }
         // A card for the bar (as the event below, from agentd itself), a draft that changed, an answer to a press.
         if (ev.type === "card") { _takeCard(ev.card, ev.refresh === true); return }
@@ -573,6 +623,7 @@ QtObject {
             mode = "working"; turn = ev.turn; busy = true
             line = "On it"; source = "step"; risk = ""; command = ""; because = ""; after = ""
             changed = false; irreversible = false; stopped = false; sticky = false; undoMsg = null; kept = []; offers = []
+            learned = []; forgot = []; held = []
             _result = ""; _resultOk = true; _error = ""
             break
         case "status":
@@ -627,7 +678,9 @@ QtObject {
             offers = (ev.offers && typeof ev.offers === "object" ? Array.from(ev.offers) : []).filter(o => o && typeof o === "object"
                         && typeof o.id === "string" && typeof o.label === "string").slice(0, 2)
             offerTurn = ev.turn
-            sticky = (changed && !stopped) || offers.length > 0
+            learned = _facts(ev.learned); forgot = _facts(ev.forgot, 500); held = _facts(ev.held)
+            // (what waits for Keep needs a press, as the update's buttons do)
+            sticky = (changed && !stopped) || offers.length > 0 || held.length > 0
             kept = (Array.isArray(ev.kept) ? ev.kept : []).filter(k => k && typeof k === "object" && typeof k.name === "string"
                                                                   && typeof k.title === "string").slice(0, 2)
             keptAt = _now()
@@ -666,7 +719,10 @@ QtObject {
                 undoMsg = ev.undo_msg && typeof ev.undo_msg === "object" ? ev.undo_msg : null
                 sticky = undoMsg !== null
                 // Undo says what it covered, and a picture brings its own words: give people time to read them.
-                fadeAfter = ev.action === "undo" && ev.phase === "done" ? 15000
+                // "Looking for updates" stands until its answer comes; agentd gives the look 180 s. (StatusLine lets
+                // it go after 15 s when a notice or the "Sign in" button waits behind it.)
+                fadeAfter = ev.action === "updates" && ev.phase === "start" ? 185000
+                          : ev.action === "undo" && ev.phase === "done" ? 15000
                           : ev.action === "picture" && ev.phase === "done" ? 8000 : 5000
                 // The answer to "pause claude" is the resting line itself. It stays the resting line, with its
                 // button, whichever of the two (this answer, agentd's setup) comes first.
@@ -1002,6 +1058,7 @@ QtObject {
             lineAt = _now(); fadeAfter = 4000
             return false
         }
+        _dropHoldingUntil = 0   // (a typed "holding" is a new ask)
         // A prompt while the card is up simply runs; the card folds with the defaults agentd saved.
         if (personaAsk !== null) personaSkip()
         outgoing({ type: "prompt", text: t })
@@ -1059,6 +1116,8 @@ QtObject {
         } else if (mode === "setup") {
             // "Sign in" and "Claude" chips under a dead agentd answer nobody; the new one sends the setup again.
             mode = "idle"; line = ""
+        } else if (mode === "local" && fadeAfter > 15000) {
+            mode = "idle"; line = ""   // "Looking for updates": its answer died with agentd
         }
     }
 
@@ -1107,15 +1166,26 @@ QtObject {
         return name.charAt(0).toUpperCase() + name.slice(1) + ": " + String(prompt).slice(m[0].length)
     }
 
-    // A click on the stone when no turn runs: the AI card, with fresh rows. Again, it goes.
+    // A click on the stone when no turn runs: what it is holding, and the AI card with fresh rows under it. Again,
+    // both go.
     function toggleAi() {
-        if (aiOpen) { aiOpen = false; return }
+        if (aiOpen) { closeAi(); return }
         if (stoppable || _offline()) return   // (while a turn runs the stone is Stop)
         aiOpen = true
+        _dropHoldingUntil = 0
+        // Not over a reply or a ticket the person is writing in: the AI card alone then.
+        _holdingComing = !_keepsCard()
+        if (_holdingComing) outgoing({ type: "holding" })
         outgoing({ type: "ai", op: "get" })
     }
 
-    function closeAi() { aiOpen = false }
+    // The AI card goes, and with it the holding card that the same click drew, or is still bringing.
+    function closeAi() {
+        if (aiOpen && card && card.type === "list" && card.id === "holding") dismissCard()
+        else if (aiOpen && _holdingComing) _dropHoldingUntil = _now() + askGrace
+        _holdingComing = false
+        aiOpen = false
+    }
 
     // A switch on the card: on lets the AI answer (resume), off rests it by hand (pause). The row follows
     // when agentd sends the rows again.
@@ -1135,6 +1205,7 @@ QtObject {
         if (mode === "local" && undoMsg !== null) { outgoing(undoMsg); undoMsg = null }
         else outgoing({ type: "local", action: "undo" })
         sticky = false; kept = []; offers = []     // (undo takes those back too)
+        learned = []; forgot = []; held = []
     }
 
     // A button under an update's closing line: Restart, Restart and go back, Finish it, Update anyway.
@@ -1303,7 +1374,7 @@ QtObject {
         const k = _key(rest)
         const title = _title(rest)
         if (!k && !title) return ""
-        // A question about the desk ("desk?", "show machine?") goes to the agent, not the launcher.
+        // A question about the desk or an update ("desk?", "show machine?", "update?") goes to the agent, not the launcher.
         const asks = /\?\s*$/.test(String(text || ""))
         for (const e of entries) {
             // Only the widgets on the card are kept, and nothing else by that word.
@@ -1312,8 +1383,10 @@ QtObject {
             if (!k || (s.verb && e.kind === "command")) continue
             if (e.kind === "widget" && (asks || !_opens(e, s.verb)
                     || (s.verb !== "keep " && _widgetVerbs.indexOf(s.verb) < 0))) continue
-            if (asks && e.name === "desk") continue
-            for (const w of (e.words || []).concat([e.name, String(e.title || "").toLowerCase()])) {
+            if (asks && ["desk", "widgets", "update"].indexOf(e.name) >= 0) continue
+            // (A command's name is agentd's own, "showkey"; its words and its title are what a person types.)
+            const own = e.kind === "command" ? [] : [e.name]
+            for (const w of (e.words || []).concat(own, String(e.title || "").toLowerCase())) {
                 if (_key(w) === k) return e.title || e.name
             }
         }

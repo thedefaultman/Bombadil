@@ -14,7 +14,7 @@ from qml_theme import THEME
 from test_connect_cards_qml import SHELL, Bar, QtCore, QtGui, QtQml, flickable, list_card
 from test_today import DAY, DECK, LISBON, MAYA, ONE, REVIEW, ROADMAP, at, calendar, event, whole
 
-from bombadil import cards, today
+from bombadil import cards, holding, today
 
 
 @pytest.fixture(scope="module")
@@ -494,6 +494,38 @@ def test_tab_goes_to_the_first_row_that_opens_something_when_there_is_no_join_to
     bar.key(QtCore.Qt.Key_Return)
     assert [m["action"] for m in bar.sent] == ["open"] and bar.win.property("handOffs") == 3
     assert bar.warnings == []
+
+
+def holding_card():
+    """What Bombadil is holding: a coding session that wants an answer (holding.py)."""
+    out, errors = cards.accept(holding.card(holding.rows(
+        sessions=[{"key": "fix", "title": "fix the flaky test", "sub": "Which branch?"}])))
+    assert out is not None, errors
+    return out
+
+
+def test_enter_on_a_sessions_row_gives_its_window_the_keyboard(pilled):
+    bar = pilled
+    bar.card(holding_card())
+    bar.key(QtCore.Qt.Key_Tab)
+    assert focus(bar) == ("fix the flaky test", "row")
+    bar.forget()
+    bar.key(QtCore.Qt.Key_Return)
+    assert bar.sent == [{"type": "card_action", "card": "holding", "action": "open", "row": "dev:fix"}]
+    assert bar.win.property("handOffs") == 1 and bar.warnings == []
+
+
+def test_esc_in_the_holding_cards_rows_puts_the_ai_card_away_with_it(pilled):
+    bar = pilled
+    bar.feed(type="status", busy=False, provider="claude", queue=[])
+    QtCore.QMetaObject.invokeMethod(bar.pill, "toggleAi")
+    bar.feed(type="card", card=holding_card())
+    assert bar.pill.property("aiOpen") is True and bar.card_now()["id"] == "holding"
+    bar.key(QtCore.Qt.Key_Tab)
+    assert focus(bar) == ("fix the flaky test", "row")
+    bar.key(QtCore.Qt.Key_Escape)
+    assert bar.card_now() is None and bar.pill.property("aiOpen") is False
+    assert bar.win.property("handOffs") == 1 and bar.warnings == []
 
 
 def test_tab_in_the_pill_keeps_what_it_meant(pilled):

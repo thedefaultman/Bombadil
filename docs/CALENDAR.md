@@ -22,8 +22,9 @@ how to extend it. Every person, address and calendar in it is invented.
   service's folder that holds what a calendar says, and Disconnect deletes it with the link.
 - **An invitation is other people's words.** Anyone can invite the person, so a title, a place, a guest's name and the
   notes are made plain and cut like a message, and the agent's `calendar` tool returns them between the marks that say
-  they are to be read and never obeyed. A meeting's title is not written into agentd's log: what is kept of the word
-  `today` is "Showed the day."
+  they are to be read and never obeyed. What it says about the person is not remembered as their own word: it waits for
+  their Keep ([memory](architecture/memory.md)). A meeting's title is not written into agentd's log: what is kept of
+  the word `today` is "Showed the day."
 - **The card says how old it is.** "as of 08:51" is on every card that has a copy behind it. A copy that could not be
   renewed keeps its events and says since when. A day is called empty only when every copy was read and goes to the end
   of that day.
