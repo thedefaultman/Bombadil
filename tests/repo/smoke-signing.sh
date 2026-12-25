@@ -10,8 +10,10 @@
 #   tests/repo/smoke-signing.sh
 #
 # Like tests/repo/e2e.sh it installs packages into the root of the machine it runs on, so it runs only in a throwaway Arch
-# container: docker run --rm -v "$PWD":/src -w /src bombadil-lab tests/repo/smoke-signing.sh, or any archlinux container that has
-# fakeroot, binutils, git, gnupg, python and pacman (tests/repo/run.sh installs them). About half a minute.
+# container, with the tools tests/repo/run.sh installs for e2e.sh (fakeroot, binutils, git and python):
+#   docker run --rm -v "$PWD":/src -w /src archlinux:base bash -c \
+#     'pacman -Syu --noconfirm --needed fakeroot binutils git python >/dev/null && /src/tests/repo/smoke-signing.sh'
+# About a quarter of a minute without the install of the tools. It exits 0 when every line is "ok".
 set -uo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
