@@ -93,6 +93,7 @@ def test_the_entries_are_numbered_without_gaps_and_sorted_by_their_names():
         "install-encrypted",
         "refresh",
         "install-update",
+        "install-recover",
     }
 
 
@@ -121,7 +122,8 @@ def test_every_menu_down_of_the_host_script_lands_on_the_entry_of_its_mode():
     # systemd-boot sorts by sort-key and starts on the default, the first one: MENU_DOWN=n is the entry n below it.
     text = TEST_VM.read_text()
     order = [entry(f)["options"] for f in sorted(entry_files(), key=lambda f: entry(f)["sort-key"])]
-    wanted = {"1": "", "2": "install", "3": "install-encrypted", "4": "refresh", "5": "install-update"}
+    wanted = {"1": "", "2": "install", "3": "install-encrypted", "4": "refresh", "5": "install-update",
+              "6": "install-recover"}
     assert set(re.findall(r"MENU_DOWN=(\d+)", text)) == set(wanted)
     for down, word in wanted.items():
         assert smoke_word(order[int(down)]) == word, down
@@ -153,18 +155,20 @@ def test_every_mode_word_an_entry_or_the_host_names_is_handled_by_the_smoke():
     named = {smoke_word(entry(f)["options"]) for f in entry_files()} - {None, ""}
     named |= set(re.findall(r"bombadil\.smoke=([a-z-]+)", TEST_VM.read_text()))
     assert named, "no mode words found"
-    # The installed system starts as undo or update, which the smoke puts on the installed cmdline itself.
+    # The installed system starts as undo, update or recover, which the smoke puts on the installed cmdline itself.
     installed = set(re.findall(r"installed_mode=([a-z]+)", SMOKE.read_text()))
-    assert installed == {"undo", "update"}
+    assert installed == {"undo", "update", "recover"}
     assert "bombadil.smoke=$installed_mode" in SMOKE.read_text()
     assert named <= handled | {"install-update"}, named - handled
     # install-update is install in the live part: it becomes install before any check looks at the mode.
     text = SMOKE.read_text()
     assert 'if [[ "$mode" == install-update ]]; then mode=install; installed_mode=update; fi' in text
     assert text.index("mode=install; installed_mode=update") < text.index("check user-exists")
-    assert {"install", "install-encrypted", "refresh", "refreshed", "undo", "update"} <= handled
+    assert {"install", "install-encrypted", "install-recover", "refresh", "refreshed", "undo", "update", "recover"} <= handled
+    # The way back is tried before anything that needs a desktop: two of its starts have none.
+    assert text.index('if [[ "$mode" == "recover" ]]; then') < text.index("check user-exists")
     # The header says each of them too.
-    for word in named | {"undo", "update", "refreshed"}:
+    for word in named | {"undo", "update", "refreshed", "recover"}:
         assert f"# bombadil.smoke={word}" in text, word
 
 
@@ -591,7 +595,11 @@ echo "$*" >> "$STUB/qemu.calls"
 log=""
 for a in "$@"; do [[ "$a" == *logfile=* ]] && log="${a##*logfile=}"; done
 if [[ " $* " == *usb-storage* ]]; then
-  printf '%s\n' "Boot in 3s" "BOMBADIL-SMOKE: PASS install" "BOMBADIL-SMOKE: DONE pass=1 fail=0" >> "$log"
+  printf '%s\n' "Boot in 3s" "BOMBADIL-SMOKE: PASS install" "BOMBADIL-SMOKE: PASS install-recover" \
+    "BOMBADIL-SMOKE: DONE pass=1 fail=0" >> "$log"
+elif [[ "$MODE" == recover ]]; then
+  [[ -z "${STUB_NO_MENU:-}" ]] && echo "  Go back to before: break the desktop" >> "$log"
+  printf '%s\n' "BOMBADIL-SMOKE: REBOOT pass=2 fail=${STUB_REBOOT_FAIL:-0}" "BOMBADIL-SMOKE: DONE pass=3 fail=0" >> "$log"
 else
   python3 -c 'import urllib.request as u
 opener = u.build_opener(u.ProxyHandler({}))
@@ -783,6 +791,27 @@ def test_mode_update_fails_when_the_first_boot_of_the_installed_system_did_not_f
     r = host.run("update", REUSE_DISK="1", STUB_REBOOT_FAIL="2")
     assert r.returncode == 1 and "did not finish clean" in r.stdout
     assert wait_closed(8123)
+
+
+@pytest.mark.parametrize("env,code,said", [({}, 0, ""), ({"STUB_NO_MENU": "1"}, 1, "never showed the way back")],
+                         ids=["goes-back", "no-menu"])
+def test_mode_recover_installs_and_then_waits_for_the_way_back(tmp_path, env, code, said):
+    host = Host(tmp_path)
+    host.iso.write_bytes(b"\0" * 2048 + b"options bombadil.smoke=install-recover\n")
+    r = host.run("recover", **env)
+    assert r.returncode == code, r.stdout + r.stderr
+    assert said in r.stdout
+    qemu = host.calls("qemu.calls")
+    assert len(qemu) == 2 and "usb-storage" in qemu[0] and "-no-reboot" in qemu[0]
+    # The installed system restarts on its own: the disk boots without -no-reboot.
+    assert "usb-storage" not in qemu[1] and "-no-reboot" not in qemu[1]
+
+
+def test_mode_recover_fails_when_a_start_between_the_restarts_did_not_finish_clean(tmp_path):
+    host = Host(tmp_path)
+    host.iso.write_bytes(b"\0" * 2048 + b"options bombadil.smoke=install-recover\n")
+    r = host.run("recover", STUB_REBOOT_FAIL="1")
+    assert r.returncode == 1, r.stdout
 
 
 def test_build_in_container_builds_only_the_package_for_the_package_argument_and_refuses_others(tmp_path):

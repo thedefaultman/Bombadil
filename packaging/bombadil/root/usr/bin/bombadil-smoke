@@ -23,6 +23,9 @@ wait_for() { local n=$1; shift; for _ in $(seq "$n"); do "$@" && return 0; sleep
 # bombadil.smoke=refresh  on a disk an older Bombadil installed: plant a marker in its home folder, refresh, power off
 # bombadil.smoke=install-update
 #                         the same as install, but the installed system starts as `update`
+# bombadil.smoke=install-recover
+#                         the installer alone, then the installed system starts as `recover`
+# bombadil.smoke=recover  on an installed system: break its desktop, let it fail to start, and watch it go back
 # bombadil.smoke=undo     on an installed system: its layout, then an undo round trip over a reboot
 # bombadil.smoke=update   on an installed system: a pacman update from a newer build the host serves, then an undo
 #                         round trip over a reboot that brings the old build back
@@ -33,10 +36,84 @@ say "START mode=${mode:-live}"
 # something else (the update), which is what the cmdline of the installed system names.
 installed_mode=undo
 if [[ "$mode" == install-update ]]; then mode=install; installed_mode=update; fi
+[[ "$mode" == install-recover ]] && installed_mode=recover
 # The installed system is tried through a round trip over a reboot in these modes: what plays a mail account or a
 # connection on the live stick does not run there.
 round_trip=""
 [[ "$mode" == undo || "$mode" == update ]] && round_trip=1
+
+uid=$(id -u user 2>/dev/null || echo 1000)
+run="/run/user/$uid"
+sock="$run/bombadil/agentd.sock"
+# Run a command inside the user's Hyprland session (the newest: one that was killed leaves its folder behind).
+# shellcheck disable=SC2010
+as_user() {
+  sudo -u user env HOME=/home/user XDG_RUNTIME_DIR="$run" \
+    HYPRLAND_INSTANCE_SIGNATURE="$(ls -t "$run/hypr" 2>/dev/null | head -1)" \
+    WAYLAND_DISPLAY="$(cd "$run" 2>/dev/null && ls wayland-* 2>/dev/null | grep -v lock | head -1)" "$@"
+}
+# A start that fails goes back (docs/contributing/vm-testing.md). The installed system takes a restore point, masks
+# greetd (so its desktop never comes up), and restarts until GRUB goes back by itself. A file in the home folder, which
+# no undo rolls back, says which start this is; the log accumulates across the restarts. Nothing here needs the
+# desktop on the two starts that have none, so this runs before the checks of a desktop and ends the script.
+if [[ "$mode" == "recover" ]]; then
+  step_file=/home/user/.bombadil-smoke-recover
+  env_has() { grub-editenv /efi/grub/grubenv list | tee /dev/stderr | grep -qx "$1"; }
+  env_get() { grub-editenv /efi/grub/grubenv list | sed -n "s/^$1=//p"; }
+  env_matches() { grub-editenv /efi/grub/grubenv list | tee /dev/stderr | grep -Eq "$1"; }
+  desktop_up() { pgrep -x Hyprland >/dev/null && [[ -S "$sock" ]]; }
+  marked_good() { env_matches '^bombadil_good=[0-9]+$' && env_has bombadil_try=0 && test -e /var/lib/bombadil/recovery/armed; }
+  greetd_is() { local o; o=$(systemctl is-enabled greetd 2>&1); echo "$o"; [[ "$o" == "$1" ]]; }
+  # A restart within 30 seconds of power-on does not count against the start (it is one on purpose), so wait it out.
+  restart_after_a_moment() {
+    echo "$1" >"$step_file"; chown user: "$step_file"
+    while (( $(cut -d. -f1 /proc/uptime) < 45 )); do sleep 3; done
+    say "REBOOT pass=$ok fail=$fail"
+    [[ "${BOMBADIL_SMOKE_NO_POWEROFF:-}" ]] || systemctl reboot
+    exit 0
+  }
+  step=$(cat "$step_file" 2>/dev/null)
+  say "recover: start ${step:-first}"
+  case "${step:-}" in
+    "")
+      check recover-desktop-up wait_for 300 desktop_up
+      check recover-initramfs bash -c 'l=$(lsinitcpio /boot/initramfs-linux.img) && grep -q "usr/lib/bombadil/recover$" <<<"$l" && grep -q initrd.target.wants/bombadil-rollback.service <<<"$l" && grep -q "usr/lib/bombadil/bin/mv$" <<<"$l"'
+      check recover-menu bash -c 'grep -q "bombadil.rollback=" /efi/grub/grub.cfg && grep -q "bombadil-step" /efi/grub/grub.cfg'
+      check recover-marked wait_for 300 marked_good
+      check recover-restore-point bash -c 'n=$(snapper -c root create --description "turn:1: break the desktop" --print-number) && echo "$n" >/home/user/.bombadil-smoke-recover-n'
+      check recover-break bash -c 'systemctl mask greetd && touch /etc/bombadil-smoke-broke'
+      n=$(cat /home/user/.bombadil-smoke-recover-n 2>/dev/null)
+      check recover-offered wait_for 60 env_has "bombadil_t1=$n"
+      restart_after_a_moment 1 ;;
+    1)
+      check recover-first-failure-counted env_has bombadil_try=1
+      check recover-first-failure-broken greetd_is masked
+      check recover-no-desktop bash -c '! pgrep -x Hyprland'
+      restart_after_a_moment 2 ;;
+    2)
+      check recover-second-failure-counted env_has bombadil_try=2
+      restart_after_a_moment 3 ;;
+    3)
+      n=$(cat /home/user/.bombadil-smoke-recover-n 2>/dev/null)
+      check recover-went-back bash -c '! test -e /etc/bombadil-smoke-broke'
+      check recover-greetd-back greetd_is enabled
+      check recover-kernel-line bash -c "cat /proc/cmdline; grep -q 'bombadil.rollback=$n' /proc/cmdline && grep -q 'bombadil.auto=1' /proc/cmdline"
+      check recover-note python3 -c 'import json; d=json.load(open("/var/lib/bombadil/recovery/note.json")); print(d); assert d["ok"] and d["auto"] and d["kind"] == "change" and d["label"] == "break the desktop", d'
+      check recover-keeps-the-broken-root bash -c 'top=$(mktemp -d); mount -o subvolid=5 "$(findmnt -no SOURCE / | sed "s/\[.*//")" "$top" && ls -d "$top"/@.undone-* && test -e "$(ls -d "$top"/@.undone-* | tail -n 1)/etc/bombadil-smoke-broke"; r=$?; umount "$top"; exit $r'
+      check recover-desktop-back wait_for 300 desktop_up
+      check recover-marked-again wait_for 300 marked_good
+      # The line that says what happened is on the bar's line, and stays until the person puts it away.
+      line_has_the_way_back() { as_user timeout 10 quickshell ipc -p /usr/share/bombadil/shell/shell.qml call line state | tee /dev/stderr | python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(not any(n["source"] == "recovery" for n in d["notices"]))'; }
+      check recover-line wait_for 120 line_has_the_way_back
+      SHOT_WAIT=10 shot recover-line
+      rm -f "$step_file" /home/user/.bombadil-smoke-recover-n ;;
+    *)
+      check recover-step-known false ;;
+  esac
+  say "DONE pass=$ok fail=$fail"
+  [[ "${BOMBADIL_SMOKE_NO_POWEROFF:-}" ]] || systemctl poweroff
+  exit 0
+fi
 
 check user-exists id user
 check tools-installed bash -c 'command -v Hyprland quickshell python3 chromium agentd bombadil bombadil-app bombadil-os-mcp'
@@ -50,16 +127,6 @@ check mako-is-not-installed bash -c '! command -v mako'
 check pyside6-imports python3 -c 'import PySide6.QtQml, PySide6.QtQuick'
 check greetd-active wait_for 60 systemctl is-active --quiet greetd
 check hyprland-running wait_for 120 pgrep -x Hyprland
-uid=$(id -u user 2>/dev/null || echo 1000)
-run="/run/user/$uid"
-sock="$run/bombadil/agentd.sock"
-# Run a command inside the user's Hyprland session (the newest: one that was killed leaves its folder behind).
-# shellcheck disable=SC2010
-as_user() {
-  sudo -u user env HOME=/home/user XDG_RUNTIME_DIR="$run" \
-    HYPRLAND_INSTANCE_SIGNATURE="$(ls -t "$run/hypr" 2>/dev/null | head -1)" \
-    WAYLAND_DISPLAY="$(cd "$run" 2>/dev/null && ls wayland-* 2>/dev/null | grep -v lock | head -1)" "$@"
-}
 # Call one os-mcp tool the way the agent would.
 mcp_call() {
   printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' \
@@ -964,6 +1031,11 @@ cmdline_installed="console=tty0 console=ttyS0,115200 bombadil.smoke=$installed_m
 if [[ "$mode" == "install" ]]; then
   [[ -z "$stick" ]] || check install-refuses-the-stick stick_refused
   check install bash -c "BOMBADIL_INSTALL_CMDLINE='$cmdline_installed' bombadil-install /dev/vda --yes"
+fi
+
+if [[ "$mode" == "install-recover" ]]; then
+  check booted-in-uefi no_uefi_needed
+  check install-recover bash -c "BOMBADIL_INSTALL_GRUB_SERIAL=1 BOMBADIL_INSTALL_CMDLINE='$cmdline_installed' bombadil-install /dev/vda --yes"
 fi
 
 if [[ "$mode" == "install-encrypted" ]]; then

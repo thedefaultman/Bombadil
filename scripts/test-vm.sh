@@ -12,6 +12,8 @@
 #                                     # installed disk: it updates with pacman, checks the result, undoes it over a reboot
 #   REUSE_DISK=1 MODE=update scripts/test-vm.sh
 #                                     # the same on the disk an earlier MODE=update run left, without the install
+#   MODE=recover scripts/test-vm.sh   # install, break the installed desktop, and watch it go back on the third start
+#                                     # after two that did not work (four starts: give it a long TIMEOUT)
 #   MODE=installed scripts/test-vm.sh # boot the disk the last install run left (its second boot), at the password prompt too
 #   TIMEOUT=2400 scripts/test-vm.sh   # uses KVM if /dev/kvm exists, else software emulation (slow)
 #
@@ -57,7 +59,7 @@ trap cleanup EXIT
 disk="$out/disk.qcow2"
 case "$mode" in
   live|installed) ;;
-  install|install-encrypted|refresh) rm -f "$disk"; qemu-img create -q -f qcow2 "$disk" 40G ;;
+  install|install-encrypted|refresh|recover) rm -f "$disk"; qemu-img create -q -f qcow2 "$disk" 40G ;;
   update)
     need_entries "$iso" "bombadil.smoke=install-update"
     if [[ "${REUSE_DISK:-}" ]]; then
@@ -209,6 +211,17 @@ case "$mode" in
       MENU_DOWN="" boot installed "BOMBADIL-SMOKE: DONE" -drive file="$disk",if=virtio,format=qcow2
     grep -aq "Enter passphrase" "$out/installed.serial.log" || { echo "GRUB never asked for the password"; exit 1; }
     ! grep -aqiE "Please enter passphrase|Enter passphrase for /dev" "$out/installed.serial.log" || { echo "a second password prompt"; exit 1; }
+    logs=("$out/live-install.serial.log" "$out/installed.serial.log")
+    ;;
+  recover)
+    need_entries "$iso" "bombadil.smoke=install-recover"
+    stick_for "$iso"
+    MENU_DOWN=6 boot live-install "BOMBADIL-SMOKE: DONE" "${STICK[@]}" -drive file="$disk",if=virtio,format=qcow2 -boot menu=off -no-reboot
+    grep -aqE "BOMBADIL-SMOKE: PASS install-recover[[:space:]]*$" "$out/live-install.serial.log" || exit 1
+    # The installed system restarts itself three times; the third start after the first is the one GRUB sends back.
+    MENU_DOWN="" boot installed "BOMBADIL-SMOKE: DONE" -drive file="$disk",if=virtio,format=qcow2
+    grep -aq "Go back to before" "$out/installed.serial.log" || { echo "GRUB never showed the way back"; exit 1; }
+    ! grep -aqE "BOMBADIL-SMOKE: REBOOT pass=[0-9]+ fail=[1-9]" "$out/installed.serial.log" || { echo "a start before the last did not finish clean"; exit 1; }
     logs=("$out/live-install.serial.log" "$out/installed.serial.log")
     ;;
   refresh)
