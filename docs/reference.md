@@ -8,7 +8,7 @@ This page lists the names Bombadil's code uses: commands, environment variables,
 
 ## Commands
 
-Executables in `bin/` and in `packaging/bombadil/root/usr/bin/`, then every subcommand of `bombadil`, `bombadil mail` and `bombadil-app`. On the ISO and on an installed system the sixteen commands in `bin/` are linked into `/usr/bin` by the `bombadil` package (`package()` in `packaging/bombadil/PKGBUILD`); the eight scripts in `packaging/bombadil/root/usr/bin/` are files there.
+Executables in `bin/` and in `packaging/bombadil/root/usr/bin/`, then every subcommand of `bombadil`, `bombadil mail` and `bombadil-app`. On the ISO and on an installed system the fifteen commands in `bin/` are linked into `/usr/bin` by the `bombadil` package (`package()` in `packaging/bombadil/PKGBUILD`); the eight scripts in `packaging/bombadil/root/usr/bin/` are files there.
 
 | Command | What it does | Detail in |
 |---|---|---|
@@ -330,7 +330,7 @@ Folders are named by the function that finds them. `<config dir>`, `<state dir>`
 | `/var/lib/bombadil-connect/connect.db`, `connect.db.lock` | The connection service's SQLite store (WAL): the connections, their keys in the clear, a time for each conversation, the ids of the presses performed and counters. The file is mode 0600 in a folder of mode 0700 that belongs to the service's user. `BOMBADIL_CONNECT_STATE` moves the folder. It is in `@`, so an undo rolls it back. | `bombadil-connect` | [Messages and connections](CONNECT.md), [security model](security-model.md#the-connection-service) |
 | `/usr/lib/sysusers.d/bombadil-connect.conf` | Makes the system user `bombadil-connect`, which cannot log in and has no home. | Shipped by the package (`packaging/bombadil/root/usr/lib/sysusers.d/`) | [Messages and connections](CONNECT.md) |
 | `/usr/share/bombadil/` | The tree of the `bombadil` package: `bin`, `src`, `shell`, `share`, `install`, `packages.x86_64` and `VERSION` (the build's date and commit, which the installer records), beside `enable.user` and `enable.system` (the units the package turns on once), `greetd/`, `migrate/` and `nvidia-power`. | `scripts/build-package.sh` and the PKGBUILD | [what the image contains](architecture/iso-and-install.md#what-the-image-contains) |
-| `/usr/bin/<command>` | Links to the sixteen commands in `bin/`, beside the eight scripts of `packaging/bombadil/root/usr/bin/`, which are files. | `package()` in the PKGBUILD, for the links and for every file's mode | [what the image contains](architecture/iso-and-install.md#what-the-image-contains) |
+| `/usr/bin/<command>` | Links to the fifteen commands in `bin/`, beside the eight scripts of `packaging/bombadil/root/usr/bin/`, which are files. | `package()` in the PKGBUILD, for the links and for every file's mode | [what the image contains](architecture/iso-and-install.md#what-the-image-contains) |
 | `share/qml/Bombadil/` | The app kit, imported as `Bombadil`. `Stone` (the pill's mark) and `TipScene` (the Tips app's scenes) in it are internal: the shell and the built-in apps use them, `bombadil-app check` refuses them in an app of the person's and the apps skill does not list them. | Shipped in the tree | [app kit](architecture/app-kit.md) |
 | `share/skills/bombadil-apps/` | The skill `app_guide` returns: `SKILL.md`, `references/`, `examples/`. | Shipped in the tree | [app kit](architecture/app-kit.md) |
 | `share/app-template/` | The starter `main.qml` and `app.py` `app_template` returns. | Shipped in the tree | [app kit](architecture/app-kit.md) |

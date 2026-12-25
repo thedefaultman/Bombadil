@@ -5,6 +5,7 @@ import asyncio
 import json
 import os
 import signal
+import re
 import subprocess
 import sys
 import threading
@@ -420,4 +421,5 @@ async def test_only_the_real_daemon_holds_anything(home, logind):
     d.awake.look()
     await asyncio.sleep(0.1)
     assert logind.asked == []
-    assert Path(agentd.__file__).read_text().count("auto_signin=True, stay_awake=True)") == 1, "main() turns it on"
+    made = re.findall(r"\bAgentD\(provider, [^()]*\)", Path(agentd.__file__).read_text())
+    assert len(made) == 1 and "stay_awake=True" in made[0], "main() turns it on"
