@@ -200,8 +200,9 @@ check agentd-status as_user bombadil status
 check claude-cli as_user claude --version
 check codex-cli as_user codex --version
 # The image installs the CLI unpinned, so a later build can bring a release that no longer takes a flag or a setting
-# Bombadil passes, and then no Codex turn would start. The shipped codex is given Bombadil's own command lines, signed
-# out and in an empty home: it ends at "not logged in" only when it has taken all of them, and no network is needed.
+# Bombadil passes. The adapter then leaves it out, and the turn runs without it, so it is named here. The shipped codex
+# is also given Bombadil's own command lines, signed out and in an empty home: it ends at "not logged in" only when it
+# has taken them, and no network is needed.
 codex_takes_our_commands() {
   as_user env PYTHONPATH=/usr/share/bombadil/src BOMBADIL_OS=1 python3 - <<'PY'
 import os, re, subprocess, sys, tempfile
@@ -211,7 +212,9 @@ from bombadil import providers
 
 codex = providers.Codex("bombadil-os-mcp", "any-model")
 env = {k: v for k, v in os.environ.items() if k not in ("CODEX_API_KEY", "OPENAI_API_KEY")}
-bad = []
+refused, help_ = codex._knows()
+bad = [f"a setting it does not know: {key}" for key in sorted(refused)]
+bad += [f"codex exec has no {flag}" for flag in providers.CODEX_FLAGS if flag not in help_]
 with tempfile.TemporaryDirectory(dir="/var/tmp") as home:      # not /tmp: codex warns about a home under it
     work = Path(home)
     commands = {

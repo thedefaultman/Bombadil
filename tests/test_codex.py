@@ -144,6 +144,25 @@ def test_making_a_picture_is_a_step(codex):
     assert ev[0]["name"] == "ImageGen"
 
 
+def test_looking_at_a_picture_is_a_step(codex):
+    ev = read(codex, began("tool_call", id="v", tool="view_image"), done("tool_call", id="v", tool="view_image"))
+    assert [e["kind"] for e in ev] == ["tool", "tool_result", "message_start"]
+    assert ev[0]["name"] == "ViewImage"
+
+
+def test_what_its_commands_print_is_what_the_turn_read(home):
+    (home / "notes.txt").write_text("x")
+    files = agentd.TurnFiles(home, shell_reads=True)
+    for n, command in enumerate(("/bin/bash -lc 'sed -n 1,20p notes.txt'", "/bin/bash -lc 'cat elsewhere.txt'")):
+        files.on_event({"kind": "tool", "name": "Bash", "input": {"command": command}, "id": f"c{n}"})
+        files.on_event({"kind": "tool_result", "id": f"c{n}", "error": False})
+    # The second ran in a folder the stream does not name: a file that is not there is left out.
+    assert files.row() == {"wrote": [], "read": [str(home / "notes.txt")]}
+    claude = agentd.TurnFiles(home)
+    claude.on_event({"kind": "tool", "name": "Bash", "input": {"command": "cat notes.txt"}, "id": "c"})
+    assert claude.row()["read"] == []   # Claude Code reads with its Read tool
+
+
 def test_an_item_nobody_reads_is_drift(codex):
     ev = read(codex, began("hologram"))
     assert ev == [{"kind": "meta", "drift": "item:hologram"}]

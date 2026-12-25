@@ -672,7 +672,11 @@ CODEX_SETTINGS = (
 # For the one line a file gets (describe_command): nothing to run, nothing of the account's.
 CODEX_ONE_LINE_SETTINGS = ("features.shell_tool=false", "features.view_image=false", "features.goals=false",
                            "features.apps=false", "features.plugins=false", "features.memories=false",
-                           "analytics.enabled=false")
+                           "features.sleep_tool=false", "features.image_generation=false",
+                           "skills.include_instructions=false", "analytics.enabled=false")
+
+# The flags Bombadil passes `codex exec` where this Codex has them (the smoke test says when one is gone).
+CODEX_FLAGS = ("--reasoning-summary", "--no-subagents", "--ignore-user-config", "--ephemeral", "--web-search", "--effort")
 
 # Appended to the system prompt under Codex: what this CLI does differently from what the prompt assumes.
 CODEX_PROMPT = (
@@ -948,7 +952,9 @@ class Codex(Provider):
                 self._last_text = ""
         elif tool == "image_generation" and t == "item.started":
             yield {"kind": "tool", "name": "ImageGen", "input": {}, "id": item.get("id")}
-        elif tool == "image_generation" and t == "item.completed":
+        elif tool == "view_image" and t == "item.started":
+            yield {"kind": "tool", "name": "ViewImage", "input": {}, "id": item.get("id")}   # the file is not named
+        elif tool in ("image_generation", "view_image") and t == "item.completed":
             yield {"kind": "tool_result", "id": item.get("id"), "output": "", "error": False}
             yield from self._step_over()
 

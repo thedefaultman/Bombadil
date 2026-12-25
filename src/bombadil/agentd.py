@@ -4092,7 +4092,7 @@ class AgentD:
         self.turns += 1
         n = self.turns
         _mark_begun(n)   # before snapper and the brain hear of it
-        self._files = files = TurnFiles(paths.home())
+        self._files = files = TurnFiles(paths.home(), shell_reads=self._turn_provider.name == "codex")
         # What this part of the machine looks like now, for the receipt; nobody waits for it.
         before = None
         self._card_stream, self._stream_ids = cards.CardStream(), []
@@ -4685,11 +4685,13 @@ class AgentD:
 
 class TurnFiles:
     """The files a turn wrote and read, from its own tool calls: Claude's Write, Edit,
-    MultiEdit, NotebookEdit and Read, and Codex's file changes. A call that failed wrote
-    nothing, so it is taken back when its result says so."""
+    MultiEdit, NotebookEdit and Read, Codex's file changes, and (`shell_reads`, for a CLI with no
+    read tool) what its shell commands print. A call that failed wrote nothing, so it is taken
+    back when its result says so."""
 
-    def __init__(self, cwd):
+    def __init__(self, cwd, shell_reads: bool = False):
         self.cwd = str(cwd)
+        self.shell_reads = shell_reads
         # path -> calls that may have touched it; dicts keep the order they came in.
         self.wrote: dict[str, int] = {}
         self.read: dict[str, int] = {}
@@ -4704,6 +4706,12 @@ class TurnFiles:
                 self._add(self.wrote, args.get(WRITE_TOOLS[name]) or args.get("file_path"), ev.get("id"))
             elif name == "Read":
                 self._add(self.read, args.get("file_path"), ev.get("id"))
+            elif name == "Bash" and self.shell_reads:
+                # Each command starts in the turn's folder. A name that is not there ran somewhere the stream does not
+                # say (a command's own folder), and is left out.
+                for path in narrate.read_paths(str(args.get("command", ""))):
+                    if os.path.exists(os.path.join(self.cwd, path)):
+                        self._add(self.read, path, ev.get("id"))
         elif kind == "file_change":
             for change in ev.get("changes") if isinstance(ev.get("changes"), list) else []:
                 if isinstance(change, dict):
