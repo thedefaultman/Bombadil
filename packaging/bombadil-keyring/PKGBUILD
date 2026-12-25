@@ -17,7 +17,9 @@ install=bombadil-keyring.install
 package() {
   : "${BOMBADIL_KEYRING_STAGE:?BOMBADIL_KEYRING_STAGE is set by scripts/build-package.sh}"
   local f
-  install -d -m 755 "$pkgdir/usr/share/pacman/keyrings"
+  # Every directory is named: install -d sets the mode of the last one only on some implementations (the Rust one of newer
+  # Ubuntu), and a checkout under a restrictive umask must not give the package a /usr that only its owner can enter.
+  install -d -m 755 "$pkgdir/usr" "$pkgdir/usr/share" "$pkgdir/usr/share/pacman" "$pkgdir/usr/share/pacman/keyrings"
   for f in bombadil.gpg bombadil-trusted bombadil-revoked; do
     install -m 644 "$BOMBADIL_KEYRING_STAGE/$f" "$pkgdir/usr/share/pacman/keyrings/$f"
   done
