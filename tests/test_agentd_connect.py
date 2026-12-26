@@ -56,6 +56,18 @@ def nothing_of_the_real_home(home):
     return home
 
 
+@pytest.fixture(autouse=True)
+def midday(monkeypatch):
+    """The tests' meeting begins at the next full hour and has to be today's, whatever hour they run at: the local
+    clock is put at about noon. (A POSIX zone counts hours west of Greenwich, hence the sign.)"""
+    east = 12 - time.gmtime().tm_hour
+    monkeypatch.setenv("TZ", f"MID{-east:+d}")
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
+
+
 @pytest.fixture
 def person(monkeypatch):
     """Nothing the test does is inside an agent's scope."""
