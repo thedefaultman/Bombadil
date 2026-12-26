@@ -906,8 +906,12 @@ async def test_only_the_person_stopping_a_turn_is_the_esc_tip(home, monkeypatch,
     if tried is None:                                       # "Stop it" is a sentence for the model, not the word
         await _say(w, {"type": "stop"})
         tried = ["esc"]
-    await _read_until(r, "turn_end")
-    await asyncio.sleep(0.1)
+    if how in ("undo", "restart", "shutdown"):
+        # These end the turn first and do their part after it: wait for that, however long the machine takes.
+        await _events_until(r, lambda m: _done(m) and m.get("action") == how)
+    else:
+        await _read_until(r, "turn_end")
+        await asyncio.sleep(0.1)
     assert d.tips.state.tried == tried
     w.close(), tool_w.close()
     server.cancel()
