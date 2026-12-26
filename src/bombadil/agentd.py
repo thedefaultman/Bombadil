@@ -110,6 +110,7 @@ Client -> daemon:  {"type": "prompt", "text": "..."}   a turn, or a launcher wor
                    {"type": "card_action", "card": id, "row"?: id, "action": "open"|"disconnect"|"connect"|
                     "join"|"copy_open"|"dismiss"|"pause"|"resume"|"stop"}
                                                          a button on a card or on one of its rows
+                   {"type": "commands"}                  the "?" on the pill: the card of what can be typed
                    {"type": "notification", "id": n, "app", "summary", "body", "urgency", "icon", "actions"}
                                                         from the bar's notification server (notifications.py)
                    {"type": "notice_action", "id": n, "action": "open"}  a chip on a notice
@@ -376,6 +377,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 
+from . import commands as word_list
 from . import (agenda, autopilot, browser, cards, config, conversation, dev, finder, greet, holding, homefix,
                homeundo, hypr, launcher, models, narrate, notes, notifications, outbox, paths, persona, procs,
                providers, recovery_card, rest, routines, running, signin, snapshots, sysmap, version, voice, watch)
@@ -412,7 +414,7 @@ _WHO = re.compile(r"[a-z][a-z0-9_-]{0,23}")   # a helper's name in "asked_by"
 # What a client that may not choose the model or effort is told (AgentD._may_pick).
 MAY_NOT_PICK = "Only the person, or a turn they asked for, can change the model or effort."
 # Messages that are a person's press: something done since a note, so a typed "undo" is no longer about it.
-PRESSES = frozenset({"stop", "cancel", "unqueue", "found_open", "offer", "updates", "local", "open", "details",
+PRESSES = frozenset({"stop", "cancel", "unqueue", "found_open", "offer", "updates", "commands", "local", "open", "details",
                      "press", "card_action", "notice_action", "notice_dismiss", "wheel", "close_window"})
 LEDGER_V = 2
 # The launcher actions whose row says which way they went ("open", "close", "hide", "keep", "start"); the rest name
@@ -824,6 +826,7 @@ class AgentD:
         self._desk_last = self.desk.snapshot()      # what the shell was last told
         self.desk.on_change = self._desk_changed
         self.jobs = jobs if jobs is not None else Jobs()
+        self._command_fills: dict[str, str] = {}     # what each row of the commands card puts in the pill
         # What runs, and closing it: the "running" card, the close words and the x on a window (running.py).
         self.programs = running.Running(getattr(self.launcher, "hypr", None), dev=self.dev, jobs=self.jobs,
                                        turn_unit=lambda: [t._unit for t in list(self.running.values()) if t._unit])
@@ -1470,6 +1473,9 @@ class AgentD:
                 self._background(self._offer(msg.get("turn"), str(msg.get("id"))))
         elif t == "updates":
             self._background(self._updates_card())
+        elif t == "commands":
+            self._tips_saw(*local_keys("commands"))     # the "?" is the word as a button: pressing it is trying it
+            self._background(self._commands_card())
         elif t == "local":
             action = _action(msg)
             # No button makes or shows a recovery key: only words the person typed do, checked above.
@@ -2933,6 +2939,26 @@ class AgentD:
         self.connect_says.proposal_changed(p)
         self._enqueue_all({"type": "proposal", "proposal": p})
 
+    # -- what can be typed (commands.py) --
+
+    async def _commands_card(self):
+        """Make the card from the launcher's words as they are on this computer now, and show it."""
+        busy = self.current is not None     # "why" is a word only while a task runs (_match)
+        card, self._command_fills = await asyncio.to_thread(word_list.card, None, self.dev, None, busy)
+        await self._connect_card(card)
+
+    async def _command_picked(self, row, screen: str = ""):
+        """A row of the card was pressed: its words go in the pill, and nothing runs until the person presses Enter."""
+        words = self._command_fills.get(row) if isinstance(row, str) else None
+        # With no task, "why" opens something only when an app or a project is called that. Else its task has ended: the
+        # row goes dim, or "why" would be asked of the AI.
+        stale = words == "why" and self.current is None \
+            and await asyncio.to_thread(launcher.match, words, None, self.dev) is None
+        if stale:
+            await self._commands_card()
+        elif words:
+            await self.broadcast({"type": "summon", "id": self.signals.summon(screen), "text": words})
+
     # -- what runs, and closing it (running.py) --
 
     async def _running_card(self, refresh: bool = False):
@@ -3040,6 +3066,9 @@ class AgentD:
                 await self._queue_update()
         elif card == running.CARD_ID:
             await self._running_action(row, action)
+        elif card == word_list.CARD_ID:
+            if action == "open":
+                await self._command_picked(row, str(msg.get("screen") or ""))
         else:
             row = row if isinstance(row, str) and row else None
             if not await self.agenda.card_action(card, row, action):
@@ -3633,6 +3662,14 @@ class AgentD:
         if action.kind == "undo":
             self._note_taken = None     # a "redo" from here on is about this undo
         if action.kind == "redo" and mark is not None and await self._note_redo(typed, mark):
+            return
+        if action.kind == "commands":
+            await self._commands_card()
+            text = word_list.SAID
+            await self.event("local", turn=None, action="commands", phase="done", ok=True, text=text)
+            self._log_line({"t": time.time(), "kind": "local", "prompt": typed, "action": action.kind,
+                            "target": action.target, "result": text, "ok": True,
+                            **_local_keys(action, action.kind, via)})
             return
         if action.kind == "running":
             await self._running_card()
