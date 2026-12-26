@@ -183,6 +183,19 @@ ShellRoot {
     }
     Binding { target: deskState; property: "rowZone"; value: root.deskZone }
     HyprCover { desk: deskState; screenName: root.deskScreen }
+
+    // The × on a window that has no close of its own (a terminal), on every screen.
+    CloseButtons {
+        id: closeButtons
+        connected: root.connected
+        onOutgoing: msg => root.write(msg)
+    }
+    // Stand-in windows for the × in a session without Hyprland (the headless test): {"spots": [...]}, as
+    // CloseTargets.targets gives them. Only on a bar started for a test: what an × sends is the person's own press.
+    IpcHandler {
+        target: "closes"
+        function take(spots: string): void { if (root.forTest) closeButtons.take(JSON.parse(spots).spots) }
+    }
     Variants {
         model: Quickshell.screens
         DeskRails {
@@ -312,6 +325,7 @@ ShellRoot {
         deskState.handle(ev)
         if (notifications.item) notifications.item.handle(ev)
         devState.handle(ev)   // only its own "dev" messages
+        closeButtons.handle(ev)   // only its own "close_window" answers
     }
 
     function write(msg) {

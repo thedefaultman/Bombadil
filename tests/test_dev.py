@@ -93,7 +93,8 @@ def test_launcher_forms_name_projects_and_sessions(projects):
     assert launcher.match("shell notes", [], d).tool == "shell"
     a = launcher.match("myapp", [], d)
     assert (a.kind, a.target) == ("project", "myapp")
-    assert launcher.match("what's running?", [], d).kind == "sessions"
+    assert launcher.match("sessions", [], d).kind == "sessions"
+    assert launcher.match("what's running?", [], d).kind == "running"      # the card, which lists them too
     # Not ours: a project that is not there, a sentence, the tool's name alone.
     for text in ("claude nothere", "claude what is this", "claude", "codex", "end", "reviewer"):
         assert launcher.match(text, [], d) is None, text

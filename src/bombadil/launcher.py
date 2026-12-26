@@ -52,6 +52,7 @@ from . import (
     paths,
     recovery,
     remote,
+    running,
     snapshots,
     sysmap,
     version,
@@ -345,8 +346,20 @@ class Action:
 # "end <name>" and "what's running?". Checked before app names: project, then session, then app, and
 # after Bombadil's own words (a model, the brain, Mail, a panel), which no project or session shadows.
 DEV_RE = re.compile(r"(claude|codex|shell) ([^\s]+)(?: ([^\s]+))?")
-SESSIONS_WORDS = {"whats running", "what is running", "sessions", "coding sessions", "list sessions"}
+SESSIONS_WORDS = {"sessions", "coding sessions", "list sessions"}
 END_VERBS = ("end",)
+
+# The "running" card (running.py): every window and every program with no window, with a button to close or stop it.
+RUNNING_WORDS = {"running": ["running", "whats running", "what is running", "programs", "running programs",
+                             "show programs", "show running programs", "background programs", "task manager",
+                             "whats open", "what is open", "whats running in the background",
+                             "what is running in the background"]}
+# "close terminals" closes the idle ones, "close terminal 2" that one, "close window" the one in front. They are
+# the person's words: a turn's process is refused them (agentd).
+TERMINALS_WORDS = ("terminals", "all terminals", "all the terminals", "all my terminals", "my terminals",
+                   "every terminal", "idle terminals", "idle terminal windows", "terminal windows")
+WINDOW_WORDS = ("window", "this window", "that window", "the window")
+CLOSING = ("terminals", "window")      # the action kinds above
 
 
 def _live() -> bool:
@@ -508,12 +521,26 @@ def _picture(t: str, typed: str = "") -> Action | None:
     return None
 
 
+def _close_action(word: str) -> Action | None:
+    """What "close <word>" closes when the word is no app or panel: terminals, one by number, the window."""
+    if word in TERMINALS_WORDS:
+        return Action("terminals", "all", "close", "the terminals")
+    numbered = re.fullmatch(r"(?:terminal|console) (?:number )?#?(\d{1,2})", word)
+    if numbered:
+        return Action("terminals", numbered[1], "close", f"Terminal {numbered[1]}")
+    if word in WINDOW_WORDS:
+        return Action("window", "front", "close", "the window")
+    return None
+
+
 def _fixed_word(t: str) -> bool:
     """Is this text one of Bombadil's own words: a model, the brain's, Tips, Mail, Autopilot, what it holds, what it
     knows, Noticed, messages, the day, a panel? A project or a session named like one never stands in for it ("open
     mail" opens Mail whatever ~/Projects holds); its own form, "claude mail", still names the project."""
-    if any(_lookup(t, table) is not None for table in (MODEL_WORDS, EFFORT_WORDS, MODEL_CARD_WORDS, BRAIN_COMMANDS, TIPS_COMMANDS, AUTOPILOT_COMMANDS,
-                                                       HOLDING_COMMANDS, MEMORY_COMMANDS)):
+    if any(_lookup(t, table) is not None for table in (MODEL_WORDS, EFFORT_WORDS, MODEL_CARD_WORDS, BRAIN_COMMANDS,
+                                                       TIPS_COMMANDS, AUTOPILOT_COMMANDS, HOLDING_COMMANDS,
+                                                       MEMORY_COMMANDS)) \
+            or _lookup(t.replace("'", ""), RUNNING_WORDS) is not None:
         return True
     for verbs in (OPEN_VERBS, CLOSE_VERBS, HIDE_VERBS, ()):
         word = _strip_verb(t, verbs) if verbs else t.removeprefix("the ")
@@ -601,6 +628,9 @@ def match(text: str, app_list: list | None = None, dev_names=None, busy: bool = 
         if cmd in NOT_ASKED and raw.endswith("?"):
             return None   # "restart?" asks, it does not tell
         return Action(cmd)
+    bare = apostrophe.replace("'", "")
+    if bare.isascii() and _lookup(bare, RUNNING_WORDS) and _find_app(t, app_list) is None:
+        return Action("running", title="what is running")
     if dev_names is not None and plain and not _fixed_word(t):
         found = _dev_match(t, dev_names)
         if found is not None:
@@ -650,7 +680,11 @@ def match(text: str, app_list: list | None = None, dev_names=None, busy: bool = 
             continue
         panel = _lookup(word, PANEL_WORDS)
         if panel is not None:
+            if (panel, verb) == ("terminal", "close") and raw.endswith("?"):
+                return None   # "close terminal?" asks, it does not tell: closing has no undo
             return Action("panel", panel, verb, PANEL_TITLES[panel])
+        if verb == "close" and (closing := _close_action(word)) is not None:
+            return None if raw.endswith("?") else closing
         if verb == "open":
             util = _lookup(word, UTILITY_COMMANDS)
             if util in NOT_ASKED and (raw.endswith("?") or t.startswith(("show ", "open "))):
@@ -796,6 +830,8 @@ def entries(app_list: list | None = None, dev_names=None) -> list[dict]:
         out += [{"name": c, "title": words[0].capitalize(), "kind": "command", "words": words[:1]}
                 for c, words in table.items() if c not in NO_COMPLETE]
     out.append({"name": "signin", "title": "Sign in", "kind": "command", "words": ["sign in"]})
+    if _find_app("running", app_list) is None:
+        out.append({"name": "running", "title": "Running", "kind": "command", "words": ["running"]})
     out += [{"name": f"model:{m}", "title": f"Use {title}", "kind": "command", "words": [f"use {m}"]}
             for m, title in MODEL_TITLES.items()]
     out += [{"name": f"effort:{e}", "title": f"{title} effort", "kind": "command", "words": [f"effort {e}"]}
@@ -989,7 +1025,8 @@ class Launcher:
 
     def __init__(self, hyprland: hypr.Hyprland | None = None, snaps: snapshots.Snapshots | None = None,
                  runner=subprocess.run, spawn=subprocess.Popen, desk: Desk | None = None,
-                 sessions: "dev.Dev | None" = None, files: homeundo.HomeUndo | None = None):
+                 sessions: "dev.Dev | None" = None, files: homeundo.HomeUndo | None = None,
+                 running: "running.Running | None" = None):
         self.hypr = hyprland or hypr.Hyprland()
         self.snaps = snaps or snapshots.Snapshots()
         self.files = files      # undo for the user's own files; None leaves them as they are
@@ -997,6 +1034,7 @@ class Launcher:
         self.offer_redo = True      # whether the last "undo" or "redo" changed anything a Redo button could answer
         self.desk_state = desk if desk is not None else Desk().load()
         self.dev = sessions
+        self.running = running      # the windows, and closing them (None: no words that need them)
         self._run = runner
         self._spawn = spawn
         self._drawer: list[str] | None = None   # what the details drawer shows, as its argv
@@ -1014,6 +1052,8 @@ class Launcher:
         if action.kind in ("panel", "app", "mail"):
             verb = {"open": "Opening", "close": "Closing", "hide": "Putting"}[action.verb]
             return f"{verb} {action.title}" + (" away" if action.verb == "hide" else "")
+        if action.kind in CLOSING:
+            return f"Closing {action.title}"
         if action.kind == "model":
             return f"Switching to {action.title or action.target}"
         if action.kind == "effort":
@@ -1067,6 +1107,8 @@ class Launcher:
         if action.kind in ("panel", "app", "mail"):
             verb = {"open": "open", "close": "close", "hide": "put away"}.get(action.verb, action.verb)
             return f"Could not {verb} {action.title or action.target}"
+        if action.kind in CLOSING:
+            return f"Could not close {action.title}"
         if action.kind == "picture":
             return f"Could not draw {action.title}"
         if action.kind == "widget":
@@ -1117,7 +1159,25 @@ class Launcher:
 
     # -- panels and apps --
 
+    def _terminals(self, a: Action) -> tuple[bool, str]:
+        running = self._running_or_raise()
+        done = running.close_terminals() if a.target == "all" else running.close_terminal(int(a.target))
+        return done.ok, done.text
+
+    def _window(self, a: Action) -> tuple[bool, str]:
+        done = self._running_or_raise().close_front()
+        return done.ok, done.text
+
+    def _running_or_raise(self) -> "running.Running":
+        if self.running is None:
+            raise RuntimeError("the windows cannot be read here")
+        return self.running
+
     def _panel(self, a: Action) -> tuple[bool, str]:
+        if a.verb == "close" and a.target == "terminal" and self.running is not None:
+            # "close terminal" closes one; "hide terminal" is what puts the drawer away.
+            done = self.running.close_terminal()
+            return done.ok, done.text
         if a.verb == "close":
             a.verb = "hide"
         out = self.hypr.panel(a.target, show=a.verb == "open")
