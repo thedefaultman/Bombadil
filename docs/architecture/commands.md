@@ -55,7 +55,9 @@ flowchart LR
 
 `bombadil <word>` typed in the pill is a second way in: `launcher.TERMINAL_SPELLINGS` maps the terminal forms to the
 words, so `bombadil remote status` does what `remote status` does. Any other line that starts with `bombadil` goes to
-the AI, except `bombadil help`, which is one of the words for this card.
+the AI, except `bombadil help`, which is one of the words for this card. A spelling with a `?` goes to the AI too,
+unless what it names only answers (`launcher.TERMINAL_ASKED`), and the pill's hint follows the same rule
+(`PillState.exact`).
 
 `remote status` answers with `remote.summary()`: whether remote control is on, never the link or what the session's
 screen says, because the line is logged and can be told to the AI. `remote stop` runs `remote.stop()`.
@@ -69,7 +71,7 @@ screen says, because the line is logged and can be told to the AI. `remote stop`
 | `layout: "words"` | A list drawn as a word and what it does on one line |
 | `card_action` `open` on that card | Puts the row's words in the pill (`summon` with `text`) |
 | `Action("commands")` | The launcher action of the words |
-| `bombadil commands` | The same list, printed |
+| `bombadil commands` | The same list, printed. An app's title is printed on one line with no control characters, and a long one does not widen the column (`commands.SAY_WIDTH`) |
 
 ## Where state lives
 

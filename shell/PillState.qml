@@ -1731,8 +1731,17 @@ QtObject {
             // (A command's name is agentd's own, "showkey"; its words and its title are what a person types.
             // `also`: other spellings that run it, which Tab never completes to, "bombadil remote".)
             const own = e.kind === "command" ? [] : [e.name]
-            for (const w of (e.words || []).concat(own, e.also || [], String(e.title || "").toLowerCase())) {
+            for (const w of (e.words || []).concat(own, String(e.title || "").toLowerCase())) {
                 if (_key(w) === k) return e.title || e.name
+            }
+            for (const w of (e.also || [])) {
+                // A terminal's spelling runs only as it is written, and as a question it is the agent's, unless
+                // what it names only answers (launcher.TERMINAL_ASKED).
+                if (!w.startsWith("bombadil ")) {
+                    if (_key(w) === k) return e.title || e.name
+                } else if (_title(rest) === w && (!asks || ["commands", "remotestatus"].indexOf(e.name) >= 0)) {
+                    return e.title || e.name
+                }
             }
         }
         // "note" alone opens the notes, unless an app has the name (above). Not an entry: nothing to complete.

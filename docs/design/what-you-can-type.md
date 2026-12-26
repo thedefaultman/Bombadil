@@ -70,7 +70,8 @@ final.
 
 **Does `bombadil` work in the pill?** Only for the exact lines above, and `bombadil help`, which is one of the
 words for this card. Any other line that starts with `bombadil` goes to the AI, because `bombadil restart` may
-well mean Bombadil and not the computer.
+well mean Bombadil and not the computer. So does a question such as `bombadil undo?`, except `bombadil commands?`
+and `bombadil remote status?`, which only answer.
 
 **Is `help` this card?** No. `help` and `what can you do` stay the words of the Tips app, which teaches what
 to ask. This card lists words, and one tip teaches the card.

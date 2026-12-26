@@ -169,7 +169,8 @@ REST_TITLES = {"claude": "Claude", "codex": "Codex", "ai": "the AI"}
 COMMANDS_WORDS = {"commands": ["commands", "all commands", "what can i type", "what can i say", "bombadil help"]}
 COMMANDS_TITLE = "All commands"
 # `bombadil <this>` typed in the pill does what the word does. Only these exact spellings: any other line that starts
-# with "bombadil" is for the agent ("bombadil restart" may well mean Bombadil, not the computer).
+# with "bombadil" is for the agent ("bombadil restart" may well mean Bombadil, not the computer). So is a question
+# ("bombadil undo?" asks about undo), unless what it names only answers (TERMINAL_ASKED).
 TERMINAL_SPELLINGS = {
     "remote": "remote", "remote status": "remote status", "remote stop": "remote stop", "undo": "undo",
     "redo": "redo", "stop": "stop", "history": "history", "signin": "sign in",
@@ -179,6 +180,7 @@ TERMINAL_SPELLINGS = {
     **{f"model {name}": f"use {name}" for name in config.CLAUDE_MODELS},
     **{f"effort {level}": f"effort {level}" for level in (config.DEFAULT_EFFORT, *config.EFFORTS)},
 }
+TERMINAL_ASKED = ("commands", "remote status")
 # Checked after app and panel names, so an app you made called "Sound" wins.
 UTILITY_COMMANDS = {
     "wifi": ["wifi", "wi-fi", "wi fi", "network", "networks"],
@@ -659,9 +661,9 @@ def match(text: str, app_list: list | None = None, dev_names=None, busy: bool = 
     if not t:
         return None
     app_list = known_apps() if app_list is None else app_list
-    if t.startswith("bombadil ") and (spelled := TERMINAL_SPELLINGS.get(t.removeprefix("bombadil "))) is not None:
-        # (the "?" goes along: "bombadil remote stop?" asks, as "remote stop?" does)
-        return match(spelled + "?" * raw.endswith("?"), app_list, dev_names, busy, kept, use_words=use_words)
+    if t.startswith("bombadil ") and (spelled := TERMINAL_SPELLINGS.get(t.removeprefix("bombadil "))) is not None \
+            and (spelled in TERMINAL_ASKED or not raw.endswith("?")):
+        return match(spelled, app_list, dev_names, busy, kept, use_words=use_words)
     # A sentence in another script or with signs in it is for the agent, even when one
     # launcher word is in it; only an app's own title (Café, Recipes 🍲) opens here.
     plain = t.isascii()

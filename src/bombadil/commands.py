@@ -20,6 +20,7 @@ TITLE = "What you can type"
 SAID = "Here is what you can type."              # the line above the pill, when the card was asked for in words
 FOOT = "Press a line to put it in the pill. Enter runs it. Scroll for more."
 MAX_YOURS = 30                                  # apps, projects or made words listed by name before "and more"
+SAY_WIDTH = 30                                  # the words' column in a terminal, at its widest
 TAKEN = "A folder or an app of yours has this word."        # a word of Bombadil's that something of theirs took
 TAKEN_YOURS = "Typing this name does something else here."  # a name of theirs that something else answers to
 
@@ -165,8 +166,8 @@ GROUPS: tuple[tuple[str, tuple[Line, ...]], ...] = (
         Line("install", "Puts Bombadil on this computer", _of("install"), live=True),
         Line("recovery key", "Shows it, until you have saved it", _of("showkey"), installed=True),
         Line("new recovery key", "Replaces the disk’s key at once", _of("newkey"), installed=True),
-        Line("hold everything", "Nothing starts by itself", _of("hold", "hold")),
-        Line("resume everything", "Lets it start again", _of("hold", "release")),
+        Line("hold everything", "Routines and upkeep wait", _of("hold", "hold")),
+        Line("resume everything", "Lets them start again", _of("hold", "release")),
     )),
     ("Coding", (
         Line("sessions", "Your coding sessions", _of("sessions")),
@@ -334,11 +335,18 @@ def card(app_list: list | None = None, dev_names=None, live: bool | None = None,
              "foot": FOOT}, fills)
 
 
+def _printable(words: str) -> str:
+    """An app's title is whatever its app.toml says: one line, and nothing a terminal would act on."""
+    return "".join(ch for ch in " ".join(words.split()) if ch.isprintable())
+
+
 def text(app_list: list | None = None, dev_names=None, live: bool | None = None) -> str:
     """The same list for a terminal."""
-    found = groups(app_list, dev_names, live)
-    width = max(len(r["say"]) for _, rows in found for r in rows) + 2
+    found = [(title, [(_printable(r["say"]), _printable(r["does"])) for r in rows])
+             for title, rows in groups(app_list, dev_names, live)]
+    width = min(max(len(say) for _, rows in found for say, _ in rows), SAY_WIDTH) + 2
     out = ["Except for the last group, type these in the pill and press Enter. None of them needs the AI."]
     for title, rows in found:
-        out += ["", title] + [f"  {r['say']:<{width}}{r['does']}" for r in rows]
+        # (a name longer than the column keeps two spaces and does not push every other line out)
+        out += ["", title] + [f"  {say.ljust(max(width, len(say) + 2))}{does}" for say, does in rows]
     return "\n".join(out)

@@ -141,6 +141,12 @@ def test_the_pill_knows_the_words_so_an_ask_never_waits_on_the_ai(bar, home):
     for text in ("?", "commands", "bombadil commands", "what can i type", "bombadil remote"):
         assert bar.call("exact", text) != "", text
     assert bar.call("exact", "bombadil make me an app") == ""
+    # The hint says a line opens here only when Enter does that: a terminal's spelling as it is written, and no
+    # question about one.
+    for text in ("bombadil sign in", "bombadil-undo", "bombadil remotestatus", "bombadil remote?", "bombadil undo?"):
+        assert bar.call("exact", text) == "" and launcher.match(text, []) is None, text
+    for text in ("bombadil remote status?", "bombadil commands?", "Bombadil  Undo"):
+        assert bar.call("exact", text) != "" and launcher.match(text, []) is not None, text
     assert bar.call("completion", "bombadil r") in ("", None)        # Tab never completes to a terminal's spelling
 
 

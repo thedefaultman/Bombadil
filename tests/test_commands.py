@@ -268,6 +268,16 @@ def test_no_line_starts_with_a_bang(home):
     assert not any(r["fill"].startswith("!") for _, group in commands.groups([], dev.Dev()) for r in group)
 
 
+def test_one_odd_app_title_does_not_spoil_the_list_in_a_terminal(home, monkeypatch):
+    title = "Household shopping list and pantry inventory with reminders\nfor the week\x1b[31m"
+    monkeypatch.setattr(launcher, "known_apps", lambda: [apps.App("pantry", home, title)])
+    lines = commands.text(None, dev.Dev(), live=False).split("\n")
+    running = next(line for line in lines if line.startswith("  running "))
+    assert running.index("Windows") == 2 + commands.SAY_WIDTH + 2
+    mine = next(line for line in lines if line.startswith("  household"))
+    assert mine.endswith("for the week[31m  Opens it") and "\x1b" not in mine
+
+
 def test_the_text_for_a_terminal(home):
     text = commands.text([], dev.Dev(), live=False)
     assert text.startswith("Except for the last group, type these in the pill and press Enter.")

@@ -2263,14 +2263,16 @@ def test_the_pill_completes_the_model_and_effort_words():
 # -- the words for the card of commands, and what a terminal calls them --
 
 @pytest.mark.parametrize("text", ["?", " ? ", "commands", "Commands", "all commands", "what can I type?",
-                                  "What can I say", "bombadil help", "bombadil commands"])
+                                  "What can I say", "bombadil help", "bombadil commands", "bombadil commands?"])
 def test_the_words_that_list_every_command(home, text):
     assert launcher.match(text, []).kind == "commands"
 
 
 @pytest.mark.parametrize("text", ["??", "? why", "what commands does git have", "commands for ffmpeg",
                                   "bombadil", "bombadil restart", "bombadil shut down", "bombadil make me an app",
-                                  "bombadil remote stop?", "bombadil is great", "bombadil ask hello"])
+                                  "bombadil remote stop?", "bombadil is great", "bombadil ask hello",
+                                  "bombadil remote?", "bombadil undo?", "bombadil redo?", "bombadil stop?",
+                                  "bombadil signin?", "bombadil provider codex?", "bombadil model opus?"])
 def test_only_those_spellings_are_the_launchers(home, text):
     assert launcher.match(text, []) is None
 
