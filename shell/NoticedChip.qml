@@ -29,8 +29,14 @@ Rectangle {
 
     readonly property bool shown: loop.chipVisible && !quiet
     readonly property bool beside: windowWidth - pillRight - taken - 2 * gap >= implicitWidth
-    // Distance of the chip's bottom edge from the window's bottom edge.
-    readonly property real bottomGap: beside ? edge + (pillHeight - implicitHeight) / 2 : edge + columnHeight + 8
+    // Distance of the chip's bottom edge from the window's bottom edge. Above the pill it rides on the column,
+    // and does not sink while the pointer is on it (a line that fades would slide it out from under the hand).
+    readonly property real atGap: beside ? edge + (pillHeight - implicitHeight) / 2 : edge + columnHeight + 8
+    property real bottomGap: 0
+    function _place() { if (!hover.hovered || beside || !shown || atGap > bottomGap) bottomGap = atGap }
+    onAtGapChanged: _place()
+    onShownChanged: _place()
+    Component.onCompleted: bottomGap = atGap
     // How far above the window's bottom edge the chip reaches when it sits above the pill: the
     // layer must grow to hold it. (Beside the pill it is inside the bar already.)
     readonly property real reach: shown && !beside ? bottomGap + implicitHeight + 12 : 0
@@ -62,7 +68,7 @@ Rectangle {
     HoverHandler {
         id: hover
         cursorShape: Qt.PointingHandCursor
-        onHoveredChanged: chip.loop.hoverChip(chip.screenName, hovered)
+        onHoveredChanged: { chip.loop.hoverChip(chip.screenName, hovered); chip._place() }
     }
     TapHandler {
         gesturePolicy: TapHandler.ReleaseWithinBounds

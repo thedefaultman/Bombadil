@@ -18,7 +18,7 @@ the mark is in [`brand/`](../brand/).
 | --- | --- | --- |
 | Firmware | The maker's own logo, or nothing. Not ours to change. | the machine |
 | Boot loader, live stick | systemd-boot's text menu for three seconds. It has no pictures; the first entry boots by itself. | `iso/efiboot/loader/` |
-| Boot loader, installed | GRUB, hidden unless F4 is tapped at the start; with the disk encrypted it asks for the password on the mark in the ground colour. | `share/grub/bombadil/`, `packaging/bombadil/root/etc/grub.d/000_bombadil_screen`, wired by `bombadil-install` (on `main` the menu is hidden, the disk is encrypted when a password was given, and the password screen is on the mark) |
+| Boot loader, installed | GRUB, hidden unless Esc is tapped or a start before did not work; with the disk encrypted it first asks for the password on the mark in the ground colour. | `share/grub/bombadil/`, `packaging/bombadil/root/etc/grub.d/000_bombadil_screen`, wired by `bombadil-install` (on `main` the menu is hidden, the disk is encrypted when a password was given, and the password screen is on the mark) |
 | Kernel and start-up | An empty console in the ground colour. Nothing is printed unless a start fails; no cursor, no kernel logo, no Hyprland banner. | the kernel parameters in this page, `packaging/bombadil/root/usr/share/bombadil/greetd/config.toml` |
 | The desk | The wallpaper under the cards, the pill and every window. | `share/hypr/bombadil.lua`, `shell/Wallpaper.qml` |
 
@@ -171,7 +171,7 @@ text to the journal (`journalctl -t hyprland`) instead. Nothing is lost; it is n
   disk password. Status: Shipped, on `main`. `grub_theme` in `bombadil-install` puts the picture and the
   Inter font on the EFI partition and `/etc/grub.d/000_bombadil_screen` sets the picture as GRUB's
   background, and `theme.txt` stays unwired, because GRUB applies a theme only when its menu shows,
-  which is never unless F4 is tapped at the start.
+  which is never unless Esc is tapped or a start before did not work.
 - **GRUB's own two lines** on an installed system, `Loading Linux linux ...` and `Loading initial
   ramdisk ...`, would show for a moment after the firmware logo. They are `echo` lines that `grub-mkconfig`'s
   `10_linux` writes into `grub.cfg`, and Arch's grub (2.16) has no switch for them, so no kernel or

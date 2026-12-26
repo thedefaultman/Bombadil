@@ -13,6 +13,8 @@ import Bombadil as Kit
 // goes to a notice's chips (focusNotice), on to its cross and back to the field.
 // The line that says the AI rests (out of plan or paused) is a plain step line: it fades like a
 // finished one, and never turns red.
+// Resting on the line never changes its size. Why a step happens floats above it, so that nothing moves
+// from under the pointer and the bar's window is not resized (BarHeight.qml).
 // A key that changes a level (the sound, the screen's light) borrows the line for a second and a half: the level is drawn
 // over whatever is there, which goes on underneath and is back as it was when the level goes.
 Rectangle {
@@ -53,12 +55,19 @@ Rectangle {
     readonly property bool errored: notice ? notice.tone === "error" : pill.source === "error"
     readonly property color markEdge: notice ? (errored ? Kit.Theme.bad : "transparent") : edge
     property double now: Date.now()
+    property bool _wasAway: true    // at the last tick the pointer was not on the line, its card or its chips
     // The seconds counter only counts while a turn works. Its text is bound to this, and a Text that changes
     // asks the window to be drawn again even when it is hidden, so a number that kept counting behind a
     // setup line made the bar redraw once a second for as long as the machine sat idle.
     readonly property int seconds: pill.mode === "working" ? Math.max(0, Math.floor((now - pill.startedAt) / 1000)) : 0
     readonly property bool hovered: hover.hovered
     readonly property bool narrow: width < 520
+    // The most a running turn's line stands, the reason over it included: the bar keeps this much room while a
+    // turn runs, so that the window stays one height as steps come and go.
+    readonly property real tallest: 20 + Math.ceil(lineMetrics.height) + 2 * Math.ceil(smallMetrics.lineSpacing)
+                                    + 2 * Math.ceil(captionMetrics.height) + 3 * content.spacing
+    FontMetrics { id: smallMetrics; font.family: Kit.Theme.fontFamily; font.pixelSize: Kit.Theme.smallSize }
+    FontMetrics { id: captionMetrics; font.family: Kit.Theme.monoFamily; font.pixelSize: Kit.Theme.captionSize }
 
     // The keyboard on a notice: over its chips from the left, then its cross, whichever of the two rows they are in,
     // and back to the field. When what has it goes, the field has it, and never the chip of the notice that comes next.
@@ -118,7 +127,7 @@ Rectangle {
     border.color: Kit.Theme.border
     opacity: shown ? 1 : 0
     visible: opacity > 0
-    clip: true
+    clip: !why.visible       // (the reason stands above the line)
     Behavior on opacity { NumberAnimation { duration: Kit.Theme.normal } }
     Behavior on implicitHeight { NumberAnimation { duration: Kit.Theme.fast; easing.type: Easing.OutCubic } }
 
@@ -148,9 +157,10 @@ Rectangle {
         onTriggered: {
             bar.now = Date.now()
             if (unread) bar.pill.readNotice(bar.now)
-            // One with a button stays while the mouse is on the line.
+            // What is being read stays while the mouse is on the line. But a flash covers the step under it: once a
+            // step touches the system, the line and its command come back, pointer or not (one with an Undo still waits).
             if (bar.pill.flash && bar.now - bar.pill.flashAt > bar.pill.flashFor
-                    && !(bar.pill.flashUndo !== null && bar.pill.hovers > 0)) bar.pill.flash = ""
+                    && (bar.pill.hovers === 0 || (bar.pill.risk !== "" && bar.pill.flashUndo === null))) bar.pill.flash = ""
             // The line shows on every screen; hovering it on any of them keeps it. A line that stays until
             // the next prompt (a turn that changed something, with Undo) gives way when a notice waits:
             // that is the one place the news and the warnings can be seen, and typing "undo" still works.
@@ -158,8 +168,12 @@ Rectangle {
             // A line that waits for its answer ("Looking for updates") holds nothing back for longer than 15 s.
             const waiting = bar.pill.notices.length > 0
                           || (!bar.pill.ready && !bar.pill.resting && bar.pill.setupLine !== "")
-            const read = bar.pill.hovers === 0
+            // Away for two ticks in a row: a hand crossing to the chips or the card beside the line takes nothing
+            // with it.
+            const away = bar.pill.hovers === 0
+            const read = away && bar._wasAway
                        && bar.now - bar.pill.lineAt > (waiting ? Math.min(bar.pill.fadeAfter, 15000) : bar.pill.fadeAfter)
+            bar._wasAway = away
             if (done && read && (!bar.pill.sticky || bar.pill.notices.length > 0)) {
                 if (bar.pill.pictureStays) bar.pill.lineRead = true
                 else bar.pill.fade()
@@ -336,14 +350,14 @@ Rectangle {
             maximumLineCount: 1
         }
 
-        // Why this step happens: the agent's own sentence from just before it acted. Quiet, and
-        // there when you rest the mouse on the line; a step that touches the system always shows it,
-        // because that is the one you would want it for while Esc is still in reach.
+        // Why this step happens: the agent's own sentence from just before it acted. A step that touches the
+        // system always shows it, because that is the one you would want it for while Esc is still in reach;
+        // the others show it above the line while the mouse rests there (below).
         Text {
             objectName: "because"
             Layout.fillWidth: true
             visible: bar.pill.mode === "working" && bar.pill.flash === "" && bar.pill.because !== ""
-                     && (bar.hovered || bar.pill.risk !== "")
+                     && bar.pill.risk !== ""
             text: bar.pill.because
             font.family: Kit.Theme.fontFamily
             color: Kit.Theme.muted
@@ -485,6 +499,37 @@ Rectangle {
                     }
                 }
             }
+        }
+    }
+
+    // The quiet steps' reason, while the pointer rests on the line: above it, so that the line keeps its size.
+    Rectangle {
+        id: why
+        objectName: "whyCard"
+        visible: bar.hovered && bar.pill.mode === "working" && bar.pill.flash === "" && bar.pill.why !== ""
+                 && bar.pill.risk === "" && !bar.levelTop
+        x: 8
+        y: -height - 6
+        width: Math.min(bar.width - 16, whyText.implicitWidth + 28)
+        height: whyText.height + 14
+        radius: Kit.Theme.radius
+        color: Kit.Theme.glassCard
+        border.width: 1
+        border.color: Kit.Theme.border
+        Text {
+            id: whyText
+            objectName: "whyText"
+            x: 14
+            y: 7
+            width: parent.width - 28
+            text: bar.pill.why
+            font.family: Kit.Theme.fontFamily
+            color: Kit.Theme.muted
+            font.pixelSize: Kit.Theme.smallSize
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            maximumLineCount: 2
+            elide: Text.ElideRight
         }
     }
 

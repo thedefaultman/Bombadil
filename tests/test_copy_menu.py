@@ -724,7 +724,8 @@ def test_the_bar_takes_the_right_click_anywhere_it_takes_presses(home):
     text = code(SHELL / "shell.qml")
     mask = text[text.index("mask: Region {"):]
     assert "Region { item: pointerMenu.visible ? pointerMenu : null }" in mask[:mask.index("}\n\n") + 2 or None]
-    assert re.search(r"implicitHeight: Math\.max\([^\n]*pointerMenu\.reach\)", text), "the window holds the menu"
+    assert re.search(r"wanted: Math\.max\([^)]*pointerMenu\.reach\)", text), "the window holds the menu"
+    assert "implicitHeight: barHeight.value" in text
     assert re.search(r"z: 90\s+acceptedButtons: Qt\.RightButton", text)
     assert re.search(r"acceptedDevices: PointerDevice\.TouchScreen\s+onLongPressed: win\.menuAt", text)
     assert "pointerMenu.close()" in text, "letting go of the keyboard closes it"

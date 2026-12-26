@@ -12,6 +12,18 @@ RowLayout {
     visible: pill.setupActions.length > 0 && (pill.mode === "setup" || pill.mode === "resting") && !pill.noticeShown   // a warning over the line hides its chips
     spacing: 8
 
+    // The pointer on the chips holds the line above them, and so themselves: they do not leave from under a hand
+    // that has come to press one. Counted once, and let go the moment they hide (a hidden item gets no hover-out).
+    property bool held: false
+    function hold(on) {
+        if (on === held) return
+        held = on
+        pill.hovers = Math.max(0, pill.hovers + (on ? 1 : -1))
+    }
+    onVisibleChanged: if (!visible) hold(false)
+    Component.onDestruction: hold(false)
+    HoverHandler { onHoveredChanged: chips.hold(hovered) }
+
     Repeater {
         model: chips.pill.setupActions
         Rectangle {
