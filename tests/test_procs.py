@@ -451,3 +451,20 @@ def test_an_installer_in_its_own_session_is_told_apart_from_one_run_elsewhere():
     assert procs.in_install_session({701}, table) and procs.in_install_session({800, 701}, table)
     assert not procs.in_install_session({800}, table) and not procs.in_install_session({901}, table)
     assert not procs.in_install_session(set(), table) and not procs.in_install_session({999}, table)
+
+
+@pytest.mark.parametrize("comm, argv, runs", [
+    ("pacman", ["pacman", "-S", "x"], True),
+    ("sudo", ["sudo", "-E", "pacman", "-Syu"], True),
+    ("bash", ["bash", "/usr/bin/pacstrap", "/mnt", "base"], True),
+    ("bash", ["/bin/bash", "/usr/bin/bombadil-install"], True),
+    ("sudo", ["sudo", "bombadil-install"], True),
+    # Programs that only name one: ending a session with a manual page or an editor open ends no install.
+    ("man", ["man", "pacman"], False),
+    ("nano", ["nano", "packaging/bombadil/root/usr/bin/bombadil-install"], False),
+    ("less", ["less", "/usr/bin/bombadil-install"], False),
+    ("git", ["git", "log", "bombadil-install"], False),
+    ("bash", ["bash"], False),
+])
+def test_only_an_install_itself_keeps_a_unit_from_being_stopped(comm, argv, runs):
+    assert procs.runs_install(procs.Proc(10, 1, 1000, 5, comm, "\0".join(argv))) is runs

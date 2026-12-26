@@ -164,7 +164,7 @@ rest, and `sessions` still opens that list. An app of yours with one of these na
 - A window that should ask before it closes: `Running._question`.
 - A window that should carry an ×, or should not: `CloseTargets.wanted`. Check first that nothing of the window's own is
   in its top right 40 px.
-- A program that must never be stopped: `_protected` (with `_HELPERS` and `_INSTALLERS`).
+- A program that must never be stopped: `_protected` (with `_HELPERS` and `procs.INSTALLERS`).
 
 ## An install is never cut off halfway
 
@@ -178,7 +178,8 @@ pacman may have replaced half of the system's files. So each way of ending one e
 | Stop (Esc, the Stop chip, `stop`) on a turn | pacman finishes its package, and a `bombadil-install` that is writing runs to its end, before the rest of the turn is stopped ([agentd](agentd.md)). |
 | The × on a job on the desk, or Autopilot stopping a job | `<title> has an install running, so I have not stopped it: that would leave it half done.` (`Jobs.stop`) |
 | `end <name>` | The same for a coding session (`Dev.end`). |
-| Esc in the pill, or anything else that opens the details drawer, over the installer | The drawer is slid away over it and not closed: `The installer is still running. Type install to see it again.` |
+| Esc in the pill over the installer's drawer | The drawer is slid away and not closed: `The installer is still open. Type install to see it again.` |
+| Anything else that opens the details drawer while the installer is in it | It opens beside the installer, which stays. A second click on Details slides both away. |
 | `install` typed again | The installer's window is brought forward, or opened again when it was closed. Never a second install. |
 | Super+Q, Alt+F4, or a terminal that crashes, on the installer | Only the window goes: the run is in a `tmux` session of its own ([ISO and install](iso-and-install.md#the-run-outlives-its-window)). |
 | Ctrl+C, Ctrl+Z, Ctrl+\ in the installer | Nothing, from just after the confirmation. |

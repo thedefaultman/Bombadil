@@ -2099,6 +2099,35 @@ def test_a_run_that_fails_stays_to_be_read(staged):
     eventually(lambda: not staged.held())
 
 
+def test_a_second_run_with_arguments_says_they_were_not_used(staged):
+    first = staged.run()
+    first.shows("copying")
+    first.close()
+    again = staged.run("/dev/other")
+    again.shows("was not used. Press Enter to see it.")
+    again.type(b"\r")
+    again.shows("copying")
+    (staged.dir / "go").touch()
+    eventually(lambda: "copied" in staged.steps())
+    assert staged.steps().count("copied") == 1
+
+
+@pytest.mark.skipif(not shutil.which("infocmp"), reason="infocmp is not installed")
+def test_a_terminal_tmux_does_not_know_installs_where_it_is(staged):
+    (staged.dir / "go").touch()
+    staged.run("/dev/fake", TERM="no-such-terminal")
+    eventually(lambda: "copied" in staged.steps())
+    assert not staged.held()
+
+
+def test_a_run_the_keyboard_is_not_with_is_not_stopped_for_the_keys(staged):
+    (staged.dir / "go").touch()
+    # `timeout` puts what it runs in a group of its own: stty from there would stop it where it stands.
+    staged.terminals.append(Terminal(["bash", "-c", 'timeout 30 bash "$0" /dev/fake --yes; true', str(staged.script)],
+                                     staged.env))
+    eventually(lambda: "copied" in staged.steps())
+
+
 @pytest.mark.parametrize("args, held", [
     ([], True),
     (["/dev/fake"], True),
@@ -2106,7 +2135,7 @@ def test_a_run_that_fails_stays_to_be_read(staged):
     (["--plan", "plan.json"], False),
 ])
 def test_only_a_run_somebody_started_moves_into_a_session(staged, tmp_path, args, held):
-    shim(tmp_path / "bin", "tmux", 'printf "%s\\n" "$@" >"$T/tmux-args"')
+    shim(tmp_path / "bin", "tmux", '[[ "$3" != has-session ]] || exit 1\nprintf "%s\\n" "$@" >"$T/tmux-args"')
     (staged.dir / "go").touch()
     terminal = staged.run(*args, PATH=f"{tmp_path / 'bin'}:/usr/bin:/bin")
     asked = staged.dir / "tmux-args"

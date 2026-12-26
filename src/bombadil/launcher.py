@@ -335,7 +335,7 @@ DETAILS_CLASS = "bombadil-details"
 # closed while it runs (close_details).
 INSTALL_ARGV = ["sudo", "bombadil-install"]
 # Said when the drawer is put away over an install, and when a word would end one (agentd).
-INSTALL_GOES_ON = "The installer is still running. Type install to see it again."
+INSTALL_GOES_ON = "The installer is still open. Type install to see it again."
 STILL_INSTALLING = "Bombadil is still being installed. Try this when it has finished."
 # The widget's name. Not a command table entry: an app of the person's own called Noticed must win, and the
 # loop service (not the launcher) does what it says.
@@ -2188,7 +2188,7 @@ class Launcher:
         if running and not closed:
             return False, "An install is already running, so I have not started another."
         self.details(list(INSTALL_ARGV))
-        return True, "Opened the running installer again." if closed else "Opened the installer."
+        return True, "Opened the installer again." if closed else "Opened the installer."
 
     def _remote(self, _a: Action) -> tuple[bool, str]:
         """Remote control: a Claude Code session on this computer that claude.ai/code steers (bombadil remote)."""

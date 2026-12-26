@@ -91,10 +91,16 @@ may_sleep() {
 held_session() {  # held_session ARGS...: moves this run into the session, or returns when it cannot
   [[ -z "${BOMBADIL_INSTALL_HELD:-}" && -t 0 && -t 1 && "${TERM:-dumb}" != dumb ]] || return 0
   command -v tmux >/dev/null || return 0
+  # tmux gives up on a terminal it has no description of, and nothing would be asked at all.
+  ! command -v infocmp >/dev/null || infocmp "$TERM" >/dev/null 2>&1 || return 0
   local a
   for a; do
     case "$a" in --yes|--plan|--password-fd|-h|--help) return 0 ;; esac
   done
+  # One install at a time: the session that is open is shown, and it cannot take what this run was given.
+  if (($#)) && tmux -L installer has-session -t =install 2>/dev/null; then
+    read -r -p "An install is already open, so what you gave after bombadil-install was not used. Press Enter to see it. " _ || true
+  fi
   # No status line and no prefix key, so it looks and types as the terminal did; its lines stay in foot's scrollback.
   exec tmux -u -L installer -f /dev/null \
     set -g status off \; set -g prefix None \; set -g prefix2 None \; set -g history-limit 50000 \; \
@@ -109,10 +115,19 @@ held_end() {
   (( rc == 0 && guided_run )) || read -r -p "Press Enter to close this. " _ || true
 }
 
+# Is the keyboard with this run? stty from any other (`timeout`, `&`) would stop the run where it stands (SIGTTOU).
+keyboard_is_ours() {
+  [[ -t 0 ]] || return 1
+  local me=$BASHPID stat pgrp foreground
+  stat=$(<"/proc/$me/stat")
+  read -r _ _ pgrp _ _ foreground _ <<<"${stat##*) }"
+  [[ "$pgrp" == "$foreground" ]]
+}
+
 # From the first write to the end, Ctrl+C, Ctrl+Z and Ctrl+\ do nothing. The terminal stops sending the signals:
 # ignoring them here would not be enough, since pacman takes them itself.
-hold_keys() { [[ ! -t 0 ]] || stty -isig 2>/dev/null || true; }
-give_keys() { [[ ! -t 0 ]] || stty isig 2>/dev/null || true; }
+hold_keys() { ! keyboard_is_ours || stty -isig 2>/dev/null || true; }
+give_keys() { ! keyboard_is_ours || stty isig 2>/dev/null || true; }
 
 parse_args() {
   plan_file=""; disk_arg=""; mode_arg=""; yes=0; pw_fd=""
@@ -1178,6 +1193,7 @@ ask_new_password() {
 guided() {
   local lines count pick n path _offered bombadil encrypted what zone default_zone zone_source host model seed answer enc why
   say "Bombadil installer"
+  [[ -z "${BOMBADIL_INSTALL_HELD:-}" ]] || say "Ctrl+C gives up. Closing this window only hides the installer."
   say ""
   say "These are the disks in this computer:"
   lines=$(PYTHONPATH="$SRC_LIB" python3 -m bombadil.installplan --disks --stick "$(stick_disk)") || die "could not look at the disks"

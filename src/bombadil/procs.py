@@ -148,17 +148,27 @@ def has_install(pids, table: dict[int, Proc]) -> bool:
 def units_installing(*units: str) -> bool:
     """Is an install running in any of these units? Stopping one would end it halfway."""
     table = all_procs()
-    return has_install(in_units(table, *units), table)
+    return any(runs_install(table[pid]) for pid in in_units(table, *units) if pid in table)
 
 
-def _runs_bombadil_install(p: Proc) -> bool:
-    """Is this bombadil-install itself, and not a program that only names it (`less bombadil-install`)?"""
+def _program(p: Proc) -> str:
+    """The name of what this process runs, past `sudo`, `env` and a shell that runs it."""
     argv = [a for a in p.cmdline.split("\0") if a]
     while argv and os.path.basename(argv[0]) in ("sudo", "env", *SHELLS):
         argv = argv[1:]
         while argv and argv[0].startswith("-"):
             argv = argv[1:]
-    return bool(argv) and os.path.basename(argv[0]) == "bombadil-install"
+    return os.path.basename(argv[0]) if argv else ""
+
+
+def runs_install(p: Proc) -> bool:
+    """Is this an install itself, and not a program that only names one (`man pacman`, `nano bombadil-install`)?"""
+    return p.comm == "pacman" or _program(p) in INSTALLERS
+
+
+def _runs_bombadil_install(p: Proc) -> bool:
+    """Is this bombadil-install itself, and not a program that only names it (`less bombadil-install`)?"""
+    return _program(p) == "bombadil-install"
 
 
 def system_installers(table: dict[int, Proc]) -> list[Proc]:
