@@ -46,9 +46,10 @@ AppWindow {
     function leave() {
         if (backend.draft)
             backend.closeDraft()
-        else if (win.setupOpen && !backend.noAccount)
+        else if (win.setupOpen && !backend.noAccount) {
             win.setupOpen = false
-        else
+            backend.forgetAsk()
+        } else
             backend.closeMail()
         list.view.forceActiveFocus()
     }
@@ -56,6 +57,11 @@ AppWindow {
     Connections {
         target: backend
         function onShowRequested() { App.show() }
+        function onProviderAsked() { win.setupOpen = true }
+        function onPasswordWanted() {                          // the row behind has Thunderbird's window
+            win.setupOpen = false
+            list.view.forceActiveFocus()                       // not left in a field nobody can see
+        }
     }
 
     Keys.onShortcutOverride: event => {
@@ -137,7 +143,10 @@ AppWindow {
         inPlace: !backend.noAccount
         Layout.fillWidth: true
         Layout.fillHeight: true
-        onClosed: win.setupOpen = false
+        onClosed: {
+            win.setupOpen = false
+            backend.forgetAsk()
+        }
     }
 
     // Below 900 px the left column is a few lines over the list: the views and the accounts as tabs that wrap onto a
@@ -189,6 +198,17 @@ AppWindow {
                     visible: !!modelData.web
                     text: "Open"
                     onClicked: backend.openWeb(modelData.web.url)
+                }
+                LinkButton {
+                    visible: !!modelData.signin
+                    text: "Open the sign-in page again"
+                    icon: ""
+                    onClicked: backend.repairAccount(modelData.account)
+                }
+                BrokenActions {
+                    visible: !!modelData.broken
+                    onRepair: backend.repairAccount(modelData.account)
+                    onRemove: backend.removeAccount(modelData.account)
                 }
                 LinkButton {
                     visible: !!modelData.engine

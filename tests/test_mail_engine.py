@@ -622,6 +622,16 @@ def test_seeding_the_same_address_twice_changes_nothing_and_another_id_for_it_re
     assert not (profile / "ImapMail" / "imap.gmail.com-2").exists(), "the replaced account's mail goes with it"
 
 
+def test_what_an_address_was_set_up_with_can_be_asked_until_it_is_forgotten(make, world):
+    tb = make()
+    assert tb.seeded_provider("maya@corp.example") is None
+    tb.seed_account(row(1, "maya@corp.example"), accts.GOOGLE)
+    assert tb.seeded_provider(" Maya@Corp.Example ") == "google"
+    assert tb.seeded_provider("jo@corp.example") is None
+    tb.forget_account(row(1, "maya@corp.example"))
+    assert tb.seeded_provider("maya@corp.example") is None
+
+
 def test_the_generic_provider_is_made_for_the_domain_even_when_handed_over_as_a_template(make, world):
     make().seed_account(row(1, "lee@Mail.School.Example"), accts.IMAP)
     text = user_js(world / "profile")

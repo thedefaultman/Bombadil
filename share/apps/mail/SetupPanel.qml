@@ -3,14 +3,17 @@ import QtQuick.Layouts
 import Bombadil
 
 // Before there is an account to read: one field for the person's email address. When the service has found where to
-// sign in it says so in its own words, and Thunderbird's window (which does the signing in) is brought up on request
-// and put away again with Done. A sign-in that is wrong or given up on is never a dead end: "Use a different address"
-// takes that account away, and an account being added to others has its field beside the one still signing in.
+// sign in it says so in its own words: Google's and Microsoft's page opens in the browser, and can be opened again,
+// and Thunderbird's window (which asks for a password) is brought up on request and put away again with Done. A
+// sign-in that is wrong or given up on is never a dead end: "Use a different address" takes that account away, and
+// an account being added to others has its field beside the one still signing in. When nothing says who handles an
+// address's mail, the person is asked: the field keeps the address and the providers are one press away.
 Item {
     id: root
 
     property bool inPlace: false        // opened from "Add an account", so there is a way back
     readonly property bool signing: !!backend.signingIn
+    property string asked: ""           // the address the question "who handles it" is about
     onSigningChanged: {
         if (!signing && visible) {      // given up on: a different address is wanted, so the old one is not kept
             address.text = ""
@@ -19,6 +22,18 @@ Item {
     }
 
     signal closed()
+
+    Connections {
+        target: backend
+        function onSetupChanged() {
+            if (backend.askProvider === root.asked)
+                return
+            root.asked = backend.askProvider
+            if (root.asked !== "")
+                address.text = root.asked
+        }
+        function onAccountAdded() { address.text = "" }
+    }
 
     // The card is as big as what is in it, in the middle of the window.
     Rectangle {
@@ -82,6 +97,11 @@ Item {
                     : "Finish signing in in the browser window that opened."
                 wrapMode: Text.Wrap
                 color: Theme.muted
+            }
+            QuietButton {
+                objectName: "signinAgain"
+                text: "Open the sign-in page again"
+                onClicked: backend.repairAccount(backend.signingIn.id)
             }
             RowLayout {
                 spacing: 8
@@ -167,6 +187,43 @@ Item {
                 wrapMode: Text.Wrap
                 font.pixelSize: Theme.smallSize
                 color: Theme.badInk
+            }
+            PlainText {
+                objectName: "looking"
+                visible: backend.adding
+                Layout.fillWidth: true
+                text: "Finding where your mail is kept. This can take a few seconds."
+                wrapMode: Text.Wrap
+                font.pixelSize: Theme.smallSize
+                color: Theme.muted
+            }
+            ColumnLayout {
+                objectName: "providerChoices"
+                // (a corrected address is a new question: Add asks it)
+                visible: backend.askProvider !== "" && !backend.adding && address.text.trim() === backend.askProvider
+                Layout.fillWidth: true
+                spacing: 6
+                PlainText {
+                    Layout.fillWidth: true
+                    text: "Who handles the mail for " + backend.askProvider.split("@").pop() + "?"
+                    wrapMode: Text.Wrap
+                    font.pixelSize: Theme.smallSize
+                    color: Theme.muted
+                }
+                Flow {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    Repeater {
+                        model: [{ key: "google", name: "Google" }, { key: "microsoft", name: "Microsoft" },
+                                { key: "icloud", name: "iCloud" }, { key: "imap", name: "Another server" }]
+                        delegate: QuietButton {
+                            required property var modelData
+                            objectName: "choose-" + modelData.key
+                            text: modelData.name
+                            onClicked: backend.addAccount(backend.askProvider, modelData.key)
+                        }
+                    }
+                }
             }
         }
     }

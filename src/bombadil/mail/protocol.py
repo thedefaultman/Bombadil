@@ -27,9 +27,10 @@ REFUSED = "refused"
 TOO_BIG = "too_big"
 ENGINE_ERROR = "engine_error"
 UNKNOWN_OUTCOME = "unknown_outcome"    # a send that may or may not have happened
+NO_SERVER = "no_server"                # nothing says where an address's mail is kept: the person can say who
 INTERNAL = "internal"                  # a bug here: nothing is known to have happened
 CODES = (ENGINE_DOWN, NO_ACCOUNT, NOT_FOUND, BAD_REQUEST, CHANGED, REFUSED, TOO_BIG, ENGINE_ERROR,
-         UNKNOWN_OUTCOME, INTERNAL)
+         UNKNOWN_OUTCOME, NO_SERVER, INTERNAL)
 
 FOLDERS = ("inbox", "sent", "drafts", "archive", "trash", "other")
 

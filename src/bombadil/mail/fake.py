@@ -504,6 +504,7 @@ class FakeProcess:
     def __init__(self, engine: FakeEngine | None = None):
         self.engine = engine
         self.calls: list[tuple] = []
+        self.seeded: dict[str, str] = {}       # address -> provider, as the profile's registry keeps it
         self.unavailable: str | None = None    # a reason makes available() say no
         self.fail_start: Exception | None = None
         self.staged = False
@@ -517,13 +518,18 @@ class FakeProcess:
 
     def seed_account(self, account: dict, provider) -> None:
         self.calls.append(("seed_account", account["email"], provider.key))
+        self.seeded[account["email"]] = provider.key
         if self.engine is not None:
             self.engine.add_account(account["email"], provider.key)
 
     def forget_account(self, account: dict) -> None:
         self.calls.append(("forget_account", account["email"]))
+        self.seeded.pop(account["email"], None)
         if self.engine is not None:
             self.engine.drop_account(account["email"])
+
+    def seeded_provider(self, email: str) -> str | None:
+        return self.seeded.get(email)
 
     def start(self) -> None:
         self.calls.append(("start",))

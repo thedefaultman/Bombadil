@@ -40,7 +40,8 @@ FocusScope {
         }
     }
 
-    Keys.onReturnPressed: root.clicked()
-    Keys.onEnterPressed: root.clicked()
-    Keys.onSpacePressed: root.clicked()
+    // (a key that is held down presses once)
+    Keys.onReturnPressed: event => { if (!event.isAutoRepeat) root.clicked() }
+    Keys.onEnterPressed: event => { if (!event.isAutoRepeat) root.clicked() }
+    Keys.onSpacePressed: event => { if (!event.isAutoRepeat) root.clicked() }
 }

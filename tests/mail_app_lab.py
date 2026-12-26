@@ -244,14 +244,21 @@ class Lab:
             await self.agentd.start()
 
     @staticmethod
-    def _resolve(domain: str) -> list[str]:
-        """No nameserver is asked. The one made-up domain that is hosted by Google says so, as its MX would; any
-        other has no mail server that can be found."""
+    def _resolve(domain: str) -> list[str] | None:
+        """No nameserver is asked. The one made-up domain that is hosted by Google says so, as its MX would; one
+        is where the DNS does not answer; any other has mail servers of its own."""
+        if domain == "silent.example":
+            return None
         return ["aspmx.l.google.com"] if domain == "workspace.example" else []
+
+    @staticmethod
+    def _host_exists(host: str) -> bool:
+        return not host.endswith(".nowhere.example")
 
     async def _start_service(self, first: bool = False):
         accounts = self.engine.account_rows() if first and self.samples else []
         self.service = Service(engine=self.engine, process=self.process, resolver=self._resolve,
+                               host_exists=self._host_exists,
                                in_turn=lambda pid: self.agent_turn, initial_accounts=accounts)
         self.task = asyncio.ensure_future(self.service.serve())
         end = time.monotonic() + 8

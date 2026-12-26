@@ -87,7 +87,7 @@ Client -> daemon:  {"type": "prompt", "text": "..."}   a turn, or a launcher wor
                                                         everyone with {"type": "memory", ..., "ok": bool}
                    {"type": "holding", "card"?: "memory"}  a click on the dot at rest, or See on a chip: the
                                                         holding card, or the card of what is known
-                   {"type": "mail-tool", "id": s, "turn": n, "op": "search"|"read"|"draft"|"mark"|"show",
+                   {"type": "mail-tool", "id": s, "turn": n, "op": "search"|"read"|"draft"|"mark"|"show"|"add"|"fix",
                     ...}                                the os-mcp mail tools; answered with mail-result
                    {"type": "press", "kind": "mail", "id": draft, "fingerprint": fp, "again"?: true}
                                                         the person's press on a Send button; answered
@@ -448,6 +448,7 @@ CANNOT_WRITE = frozenset({"Read", "NotebookRead", "Grep", "Glob", "LS", "WebFetc
         "screenshot", "remember", "forget", "unfinished", "finished", "holding", "show_card", "system_map",
         "show_panel", "hide_panel", "desk", "asks", "list_snapshots", "snapshot", "notify", "list_apps",
         "app_guide", "app_status", "app_template", "mail_search", "mail_read", "mail_mark", "mail_draft", "mail_show",
+        "mail_add", "mail_fix",
         "messages_unread", "message_thread", "tasks_waiting", "calendar", "connections", "propose", "browser_open",
         "browser_look", "browser_click", "browser_type", "browser_key", "browser_scroll", "browser_read",
         "browser_hand_over", "later"))
@@ -2720,12 +2721,17 @@ class AgentD:
         # The raw prompt, as in the desk's gate: the turn's own has notes in front. A coding session's
         # turn has no typed words, so every address in its drafts is one nobody typed; and what was put in
         # front of the person's own words (the screen, a session's request) is not theirs either.
-        typed = mail_tools.typed_words(self.turn_prompt or "")
+        op = str(msg.get("op", ""))
+        # An account is added only for words that are the person's: an app's own ask is not (`_typed_here`), and a
+        # turn that nobody typed (an app's, a helper's, a routine's) is held to that as one that read a page is.
+        typed = self._typed_here() if op in ("add", "fix") else mail_tools.typed_words(self.turn_prompt or "")
+        nobody = self.turn_prompt is None or _app_of(self.turn_prompt) is not None
 
         def alive() -> bool:
             return self.current == turn and not self.stopping
         try:
-            ok, text = await self.mail.call(turn, str(msg.get("op", "")), msg, typed, alive, self.session_id)
+            ok, text = await self.mail.call(turn, op, msg, typed, alive, self.session_id,
+                                            outside=self._tainted(turn) or (op in ("add", "fix") and nobody))
         except Exception as e:  # noqa: BLE001 - a tool call is always answered
             print(f"agentd: mail-tool: {type(e).__name__}: {e}", file=sys.stderr)
             return result(False, f"Mail failed: {launcher._reason(e)}")

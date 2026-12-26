@@ -616,6 +616,85 @@ def test_a_sign_in_that_goes_wrong_has_a_way_out_and_never_hides_the_field(home)
     assert out["after"] == {"block": False, "field": True, "texts": False}
 
 
+def test_a_domain_that_cannot_be_looked_up_asks_who_handles_its_mail(home):
+    out = drive(home, """
+        wait_until(lambda: has("Your email address"), 10, "the first-run field")
+        click(find("addressField"))
+        type_text("priya@silent.example")
+        click(find("addButton"))
+        wait_until(lambda: shown("providerChoices"), 10, "the question")
+        out["asked"] = texts()
+        out["field"] = find("addressField").property("text")
+        out["another"] = shown("choose-imap")
+        find("addressField").setProperty("text", "priya@silent.example.org")     # a typo put right
+        spin(100)
+        out["corrected"] = shown("providerChoices")
+        find("addressField").setProperty("text", "priya@silent.example")
+        wait_until(lambda: shown("choose-google"), 5, "the question again")
+        click(find("choose-google"))
+        wait_until(lambda: shown("signinBlock"), 10, "the sign-in")
+        spin(200)
+        out["again"] = shown("signinAgain")
+        out["choices"] = shown("providerChoices")
+    """, samples=False)
+    assert any("did not answer" in t for t in out["asked"])
+    assert "Who handles the mail for silent.example?" in out["asked"]
+    assert out["field"] == "priya@silent.example" and out["again"] is True and out["choices"] is False
+    assert out["another"] is True and out["corrected"] is False       # a changed address is a new question
+
+
+def test_an_account_that_does_not_work_has_try_again_and_a_remove_that_takes_two_presses(home):
+    out = drive(home, """
+        wait_until(lambda: has("Priya Shah"), 10, "the list")
+        out["before"] = shown("repairAccount")
+        acct = backend.accounts[0]
+        out["accounts"] = len(backend.accounts)
+        lb.engine.set_state(acct["email"], "error", "The sign-in may not have worked.")
+        wait_until(lambda: shown("repairAccount"), 10, "the way out")
+        out["remove"] = shown("removeAccount")
+        click(find("removeAccount", visible=True))
+        click(find("removeAccount", visible=True))                  # a double click only asks
+        spin(700)
+        out["confirm"] = has("Press again to remove it")
+        out["still"] = len(backend.accounts)
+        click(find("removeAccount", visible=True))
+        wait_until(lambda: len(backend.accounts) == out["accounts"] - 1, 10, "the account to go")
+    """)
+    assert out["before"] is False and out["remove"] is True and out["confirm"] is True
+    assert out["still"] == out["accounts"]
+
+
+def test_an_account_waiting_to_sign_in_keeps_its_link_in_the_column_when_others_work(home):
+    out = drive(home, """
+        wait_until(lambda: has("Priya Shah"), 10, "the list")
+        out["before"] = shown("sideSignin")
+        acct = backend.accounts[0]
+        lb.engine.set_state(acct["email"], "signin")
+        wait_until(lambda: shown("sideSignin"), 10, "the way back to the sign-in")
+        seeded = lambda: [c for c in lb.process.calls if c[0] == "seed_account" and c[1] == acct["email"]]
+        had = len(seeded())
+        click(find("sideSignin", visible=True))
+        wait_until(lambda: len(seeded()) > had, 10, "the account to be set up again")
+        out["others"] = [a["state"] for a in backend.accounts[1:]]
+    """)
+    assert out["before"] is False and "ok" in out["others"]       # another account works, and the link is there
+
+
+def test_adding_a_password_account_leaves_the_panel_and_the_keyboard_with_the_list(home):
+    out = drive(home, """
+        wait_until(lambda: has("Priya Shah"), 10, "the list")
+        click(find("addAccount"))
+        wait_until(lambda: shown("addressField"), 8, "the field")
+        click(find("addressField"))
+        type_text("maya@icloud.com")
+        click(find("addButton"))
+        wait_until(lambda: not shown("addressField"), 10, "the panel to close")
+        spin(300)
+        out["focus_hidden"] = bool(win.activeFocusItem()) and not win.activeFocusItem().isVisible()
+    """)
+    assert out["focus_hidden"] is False
+
+
 def test_an_account_still_fetching_says_what_it_waits_for_in_the_left_column(home):
     out = drive(home, """
         wait_until(lambda: has("Your email address"), 10, "the first-run field")

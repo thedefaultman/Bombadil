@@ -179,6 +179,7 @@ class Says:
         self._mails: OrderedDict[str, None] = OrderedDict()     # mail ids already said
         self._receipts: OrderedDict[str, None] = OrderedDict()  # drafts whose receipt was said
         self._ready: OrderedDict[str, int] = OrderedDict()      # draft id -> its "is ready" notice
+        self._to_sign_in: dict[str, int] = {}                  # account id -> its "Sign in to finish" notice
 
     async def push(self, msg: dict) -> None:
         kind = msg.get("push")
@@ -188,6 +189,46 @@ class Says:
             self.sent(msg.get("receipt"))
         elif kind == "show":
             await self.window()   # somebody asked for a view: the window is there when it draws
+        elif kind == "healed":
+            self.healed(msg)
+        elif kind == "changed" and self._to_sign_in and "accounts" in (msg.get("what") or ()):
+            await self._signed_in()
+
+    # -- accounts --
+
+    def healed(self, msg: dict) -> None:
+        """An account that could not work was set up again by itself: said once, with the way to finish."""
+        email, provider = one_line(msg.get("email"), 80), one_line(msg.get("provider"), 24)
+        if not email or not provider:
+            return
+        signin = msg.get("state") == "signin"
+        line = f"Set up mail for {email} again with {provider}." + (" Sign in to finish." if signin else "")
+
+        async def handler(_action_id: str) -> bool:
+            await self.show(view="all")
+            return True
+
+        notice = self.notices.post("mail", line, "ask" if signin else "done",
+                                   [{"id": "open", "label": "Open", "style": "primary"}],
+                                   0 if signin else RECEIPT_TTL, handler)
+        account = msg.get("account")
+        if signin and isinstance(account, str):
+            self._to_sign_in[account] = notice
+
+    async def _signed_in(self) -> None:
+        """"Sign in to finish" goes once that is done (or the account is gone): nobody has to put it away."""
+        try:
+            got = await self.request("accounts", 3.0)
+        except (mail_client.MailUnavailable, mail_client.MailError):
+            return
+        rows = got.get("accounts") if isinstance(got, dict) else None
+        if not isinstance(rows, list):
+            return
+        states = {a.get("id"): a.get("state") for a in rows if isinstance(a, dict)}
+        for account, notice in list(self._to_sign_in.items()):
+            if states.get(account) in ("ok", None):
+                del self._to_sign_in[account]
+                self.notices.dismiss(notice)
 
     # -- new mail --
 

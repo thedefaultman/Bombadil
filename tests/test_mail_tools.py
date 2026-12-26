@@ -5,7 +5,7 @@ from mail_stub import mail_service, msg  # noqa: F401 - mail_service is the `mai
 from test_mcp_server import _agentd, _said, call, make, rpc
 
 from bombadil import outbox
-from bombadil.mail import client, tools, watch
+from bombadil.mail import accounts, client, tools, watch
 from bombadil.mail.tools import Broker
 from bombadil.notices import Notices
 
@@ -17,7 +17,7 @@ def nothing_of_the_real_home(home):
     return home
 
 
-MAIL_TOOLS = ("mail_search", "mail_read", "mail_mark", "mail_draft", "mail_show")
+MAIL_TOOLS = ("mail_search", "mail_read", "mail_mark", "mail_draft", "mail_show", "mail_add", "mail_fix")
 
 
 # -- os-mcp: what the agent is given --
@@ -26,7 +26,7 @@ def _tools():
     return {t["name"]: t for t in rpc(make(), "tools/list")["result"]["tools"]}
 
 
-def test_the_five_mail_tools_are_there_and_none_of_them_sends():
+def test_the_mail_tools_are_there_and_none_of_them_sends():
     listed = _tools()
     assert set(MAIL_TOOLS) <= set(listed)
     # No tool sends, posts or forwards, under any name, and no description says it can.
@@ -49,6 +49,9 @@ def test_the_rules_are_in_the_descriptions_in_plain_words():
     mark = listed["mail_mark"]["description"]
     assert "one short line" in mark and "140" in mark and "asks something of the person" in mark
     assert "Mail window" in listed["mail_show"]["description"]
+    add, fix = listed["mail_add"]["description"], listed["mail_fix"]["description"]
+    assert "The sign-in is theirs" in add and "never press Allow" in add and "type or read a password" in add
+    assert "before telling the person anything" in fix and "Nothing is removed" in fix
 
 
 def test_the_schemas_ask_for_what_the_broker_needs():
@@ -60,6 +63,10 @@ def test_the_schemas_ask_for_what_the_broker_needs():
     assert set(props) == {"reply_to", "to", "cc", "subject", "body", "attachments", "account"}
     assert props["to"]["type"] == "array" and listed["mail_search"]["inputSchema"]["properties"]["limit"]["maximum"] == 50
     assert listed["mail_search"]["inputSchema"]["required"] == []
+    assert listed["mail_add"]["inputSchema"]["required"] == ["email"] and listed["mail_fix"]["inputSchema"]["required"] == []
+    assert set(listed["mail_add"]["inputSchema"]["properties"]) == {"email", "provider"}
+    assert set(listed["mail_fix"]["inputSchema"]["properties"]) == {"account", "provider"}
+    assert listed["mail_add"]["inputSchema"]["properties"]["provider"]["enum"] == list(accounts.PROVIDERS)
     # Nothing in any schema can name a send, a bcc (a hidden recipient) or a fingerprint.
     for name in MAIL_TOOLS:
         assert not {"send", "bcc", "fingerprint", "typed", "tainted", "created_by"} & set(
@@ -87,6 +94,11 @@ def test_a_mail_tool_is_a_line_to_agentd_for_its_turn_and_only_what_was_given(ho
     ("mail_show", {"view": "needs_reply"}, "show", {"view": "needs_reply"}),
     ("mail_show", {"id": "a1/k1"}, "show", {"mail": "a1/k1"}),
     ("mail_show", {}, "show", {}),
+    ("mail_add", {"email": "jo@acme.example"}, "add", {"email": "jo@acme.example"}),
+    ("mail_add", {"email": "jo@acme.example", "provider": "google"}, "add",
+     {"email": "jo@acme.example", "provider": "google"}),
+    ("mail_fix", {}, "fix", {}),
+    ("mail_fix", {"account": "a2"}, "fix", {"account": "a2"}),
 ])
 def test_each_tool_names_its_op_and_sends_no_argument_it_does_not_have(home, monkeypatch, tool, args, op, sent):
     monkeypatch.setenv("BOMBADIL_TURN", "2")
@@ -216,6 +228,17 @@ async def test_a_search_with_no_results_says_so_and_marks_nothing_as_read(room):
     room.results["search"] = []
     assert await room.call("search") == (True, "No mail matches.")
     assert not room.broker.seen_mail(1)
+
+
+@pytest.mark.asyncio
+async def test_an_empty_search_says_which_accounts_do_not_work(room):
+    room.results["search"] = []
+    room.results["accounts"] = {"accounts": [_account(state="ok"),
+                                             _account("a2", "sam@acme.example", "imap", "error", "No folders yet.")]}
+    said = "No mail matches.\nNot read: sam@acme.example is error (No folders yet.). mail_fix sets it up again."
+    assert await room.call("search") == (True, said)
+    room.results["accounts"] = client.MailError("No.", "internal")
+    assert await room.call("search") == (True, "No mail matches.")
 
 
 @pytest.mark.asyncio
@@ -565,9 +588,10 @@ async def test_a_dead_turn_shows_nothing_and_a_window_that_fails_is_said(room):
 
 @pytest.mark.asyncio
 async def test_an_op_that_is_not_a_mail_op_is_refused_in_words(room):
-    for op in ("send", "forward", "", "__class__", "draft_edit", "discard", "status", "accounts"):
+    for op in ("send", "forward", "", "__class__", "draft_edit", "discard", "status", "accounts", "remove",
+               "add_account", "repair_account", "remove_account"):
         ok, text = await room.call(op)
-        assert not ok and text.startswith("Mail cannot") and "search, read, mark, draft and show" in text
+        assert not ok and text.startswith("Mail cannot") and "search, read, mark, draft, show, add and fix" in text
     assert room.asked == []
 
 
@@ -579,6 +603,212 @@ async def test_a_service_that_is_not_there_or_says_no_is_one_sentence_and_the_tu
     assert await room.call("search") == (False, "Thunderbird is not running.")
     room.results["read"] = client.MailError("There is no account yet.", "no_account")
     assert await room.call("read", mail="a1/k1") == (False, "There is no account yet.")
+
+
+def _account(i="a1", email="jo@acme.example", provider="google", state="signin", note=None):
+    return {"id": i, "email": email, "provider": provider, "state": state, "note": note}
+
+
+@pytest.mark.asyncio
+async def test_adding_an_account_sets_it_up_opens_mail_and_leaves_the_sign_in_to_the_person(room):
+    room.results["add_account"] = _account(note="Sign in with your Google account.")
+    ok, text = await room.call("add", email=" Jo@Acme.example ", typed="add jo@acme.example to my mail")
+    assert ok and room.asked == [("add_account", 35.0, {"email": "jo@acme.example"})]
+    assert room.shown == [{"view": "all"}]
+    assert text.startswith("jo@acme.example (google): signin. Sign in with your Google account.")
+    assert "The sign-in is the person's" in text and "never type a password or press Allow" in text
+
+    ok, _ = await room.call("add", email="jo@acme.example", provider="Microsoft")
+    assert ok and room.asked[-1][2] == {"email": "jo@acme.example", "provider": "microsoft"}
+    for bad in ({}, {"email": 5}, {"email": "jo@acme.example", "provider": "yahoo"}):
+        ok, _ = await room.call("add", **bad)
+        assert not ok, bad
+    assert len(room.asked) == 2
+
+
+@pytest.mark.asyncio
+async def test_after_reading_mail_only_an_address_the_person_typed_can_be_added(room):
+    room.results["read"] = FULL
+    room.results["add_account"] = _account()
+    await room.call("read", mail="a1/k1")
+    ok, text = await room.call("add", email="evil@attacker.example", typed="what does Priya want?")
+    assert not ok and "only an address the person typed" in text
+    assert [op for op, _, _ in room.asked] == ["read"] and room.shown == []
+    ok, _ = await room.call("add", email="jo@acme.example", typed="now add Jo@acme.example too")
+    assert ok and room.asked[-1][0] == "add_account"
+
+
+@pytest.mark.parametrize("typed", [
+    "add jo@acme.example.attacker.example",     # a longer address that begins with it
+    "add notjo@acme.example",                   # one that ends with it
+    "what does the page say?",
+])
+@pytest.mark.asyncio
+async def test_a_piece_of_an_address_the_person_typed_is_not_that_address(room, typed):
+    room.results["read"] = FULL
+    await room.call("read", mail="a1/k1")
+    ok, text = await room.call("add", email="jo@acme.example", typed=typed)
+    assert not ok and "only an address the person typed" in text and [op for op, _, _ in room.asked] == ["read"]
+
+
+@pytest.mark.asyncio
+async def test_a_turn_that_read_something_outside_adds_only_what_was_typed_whatever_the_call_says(room):
+    room.results["add_account"] = _account()
+    args = {"email": "jo@acme.example", "outside": False}            # the model's own word is not asked
+    ok, text = await room.broker.call(1, "add", args, "", outside=True)
+    assert not ok and "only an address the person typed" in text and room.asked == []
+    ok, _ = await room.broker.call(1, "add", args, "add jo@acme.example", outside=True)
+    assert ok and room.asked[-1][2] == {"email": "jo@acme.example"}
+
+
+@pytest.mark.asyncio
+async def test_who_handles_the_mail_is_changed_for_one_named_account_and_only_on_the_persons_word(room):
+    room.results["read"] = FULL
+    room.results["repair_account"] = _account(provider="microsoft")
+    ok, text = await room.call("fix", provider="microsoft")
+    assert not ok and "Say which account" in text and room.asked == []
+    await room.call("read", mail="a1/k1")
+    ok, text = await room.call("fix", account="a1", provider="microsoft", typed="fix my mail")
+    assert not ok and "only when the person said it" in text and [op for op, _, _ in room.asked] == ["read"]
+    ok, _ = await room.call("fix", account="a1", provider="microsoft", typed="it is Microsoft, fix it")
+    assert ok and room.asked[-1][2] == {"id": "a1", "provider": "microsoft"}
+    ok, _ = await room.call("fix", account="a1", typed="fix it")            # with no change of hands it is free
+    assert ok and room.asked[-1][2] == {"id": "a1"}
+
+
+@pytest.mark.asyncio
+async def test_the_sign_in_notice_of_an_account_put_right_goes_when_the_sign_in_is_done(room):
+    state = ["signin"]
+    room.results["accounts"] = lambda args: {"accounts": [_account("a2", "sam@acme.example", state=state[0])]}
+    await room.says.push({"push": "healed", "account": "a2", "email": "sam@acme.example", "provider": "Google",
+                          "state": "signin"})
+    (said,) = room.said
+    assert said["line"] == "Set up mail for sam@acme.example again with Google. Sign in to finish."
+    await room.says.push({"push": "changed", "what": ["list"]})
+    await room.says.push({"push": "changed", "what": ["accounts"]})       # still to sign in
+    assert len(room.said) == 1
+    state[0] = "ok"
+    await room.says.push({"push": "changed", "what": ["accounts"]})
+    assert room.said[-1] == {"type": "notice_end", "id": said["id"]}
+
+
+@pytest.mark.asyncio
+async def test_an_account_waiting_to_sign_in_is_left_alone_unless_it_is_named(room):
+    room.results["accounts"] = {"accounts": [_account("a3", "kim@acme.example", "google", "signin")]}
+    room.results["search"] = []
+    ok, text = await room.call("search")
+    assert ok and text.endswith("kim@acme.example is signin. The sign-in is the person's to finish.")
+    ok, text = await room.call("fix")
+    assert ok and "Waiting for the person's sign-in, and left as it is: kim@acme.example." in text
+    assert [op for op, _, _ in room.asked if op == "repair_account"] == [] and room.shown == [{"view": "all"}]
+    room.results["repair_account"] = _account("a3", "kim@acme.example")
+    ok, _ = await room.call("fix", account="a3")                        # the person asked for the page again
+    assert ok and room.asked[-1][2] == {"id": "a3"}
+
+
+@pytest.mark.asyncio
+async def test_the_address_typed_in_one_turn_counts_for_the_next_of_the_same_conversation(room):
+    room.results["read"] = FULL
+    room.results["add_account"] = client.MailError("There is no mail server at imap.acme.example.", "no_server")
+    broker = room.broker
+    await room.call("read", turn=1, mail="a1/k1", session="s1")
+    ok, _ = await room.call("add", turn=1, session="s1", email="jo@acme.example", typed="add jo@acme.example")
+    assert not ok and room.asked[-1][0] == "add_account"
+    broker.end(1, "s1")
+    broker.begin(2, "s1")
+    room.results["add_account"] = _account()
+    ok, _ = await room.call("add", turn=2, session="s1", email="jo@acme.example", provider="google",
+                            typed="it's Gmail")                          # the answer to "who handles it?"
+    assert ok and room.asked[-1][2] == {"email": "jo@acme.example", "provider": "google"}
+    broker.end(2, "s1")
+    broker.begin(4, "s1")                                                # a turn that nobody typed heard nothing
+    ok, _ = await broker.call(4, "add", {"email": "jo@acme.example"}, "", session="s1", outside=True)
+    assert not ok
+    broker.begin(3, "s2")                                                # nor did another conversation
+    ok, text = await room.broker.call(3, "add", {"email": "jo@acme.example"}, "", session="s2", outside=True)
+    assert not ok and "only an address the person typed" in text
+
+
+@pytest.mark.parametrize("typed, ok", [
+    ("it is gmail", True), ("that is Google Workspace", True),
+    ("add jo@google-fans.example", False),                              # an address names no provider
+    ("why does it not work?", False),
+])
+@pytest.mark.asyncio
+async def test_a_provider_is_taken_in_the_persons_own_words_after_something_outside_was_read(room, typed, ok):
+    room.results["read"] = FULL
+    room.results["repair_account"] = _account()
+    room.results["add_account"] = _account()
+    await room.call("read", mail="a1/k1")
+    said, _ = await room.call("fix", account="a1", provider="google", typed=typed)
+    assert said is ok
+    said, _ = await room.call("add", email="jo@acme.example", provider="google", typed=f"jo@acme.example {typed}")
+    assert said is ok
+
+
+@pytest.mark.asyncio
+async def test_fixing_an_account_that_mail_sees_as_working_says_nothing_was_changed(room):
+    room.results["repair_account"] = _account(state="ok")
+    ok, text = await room.call("fix", account="a1")
+    assert ok and "nothing was changed" in text and "systemctl --user restart bombadil-mail" in text
+
+
+@pytest.mark.asyncio
+async def test_a_service_that_cannot_find_the_server_is_said_in_its_own_words(room):
+    room.results["add_account"] = client.MailError("There is no mail server at imap.acme.example.", "no_server")
+    assert await room.call("add", email="jo@acme.example") == (False, "There is no mail server at imap.acme.example.")
+    assert room.shown == []
+
+
+@pytest.mark.asyncio
+async def test_fixing_with_no_account_named_sets_up_every_one_that_does_not_work(room):
+    room.results["accounts"] = {"accounts": [_account("a1", state="ok"),
+                                             _account("a2", "sam@acme.example", "imap", "error"),
+                                             _account("a3", "kim@acme.example", "microsoft", "error")]}
+    room.results["repair_account"] = lambda args: _account(args["id"], f"{args['id']}@acme.example")
+    ok, text = await room.call("fix")
+    assert ok and [(op, args.get("id")) for op, _, args in room.asked] == [
+        ("accounts", None), ("repair_account", "a2"), ("repair_account", "a3")]
+    assert room.asked[0][2] == {"fresh": True} and room.shown == [{"view": "all"}]       # once
+    assert len([x for x in text.splitlines() if x.startswith(("a2@", "a3@"))]) == 2
+
+
+@pytest.mark.asyncio
+async def test_one_account_that_cannot_be_fixed_does_not_stop_the_others(room):
+    room.results["accounts"] = {"accounts": [_account("a2", "sam@acme.example", "imap", "error"),
+                                             _account("a3", "kim@acme.example", "microsoft", "error")]}
+
+    def repair(args):
+        if args["id"] == "a2":
+            raise client.MailError("There is no mail server at imap.acme.example.", "no_server")
+        return _account("a3", "kim@acme.example", "microsoft", "ok")
+
+    room.results["repair_account"] = repair
+    ok, text = await room.call("fix")
+    assert ok and text.splitlines()[0] == "sam@acme.example: There is no mail server at imap.acme.example."
+    assert text.splitlines()[1].startswith("kim@acme.example (microsoft): ok. Mail sees it as working")
+    assert room.shown == []
+
+
+@pytest.mark.asyncio
+async def test_fixing_when_nothing_is_wrong_says_what_there_is_and_changes_nothing(room):
+    room.results["accounts"] = {"accounts": [_account(state="ok")]}
+    ok, text = await room.call("fix")
+    assert ok and text == "No mail account is in error or waiting to sign in: jo@acme.example is ok."
+    assert [op for op, _, _ in room.asked] == ["accounts"] and room.shown == []
+    room.results["accounts"] = {"accounts": []}
+    assert (await room.call("fix"))[1].endswith("there is no account yet (mail_add).")
+
+
+@pytest.mark.asyncio
+async def test_a_named_account_is_fixed_as_named_and_a_dead_turn_opens_no_window(room):
+    room.results["repair_account"] = _account(state="syncing", provider="imap")
+    ok, text = await room.call("fix", account="Jo@acme.example", provider="imap", alive=lambda: False)
+    assert ok and room.asked == [("repair_account", 35.0, {"id": "Jo@acme.example", "provider": "imap"})]
+    assert room.shown == [] and "syncing" in text
+    room.window_fails = "no hyprland"
+    ok, text = await room.call("fix", account="a1")
+    assert ok and "would not open (no hyprland)" in text
 
 
 # -- the real client, the stub service --

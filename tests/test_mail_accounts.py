@@ -46,11 +46,13 @@ def test_a_company_on_google_workspace_or_microsoft_365_is_found_by_its_mail_ser
     assert accounts.detect("maya@acme.example", resolver=hosts_of("acme.example")).key == "google"
     HOSTS["school.example"] = ["school-example.mail.protection.outlook.com."]
     assert accounts.detect("maya@school.example", resolver=hosts_of("school.example")).key == "microsoft"
+    HOSTS["signed.example"] = ["signed-example.o-v1.mx.microsoft."]
+    assert accounts.detect("maya@signed.example", resolver=hosts_of("signed.example")).key == "microsoft"
 
 
 def test_a_look_alike_mail_server_is_not_google_or_microsoft():
     for host in ("google.com.evil.example", "notgoogle.com", "mail.protection.outlook.com.evil.example",
-                 "aspmx.l.google.com.attacker.example"):
+                 "aspmx.l.google.com.attacker.example", "mx.microsoft.evil.example", "evilmx.microsoft"):
         HOSTS["x.example"] = [host]
         assert accounts.detect("a@x.example", resolver=hosts_of("x.example")).key == "imap", host
 
@@ -62,10 +64,29 @@ def test_any_other_domain_is_a_generic_guess_with_its_own_host_names():
     assert p.web_name == "" and accounts.web_link(p, "jo@family.example") is None
 
 
-def test_a_resolver_that_fails_means_no_answer_not_an_error():
+def test_no_answer_is_no_provider_and_a_failing_resolver_is_no_answer():
     def boom(d):
         raise OSError("no network")
-    assert accounts.detect("jo@family.example", resolver=boom).key == "imap"
+    for silent in (boom, lambda d: None):
+        assert accounts.detect("jo@family.example", resolver=silent) is None
+    assert accounts.detect("jo@gmail.com", resolver=boom).key == "google"   # nobody needs asking
+
+
+@pytest.mark.parametrize("error, expected", [
+    (socket.gaierror(socket.EAI_NONAME, "no such name"), False),
+    (socket.gaierror(socket.EAI_AGAIN, "try again"), None),
+    (OSError("no network"), None),
+])
+def test_a_host_is_only_missing_when_the_dns_says_so(monkeypatch, error, expected):
+    def look(*a, **k):
+        raise error
+    monkeypatch.setattr(accounts.socket, "getaddrinfo", look)
+    assert accounts.host_exists("imap.family.example") is expected
+
+
+def test_a_host_that_resolves_is_there(monkeypatch):
+    monkeypatch.setattr(accounts.socket, "getaddrinfo", lambda *a, **k: [object()])
+    assert accounts.host_exists("imap.family.example") is True
 
 
 def test_a_company_domain_is_never_looked_up_for_a_well_known_one(monkeypatch):
@@ -261,22 +282,94 @@ def test_the_question_asked_is_the_domains_mx_record(dns, tmp_path):
 
 @pytest.mark.parametrize("make", [
     lambda q: reply(q, [(10, "mx.acme.example")], ident=(struct.unpack(">H", q[:2])[0] + 1) % 65536),   # not ours
-    lambda q: reply(q, [(10, "mx.acme.example")], rcode=3),                                              # no such domain
     lambda q: reply(q, [(10, "mx.acme.example")], rcode=2),                                              # server failure
+    lambda q: reply(q, [(10, "mx.acme.example")], rcode=5),                                              # refused
     lambda q: b"\x00" * 5,
     lambda q: q,                                                                                        # a query, not an answer
     lambda q: reply(q, [(10, "mx.acme.example")])[:-3],                                                  # cut short
     lambda q: q[:2] + struct.pack(">HHHHH", 0x8180, 1, 1, 0, 0) + q[12:] + b"\xc0\x0c\x00\x0f\x00\x01\x00\x00\x00\x3c\x00\x06\x00\x0a\xc0\x1d",
-], ids=["wrong id", "nxdomain", "servfail", "garbage", "echo", "cut short", "pointer loop"])
+], ids=["wrong id", "servfail", "refused", "garbage", "echo", "cut short", "pointer loop"])
 def test_an_answer_that_is_not_ours_or_not_good_is_no_answer(dns, tmp_path, make):
-    assert resolve(dns(make), tmp_path) == []
+    assert resolve(dns(make), tmp_path, timeout=0.6) is None
+
+
+def test_no_such_domain_and_no_records_are_answers(dns, tmp_path):
+    assert resolve(dns(lambda q: reply(q, [], rcode=3)), tmp_path) == []
+    assert resolve(dns(lambda q: reply(q, [])), tmp_path) == []
+
+
+def test_a_server_that_says_it_will_not_is_not_waited_for(dns, tmp_path):
+    server = dns(lambda q: reply(q, [], rcode=5))
+    started = time.monotonic()
+    assert resolve(server, tmp_path, timeout=5.0) is None
+    assert time.monotonic() - started < 1.0 and len(server.queries) == 1
+
+
+def test_a_server_whose_own_lookup_failed_is_asked_again(dns, tmp_path, monkeypatch):
+    monkeypatch.setattr(accounts, "WAITS_S", (0.1,))
+    heard = []
+
+    def failed_once(q):
+        heard.append(q)
+        if len(heard) == 1:
+            return reply(q, [], rcode=2)
+        return reply(q, [(10, "aspmx.l.google.com")])
+    assert resolve(dns(failed_once), tmp_path) == ["aspmx.l.google.com"]
+    assert len(heard) == 2
+
+
+def test_a_socket_that_cannot_be_opened_just_now_is_opened_again(dns, tmp_path, monkeypatch):
+    monkeypatch.setattr(accounts, "WAITS_S", (0.1,))
+    server = dns(lambda q: reply(q, [(10, "mx.acme.example")]))
+    real, tried = accounts._socket, []
+
+    def no_route_yet(*args):
+        tried.append(args)
+        if len(tried) == 1:
+            raise OSError("network is unreachable")
+        return real(*args)
+    monkeypatch.setattr(accounts, "_socket", no_route_yet)
+    assert resolve(server, tmp_path) == ["mx.acme.example"]
+    assert len(tried) == 2
+
+
+def test_a_host_is_asked_about_by_its_whole_name(monkeypatch):
+    asked = []
+    monkeypatch.setattr(accounts.socket, "getaddrinfo", lambda host, *a, **kw: asked.append(host) or [])
+    assert accounts.host_exists("imap.acme.example") is True
+    assert accounts.host_exists("imap.acme.example.") is True
+    assert asked == ["imap.acme.example."] * 2
 
 
 def test_a_nameserver_that_never_answers_is_given_up_on_in_the_time_given(dns, tmp_path):
     server = dns(lambda q: None)
     started = time.monotonic()
-    assert resolve(server, tmp_path, timeout=0.4) == []
+    assert resolve(server, tmp_path, timeout=0.4) is None
     assert time.monotonic() - started < 2.0
+
+
+def test_a_question_that_was_lost_is_asked_again(dns, tmp_path, monkeypatch):
+    monkeypatch.setattr(accounts, "WAITS_S", (0.1,))
+    heard = []
+
+    def second_time(q):
+        heard.append(q)
+        return reply(q, [(10, "aspmx.l.google.com")]) if len(heard) > 2 else None
+    assert resolve(dns(second_time), tmp_path) == ["aspmx.l.google.com"]
+    assert len(heard) == 3 and len(set(heard)) == 1   # the same question, so a late answer to any of them counts
+
+
+def test_a_slow_first_answer_is_heard_after_the_question_was_asked_again(dns, tmp_path, monkeypatch):
+    monkeypatch.setattr(accounts, "WAITS_S", (0.1,))
+    pending = []
+
+    def slow(q):
+        pending.append(q)
+        if len(pending) == 1:
+            time.sleep(0.35)      # the handler thread is the server: it answers the first question late
+            return reply(q, [(10, "aspmx.l.google.com")])
+        return None
+    assert resolve(dns(slow), tmp_path) == ["aspmx.l.google.com"]
 
 
 def test_the_next_nameserver_is_asked_when_the_first_is_silent(dns, tmp_path):
@@ -286,17 +379,32 @@ def test_the_next_nameserver_is_asked_when_the_first_is_silent(dns, tmp_path):
     assert second.queries and silent.queries
 
 
+def test_a_nameserver_that_refuses_is_passed_over(dns, tmp_path):
+    bad = dns(lambda q: reply(q, [], rcode=5))
+    dns(lambda q: reply(q, [(10, "mx.acme.example")]), host="127.0.0.2", port=bad.port)
+    assert resolve(bad, tmp_path, ips=("127.0.0.1", "127.0.0.2")) == ["mx.acme.example"]
+
+
 def test_no_nameserver_or_no_resolv_conf_is_no_answer(tmp_path):
     empty = tmp_path / "empty.conf"
     empty.write_text("# nothing\n")
-    assert REAL_MX_HOSTS("acme.example", 0.3, resolv_conf=str(empty), port=9) == []
-    assert REAL_MX_HOSTS("acme.example", 0.3, resolv_conf=str(tmp_path / "missing"), port=9) == []
+    assert REAL_MX_HOSTS("acme.example", 0.3, resolv_conf=str(empty), port=9) is None
+    assert REAL_MX_HOSTS("acme.example", 0.3, resolv_conf=str(tmp_path / "missing"), port=9) is None
+
+
+def test_a_port_with_nothing_on_it_is_no_answer_at_once(tmp_path):
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    started = time.monotonic()
+    assert REAL_MX_HOSTS("acme.example", 5.0, resolv_conf=conf(tmp_path, "127.0.0.1"), port=port) is None
+    assert time.monotonic() - started < 1.0
 
 
 def test_a_domain_that_cannot_be_asked_about_is_no_answer_and_no_exception(tmp_path):
     path = conf(tmp_path, "127.0.0.1")
     for bad in ("", "a" * 70 + ".example", "bad..domain", "\x00.example"):
-        assert REAL_MX_HOSTS(bad, 0.3, resolv_conf=path, port=9) == []
+        assert REAL_MX_HOSTS(bad, 0.3, resolv_conf=path, port=9) is None
 
 
 def test_detect_finds_google_through_a_real_query_when_no_resolver_is_given(dns, tmp_path, monkeypatch):

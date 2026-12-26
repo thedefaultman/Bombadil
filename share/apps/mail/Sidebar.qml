@@ -46,6 +46,8 @@ FocusScope {
                         selected: backend.view === item.modelData.id
                         onPicked: backend.setView(item.modelData.id)
                         onWebRequested: url => backend.openWeb(url)
+                        onRepairRequested: backend.repairAccount(item.modelData.account)
+                        onRemoveRequested: backend.removeAccount(item.modelData.account)
                     }
                 }
             }
