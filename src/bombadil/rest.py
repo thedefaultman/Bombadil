@@ -23,6 +23,7 @@ time is the check.
 import json
 import os
 import re
+import threading
 import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, tzinfo
@@ -97,6 +98,9 @@ def read(at: float | None = None) -> dict:
     return data
 
 
+_WRITING = threading.Lock()      # two tasks refused at once record it one after the other
+
+
 def _save(data: dict) -> None:
     target = path()
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -141,31 +145,35 @@ def resolve(provider: str, found: Limit, at: float | None = None) -> Rest:
 def set_limit(provider: str, found: Limit, at: float | None = None) -> Rest:
     """Record a refusal."""
     r = resolve(provider, found, at)
-    data = _load()
-    data["providers"][provider] = {"why": r.why, "kind": r.kind, "until": r.until, "since": r.since}
-    _save(data)
+    with _WRITING:
+        data = _load()
+        data["providers"][provider] = {"why": r.why, "kind": r.kind, "until": r.until, "since": r.since}
+        _save(data)
     return r
 
 
 def clear_limit(provider: str) -> None:
-    data = _load()
-    if data["providers"].pop(provider, None) is not None:
-        _save(data)
+    with _WRITING:
+        data = _load()
+        if data["providers"].pop(provider, None) is not None:
+            _save(data)
 
 
 def set_hand(provider: str, at: float | None = None) -> None:
-    data = _load()
-    data["hand"][provider] = {"since": now() if at is None else at}
-    _save(data)
+    with _WRITING:
+        data = _load()
+        data["hand"][provider] = {"since": now() if at is None else at}
+        _save(data)
 
 
 def clear_hand(provider: str) -> bool:
     """True when there was a pause to clear."""
-    data = _load()
-    had = data["hand"].pop(provider, None) is not None
-    if had:
-        _save(data)
-    return had
+    with _WRITING:
+        data = _load()
+        had = data["hand"].pop(provider, None) is not None
+        if had:
+            _save(data)
+        return had
 
 
 def due(provider: str, at: float | None = None) -> float | None:

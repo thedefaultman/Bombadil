@@ -1,12 +1,22 @@
 """Where Bombadil keeps things. Every location can be overridden by env var for development."""
 
 import os
+import tempfile
 from pathlib import Path
 
 
 def _env_path(var: str, default: Path) -> Path:
     value = os.environ.get(var)
     return Path(value).expanduser() if value else default
+
+
+def replace_text(path: Path, text: str) -> None:
+    """Write a file beside itself and move it into place, so a reader meanwhile sees the old or the new, whole."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(tmp, path)
 
 
 def home() -> Path:

@@ -236,7 +236,7 @@ press on the Send button the view shows, for exactly what the view showed:
    the person's) changes the fingerprint and clears what was shown.
 3. The press is `{"type": "press", "kind": "mail", "id": draft, "fingerprint": fp}` to agentd (and
    `"again": true` only for a draft whose send was `unknown`, which the person chose to press again).
-   agentd refuses a press from a process inside an agent turn's scope or another of those units (`procs.cgroup_of`) or in the
+   agentd refuses a press from a process inside an agent turn's scope or another of those units (`procs.cgroup_of`) or in a
    running turn's process tree (a turn with no scope), one whose peer it cannot name (`SO_PEERCRED`) and
    one that has gone (exited, a zombie, or no longer in `/proc`): it fails closed, and what it could not
    look at is the agent's. It looks twice, when the connection is made (the verdict is kept with the
@@ -291,7 +291,7 @@ question) is what turns it into a wall. Bypasses that agentd cannot close from w
 the agent starts with `systemd-run --user` is in none of those units and no process tree, and so is a write
 straight to `mail.sock` (the service's own check is the peer's cgroup, and that the peer is still there:
 it closes the same ones and no more, so such a process can press, and can say `engine_hello` and be
-"Thunderbird"). The service has no view of the running turn's process tree, which agentd has, so where turns
+"Thunderbird"). The service has no view of the running turns' process trees, which agentd has, so where turns
 have no systemd scope (`BOMBADIL_NO_SCOPE=1`, no systemd user session, cgroup v1) it refuses nothing, says so
 once in its log at start, and agentd's check is the only one. Closed in agentd (not by the
 service's own check, which should do the same for a peer that has gone): `Outbox.from_agent` names the
@@ -312,7 +312,7 @@ of them cannot turn the log over.
 ## Agent tools
 
 Each is `os-mcp tool -> {"type": "mail-tool", "id", "turn", "op", ...} -> agentd -> mail.sock`, answered
-with `{"type": "mail-result", "id", "ok", "text"}`. They work only inside the turn that is running (agentd
+with `{"type": "mail-result", "id", "ok", "text"}`. They work only inside a turn that is running (agentd
 compares `turn`), and only the asking client is answered. `id` names the request, so the mail's own id
 travels on this line as `mail` (the tool's `id` argument); ops are `search`, `read`, `mark`, `draft`,
 `show`, and there is no other: nothing sends, lists drafts, or discards.

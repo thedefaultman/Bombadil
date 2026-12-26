@@ -1278,6 +1278,8 @@ def _os_tool(tool: str, a: dict) -> Step | None:
         return Step("Crossing off what was left")
     if tool == "holding":
         return Step("Looking at what I am holding")
+    if tool == "later":
+        return Step("Leaving it until the other task is done")
     if tool == "autopilot":
         return Step({"run": "Asking for a routine to run", "hold": "Holding everything",
                      "release": "Letting everything run again", "pause": "Pausing something in Autopilot", "resume": "Resuming something in Autopilot",

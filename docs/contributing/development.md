@@ -579,7 +579,7 @@ printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' \
               '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | bin/bombadil-os-mcp
 ```
 
-On 2026-12-25 it listed 50 tools (31 on 2026-11-12, before promises, routines, `asks`, `calendar`, the
+On 2026-12-25 it listed 50 tools (51 with `later`, on the branch that adds several tasks; 31 on 2026-11-12, before promises, routines, `asks`, `calendar`, the
 browser hands and the memory, and 26 before the connection tools): `show_panel`, `hide_panel`, `screenshot`,
 `snapshot`, `list_snapshots`, `rollback`, `notify`, `desk`, `job`, `asks`,
 `promise`, `set_watcher`, `set_routine`, `autopilot`, `remember`, `forget`, `unfinished`, `finished`,

@@ -30,7 +30,18 @@ QtObject {
     property bool busy: false
     property string provider: ""
     property var entries: []         // launcher words: [{name, title, kind, words}]
-    property var queue: []           // prompts waiting their turn: [{turn, prompt, wait}]; wait is when it runs, while the AI rests
+    property var queue: []           // prompts waiting their turn: [{turn, prompt, wait, now}]; wait says when it runs or what it waits for
+
+    // Several asks can run at once (docs/design/several-tasks.md). The line is of one of them, `turn`; each one that
+    // runs has a record: {turn, prompt, startedAt, line, source, risk, command, because, after, result, ok, error}.
+    property var tasks: []
+    readonly property var also: tasks.filter(t => t.turn !== turn)     // the others, as "also" chips
+    property var done: []            // ended while others still ran: their words wait here, {turn, prompt, words, source}
+    property bool together: false    // the closing line's Undo takes back several tasks
+    property string _doneFlash: ""   // the flash that is a finished task's words: Esc puts it away, a new ask is about it
+    property var _doneFlashTurn: null
+    property var _shownWas: null     // the task on the line before this one, and when this one came to it
+    property double _shownAt: 0
 
     // Whether the machine can talk to its AI yet (agentd's "setup"): which AI (first boot),
     // signed in, the sign-in under way in the browser, out of plan or paused by hand ("resting").
@@ -100,6 +111,7 @@ QtObject {
     property string _goingOn: ""     // "", asked, runs
     property double _continuedAt: 0  // when Continue was last pressed
     readonly property int slip: 500  // the second click of a double click comes within this (ms)
+    readonly property int glance: 150   // ... and a task on the line for less than this was not seen there
 
     // The line: "working" while a turn runs, "closing" for how it ended, "local" for an
     // open/undo/stop answered without the model, "welcome" for agentd's greeting, "setup" for choosing
@@ -270,6 +282,107 @@ QtObject {
         return lines.slice(0, n).join("\n")
     }
 
+    // -- the tasks that run --
+
+    function _task(t) { return tasks.find(x => x.turn === t) || null }
+
+    function _record(t, prompt, startedAt, line) {
+        return { turn: t, prompt: prompt, startedAt: startedAt, line: line, source: "step", risk: "", command: "",
+                 because: "", after: "", result: "", ok: true, error: "" }
+    }
+
+    function _keep(t, changes) { tasks = tasks.map(x => x.turn === t ? Object.assign({}, x, changes) : x) }
+
+    function _rank(t) { return t.risk === "irreversible" ? 2 : t.risk === "system" ? 1 : 0 }
+
+    // The task the line is of: one at a red step, else one at an amber step, else the newest.
+    function _pick() {
+        let best = null
+        for (const t of tasks)
+            if (!best || _rank(t) > _rank(best) || (_rank(t) === _rank(best) && t.startedAt >= best.startedAt)) best = t
+        return best
+    }
+
+    function _show(t) {
+        if (!t) return
+        if (turn !== t.turn) {
+            // What a Stop just after this is for is the last one that could be seen: one that only passed over the line
+            // (a task ends and the next starts at once) is not it.
+            if (_shownWas === null || _now() - _shownAt >= glance) _shownWas = turn
+            _shownAt = _now(); turn = t.turn
+        }
+        line = t.line; source = t.source; risk = t.risk; command = t.command; because = t.because; after = t.after
+        startedAt = t.startedAt; _result = t.result; _resultOk = t.ok; _error = t.error
+    }
+
+    // What a Stop is for: the task on the line, unless it has only just come there under the finger.
+    function _aimed() {
+        return _shownWas !== null && _now() - _shownAt < slip && _task(_shownWas) !== null ? _shownWas : turn
+    }
+
+    // What a turn_end says on the line, and how it is drawn.
+    function _closing(ev, result, ok, error) {
+        if (ev.stopped) return { line: ev.line || "Stopped.", source: "step" }
+        if (ev.requeued) return { line: ev.line || setupLine, source: "step" }
+        if (ev.closing) return { line: String(ev.closing), source: "agent" }
+        if ((error && !ok) || (error && !result)) return { line: _firstLines(error, 2), source: "error" }
+        if (result) return { line: result.trim(), source: "agent" }
+        if (ev.summary) return { line: ev.summary, source: "step" }
+        return { line: "Done.", source: "step" }
+    }
+
+    // A task that ends while others run: its words wait as a chip and show over the line for a while, and the line
+    // goes on with what runs.
+    function _besideEnded(ev, t) {
+        const said = t ? _closing(ev, t.result, t.ok, t.error) : _closing(ev, "", true, "")
+        const prompt = t ? t.prompt : ""
+        learned = learned.concat(_facts(ev.learned)); forgot = forgot.concat(_facts(ev.forgot, 500))
+        held = held.concat(_facts(ev.held)); kept = kept.concat(_keptRows(ev.kept)).slice(0, 2)
+        if (!ev.requeued)
+            done = done.filter(d => d.turn !== ev.turn)
+                       .concat([{ turn: ev.turn, prompt: prompt, words: said.line, source: said.source }]).slice(-3)
+        if (ev.turn === turn) _show(_pick())
+        else { const next = _pick(); if (next && next.turn !== turn) _show(next) }
+        if (risk !== "irreversible") {      // nothing covers the command of a step that cannot be undone
+            flash = said.line; flashAt = _now(); flashFor = ev.requeued ? 3500 : 6000
+            // (Only an answer is something to read: "Stopped." is not, and a second Esc stops the next one.)
+            _doneFlash = ev.requeued || ev.stopped ? "" : flash; _doneFlashTurn = ev.turn
+        }
+    }
+
+    // The words of a task that ended while others ran, on the line again.
+    function readDone(t) {
+        const d = done.find(x => x.turn === t)
+        if (!d) return
+        if (risk === "irreversible") return      // nothing covers the command of a step that cannot be undone
+        if (mode === "working" || (mode === "closing" && sticky)) {     // over the closing line: its Undo stays
+            flash = d.words; flashAt = _now(); flashFor = 12000; _doneFlash = flash; _doneFlashTurn = t
+        } else {
+            mode = "local"; line = d.words; source = d.source; sticky = false; undoMsg = null; risk = ""; command = ""
+            lineAt = _now(); fadeAfter = 30000
+        }
+    }
+
+    function dismissDone(t) { done = done.filter(x => x.turn !== t) }
+
+    function stopTask(t) {
+        if (_offline()) return
+        outgoing({ type: "stop", turn: t })
+        _keep(t, { line: "Stopping", risk: "", command: "" })
+    }
+
+    // The press on a chip that waits for a task: start it now, beside that one.
+    function runNow(t) {
+        if (_offline()) return
+        outgoing({ type: "run_now", turn: t })
+    }
+
+    // Esc: a finished task's words are put away first, so that no Esc meant for them stops what runs.
+    function onEsc() {
+        if (flash !== "" && flash === _doneFlash && mode === "working") { flash = ""; return }
+        stop()
+    }
+
     function _setQueue(q) {
         queue = q
         if (_goingOn === "asked" && q.some(x => _isContinue(x.prompt))) _goingOn = ""   // (the queue says it from here)
@@ -280,6 +393,11 @@ QtObject {
                 && typeof f.id === "string" && typeof f.text === "string").slice(0, most || 20)
     }
 
+    function _keptRows(list) {
+        return (list && typeof list === "object" ? Array.from(list) : []).filter(k => k && typeof k === "object"
+                && typeof k.name === "string" && typeof k.title === "string")
+    }
+
     // agentd's answer to a Keep, Forget or Put back: the chip says what became of its fact.
     function _memoryAnswer(ev) {
         const done = ev.op === "forget" ? "Forgotten" : ev.op === "keep" ? "Kept" : ev.op === "put_back" ? "Put back" : ""
@@ -288,7 +406,7 @@ QtObject {
         learned = mark(learned); forgot = mark(forgot); held = mark(held)
         // The last of what waited for a press is answered: the line has nothing left to wait for.
         // (Only the closing line: a later receipt's own Undo stays where it is.)
-        if (mode === "closing" && sticky && held.length > 0 && held.every(f => f.done) && !(changed && !stopped)
+        if (mode === "closing" && sticky && held.length > 0 && held.every(f => f.done) && !(changed && (!stopped || together))
                 && offers.length === 0) {
             sticky = false
             if (!lineRead) lineAt = _now()   // (a line that had its time does not come back over a meeting's Join)
@@ -587,6 +705,13 @@ QtObject {
                 // The bar (re)connected in the middle of a turn.
                 mode = "working"; turn = ev.turn; line = "Working"; source = "step"
                 risk = ""; command = ""; because = ""; after = ""; startedAt = _now()
+                kept = []; learned = []; forgot = []; held = []   // what an older ask left is not this one's
+                const running = (ev.tasks || []).filter(t => t && t.state !== "waiting")
+                tasks = running.map(t => _record(t.turn, t.prompt || "", t.started ? t.started * 1000 : _now(),
+                                                 t.line || "Working"))
+                if (_task(turn)) _show(_task(turn))
+            } else if (!ev.busy) {
+                tasks = []
             }
             // agentd cannot tell this bar from `bombadil ask`: say who we are, once per connection.
             // Not in the socket's connected handler: the shell's write() drops it there.
@@ -632,7 +757,7 @@ QtObject {
         case "queued":
             _gone = _gone.filter(t => t !== ev.turn)   // (a turn the limit cut off goes back to the front under its id)
             if (!queue.some(q => q.turn === ev.turn))
-                _setQueue(queue.concat([{ turn: ev.turn, prompt: ev.prompt || "", wait: _waitFor(ev.prompt) }]))
+                _setQueue(queue.concat([{ turn: ev.turn, prompt: ev.prompt || "", wait: ev.wait || _waitFor(ev.prompt) }]))
             break
         case "unqueued":
             // Also an app's newer ask taking its older one's place ("replaced"): the chip goes, with no line.
@@ -642,84 +767,100 @@ QtObject {
         case "card":
             _takeCard(ev.card, false, _drawing && ev.turn === null)
             break
-        case "turn_start":
-            _waiting = null
-            if (!_keepsCard()) card = null   // (a box the person is writing in stays: they are in the middle of it)
+        case "turn_start": {
+            const beside = tasks.some(t => t.turn !== ev.turn)    // it starts while another runs
+            if (!beside) {
+                _waiting = null
+                done = []
+                if (flash !== "" && flash === _doneFlash) flash = ""   // ... and its words, if they are still up
+                if (!_keepsCard()) card = null   // (a box the person is writing in stays: they are in the middle of it)
+            }
             // "Claude is back. Running your 3 waiting asks." goes on being said over the turn it starts.
             if (_backLine !== "" && mode === "local" && line === _backLine) { flash = line; flashAt = lineAt; flashFor = fadeAfter }
             if (_isContinue(ev.prompt) && !ev.asked_by) _goingOn = "runs"   // (before it leaves the queue)
             _setQueue(queue.filter(q => q.turn !== ev.turn))
             _dropFound(ev.turn)
-            if (!optimistic || mode !== "working") startedAt = _now()
+            const since = !optimistic || mode !== "working" ? _now() : startedAt
             optimistic = false
-            mode = "working"; turn = ev.turn; busy = true
-            line = "On it"; source = "step"; risk = ""; command = ""; because = ""; after = ""
-            changed = false; irreversible = false; stopped = false; sticky = false; undoMsg = null; kept = []; offers = []
-            learned = []; forgot = []; held = []
-            _result = ""; _resultOk = true; _error = ""
+            mode = "working"; busy = true
+            changed = false; irreversible = false; stopped = false; together = false; sticky = false; undoMsg = null
+            offers = []
+            if (!beside) { kept = []; learned = []; forgot = []; held = [] }
+            tasks = (beside ? tasks.filter(t => t.turn !== ev.turn) : [])
+                    .concat([_record(ev.turn, ev.prompt || "", since, "On it")])
+            _show(_pick())
+            if (!beside) _shownWas = null      // (what was on the line before is long over)
             break
-        case "status":
-            if (mode !== "working" || (ev.turn !== undefined && ev.turn !== turn)) break
-            line = ev.text || line
-            source = ev.source || "step"
-            risk = ev.risk || ""
-            command = ev.command || ""
-            because = ev.because || ""
-            after = (ev.after && ev.after.text) || ""
+        }
+        case "status": {
+            if (mode !== "working") break
+            const of = ev.turn === undefined ? turn : ev.turn
+            const one = _task(of)
+            const now = { line: ev.text || (one ? one.line : line), source: ev.source || "step", risk: ev.risk || "",
+                          command: ev.command || "", because: ev.because || "",
+                          after: (ev.after && ev.after.text) || "" }
+            if (one) { _keep(of, now); _show(_pick()) }
+            else if (of === turn) {
+                line = now.line; source = now.source; risk = now.risk; command = now.command; because = now.because
+                after = now.after
+            }
+            if (risk === "irreversible" && flash !== "" && flash === _doneFlash) flash = ""
             break
+        }
         case "error":
             if (ev.turn === null || ev.turn === undefined) {
                 if (_goingOn === "asked") _goingOn = ""   // (it may have been our "continue" that was refused)
                 if (mode === "working" && !optimistic) { flash = _firstLines(ev.text, 1); flashAt = _now(); flashFor = 3500 }
                 else { optimistic = false; mode = "local"; line = _firstLines(ev.text, 2); source = "error"; sticky = false; undoMsg = null; lineAt = _now() }
-            } else if (ev.turn === turn) {
-                _error = ev.text || ""
+            } else {
+                _keep(ev.turn, { error: ev.text || "" })
+                if (ev.turn === turn) _error = ev.text || ""
             }
             break
         case "result":
+            _keep(ev.turn, { result: ev.text || "", ok: ev.ok !== false })
             if (ev.turn !== turn) break
             _result = ev.text || ""
             _resultOk = ev.ok !== false
             break
-        case "turn_end":
-            if (ev.turn !== turn) break
+        case "turn_end": {
+            const ended = _task(ev.turn)
+            if (!ended && ev.turn !== turn) break
+            tasks = tasks.filter(t => t.turn !== ev.turn)
+            if (tasks.length > 0) { _besideEnded(ev, ended); break }
+            if (ev.turn !== turn && ended) _show(ended)
             optimistic = false
             busy = false
+            together = !!ev.together
             stopped = !!ev.stopped
             changed = !!ev.changed
             irreversible = !!ev.irreversible
             risk = ""; command = ""; because = ""; after = ""
             _cutOff = !stopped && !!ev.requeued
             if (_backLine !== "" && flash === _backLine) flash = ""   // the turn's own line is next
-            // A note's receipt gives way too: the buttons under the turn's line are the turn's.
-            if (flashUndo !== null) flash = ""
-            if (stopped) {
-                line = ev.line || "Stopped."; source = "step"
-                // A queued prompt starts at once; still say what was stopped for a moment.
-                flash = line; flashAt = _now(); flashFor = 3500
-            }
-            else if (_cutOff) {
-                // The limit stopped it halfway: no error, no "Done." It waits as a chip and carries on at the reset.
-                line = ev.line || setupLine; source = "step"
-            }
-            else if (ev.closing) { line = String(ev.closing); source = "agent" }
-            else if (_error && !_resultOk || (_error && !_result)) { line = _firstLines(_error, 2); source = "error" }
-            else if (_result) { line = _result.trim(); source = "agent" }
-            else if (ev.summary) { line = ev.summary; source = "step" }
-            else { line = "Done."; source = "step" }
+            // A note's receipt gives way too: the buttons under the turn's line are the turn's. So do the words of a
+            // task that ended earlier, which have their "done" chip.
+            if (flashUndo !== null || (flash !== "" && flash === _doneFlash)) flash = ""
+            // (A turn the limit stopped halfway has no error and no "Done.": it waits as a chip and carries on at
+            // the reset.)
+            const said = _closing(ev, _result, _resultOk, _error)
+            line = said.line; source = said.source
+            // A queued prompt starts at once; still say what was stopped for a moment.
+            if (stopped) { flash = line; flashAt = _now(); flashFor = 3500 }
             // A turn that changed something keeps its line, with Undo, until the next prompt. So do buttons.
             offers = (ev.offers && typeof ev.offers === "object" ? Array.from(ev.offers) : []).filter(o => o && typeof o === "object"
                         && typeof o.id === "string" && typeof o.label === "string").slice(0, 2)
             offerTurn = ev.turn
-            learned = _facts(ev.learned); forgot = _facts(ev.forgot, 500); held = _facts(ev.held)
+            learned = learned.concat(_facts(ev.learned)); forgot = forgot.concat(_facts(ev.forgot, 500))
+            held = held.concat(_facts(ev.held))
             // (what waits for Keep needs a press, as the update's buttons do)
-            sticky = (changed && !stopped) || offers.length > 0 || held.length > 0
-            kept = (Array.isArray(ev.kept) ? ev.kept : []).filter(k => k && typeof k === "object" && typeof k.name === "string"
-                                                                  && typeof k.title === "string").slice(0, 2)
+            sticky = (changed && (!stopped || together)) || offers.length > 0 || held.length > 0
+            kept = kept.concat(_keptRows(ev.kept)).slice(0, 2)
             keptAt = _now()
             mode = "closing"; lineAt = _now(); fadeAfter = 12000
             if (_goingOn === "runs") _goingOn = ""   // (whose the browser still is, they may say it again)
             break
+        }
         case "local":
             // A picture that could not be drawn puts the last one away: the error under a picture of
             // something else reads as if it were about that picture. So does the question a word ends in.
@@ -743,7 +884,10 @@ QtObject {
                 // "why" answered from the reason the agent gave: long enough to read it. A question the word ends in
                 // shows over the turn's line already (_notice), and these words do not take its place.
                 if (!asks) {
-                    flash = ev.text || ""; flashAt = _now(); flashFor = ev.action === "why" ? 8000 : 3500
+                    flash = ev.text || ""; flashAt = _now()
+                    // A reason, and a word about what undo or a waiting ask will do, stay long enough to read.
+                    flashFor = ev.action === "why" || (ev.ok === false && (ev.action === "undo" || ev.action === "then"))
+                               ? 8000 : 3500
                     // A receipt that can take itself back keeps its button over the turn's line, for longer.
                     _flashUndoFor = flash
                     flashUndo = ev.undo_msg && typeof ev.undo_msg === "object" ? ev.undo_msg : null
@@ -1145,7 +1289,9 @@ QtObject {
         _dropHoldingUntil = 0   // (a typed "holding" is a new ask)
         // A prompt while the card is up simply runs; the card folds with the defaults agentd saved.
         if (personaAsk !== null) personaSkip()
-        outgoing({ type: "prompt", text: t })
+        // With several, or with a finished one's words up, say which task the ask is about, if it is about one.
+        const on = flash !== "" && flash === _doneFlash ? _doneFlashTurn : tasks.length > 1 ? _aimed() : null
+        outgoing(on === null ? { type: "prompt", text: t } : { type: "prompt", text: t, on: on })
         if (resting && !t.startsWith("!")) {
             // The AI rests: the ask waits as a chip and the line says so (a launcher word does not wait:
             // its own answer is the line). Never "On it".
@@ -1177,6 +1323,7 @@ QtObject {
     // The socket dropped: agentd restarted or died. Its status says what runs when it is back.
     function lost() {
         connected = false
+        tasks = []; done = []   // what runs is said again when agentd is back, and its turn numbers may start over
         notices = []   // agentd's own stack died with it; the new one sends what is live
         _acted = ({})
         wheel = _noWheel; _goingOn = ""   // the same: its chips reach nobody, and it is sent again if it still holds
@@ -1213,10 +1360,16 @@ QtObject {
         return true
     }
 
+    // Stop on the stone, and Esc: the task on the line. With one task it is a plain Stop, which also calls off a
+    // sign-in. (Super+Escape stops them all.)
     function stop() {
         if (_offline()) return
-        outgoing({ type: "stop" })
-        if (mode === "working") { line = "Stopping"; source = "step"; risk = ""; command = "" }
+        // (The task that has just left the line, even when it has ended: a press meant for it never reaches the next.)
+        const aim = _shownWas !== null && _now() - _shownAt < slip ? _shownWas : tasks.length > 1 ? turn : null
+        outgoing(aim === null ? { type: "stop" } : { type: "stop", turn: aim })
+        if (mode !== "working") return
+        if (aim !== null) _keep(aim, { line: "Stopping", risk: "", command: "" })
+        if (aim === null || aim === turn) { line = "Stopping"; source = "step"; risk = ""; command = "" }
     }
 
     function unqueue(t) {
@@ -1364,6 +1517,8 @@ QtObject {
 
     // Esc: put the line and the picture away.
     function dismiss() {
+        // (A finished task's words over the closing line are put away first, and the line stays.)
+        if (flash !== "" && flash === _doneFlash) { flash = ""; return }
         _putLineAway()
         _waiting = null
         dismissCard()

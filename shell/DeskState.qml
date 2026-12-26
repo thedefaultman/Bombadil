@@ -456,6 +456,10 @@ QtObject {
         return s ? s.id : null
     }
 
+    // Several turns can run at once (docs/design/several-tasks.md): the card follows the newest, and goes on with
+    // another that still runs when it ends. [{turn, prompt, askedBy}], oldest first.
+    property var _running: []
+
     function _reset(t) {
         turn = t; steps = []; _phase = "running"; _stepText = ""; _touchedText = ""
         _system = false; _risk = ""; _command = ""; _seconds = 0; _changed = false
@@ -488,12 +492,17 @@ QtObject {
         if (ev.type === "status") {
             if (ev.busy && ev.turn !== undefined && ev.turn !== null && _phase === "idle") {
                 // The bar (re)connected in the middle of a turn; agentd sends its plan next.
-                _reset(ev.turn); prompt = ""; askedBy = ""
+                _running = Array.from(ev.tasks || []).filter(t => t && t.state !== "waiting")
+                               .map(t => ({ turn: t.turn, prompt: String(t.prompt || ""), askedBy: "" }))
+                               .sort((a, b) => a.turn - b.turn)
+                const mine = _running.find(t => t.turn === ev.turn)
+                _reset(ev.turn); prompt = mine ? mine.prompt : ""; askedBy = ""
                 _refreshNow()
             } else if (!ev.busy && _phase === "running") {
                 // agentd is idle and we never heard the turn end.
                 _clear()
             }
+            if (!ev.busy) _running = []
             return
         }
         if (ev.type !== "event") return
@@ -501,6 +510,8 @@ QtObject {
         case "turn_start":
             _reset(ev.turn)
             prompt = String(ev.prompt || ""); askedBy = ev.asked_by ? String(ev.asked_by) : ""
+            _running = _running.filter(t => t.turn !== ev.turn)
+                               .concat([{ turn: ev.turn, prompt: prompt, askedBy: askedBy }])
             break
         case "plan": {
             // A plan is stamped with its turn; one from another turn is stale.
@@ -530,10 +541,15 @@ QtObject {
         case "error":
             if (_phase === "running" && ev.turn === turn) _error = ev.text || ""
             break
-        case "turn_end":
+        case "turn_end": {
+            _running = _running.filter(t => t.turn !== ev.turn)
             if (_phase !== "running" || ev.turn !== turn) return
-            _end(ev)
+            const next = _running.length > 0 ? _running[_running.length - 1] : null
+            if (next === null) { _end(ev); break }
+            _reset(next.turn); prompt = next.prompt; askedBy = next.askedBy
+            outgoing({ type: "desk", op: "get" })     // agentd sends its route again
             break
+        }
         default:
             return
         }
@@ -559,6 +575,7 @@ QtObject {
         connected = false
         closeWidgets()      // its presses reach nobody now
         if (_phase === "running") _clear()
+        _running = []
         // Nothing on Watching or Needs you can be answered now, and agentd sends both tables again.
         if (jobs.length > 0 || Object.keys(_gone).length > 0) { jobs = []; _gone = {} }
         if (sessions.length > 0 || attention.length > 0) { sessions = []; attention = []; _refreshNeeds() }
@@ -612,9 +629,11 @@ QtObject {
         } else {
             const head = n > 0 ? ["Step " + at + " of " + n] : []
             const counts = _touchedText ? [_touchedText] : []
-            why = head.concat(counts, ["Esc stops"]).join(" · ")
+            // With several tasks, Esc is for the one on the pill's line, which need not be this card's.
+            const esc = _running.length > 1 ? [] : ["Esc stops"]
+            why = head.concat(counts, esc).join(" · ")
             // A line too long for the card loses its counts, not the words that stop the turn.
-            if (why.length > whyChars && counts.length > 0) why = head.concat(["Esc stops"], counts).join(" · ")
+            if (why.length > whyChars && counts.length > 0) why = head.concat(esc, counts).join(" · ")
         }
         // A turn a coding session asked for keeps "asked by" whole; it is the ask that gives way.
         const by = askedBy ? " · asked by " + askedBy : ""

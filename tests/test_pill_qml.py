@@ -73,7 +73,11 @@ Window {
                 Layout.fillWidth: false; Layout.alignment: Qt.AlignHCenter; Layout.maximumWidth: w.width - 24
             }
             SetupChips { objectName: "setupChips"; pill: pillState; Layout.alignment: Qt.AlignHCenter }
-            QueueChips { objectName: "chips"; pill: pillState; Layout.alignment: Qt.AlignHCenter }
+            QueueChips {
+                objectName: "chips"; pill: pillState
+                // As in shell.qml: as wide as its chips, and no wider than the bar.
+                Layout.fillWidth: false; Layout.alignment: Qt.AlignHCenter; Layout.maximumWidth: w.width - 24
+            }
             WheelRow {
                 pill: pillState
                 Layout.fillWidth: false; Layout.alignment: Qt.AlignHCenter; Layout.maximumWidth: w.width - 24

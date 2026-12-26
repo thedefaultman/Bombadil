@@ -282,6 +282,26 @@ def test_a_long_transaction_is_still_an_install(monkeypatch, tmp_path):
     assert procs.installing([download, pacman], log) is True
 
 
+def test_a_second_pacman_that_was_refused_the_lock_does_not_hide_the_install(monkeypatch, tmp_path):
+    """Two tasks at once: the second one's pacman writes its "Running" line and gives up at the lock, under the
+    lines of the one that is installing."""
+    started = 1_800_000_000.0
+    monkeypatch.setattr(procs, "started_at", lambda p: started)
+
+    def stamp(at):
+        return datetime.fromtimestamp(started + at, UTC).strftime("%Y-%m-%dT%H:%M:%S+0000")
+    earlier = f"[{stamp(-3600)}] [PACMAN] Running 'pacman -S y'\n[{stamp(-3600)}] [ALPM] transaction started\n"
+    ours = f"[{stamp(1)}] [PACMAN] Running 'pacman -S linux'\n"
+    refused = f"[{stamp(60)}] [PACMAN] Running 'pacman -S cups'\n"
+    log = tmp_path / "pacman.log"
+    pacman = procs.Proc(10, 1, 0, 1, "pacman", "pacman\0-S\0linux")
+    log.write_text(earlier + ours + f"[{stamp(2)}] [ALPM] transaction started\n" + refused)
+    assert procs.installing([pacman], log) is True
+    # ... and neither line makes an install of a run that has not begun one, whatever an earlier run did
+    log.write_text(earlier + ours + refused)
+    assert procs.installing([pacman], log) is False
+
+
 def _events(path, want, seconds=5.0):
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:

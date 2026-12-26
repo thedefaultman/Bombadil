@@ -792,8 +792,30 @@ def _snapshot_turn(desc: str) -> int | None:
 
 
 def _turns_of(snaps: list) -> list[tuple[int, float | None]]:
-    """The turns these restore points were taken for, and when: [[12, 1767052800.0]]."""
-    return [(n, s.at) for s in snaps if (n := _snapshot_turn(s.description)) is not None]
+    """The turns these restore points were taken for, and when: [[12, 1767052800.0]]. One point can stand for
+    several tasks that ran together (snapshots.note_stretch)."""
+    return [(n, s.at) for s in snaps if (first := _snapshot_turn(s.description)) is not None
+            for n in sorted({first, *snapshots.stretch_of(s.number)})]
+
+
+SHARED = ("This task ran beside others on one restore point, so only your own “undo” can take them back, all of "
+          "them together.")
+
+
+def _ran_beside(current: int | None) -> bool:
+    """Is this an agent's turn whose restore point stands for other tasks too? Its "undo" would take those back
+    while they run."""
+    return current is not None and len(snapshots.stretch_of(current)) > 1
+
+
+def _and_the_rest(target, goes: str = "went") -> str:
+    """What an undo's line says of the other tasks that ran on the same restore point."""
+    others = len(set(snapshots.stretch_of(target.number)) - {_snapshot_turn(target.description)})
+    if not others:
+        return ""
+    one = others == 1
+    verb = goes if goes == "went" or not one else "goes"
+    return f" The {'task' if one else f'{others} tasks'} that ran with it {verb} back too."
 
 
 def _snapshot_prompt(desc: str) -> str:
@@ -1433,6 +1455,8 @@ class Launcher:
         # "Undo that" said to the agent runs in a turn of its own, whose restore point is the newest: it is what is
         # being undone from, not a turn to go back to.
         current = _turn_snapshot()
+        if _ran_beside(current):
+            return False, SHARED
         if current is not None:
             snaps = [s for s in snaps if s.number < current]
         # Turns whose files are put back already (filed), and turns that only undid something (asked), whose
@@ -1494,7 +1518,7 @@ class Launcher:
         unsure = self._note_asked(marker, current)
         self._remember_redo(target, m, marker, out, system=True, aside=aside, prior=prior)
         self.offer_redo = True
-        return True, _undone(what, out) + _again(out) + _not_put_back(*notes) + unsure
+        return True, _undone(what, out) + _and_the_rest(target) + _again(out) + _not_put_back(*notes) + unsure
 
     @staticmethod
     def _since(m: dict, snaps: list) -> list:
@@ -1550,7 +1574,8 @@ class Launcher:
                 self._remember_redo(snap, was, m, out, system=False, prior=prior)
                 self.offer_redo = True
                 quoted = f"“{what}”"
-                return True, f"{_back(out, quoted)}.{tail}" + _again(out) + _not_put_back(*notes, out) + unsure
+                return True, (f"{_back(out, quoted)}.{tail}" + _and_the_rest(snap) + _again(out)
+                              + _not_put_back(*notes, out) + unsure)
             if broke or busy:
                 m.update(filed=sorted(filed))
                 self._write_marker(m)
@@ -1762,6 +1787,8 @@ class Launcher:
         the files of the home folder are left (a later "undo" puts them back). Blocking."""
         if not self.snaps.available:
             return False, "Undo is off here: this system keeps no restore points."
+        if _ran_beside(_turn_snapshot()):
+            return False, SHARED
         target = next((s for s in self.snaps.list(limit=200) if s.number == snapshot), None)
         if target is None:
             return False, "That restore point is gone, so there is nothing to go back to."
@@ -1775,7 +1802,7 @@ class Launcher:
             marker["filed"] = done
         self._write_marker(marker)
         self._forget_redo()     # it would put back the root before this, not the one before the last undo
-        return True, f"Going back to before “{what}” when this computer restarts."
+        return True, f"Going back to before “{what}” when this computer restarts." + _and_the_rest(target, "go")
 
     # -- things that open in the details drawer --
 

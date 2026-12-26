@@ -232,10 +232,26 @@ class Recovery:
     def changes_since(self, number: int, points: list[dict], include: bool = False) -> list[dict]:
         """The restore points of turns (undo's own prefix) after `number` that stand before a change,
         newest first. A turn with no row was cut off, so what it did is not known: it counts."""
-        rows = self.rows_by_point()
+        rows, together, every = self.rows_by_point(), self.stretches(), self.turns()
+
+        def before_a_change(point: dict) -> bool:
+            members = together.get(str(point["number"]), [])
+            if turn_number(point["description"]) not in members:
+                return _changed(row_of(point, rows))
+            # Tasks that ran together share the point: it counts if any of them changed something, or left no row.
+            theirs = {row.get("n"): row for row in every if row["snapshot"] == point["number"]}
+            return any(_changed(theirs.get(n)) for n in members)
         return [s for s in reversed(points)
                 if (s["number"] > number or (include and s["number"] == number))
-                and s["description"].startswith("turn:") and _changed(row_of(s, rows))]
+                and s["description"].startswith("turn:") and before_a_change(s)]
+
+    def stretches(self) -> dict[str, list]:
+        """The turns that ran together, by restore point (snapshots.note_stretch writes them beside turns.jsonl)."""
+        try:
+            data = json.loads(self.p.turns.with_name("stretches.json").read_text(errors="replace"))
+        except (OSError, ValueError):
+            return {}
+        return {k: v for k, v in data.items() if isinstance(v, list)} if isinstance(data, dict) else {}
 
     # -- the start that worked -----------------------------------------------------------------------
 

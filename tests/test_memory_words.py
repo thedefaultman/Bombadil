@@ -192,7 +192,8 @@ def test_both_cards_are_accepted_as_they_are_drawn(home):
     held = [{"id": "h-1", "fact": "x" * 200, "from": "example.com/a", "n": 1, "t": 0}]
     rows = holding.rows(held=held, proposals=1, browser={"on": True, "line": "Yours: " + "z" * 80, "host": "example.com"},
                         asks=[{"turn": 3, "prompt": "do it", "wait": ""}],
-                        now={"title": "Installing", "sub": "Step 1 of 2", "when": "5 s"}, rest="Claude is at its limit",
+                        now=[{"turn": 1, "title": "Installing", "sub": "Step 1 of 2", "when": "5 s"},
+                             {"turn": 2, "title": "Reading", "sub": "", "when": "2 s"}], rest="Claude is at its limit",
                         offline=True, loose=[{"id": "u-abc123", "text": "VPN"}], facts=2,
                         sessions=[{"key": "acme/api", "title": "api on acme", "sub": "waiting"}])
     memory_card = holding.memory_card("Alex", ["Likes tea", "y" * 150], held, fact_id, "nothing")

@@ -16,6 +16,8 @@ DEFAULT_MODELS = {"claude": "claude-sonnet-5-5"}
 # "use opus" / "use sonnet" switch a session between these (see launcher.MODEL_WORDS).
 CLAUDE_MODELS = {"opus": "claude-opus-5-5", "sonnet": "claude-sonnet-5-5"}
 EXPLAIN = ("brief", "normal", "teach")
+TASKS_AT_ONCE = 3     # how many asks run beside each other (docs/design/several-tasks.md); 1 is one at a time
+MOST_TASKS = 8
 
 
 @dataclass
@@ -25,6 +27,7 @@ class Config:
     models: dict[str, str] = field(default_factory=dict)   # [models] claude = "...", codex = "..."
     snapshots: bool = True
     explain: str = "normal"     # brief | normal | teach: how much it shows without being asked
+    tasks_at_once: int = TASKS_AT_ONCE
 
     def model_for(self, provider: str) -> str | None:
         """What to pass the CLI as --model: the [models] entry, else a bare `model` for the
@@ -39,6 +42,12 @@ class Config:
 
 def user_config_path() -> Path:
     return paths.config_dir() / "config.toml"
+
+
+def _tasks(value) -> int:
+    if not isinstance(value, int) or isinstance(value, bool):
+        return TASKS_AT_ONCE
+    return min(max(value, 1), MOST_TASKS)
 
 
 def load() -> Config:
@@ -56,6 +65,7 @@ def load() -> Config:
         models={k: v for k, v in (merged.get("models") or {}).items() if isinstance(v, str) and v},
         snapshots=bool(merged.get("snapshots", True)),
         explain=merged.get("explain", "normal"),
+        tasks_at_once=_tasks(merged.get("tasks_at_once")),
     )
     if cfg.explain not in EXPLAIN:
         cfg.explain = "normal"
@@ -77,6 +87,8 @@ def save_user(provider: str, model: str | None = None) -> Path:
         lines.append(f'model = "{model}"')
     if before.get("explain") in EXPLAIN:   # a setting people made in words stays when the provider changes
         lines.append(f'explain = "{before["explain"]}"')
+    if isinstance(before.get("tasks_at_once"), int):
+        lines.append(f'tasks_at_once = {_tasks(before["tasks_at_once"])}')
     for key in ("snapshots", "recovery"):   # and the switches a person set by hand
         if isinstance(before.get(key), bool):
             lines.append(f"{key} = {str(before[key]).lower()}")

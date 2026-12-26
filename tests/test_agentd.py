@@ -46,7 +46,7 @@ async def test_turn_round_trip(home):
     # The Bombadil this process started on and the one installed now: the same, as nothing was updated meanwhile.
     assert first.pop("version") == first.pop("version_installed")
     assert first == {"type": "status", "busy": False, "provider": "fake", "setup": "ready", "turns": 0,
-                     "snapshots": False, "queued": 0, "turn": None, "queue": []}
+                     "snapshots": False, "queued": 0, "turn": None, "queue": [], "tasks": []}
     entries = json.loads(await r.readline())
     assert entries["type"] == "entries" and any(e["name"] == "browser" for e in entries["entries"])
     setup = json.loads(await r.readline())
@@ -471,8 +471,10 @@ async def test_turn_start_comes_before_the_restore_point(home):
 
 @pytest.mark.asyncio
 async def test_prompts_typed_during_a_turn_wait_as_chips(home):
+    """(With tasks_at_once = 1: how a second ask waits when nothing runs beside another; test_agentd_tasks has
+    the rest.)"""
     slow = "import json, sys, time\nsys.stdin.read()\ntime.sleep(1.5)\nprint(json.dumps({'type': 'result', 'result': 'ok'}))\n"
-    d = agentd.AgentD(Scripted(slow), agentd._NoSnapshots())
+    d = agentd.AgentD(Scripted(slow), agentd._NoSnapshots(), tasks_at_once=1)
     server, r, w = await _start(d)
     await _ask(w, "first")
     await _events_until(r, lambda m: m.get("kind") == "turn_start")
@@ -1948,7 +1950,7 @@ async def test_the_turn_says_who_asked_for_it(home):
     await ask("third")                          # typed by the person
     await ask("fourth", asked_by="somebody")    # a helper with another name is still not the person
     await ask("fifth", asked_by="Some Body; rm -rf")   # anything that is no name is taken as typed
-    seen = await _events_until(r, lambda m: m.get("kind") == "queued" and m.get("prompt") == "fifth")
+    seen = await _events_until(r, lambda m: m.get("kind") == "queued" and m.get("prompt") == "fourth")
     second = next(m for m in seen if m.get("kind") == "queued" and m["prompt"] == "second")
     w.write((json.dumps({"type": "unqueue", "turn": second["turn"]}) + "\n").encode())
     await w.drain()

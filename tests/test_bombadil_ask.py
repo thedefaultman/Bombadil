@@ -144,6 +144,26 @@ def test_a_command_runs_and_ends_normally_while_resting(home):
     assert (done.returncode, done.stdout, done.stderr) == (0, "Opened the browser.\n", "")
 
 
+def test_an_ask_that_puts_itself_after_another_task_is_waited_for(home):
+    done = ask(home, READY, [
+        {"type": "queued", "turn": 7},
+        event("turn_start", 7, prompt="then open it"),
+        event("turn_end", 7, requeued=True, later=True, line="I'll do that when “alpha” is done."),
+        event("queued", 7, prompt="then open it"),
+        event("turn_start", 7, prompt="then open it"),
+        event("text", 7, text="It is open."),
+        event("turn_end", 7)], "then", "open", "it")
+    assert done.returncode == 0 and "It is open." in done.stdout
+    assert "I'll do that when “alpha” is done." in done.stderr
+
+
+def test_an_ask_taken_off_the_queue_does_not_wait_for_ever(home):
+    done = ask(home, READY, [
+        {"type": "queued", "turn": 7},
+        event("unqueued", 7)], "then", "delete", "them")
+    assert done.returncode == 1 and "did not run" in done.stderr
+
+
 def test_an_ask_to_a_ready_ai_streams_and_ends_normally(home):
     done = ask(home, READY, [
         {"type": "queued", "turn": 5},

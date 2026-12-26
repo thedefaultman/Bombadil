@@ -727,7 +727,8 @@ ShellRoot {
                     // so the input mask lets clicks beside them through.
                     Layout.fillWidth: false
                     Layout.alignment: Qt.AlignHCenter
-                    Layout.maximumWidth: Math.max(360, win.pillMax)
+                    // (Never wider than the bar: several running tasks and waiting asks wrap instead.)
+                    Layout.maximumWidth: Math.min(Math.max(360, win.pillMax), column.width)
                 }
 
                 // While the browser is the person's: the words that say so, Continue and Done. Under the queue's
@@ -973,7 +974,7 @@ ShellRoot {
                                     // A Noticed card a click kept up goes next; what was typed stays. (The loop also counts
                                     // the presses of Esc that put nothing away.)
                                     else if (loopState.esc()) { if (text === "") root.release() }
-                                    else if (pillState.stoppable) pillState.stop()
+                                    else if (pillState.stoppable) pillState.onEsc()
                                     else if (pillState.aiOpen) { pillState.closeAi(); root.release() }
                                     else if (text !== "") text = ""
                                     else { pillState.dismiss(); pillState.dismissWelcome(); pillState.closeDetails(); root.release() }

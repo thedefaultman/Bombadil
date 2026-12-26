@@ -255,9 +255,10 @@ async def session(agent, provider):
 @pytest.mark.asyncio
 async def test_second_ask_while_the_first_runs_keeps_both_answers(home, agent):
     s, server = await session(agent, Scripted(SLOW))
-    await s.send({"type": "prompt", "text": "first"})
+    # As Agent.ask sends them: an app's asks wait for each other, also with several tasks at once.
+    await s.send(app_ask(agent, "first"))
     await s.until(lambda: agent.property("reply") == "Part one of the answer")
-    await s.send({"type": "prompt", "text": "second"})
+    await s.send(app_ask(agent, "second"))
     await s.until(lambda: any(m.get("kind") == "queued" for m in s.seen))
     assert agent.property("reply") == "Part one of the answer"
     await s.until(lambda: len(agent.replies) == 2)
@@ -270,9 +271,9 @@ async def test_second_ask_while_the_first_runs_keeps_both_answers(home, agent):
 @pytest.mark.asyncio
 async def test_dropping_a_queued_ask_answers_it(home, agent):
     s, server = await session(agent, Scripted(SLOW))
-    await s.send({"type": "prompt", "text": "first"})
+    await s.send(app_ask(agent, "first"))
     await s.until(lambda: agent.property("reply") == "Part one of the answer")
-    await s.send({"type": "prompt", "text": "second"})
+    await s.send(app_ask(agent, "second"))
     await s.until(lambda: any(m.get("kind") == "queued" for m in s.seen))
     first = next(m["turn"] for m in s.seen if m["type"] == "queued")
     second = next(m["turn"] for m in s.seen if m.get("kind") == "queued")

@@ -1103,6 +1103,9 @@ class Turns(Scripted):
         self.scripts = list(scripts)
         self.started = 0
 
+    def for_turn(self):
+        return self          # it counts the turns it has run, so agentd must not hand it a copy per turn
+
     def command(self, turn, workdir):
         self.script = self.scripts[min(self.started, len(self.scripts) - 1)]
         self.started += 1
@@ -1258,8 +1261,10 @@ async def test_a_prompt_from_a_process_of_the_turn_is_not_what_the_person_typed(
 
 @pytest.mark.asyncio
 async def test_a_prompt_from_the_person_is_what_they_typed_and_numbering_stays_in_step(home, mail, person):
+    """(With tasks_at_once = 1, so that the second ask waits; test_agentd_tasks has asks that run beside each
+    other.)"""
     mail.answer("draft", DRAFT)
-    d, _, _ = make(Scripted(DESK_TURN))
+    d, _, _ = make(Scripted(DESK_TURN), tasks_at_once=1)
     server, r, w, tool_r, tool_w, _ = await _in_a_turn(d, "mail leo@example.test the notes")
     other_r, other_w = await _another(d)
     await _ask(other_w, "and another")                      # a second prompt, from a second client

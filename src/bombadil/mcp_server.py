@@ -152,6 +152,13 @@ class OsTools:
                 return text
             return f"{text} (restore point: snapshot {lx.last_undo()})"
 
+        @t("later", "Put this request off until the other tasks running now are done. Only when it can be done after "
+           "one of them and not before, or is about one of them (a correction, or more for the same thing). Call it "
+           "before you change anything, then say so in one short sentence and stop: the request runs again by "
+           "itself.", {"reason": {"type": "string"}})
+        def later(a):
+            return _later(a)
+
         @t("notify", "Show a desktop notification.", {"title": {"type": "string"}, "body": {"type": "string"}}, ["title"])
         def notify(a):
             subprocess.run(["notify-send", a["title"], a.get("body", "")], check=False)
@@ -421,6 +428,18 @@ def _app_state(name: str, wait: float = 1.5) -> str:
     new = log.read_text(errors="replace")[size:].strip() if log.exists() else ""
     state = "running" if _is_running(name) else "NOT running (it exited)"
     return f"the app is {state}" + (f". Its log says:\n{new[-2000:]}" if new else "")
+
+
+def _later(a: dict) -> str:
+    """Ask agentd to put the turn this process was started in (BOMBADIL_TURN) off (docs/design/several-tasks.md)."""
+    turn = os.environ.get("BOMBADIL_TURN", "")
+    if not turn.isdigit():
+        raise ToolError("Only a turn can be put off, and this process was not told which it is.")
+    msg = {"type": "later-tool", "id": uuid.uuid4().hex, "turn": int(turn), "reason": str(a.get("reason") or "")[:200]}
+    reply = _ask_agentd(msg, "later-result", DESK_TIMEOUT, "the task", "it is not put off.")
+    if not reply.get("ok"):
+        raise ToolError(str(reply.get("text") or "It was not put off."))
+    return str(reply.get("text") or "Done.")
 
 
 def _desk(a: dict) -> str:

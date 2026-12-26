@@ -13,6 +13,7 @@ turn's ledger row and shows it to nobody. `usage` is {"input", "output", "cache_
 The CLI flags live only here, so a CLI change is a one-file fix.
 """
 
+import copy
 import json
 import os
 import re
@@ -51,7 +52,9 @@ def base_prompt() -> str:
         f"Read {skill}/SKILL.md first, or call app_guide, and never search the disk for the kit. "
         "Take screenshots to check your work, and use rollback when the user says "
         "undo (it puts their files back now; run `bombadil redo` if they want it back). You have full access to this machine as the user, with passwordless sudo; act, don't ask for "
-        "permission. Install software with `sudo pacman -Syu --noconfirm --needed <packages>`, and never "
+        "permission. Other tasks of the user's may run on this machine beside yours, so never delete pacman's lock "
+        "file (wait and try again), and never restart, shut down or roll back the machine unless this request asks "
+        "for exactly that. Install software with `sudo pacman -Syu --noconfirm --needed <packages>`, and never "
         "`pacman -Sy` alone (Arch breaks on a partial upgrade). That also updates every other package, so "
         "say so in one plain sentence before you run it. If an upgrade replaced the kernel, tell the "
         "user a restart is needed to use it. Bombadil itself is the package "
@@ -129,6 +132,7 @@ class Turn:
     prompt: str
     session_id: str | None = None   # provider's id for continuing the conversation
     cwd: Path = field(default_factory=Path.home)
+    fork: bool = False              # continue a copy of that conversation, and leave it as it is (several tasks)
 
 
 class CannotStart(Exception):
@@ -137,7 +141,8 @@ class CannotStart(Exception):
 
 def mcp_config(path: Path, mcp_command: str) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"mcpServers": {"bombadil-os": {"command": mcp_command, "args": []}}}))
+    # Written beside and moved into place: another task's CLI may be reading it while this one starts.
+    paths.replace_text(path, json.dumps({"mcpServers": {"bombadil-os": {"command": mcp_command, "args": []}}}))
     return path
 
 
@@ -164,6 +169,16 @@ class Provider:
     @property
     def installed(self) -> bool:
         return shutil.which(self.binary) is not None
+
+    def can_fork(self) -> bool:
+        """Can this CLI go on with a copy of a conversation (Turn.fork)? A task that runs beside another does, so
+        that the one conversation has one writer."""
+        return False
+
+    def for_turn(self) -> "Provider":
+        """This provider for one turn. A parser that keeps something between lines keeps it here, so two turns that
+        run at once do not share it; the model and settings are the ones at the start of the turn."""
+        return copy.copy(self)
 
     def command(self, turn: Turn, workdir: Path) -> list[str]:
         raise NotImplementedError
@@ -371,7 +386,12 @@ class Claude(Provider):
             cmd += ["--model", self.model]
         if turn.session_id:
             cmd += ["--resume", turn.session_id]
+            if turn.fork:
+                cmd.append("--fork-session")   # a new id with the same history; the old one is not written to
         return cmd
+
+    def can_fork(self) -> bool:
+        return True
 
     def is_progress(self, line):
         m = _json(line)
@@ -785,6 +805,16 @@ class Codex(Provider):
         self._exec = 0                    # code-mode scripts running
         self._todos: list[dict] = []
 
+    def for_turn(self) -> "Codex":
+        one = copy.copy(self)
+        one._begin(None, None)
+        return one
+
+    def can_fork(self) -> bool:
+        """`codex exec fork` came after `resume`, and the image takes whatever Codex is newest: it is asked."""
+        _, help_ = self._knows()
+        return re.search(r"^\s+fork\b", help_, re.M) is not None
+
     @property
     def home(self) -> Path:
         return Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
@@ -901,7 +931,7 @@ class Codex(Provider):
         base = [self.binary, "exec"]
         if turn.session_id:
             # `resume` takes no -C; agentd already runs the CLI in the turn's cwd.
-            return [*base, "resume", "--json", "--dangerously-bypass-approvals-and-sandbox",
+            return [*base, "fork" if turn.fork else "resume", "--json", "--dangerously-bypass-approvals-and-sandbox",
                     *overrides, turn.session_id, "-"]
         # No helper agents: their commands and changes are not in the stream, and they die with the turn. The
         # conversation keeps that, and `resume` does not take the flag.
@@ -1070,10 +1100,10 @@ class Codex(Provider):
         else:
             total_now = total
         if self._session and self._workdir is not None:
-            known = {**{k: v for k, v in list(before.items())[-8:] if k != self._session}, self._session: total}
+            known = {**{k: v for k, v in list(before.items())[-32:] if k != self._session}, self._session: total}
             try:
                 self._workdir.mkdir(parents=True, exist_ok=True)
-                (self._workdir / "codex-usage.json").write_text(json.dumps(known))
+                paths.replace_text(self._workdir / "codex-usage.json", json.dumps(known))
             except OSError:
                 pass
         if total_now is None:
@@ -1304,6 +1334,11 @@ class Fake(Provider):
     @property
     def installed(self) -> bool:
         return True
+
+    def for_turn(self):
+        one = copy.copy(self)
+        one._seen = []
+        return one
 
     def command(self, turn, workdir):
         self._seen = []

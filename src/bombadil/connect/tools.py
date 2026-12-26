@@ -197,9 +197,9 @@ class Broker:
         """A turn starts in conversation `session` (None: a new one): a reader of what the conversation has read."""
         self._ledger.begin(turn, session)
 
-    def end(self, turn: int, session: str | None = None) -> None:
+    def end(self, turn: int, session: str | None = None, beside: bool = False) -> None:
         """The turn is over: what it read stays with the conversation it leaves, and with no other."""
-        self._ledger.end(turn, session)
+        self._ledger.end(turn, session, beside)
 
     def forget(self, turn: int) -> None:
         self._ledger.forget(turn)

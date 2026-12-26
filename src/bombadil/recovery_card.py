@@ -17,7 +17,7 @@ import shutil
 import subprocess
 import sys
 
-from . import paths, recovery
+from . import paths, recovery, snapshots
 from .notices import MAX_LINE, one_line
 from .standing import ROUTINE
 
@@ -323,7 +323,8 @@ def _could_redo(standing, note: dict) -> list[str]:
     system, what the taken-back turns set up that runs something (a reminder does not), and a routine whose run
     was cut off in one of them, which has no row in the log to say what it did."""
     names = [n for n in note.get("routines") or [] if isinstance(n, str)]
-    turns = note.get("turns") or []
+    # (The note names the turn of each restore point; tasks that ran together share one, so theirs count too.)
+    turns = [[n, since] for turn, since in note.get("turns") or [] for n in snapshots.together(turn)]
     for turn, since in turns:
         names += [i.name for i in standing.made_in(turn, since) if i.kind == ROUTINE or i.run]
     starts = [since for _, since in turns if since is not None]

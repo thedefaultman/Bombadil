@@ -125,6 +125,10 @@ def talk(msg: dict, until: str | None = "turn_end"):
                     continue
                 if ev.get("turn") is not None and ev.get("turn") != mine:
                     continue
+                if ev.get("kind") == "unqueued" and mine is not None and ev.get("turn") == mine:
+                    # "then ..." after a task that did not work, or its x on the bar.
+                    print("It was taken off the queue and did not run.", file=sys.stderr)
+                    return 1
                 if ev.get("kind") in ("text", "output"):
                     print(ev["text"])
                 elif ev.get("kind") == "tool":
@@ -134,6 +138,9 @@ def talk(msg: dict, until: str | None = "turn_end"):
                     if ev.get("turn") is None:
                         return 1
                 if ev.get("kind") == until:
+                    if ev.get("later"):
+                        print(ev.get("line", ""), file=sys.stderr)     # it runs after another task: go on waiting
+                        continue
                     # The limit stopped the turn halfway: it goes back to the queue and carries on at the reset.
                     return resting(ev.get("line")) if ev.get("requeued") else 0
         except OSError:
