@@ -4,14 +4,17 @@ import Bombadil as Kit
 
 // The card a click on the stone opens when no turn runs: one row per AI ("Claude · ready") with a
 // switch. On lets the AI answer; off rests it by hand, and the stone goes hollow. A switch that
-// cannot be flipped (not signed in, not installed) is dimmed. The rows are agentd's: a switch
-// follows what agentd says, not the tap. Esc, a second click on the stone or typing puts it away
-// (PillState.aiOpen).
+// cannot be flipped (not signed in, not installed) is dimmed. Under Claude's rows, which model
+// answers and how hard it thinks; the chip beside the clock and the word "model" open the card for
+// that, also while a turn runs. The rows and the choices are agentd's: a switch or a choice follows
+// what agentd says, not the tap. Esc, a second click or typing puts it away (PillState.aiOpen).
 Rectangle {
     id: card
     required property var pill       // a PillState
 
     readonly property bool shown: pill.aiOpen && pill.aiRows.length > 0
+    readonly property var info: pill.modelInfo
+    readonly property bool choosing: info.provider === "claude" && info.chosen === true
 
     implicitWidth: 360
     implicitHeight: shown ? rows.implicitHeight + 24 : 0
@@ -24,6 +27,58 @@ Rectangle {
     clip: true
     Behavior on opacity { NumberAnimation { duration: Kit.Theme.normal } }
     Behavior on implicitHeight { NumberAnimation { duration: Kit.Theme.fast; easing.type: Easing.OutCubic } }
+
+    // One choice out of a few, as the Widgets card draws it: a hairline pill, the chosen part raised.
+    component Choice: Rectangle {
+        id: choice
+        required property string key            // "model" or "effort", what the card sends
+        required property var options           // [{id, title, hint}]
+        readonly property string current: String(card.info[key] || "")
+        property string pointed: ""             // the hint of the part the pointer is on
+        implicitWidth: parts.implicitWidth + 2
+        implicitHeight: 24
+        radius: height / 2
+        color: "transparent"
+        border.width: 1
+        border.color: Kit.Theme.border
+        Row {
+            id: parts
+            x: 1
+            y: 1
+            Repeater {
+                model: choice.options
+                Rectangle {
+                    id: part
+                    required property var modelData
+                    objectName: choice.key + "Part-" + modelData.id
+                    readonly property bool current: choice.current === modelData.id
+                    width: label.implicitWidth + 18
+                    height: 22
+                    radius: height / 2
+                    color: current ? Kit.Theme.raised : "transparent"
+                    Text {
+                        id: label
+                        anchors.centerIn: parent
+                        font.family: Kit.Theme.fontFamily
+                        text: part.modelData.title
+                        color: part.current || partHover.hovered ? Kit.Theme.fg : Kit.Theme.muted
+                        font.pixelSize: Kit.Theme.captionSize
+                        textFormat: Text.PlainText
+                    }
+                    HoverHandler {
+                        id: partHover
+                        cursorShape: part.current ? Qt.ArrowCursor : Qt.PointingHandCursor
+                        onHoveredChanged: if (hovered) choice.pointed = part.modelData.hint
+                                          else if (choice.pointed === part.modelData.hint) choice.pointed = ""
+                    }
+                    TapHandler {
+                        gesturePolicy: TapHandler.ReleaseWithinBounds
+                        onTapped: card.pill.choose(choice.key, part.modelData.id)
+                    }
+                }
+            }
+        }
+    }
 
     ColumnLayout {
         id: rows
@@ -93,6 +148,59 @@ Rectangle {
                         onTapped: card.pill.setAi(row.ai.name, !toggle.on)
                     }
                 }
+            }
+        }
+
+        // Claude's model and effort. Codex has none to choose here.
+        ColumnLayout {
+            id: choices
+            objectName: "modelChoices"
+            visible: card.choosing
+            Layout.fillWidth: true
+            Layout.topMargin: 4
+            spacing: 6
+
+            Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: Kit.Theme.border }
+            Text {
+                font.family: Kit.Theme.fontFamily
+                text: "Model"
+                color: Kit.Theme.muted
+                font.pixelSize: Kit.Theme.captionSize
+            }
+            Choice { id: models; key: "model"; options: card.info.models || [] }
+            Text {
+                font.family: Kit.Theme.fontFamily
+                text: "Effort"
+                color: Kit.Theme.muted
+                font.pixelSize: Kit.Theme.captionSize
+            }
+            Choice { id: efforts; key: "effort"; options: card.info.efforts || [] }
+            // What the part under the pointer is for, else the chosen model. One line that is always there, so
+            // nothing on the card moves under the pointer.
+            Text {
+                objectName: "modelHint"
+                font.family: Kit.Theme.fontFamily
+                Layout.fillWidth: true
+                Layout.preferredHeight: Kit.Theme.captionSize + 6
+                text: models.pointed || efforts.pointed
+                      || ((models.options.find(o => o.id === models.current) || {}).hint || "")
+                color: Kit.Theme.muted
+                font.pixelSize: Kit.Theme.captionSize
+                textFormat: Text.PlainText
+                elide: Text.ElideRight
+            }
+            Text {
+                objectName: "modelNote"
+                font.family: Kit.Theme.fontFamily
+                Layout.fillWidth: true
+                Layout.preferredHeight: Kit.Theme.captionSize + 6
+                text: card.pill.stoppable ? "The task running now keeps what it started with."
+                      : card.info.answered ? "The last answer came from " + card.info.answered + "."
+                      : "You can also type \"use opus\" or \"effort high\"."
+                color: Kit.Theme.faint
+                font.pixelSize: Kit.Theme.captionSize
+                textFormat: Text.PlainText
+                elide: Text.ElideRight
             }
         }
     }

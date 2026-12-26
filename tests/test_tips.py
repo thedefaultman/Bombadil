@@ -45,7 +45,7 @@ SECTION = {"start": ["make-an-app", "picture", "esc", "timer", "machine", "bang"
                     "passwords",
                      "whyhere", "draw", "tell-me-when", "browser", "today", "note", "chat"],
            "code": ["toolchain", "tests", "code-picture"],
-           "machine": ["disk", "pause", "desk", "keep", "why", "undo", "computer", "lock", "bluetooth"]}
+           "machine": ["disk", "pause", "desk", "keep", "why", "undo", "computer", "lock", "bluetooth", "model"]}
 SEED = [i for ids in SECTION.values() for i in ids]
 APP_ONLY = {"draw", "tell-me-when", "tests", "code-picture"}
 MARKED = {"esc": ["Esc"], "whyhere": ["where did this come from?"], "why": ["why"], "undo": ["undo"]}
@@ -536,7 +536,8 @@ def test_the_esc_tip_is_counted_by_a_turn_that_is_stopped():
 
 def test_every_local_evidence_names_an_action_the_launcher_has():
     kinds = {k for table in (launcher.CORE_COMMANDS, launcher.BRAIN_COMMANDS, launcher.UTILITY_COMMANDS) for k in table}
-    kinds |= {"picture", "widget", "app", "panel", "mail", "rest", "provider", "signin", "model", "why", "messages", "note"}
+    kinds |= {"picture", "widget", "app", "panel", "mail", "rest", "provider", "signin", "model", "effort", "why",
+              "messages", "note"}
     for row in ROWS:
         for e in row.tried_when:
             if e.startswith("local:"):
@@ -636,7 +637,8 @@ def test_each_gate_brings_its_tips_and_only_those():
     base = set(_ids(Facts()))
     model = set(_ids(Facts(ai="Claude"))) - base
     assert model == {"make-an-app", "esc", "timer", "draw", "tell-me-when", "toolchain", "pause", "why",
-                     "passwords", "browser"}
+                     "passwords", "browser", "model"}
+    assert "model" not in _ids(Facts(ai="Codex"))              # the model words are Claude's: Codex refuses them
     assert set(_ids(Facts(installed=True))) - base == {"undo", "lock"}         # the stick has no password to lock with
     assert set(_ids(Facts(app="Tickets"))) - base == {"open-app"}                       # change-app also needs the AI
     assert set(_ids(Facts(ai="Claude", app="Tickets"))) - base - model == {"open-app", "change-app"}
@@ -1058,6 +1060,7 @@ def test_showing_a_tip_never_counts(tmp_path):
     (local_keys("picture", "computer", "open"), ["picture", "computer"]),
     (local_keys("lock"), ["lock"]), (local_keys("password"), []), (local_keys("sleep"), []),
     (local_keys("bluetooth"), ["bluetooth"]),
+    (local_keys("model", "opus"), ["model"]), (local_keys("effort", "high"), ["model"]),
     (tool_keys("mcp__bombadil-os__create_app"), ["make-an-app"]), (tool_keys("create_app"), ["make-an-app"]),
     (tool_keys("mcp__bombadil-os__show_card"), ["picture", "draw"]),
     (tool_keys("mcp__bombadil-os__system_map"), ["picture"]),
@@ -1160,9 +1163,9 @@ def test_a_tip_that_arrives_with_an_update_is_new_until_the_app_has_listed_it(tm
     assert first.state.known == [r.id for r in old] and not any(r["new"] for r in first.listing())
     after = Tips(rows=ROWS, path=tmp_path / "tips.json", clock=lambda: NOW)       # agentd restarts on the new table
     after.facts = Facts(ai="Claude", installed=True, bluetooth=True)
-    assert [r["id"] for r in after.listing() if r["new"]] == ["bluetooth"]
+    assert [r["id"] for r in after.listing() if r["new"]] == ["model"]
     assert not any(r["new"] for r in after.listing())                              # it has been in front of them
-    assert after.state.known == SEED[:-1] + ["bluetooth"]
+    assert after.state.known == SEED[:-1] + ["model"]
     assert machine(tmp_path / "fresh").listing()[0]["new"] is False                # before setup: nothing is new
 
 

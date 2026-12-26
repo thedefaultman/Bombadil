@@ -152,6 +152,16 @@ ShellRoot {
             if (root.summonedOn === "") deskState.closeWidgets()   // no screen to hold it: it has no card
         }
     }
+    // The word "model" put the AI card up for the model and effort: like the Widgets card, the pill takes the
+    // keyboard for it, so Esc puts it away.
+    Connections {
+        target: pillState
+        function onModelRequested() {
+            deskState.closeWidgets()
+            loopState.closeCard()
+            root.takeKeyboard()
+        }
+    }
     // The screen the desk lives on: the one desk.toml names, or the first when it names none or one
     // that is not plugged in (a desk on no screen would hide Needs you too).
     readonly property string deskScreen: {
@@ -1158,6 +1168,9 @@ ShellRoot {
                                     // A Noticed card a click kept up goes next; what was typed stays. (The loop also counts
                                     // the presses of Esc that put nothing away.)
                                     else if (loopState.esc()) { if (text === "") root.release() }
+                                    // So does the card opened for the model: it can be up while a turn works, and Esc
+                                    // must not stop the turn to put it away.
+                                    else if (pillState.modelCardUp) { pillState.closeAi(); root.release() }
                                     // "to: …" goes, then the reading panel: it closes before anything is stopped.
                                     else if (conversation.replyTo !== null) conversation.clearReply()
                                     else if (conversation.open) { conversation.close(); root.release() }
@@ -1181,6 +1194,7 @@ ShellRoot {
 
                         // An exact launcher word: say it opens here, without the model.
                         Text {
+                            id: launcherHint
                             font.family: Kit.Theme.fontFamily
                             readonly property string target: pillState.exact(input.text)
                             property string copyText: ""
@@ -1188,6 +1202,15 @@ ShellRoot {
                             text: "↵ " + target
                             color: Kit.Theme.muted
                             font.pixelSize: Kit.Theme.captionSize
+                        }
+
+                        // Which model answers (ModelChip.qml). Not beside a launcher word's "↵" hint: the field
+                        // needs the room.
+                        ModelChip {
+                            id: modelChip
+                            pill: pillState
+                            wide: win.pillMax >= 480
+                            visible: !win.capsule && root.connected && pillState.modelName !== "" && launcherHint.target === ""
                         }
 
                         // A click: what is waiting to be updated, on a card. Nothing pops up by itself. (Not beside a

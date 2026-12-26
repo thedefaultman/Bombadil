@@ -42,7 +42,7 @@ from .apps import App, read_meta
 # The sections, in the order the app lists them and the card turns through them.
 SECTIONS = {"start": "Start here", "work": "Work", "code": "Code", "machine": "This machine"}
 # What a tip may need. Each is one thing the machine either can back or cannot, see `Facts`.
-GATES = ("model", "installed", "app", "project", "sessions", "mail", "noticed", "keep", "desk-seen",
+GATES = ("model", "claude", "installed", "app", "project", "sessions", "mail", "noticed", "keep", "desk-seen",
          "bluetooth")
 PLACEHOLDERS = ("ai", "app", "project")
 # The fields of a [[tip]] row (docs/TIPS.md): a row with any other key is reported, not half-read.
@@ -225,7 +225,7 @@ class Facts:
         return bool(self.ai)
 
     def has(self, gate: str) -> bool:
-        return {"model": self.model, "installed": self.installed, "app": bool(self.app),
+        return {"model": self.model, "claude": self.ai == "Claude", "installed": self.installed, "app": bool(self.app),
                 "project": bool(self.project), "sessions": self.sessions, "mail": self.mail,
                 "noticed": self.noticed, "keep": self.keep, "desk-seen": self.desk_seen,
                 "bluetooth": self.bluetooth}.get(gate, False)

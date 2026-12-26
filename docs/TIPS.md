@@ -30,7 +30,7 @@ scene is not true are in [`TIP-SCENES.md`](TIP-SCENES.md).
 
 | File | What it is |
 |---|---|
-| `share/tips/tips.toml` | The twenty-eight tips, one `[[tip]]` row each, each with its scene in `beats`: the twenty of the brief's seed, `tell-me-when`, which came with promises and watchers, `browser`, which came with the hands in the browser, `today`, which came with the calendar, `computer`, `lock` and `bluetooth`, which came with the machine's own words, `note`, which came with the notes, and `chat`, which came with the reading panel. The only place a tip's words live. |
+| `share/tips/tips.toml` | The twenty-nine tips, one `[[tip]]` row each, each with its scene in `beats`: the twenty of the brief's seed, `tell-me-when`, which came with promises and watchers, `browser`, which came with the hands in the browser, `today`, which came with the calendar, `computer`, `lock` and `bluetooth`, which came with the machine's own words, `note`, which came with the notes, `chat`, which came with the reading panel, and `model`, which came with choosing the model and effort. The only place a tip's words live. |
 | `src/bombadil/tips.py` | Loads and checks the table, decides which tips this machine can back (`Facts`, `backed`), fills the placeholders, keeps `tips.json`, picks the card, counts tips as tried. Standard library only; every file it reads and the clock are parameters, so the tests hand it text and a date. |
 | `src/bombadil/agentd.py` | Owns one `Tips`. Tells every client the `tips` message when it changed, answers the shell's `tips` ops, remembers a button's words, and feeds `Tips` the evidence it sees (the words typed, a launcher action, a tool, a job, a `!` command, a stop). |
 | `src/bombadil/paths.py` | `tips_file()` (`~/.local/state/bombadil/tips.json`) and `tips_table()` (`share/tips/tips.toml` beside the package). |
@@ -91,6 +91,7 @@ A tip is shown only where every gate in `needs` is met (the brief's rule 2). `Fa
 | Gate | Met when |
 |---|---|
 | `model` | an AI is chosen and not signed out (agentd's `access` is `ready` or `resting`). While the AI rests the list does not change: the tips still fill the pill. |
+| `claude` | the AI chosen is Claude: the words that choose a model or an effort are Claude's, and Codex refuses them. |
 | `installed` | the machine has an installed disk with restore points (`snaps.available`): undo works, and a password the person sets stays, which the lock needs. Not the live USB. |
 | `app` | there is an app in `~/Apps` whose name fits a button. |
 | `project` | there is a folder in `~/Projects` whose name fits a button. |

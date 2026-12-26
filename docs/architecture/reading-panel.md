@@ -71,7 +71,7 @@ flowchart LR
 
 **Where it sits.** `ReaderWindow` is a second layer surface in the Top layer, anchored to the top, right and bottom, with an exclusive zone of its width so windows make room. Below 1100 pixels of screen width the zone is 0 and it covers windows, and it stops above whatever rises from the pill (the line, a card), so neither covers the other. It takes the keyboard only while the pointer is over it. A full-screen window covers it. The bar keeps what it draws left of the panel by taking the panel's width off its own column when the compositor has not already narrowed the bar for it, and the desk counts its places from the left of the panel (`DeskState.panelTaken`), so the right rail stays visible and folds to strips when too little is left.
 
-**Esc.** In the pill, Esc puts away the Widgets card, then a Noticed card, then the "to: …" tag, then the panel, and only then stops a turn. In the panel it closes the panel.
+**Esc.** In the pill, Esc puts away the Widgets card, then a Noticed card, then the card opened for the model, then the "to: …" tag, then the panel, and only then stops a turn. In the panel it closes the panel.
 
 ## Interfaces other pieces depend on
 

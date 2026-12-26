@@ -96,6 +96,7 @@ def said(home, monkeypatch, brain, desk, bar, widgets_card, day_bar):  # noqa: F
     tt.launched(s, home, monkeypatch)
     tt.kept(s)
     tt.rested(s)
+    tt.picked(s)
     tt.vital(s)
     tt.drawn(s)
     tt.agent_says(s, monkeypatch)
@@ -430,13 +431,14 @@ def filled(words):
 
 # What else a scene types besides the tip's words: the ask a stop or an undo is of, what waits, what follows.
 EXTRA = {"esc": {"install docker and set it up"}, "pause": {"tidy my downloads", "resume Claude"},
-         "whyhere": {"brain"}, "undo": {"install htop"}, "browser": {"continue"}, "lock": {"set a password"}}
+         "whyhere": {"brain"}, "undo": {"install htop"}, "browser": {"continue"}, "lock": {"set a password"},
+         "model": {"effort high"}}
 # Where a typed string goes: the launcher's action, or "model" for a sentence for the agent.
 GOES = {"How am I connected?": "picture", "Where did my disk go?": "picture", "How's the machine?": "widget",
         "pause Claude": "rest", "resume Claude": "rest", "undo": "undo", "desk": "desk", "brain": "brain",
         "where did this come from?": "whyhere", "why": "why", "!uname -r": "bang", "widgets": "widgets", "today": "messages",
         "this computer": "picture", "lock": "lock", "set a password": "password", "bluetooth": "bluetooth",
-        "note: Leo owns the empty state": "note", "chat": "chat"}
+        "note: Leo owns the empty state": "note", "chat": "chat", "use opus": "model", "effort high": "effort"}
 
 
 def goes(text):
