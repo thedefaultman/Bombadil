@@ -5,6 +5,7 @@ import Bombadil as Kit
 // `primary` is the one thing a row asks (the colours of the Stop dot), `quiet` is bare text.
 Rectangle {
     id: button
+    property bool copySkip: true     // a button's label is not words to copy
     property string label: ""
     property bool primary: false
     property bool quiet: false

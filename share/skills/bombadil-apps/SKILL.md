@@ -119,6 +119,8 @@ Forms: `Form`, `Field`, `PasswordField`. Editing: `Editor`. Feedback: `ConfirmDi
 `win.toast(text, tone)`. Charts: `Series`, `LineChart`, `BarChart`, `Sparkline`, `Meter`,
 `Ring`, `StackedBar`. Pictures: `Diagram`. Formatting: `Fmt.bytes()`, `Fmt.percent()`, `Fmt.duration()`,
 `Fmt.relative()`, ...
+Copying is built in (right-click, long press, `Ctrl+C` on a row): do not add copy buttons or menus
+of your own for plain words (`app_guide("components")`, AppWindow, says how to add a row).
 
 Native: `App` (name, dataDir, hide(), notify(), openUrl()), `Store`, `Vault`, `System`
 (cpu, memory, disks, network, ...), `Processes`, `Command`, `TextFile`, `Clipboard`,

@@ -34,6 +34,9 @@ T.Drawer {
         }
     }
 
+    // The window's menu does not see a press on a popup (CopyPress.qml).
+    property Item _press: CopyPress { surface: control.contentItem ? control.contentItem.parent : null }
+
     T.Overlay.modal: Rectangle {
         color: Theme.alpha(Theme.sunken, 0.6)
         Behavior on opacity { NumberAnimation { duration: Theme.normal } }
