@@ -11,6 +11,7 @@ import Bombadil as Kit
 Rectangle {
     id: card
     required property var pill       // a PillState
+    property bool copySkip: true     // the key is for paper: no menu puts it on the clipboard
     property bool here: true
     property bool suppressed: false
     property bool crowded: false     // no room for it beside the card above the line: it waits until that closes

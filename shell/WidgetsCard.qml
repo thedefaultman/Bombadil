@@ -100,6 +100,7 @@ Rectangle {
                     }
                     Rectangle {
                         id: control
+                        property bool copySkip: true     // (a button: its label is not words to copy)
                         objectName: "widgetsControl-" + row.wid
                         implicitWidth: parts.implicitWidth + 2
                         implicitHeight: 24

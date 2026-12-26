@@ -80,6 +80,7 @@ FocusScope {
     }
 
     PlainText {
+        readonly property string copyText: ""     // (a placeholder is not words to copy)
         visible: input.text === "" && input.preeditText === ""
         anchors { left: input.left; right: input.right; verticalCenter: parent.verticalCenter }
         text: root.placeholder

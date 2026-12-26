@@ -18,6 +18,8 @@ Rectangle {
     objectName: "cardHost"
     required property var pill       // a PillState
     property int maxHeight: 560      // taller pictures scroll
+    // A right-click on the card can copy the whole picture in words (cards.text_of writes them for this).
+    readonly property var copyActions: shown && last && last.text ? [{ label: "Copy card", text: last.text }] : []
     // Put away while a full-screen window has the screen (the pill is a dot and a clock then): a
     // picture hanging over it, in the middle of whatever it shows, is in the way. It comes back after.
     property bool suppressed: false
@@ -159,6 +161,7 @@ Rectangle {
                     anchors.margins: -8
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
+                    onPressAndHold: {}     // (a long press asks for the menu: it is not a click)
                     onClicked: host.pill.dismissCard()
                 }
             }

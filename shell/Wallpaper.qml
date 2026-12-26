@@ -8,7 +8,8 @@ import Bombadil as Kit
 // The desk's ground: one picture per screen on the Background layer, under every window, card and
 // the pill. The picture is share/wallpaper/bombadil.png (drawn by scripts/make-wallpaper.py from the
 // design system's own surfaces) over the ground colour, so one that will not load leaves the plain
-// ground, never a black or white screen. It takes no clicks and never moves.
+// ground, never a black or white screen. It never moves. A right-click on it (a long press on a
+// touchscreen) asks for the desktop's menu (shell.qml gives the rows); nothing else is done with a press.
 //
 // The picture is the user's to change: ~/.config/bombadil/wallpaper holds the path of any image (the
 // last line that is not a # comment, so adding a line changes it; ~/ and file:// work). Take the file
@@ -22,6 +23,7 @@ import Bombadil as Kit
 Scope {
     id: wallpaper
     property bool reducedMotion: false
+    signal menuAsked(string screen, real x, real y)
 
     // How far toward the ground a picture of the user's own is pulled. At 0.6 the muted text keeps a
     // contrast of 4.5 on the quietest glass (the chips, 85%) over a pure white stripe.
@@ -75,7 +77,6 @@ Scope {
             // Under the bar's zone too: the picture fills the screen to its edge.
             exclusionMode: ExclusionMode.Ignore
             color: Kit.Theme.bg
-            mask: Region {}
             WlrLayershell.layer: WlrLayer.Background
             WlrLayershell.namespace: "bombadil-wallpaper"
 
@@ -96,6 +97,19 @@ Scope {
                     NumberAnimation { duration: wallpaper.reducedMotion ? 0 : Kit.Theme.slow }
                 }
                 onStatusChanged: if (status === Image.Error) win.failed = true
+            }
+
+            MouseArea {
+                anchors.fill: parent
+                acceptedButtons: Qt.RightButton
+                onClicked: mouse => wallpaper.menuAsked(win.modelData.name, mouse.x, mouse.y)
+            }
+            Item {
+                anchors.fill: parent
+                TapHandler {
+                    acceptedDevices: PointerDevice.TouchScreen
+                    onLongPressed: wallpaper.menuAsked(win.modelData.name, point.position.x, point.position.y)
+                }
             }
 
             // The dimming over a picture of the user's own, in the ground colour: the picture's

@@ -371,12 +371,20 @@ def test_details_drawer_runs_in_foot_and_slides_in_with_the_keyboard(home, monke
     h = MappingHypr()
     lx, spawned, ran = _drawer(monkeypatch, h)
     assert lx.details(["bombadil", "watch"]) == "shown"
-    assert spawned == [["/usr/bin/foot", "--app-id=bombadil-details", "--title=Details", "bombadil", "watch"]]
+    # (a viewer closes at any key: a right-click there does not paste, or it would close it)
+    assert spawned == [["/usr/bin/foot", "--app-id=bombadil-details", "--title=Details",
+                        "-o", "mouse-bindings.clipboard-paste=none", "bombadil", "watch"]]
     assert ran == [["pkill", "-f", "--", "--app-id=bombadil-details"]]
     # Its rule is silent and showing the workspace before the window maps leaves the keyboard
     # on the bar: wait for the window, then focus it, which shows the drawer with the keyboard.
     assert h.asks == 4
     assert h.calls == [("dispatch", 'hl.dsp.focus({ window = "pid:4242" })')]
+    assert lx.details(["nmtui", "connect"]) == "shown"     # (a program that is typed into keeps the paste)
+    assert "mouse-bindings.clipboard-paste=none" not in spawned[-1]
+    log = home / "job.log"                                  # (a job's output, which closes at any key too)
+    log.write_text("done\n")
+    assert lx.details(["bash", "-c", "tail -- \"$1\"; read -rsn1", "bash", str(log), "Backup"]) == "shown"
+    assert "mouse-bindings.clipboard-paste=none" in spawned[-1]
 
 
 def test_details_again_closes_the_drawer_it_shows(home, monkeypatch):
@@ -860,7 +868,14 @@ def test_every_part_that_can_be_asked_about_is_one_the_picture_knows():
 
 def _drawn(spawned):
     """What the drawer was asked to run: foot's own arguments dropped."""
-    return [a[3:] for a in spawned if a[0].endswith("foot")]
+    out = []
+    for a in spawned:
+        if a[0].endswith("foot"):
+            rest = a[3:]                    # (foot, --app-id, --title)
+            while rest[:1] == ["-o"]:       # (and a setting of foot's own)
+                rest = rest[2:]
+            out.append(rest)
+    return out
 
 
 def test_a_service_and_a_package_open_in_the_drawer_as_arguments_never_as_shell_text(home, monkeypatch):

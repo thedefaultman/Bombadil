@@ -310,9 +310,9 @@ and the stone `fg`; the symbolic icon must keep `fill-rule="evenodd"`, `#bebebe`
   installed system, the user unit `bombadil-shell.service` (`packaging/bombadil/root/usr/lib/systemd/user/`) runs
   `/usr/bin/bombadil-shell`, a link to that script, and starts it again if it dies; Hyprland's start
   hook restarts the unit when Hyprland starts
-  (`share/hypr/bombadil.lua:88`). To start the bar again after a change to
+  (`share/hypr/bombadil.lua:98`). To start the bar again after a change to
   `Stone.qml`, run `systemctl --user restart bombadil-shell`; Super+Ctrl+Esc does the same
-  (`share/hypr/bombadil.lua:175`). `test_the_shell_gets_the_kit_on_its_import_path` and
+  (`share/hypr/bombadil.lua:187`). `test_the_shell_gets_the_kit_on_its_import_path` and
   `test_nothing_launches_quickshell_without_the_kit_path` in `tests/test_theme.py` pin the launcher, and
   the headless desktop test fails on any QML error in the shell's log (`the shell logged no QML errors`
   in `tests/desktop/driver.py`).

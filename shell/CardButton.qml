@@ -9,6 +9,7 @@ import Bombadil as Kit
 // It is reached with Tab, and Return, Enter and Space on it press it; nothing else on a card does.
 FocusScope {
     id: button
+    property bool copySkip: true     // a button's label is not words to copy
     property string label: ""
     property string tone: "quiet"        // quiet, primary or send
     property bool live: true
