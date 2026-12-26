@@ -17,6 +17,8 @@ import fake_sys
 import pytest
 from payload import PAYLOAD
 
+from bombadil import procs
+
 ROOT = Path(__file__).resolve().parent.parent
 BIN = PAYLOAD / "usr/bin"
 INSTALL = BIN / "bombadil-install"
@@ -1937,7 +1939,9 @@ def test_the_computer_does_not_sleep_while_the_install_runs_and_may_again_after_
            env={"T": str(tmp_path)}, path_first=tmp_path / "bin")
     assert r.stdout.splitlines() == ["held", "password: secret", "free", "rc 0"], r.stderr
     args = (tmp_path / "args").read_text()
-    assert "--what=sleep:idle:handle-lid-switch:handle-power-key:handle-suspend-key" in args and "--mode=block" in args and "--who=Bombadil" in args
+    assert "--what=sleep:idle:handle-lid-switch:handle-power-key:handle-suspend-key:shutdown" in args and "--mode=block" in args and "--who=Bombadil" in args
+    # agentd knows the disk is being written by this reason, and refuses restart, shut down and undo while it is held.
+    assert f"--why={procs.INSTALL_REASON}" in args
 
 
 def test_a_computer_without_systemd_inhibit_is_installed_all_the_same(tmp_path):

@@ -59,13 +59,15 @@ die()  { printf 'Error: %s\n' "$*" >&2; exit 1; }
 usage() { sed -n '2,11p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 # While the install runs the computer does not sleep: not by itself, not because the lid was closed, and not because the
-# power button was pressed (held down for long enough it still cuts the power, which is the firmware's doing).
+# power button was pressed (held down for long enough it still cuts the power, which is the firmware's doing). Nor does
+# it restart or power off: `systemctl reboot` is refused, to the agent's sudo too, and agentd reads the reason given here
+# to know that the disk is being written (procs.INSTALL_REASON, so change the two together).
 # systemd-inhibit holds that for as long as the command it was given runs: here a cat at the other end of a pipe from
 # this script, so it also ends when the script is killed. (Running the whole script under systemd-inhibit would be shorter, but it
 # closes every file descriptor past the first three, and the password comes on one.) Without it the install goes on.
 stay_awake() {
   command -v systemd-inhibit >/dev/null || return 0
-  local what=sleep:idle:handle-lid-switch:handle-power-key:handle-suspend-key
+  local what=sleep:idle:handle-lid-switch:handle-power-key:handle-suspend-key:shutdown
   exec {awake_fd}> >(exec systemd-inhibit --what="$what" --mode=block --who=Bombadil \
     --why="Bombadil is being installed" cat >/dev/null 2>&1)
   awake_pid=$!

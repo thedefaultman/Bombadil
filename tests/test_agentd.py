@@ -372,6 +372,46 @@ async def test_launcher_words_never_start_a_turn(home):
 
 
 @pytest.mark.asyncio
+async def test_no_word_that_would_end_the_installer_is_run_while_it_writes(home, monkeypatch):
+    """Restart and shut down would leave a disk half installed; undo and redo would stop the task that runs it."""
+    monkeypatch.setattr(agentd.procs, "installer_is_writing", lambda table=None: True)
+    d = agentd.AgentD(providers.Fake("x"), agentd._NoSnapshots())
+    ran = []
+    monkeypatch.setattr(d.launcher, "run", lambda action: ran.append(action.kind) or (True, "Done."))
+    server, r, w = await _start(d)
+    for action in ("restart", "shutdown", "undo", "redo"):
+        w.write(json.dumps({"type": "local", "action": action}).encode() + b"\n")
+        await w.drain()
+        said = (await _events_until(r, lambda m: m.get("kind") == "local" and m.get("phase") == "done"))[-1]
+        assert (said["ok"], said["text"]) == (False, launcher.STILL_INSTALLING), action
+    assert ran == []
+    # Before the installer has written anything, or once it is done, they work as ever.
+    monkeypatch.setattr(agentd.procs, "installer_is_writing", lambda table=None: False)
+    w.write(b'{"type": "local", "action": "restart"}\n')
+    await w.drain()
+    await _events_until(r, lambda m: m.get("kind") == "local" and m.get("phase") == "done")
+    assert ran == ["restart"]
+    w.close()
+    server.cancel()
+
+
+@pytest.mark.asyncio
+async def test_esc_over_the_installer_says_where_it_went(home, monkeypatch):
+    d = agentd.AgentD(providers.Fake("x"), agentd._NoSnapshots())
+    hid = iter([False, True])
+    monkeypatch.setattr(d.launcher, "close_details", lambda: setattr(d.launcher, "kept_install", next(hid)))
+    server, r, w = await _start(d)
+    for _ in range(2):      # the first Esc closed a viewer and says nothing
+        w.write(b'{"type": "close_details"}\n')
+        await w.drain()
+        await asyncio.sleep(0.2)
+    said = (await _events_until(r, lambda m: m.get("kind") == "local"))[-1]
+    assert (said["action"], said["ok"], said["text"]) == ("install", True, launcher.INSTALL_GOES_ON)
+    w.close()
+    server.cancel()
+
+
+@pytest.mark.asyncio
 async def test_what_happened_without_the_model_is_told_to_the_next_turn(home, monkeypatch):
     d = agentd.AgentD(providers.Fake("x"), agentd._NoSnapshots())
     monkeypatch.setattr(d.launcher, "run", lambda action: (True, "Opened the browser."))

@@ -356,3 +356,85 @@ def test_stop_waits_for_the_next_install_too_and_never_signals_it(monkeypatch, t
     finally:
         for pid in _pids_running(str(script)):
             os.kill(pid, signal.SIGKILL)
+
+
+@pytest.mark.parametrize("cmdline, is_it", [
+    ("bash /usr/bin/bombadil-install", True),
+    ("bash -e /usr/bin/bombadil-install /dev/sda --yes", True),
+    ("/usr/bin/bombadil-install --plan /tmp/p.json", True),
+    ("sudo bombadil-install", True),
+    ("less /usr/bin/bombadil-install", False),
+    ("grep -n bombadil-install /var/log/x", False),
+    ("foot --app-id=bombadil-details sudo bombadil-install", False),   # the terminal is not the script
+    ("bash -c echo", False),
+])
+def test_the_installer_is_told_apart_from_what_only_names_it(cmdline, is_it):
+    p = procs.Proc(10, 1, 0, 1, "bash", cmdline.replace(" ", "\0"))
+    assert bool(procs.system_installers({10: p})) is is_it
+
+
+def test_the_installer_is_writing_while_it_holds_shutdown_off():
+    def table(cmdline):
+        return {10: procs.Proc(10, 1, 0, 1, "x", "\0".join(cmdline))}
+    held = ["systemd-inhibit", "--what=sleep:shutdown", "--who=Bombadil", f"--why={procs.INSTALL_REASON}", "cat"]
+    assert procs.installer_is_writing(table(held)) is True
+    assert procs.installer_is_writing(table(["systemd-inhibit", "--why=Installing an update", "cat"])) is False
+    assert procs.installer_is_writing(table(["echo", f"--why={procs.INSTALL_REASON}"])) is False
+
+
+# A stand-in for bombadil-install: it holds "shutdown" while it writes, the way the script holds systemd-inhibit,
+# and notes what happened to it.
+FAKE_SYSTEM_INSTALLER = textwrap.dedent("""\
+    events=$1
+    sh "$(dirname "$0")/systemd-inhibit" "--why=Bombadil is being installed" & hold=$!
+    trap 'echo signalled >>"$events"; exit 130' INT TERM
+    echo started >>"$events"
+    sleep 1
+    echo done >>"$events"
+    kill $hold
+""")
+FAKE_HOLD = "while :; do sleep 0.1; done\n"
+
+
+def _system_installer(tmp_path, *, holds=True):
+    script = tmp_path / "bombadil-install"
+    script.write_text(FAKE_SYSTEM_INSTALLER if holds else FAKE_SYSTEM_INSTALLER.replace(
+        'sh "$(dirname "$0")/systemd-inhibit"', "sh -c 'sleep 30' x"))
+    (tmp_path / "systemd-inhibit").write_text(FAKE_HOLD)
+    return script, tmp_path / "events"
+
+
+@pytest.mark.parametrize("shell", ["sh", "bash"])
+def test_stop_waits_for_a_system_install_and_what_would_run_after_it_never_starts(tmp_path, shell):
+    """"sudo bombadil-install /dev/sda && reboot" from a turn: the install finishes, and the reboot does not."""
+    script, events = _system_installer(tmp_path)
+    root = subprocess.Popen([shell, "-c", f"sh {script} {events} && touch {tmp_path}/after"], start_new_session=True)
+    threading.Thread(target=root.wait, daemon=True).start()
+    try:
+        assert _events(events, "started")
+        said = []
+        out = procs.Stopper(grace=0.5).stop(root.pid, notify=said.append)
+        time.sleep(0.5)
+        assert said == ["Finishing the install first"]
+        assert events.read_text().split() == ["started", "done"]     # never signalled, and it got to its end
+        assert not (tmp_path / "after").exists()
+        assert out["waited"] >= 0.5
+    finally:
+        for pid in _pids_running(str(tmp_path)):
+            os.kill(pid, signal.SIGKILL)
+
+
+def test_an_installer_that_has_not_written_yet_is_stopped_like_anything_else(tmp_path):
+    script, events = _system_installer(tmp_path, holds=False)
+    root = subprocess.Popen(["sh", "-c", f"sh {script} {events}"], start_new_session=True)
+    threading.Thread(target=root.wait, daemon=True).start()
+    try:
+        assert _events(events, "started")
+        said = []
+        procs.Stopper(grace=0.5).stop(root.pid, notify=said.append)
+        time.sleep(1.2)
+        assert said == []
+        assert events.read_text().split() == ["started", "signalled"]
+    finally:
+        for pid in _pids_running(str(tmp_path)):
+            os.kill(pid, signal.SIGKILL)

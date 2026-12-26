@@ -211,6 +211,22 @@ def test_end_kills_the_session_and_keeps_its_copy(projects):
     assert d.sessions["bombadil/builder"].conversation != old
 
 
+def test_a_session_with_an_install_in_it_is_not_ended(projects, monkeypatch):
+    d, z, _ = _dev()
+    monkeypatch.setattr(dev.procs, "scope_supported", lambda: True)
+    d.open("claude", "myapp")
+    s = d.sessions["myapp/claude"]
+    asked = []
+    monkeypatch.setattr(dev.procs, "units_installing", lambda *units: asked.append(units) or True)
+    ok, line = d.end(s)
+    assert (ok, line) == (False, "claude on Myapp has an install running, so I have not ended it: that would "
+                                 "leave it half done.")
+    assert asked == [(f"{s.unit}.scope",)] and s.alive and s.state != "ended"
+    assert not [c for c in z.calls if c[-2:-1] == ["kill-session"]]
+    monkeypatch.setattr(dev.procs, "units_installing", lambda *units: False)
+    assert d.end(s) == (True, "Ended claude on Myapp.")
+
+
 def test_after_a_restart_sessions_are_asleep_and_resume_by_id(projects, monkeypatch):
     d, z, _ = _dev()
     d.open("claude", "myapp")

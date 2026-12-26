@@ -7,7 +7,7 @@ import threading
 
 import pytest
 
-from bombadil import jobs, paths
+from bombadil import jobs, paths, procs
 from bombadil.jobs import JobError, Jobs
 
 T0 = 1_790_000_000.0
@@ -522,6 +522,37 @@ def test_stop_on_a_finished_row_just_drops_it(tmp_path):
     j.poll()
     assert j.stop(rec["id"])["state"] == "failed"
     assert sd.of("stop") == [] and j.snapshot()["jobs"] == []
+
+
+def test_stop_leaves_a_job_with_an_install_in_it(tmp_path, monkeypatch):
+    j, sd, _ = make(tmp_path)
+    rec = j.start("Make a stick", "sudo bombadil-install /dev/sdb --yes")
+    timer = j.start("Timer, 10 min", "sudo pacman -Syu --noconfirm", seconds=600)
+    for pid, unit, argv in [(41, f"bombadil-job-{rec['id']}", ["bash", "/usr/bin/bombadil-install", "/dev/sdb"]),
+                            (42, f"bombadil-timer-{timer['id']}", ["pacman", "-Syu"])]:
+        _process(tmp_path / "proc", pid, argv, f"/user.slice/app.slice/{unit}.service")
+    monkeypatch.setattr(procs, "PROC", tmp_path / "proc")
+    for r in (rec, timer):
+        with pytest.raises(JobError, match=rf"^{r['title']} has an install running, so I have not stopped it"):
+            j.stop(r["id"])
+        assert row(j, r["id"])["state"] == "running" and j._file(r["id"], "json").exists()
+    assert sd.of("stop") == []
+    # Once it has ended, the job stops like any other.
+    for pid in (41, 42):
+        for f in (tmp_path / "proc" / str(pid)).iterdir():
+            f.unlink()
+    assert j.stop(rec["id"])["id"] == rec["id"] and sd.of("stop")
+
+
+def _process(proc, pid, argv, cgroup):
+    """One process of a made-up /proc."""
+    d = proc / str(pid)
+    d.mkdir(parents=True)
+    fields = ["S", "1", str(pid), "0", "0", "-1"] + ["0"] * 13 + ["100"]
+    (d / "stat").write_text(f"{pid} ({argv[0]}) " + " ".join(fields))
+    (d / "cmdline").write_bytes(b"\0".join(a.encode() for a in argv) + b"\0")
+    (d / "status").write_text("Uid:\t1000\t1000\t1000\t1000\n")
+    (d / "cgroup").write_text(f"0::{cgroup}\n")
 
 
 def test_dismiss_drops_a_finished_row_and_nothing_else(tmp_path):
