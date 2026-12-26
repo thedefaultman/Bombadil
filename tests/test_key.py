@@ -514,11 +514,35 @@ def test_with_the_lid_open_or_unknown_a_screen_that_comes_or_goes_changes_nothin
     assert asked(laptop, "hyprctl", "bombadil-lock") == []
 
 
-def test_a_start_with_only_the_inner_screen_under_a_closed_lid_is_left_alone(laptop):
-    # (a laptop whose lid says closed when it is open would lock at every start)
+def test_a_screen_that_comes_with_only_the_inner_one_under_a_closed_lid_changes_nothing(laptop):
+    # (every start says a screen came; a start has its own look at the lid, lid-check)
     (laptop.at / "lid").write_text("true\n")
     (laptop.at / "monitors").write_text(monitor("eDP-1", focused=True))
     laptop.press("screens-changed")
+    assert asked(laptop, "hyprctl", "bombadil-lock") == []
+
+
+def test_a_start_under_a_closed_lid_locks_the_desk_and_leaves_the_screen_lit(laptop):
+    # (plugged in, the laptop stays awake like this; a lid that says closed while open would never light a dark screen)
+    (laptop.at / "lid").write_text("true\n")
+    (laptop.at / "monitors").write_text(monitor("eDP-1", focused=True))
+    laptop.press("lid-check")
+    assert asked(laptop, "hyprctl", "bombadil-lock") == ["bombadil-lock "]
+
+
+def test_a_start_under_a_closed_lid_with_a_dock_turns_the_inner_screen_off(laptop):
+    (laptop.at / "lid").write_text("true\n")
+    (laptop.at / "monitors").write_text(monitor("eDP-1", focused=True) + monitor("DP-3"))
+    laptop.press("lid-check")
+    assert asked(laptop, "hyprctl", "bombadil-lock") == ['hyprctl -r eval hl.monitor({ output = "eDP-1", disabled = true })']
+
+
+@pytest.mark.parametrize("lid", ["false", None])
+def test_a_start_with_the_lid_open_or_unknown_locks_nothing(laptop, lid):
+    if lid:
+        (laptop.at / "lid").write_text(lid + "\n")
+    (laptop.at / "monitors").write_text(monitor("eDP-1", focused=True))
+    laptop.press("lid-check")
     assert asked(laptop, "hyprctl", "bombadil-lock") == []
 
 
@@ -718,7 +742,11 @@ def test_every_key_does_its_thing_and_the_ones_you_need_blind_work_on_the_lock_s
     script = KEY.read_text()
     known = set(re.findall(r"^    ([a-z-]+(?: \| [a-z-]+)*)\)", script[script.index("# -- the keys"):], re.MULTILINE))
     known = {a for group in known for a in group.split(" | ")}
-    assert {a for a, _, _ in key_binds(seen).values()} | {"screens-changed"} == known
+    assert {a for a, _, _ in key_binds(seen).values()} | {"screens-changed", "lid-check"} == known
+
+
+def test_a_start_looks_once_for_a_lid_that_is_closed_already(hyprland):
+    assert hyprland()["exec"].count("bombadil-key lid-check") == 1
 
 
 def test_a_screen_that_comes_or_goes_is_looked_at_for_a_closed_lid(hyprland):

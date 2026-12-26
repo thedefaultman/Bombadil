@@ -119,7 +119,7 @@ A command that one of these signals ended has the exit code -2, -15 or -9 in its
 
 ### Staying awake while something works
 
-While a turn, a job or a coding session works, agentd keeps the computer from falling asleep by itself (`src/bombadil/awake.py`). It holds systemd's `sleep` inhibitor, and on external power `handle-lid-switch` as well, so a closed laptop on its charger works on and one in a bag on battery sleeps. What that means for the lid, the power button and an empty room is a table in [hardware.md](hardware.md#the-keys-the-lid-and-the-power-button).
+While a turn, a job or a coding session works, agentd keeps the computer from falling asleep by itself (`src/bombadil/awake.py`). It holds systemd's `sleep` inhibitor, and on external power `handle-lid-switch` as well. Bombadil's own logind setting already leaves a plugged-in lid alone, so the hold on the lid counts only where the person's own settings say that such a lid sleeps: then a closed laptop works to the end and sleeps when the work does. On battery a closed lid sleeps either way. What that means for the lid, the power button and an empty room is a table in [hardware.md](hardware.md#the-keys-the-lid-and-the-power-button).
 
 | Work | Counts as working (`AgentD._working`) | Does not count |
 |---|---|---|

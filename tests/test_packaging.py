@@ -671,7 +671,7 @@ def test_the_reload_asks_each_running_desktop_as_its_own_person_and_applies_the_
     assert r.returncode == 0, r.stderr
     assert calls == [f"-u person{uid} -- env XDG_RUNTIME_DIR={root}/run/user/{uid} hyprctl -i {instance} {command}"
                      for uid, instance in (("1000", "abc_1_2"), ("1001", "def_3_4"))
-                     for command in ("reload", 'dispatch hl.dsp.exec_cmd("bombadil-key screens-changed")')]
+                     for command in ("reload", 'dispatch hl.dsp.exec_cmd("bombadil-key lid-check")')]
 
 
 def test_the_reload_has_logind_read_its_config_again_where_systemd_runs(tmp_path, monkeypatch):
