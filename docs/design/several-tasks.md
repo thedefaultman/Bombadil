@@ -1,6 +1,6 @@
 # Several tasks at once
 
-> **Status:** Shipped. Up to three asks run beside each other, tasks that ran together are undone together, and a task that builds on another waits for it. Not built: showing running tasks and their answers as a conversation, and keeping a stretch through a restart of `agentd` (see [Gaps](#gaps-worth-thinking-about)).
+> **Status:** Shipped. Up to three asks run beside each other, tasks that ran together are undone together, and a task that builds on another waits for it. Running tasks and their answers are on the [reading panel](../architecture/reading-panel.md). Not built: keeping a stretch through a restart of `agentd` (see [Gaps](#gaps-worth-thinking-about)).
 > **Code:** `src/bombadil/agentd.py`, `src/bombadil/providers.py`, `src/bombadil/snapshots.py`, `src/bombadil/launcher.py`, `src/bombadil/recovery.py`, `src/bombadil/browserd/tools.py`, `src/bombadil/mail/tools.py`, `src/bombadil/mcp_server.py`, `src/bombadil/config.py`, `src/bombadil/procs.py`, `bin/bombadil`, `shell/PillState.qml`, `shell/QueueChips.qml`, `shell/DeskState.qml`
 > **Design:** this page. It replaces the "Parallel helper agents" cut in [the UX brief](ux-brief.md#cut-and-why)
 > **Verified:** 2026-12-26 on the branch that adds it: the tests in [Checked](#checked), read against the code. No VM was booted and no real desktop was used
@@ -71,10 +71,11 @@ flowchart TB
 |---|---|
 | Typed by you, fewer than the cap running | At once, also beside a `!` line or an app's ask |
 | Typed by you, the cap running | When one ends (`!` lines do not count against the cap) |
-| Begins "then", "after that", "once that's done", "when you're finished" | When every task running or queued now has ended, and only if each of them worked. If not, it is dropped and the line says so |
+| Begins "then", "after that", "once that's done", "when you're finished" | When every task running or queued now has ended, and only if each of them worked. If not, it is dropped and the line says so. Said as a reply to one task, it waits for that task and what was said about it, with the same condition |
 | A correction or a word that only points ("actually, use the other folder", "make it blue", "continue") | When the task that was on the line when you typed it has ended, however it ended, and so has everything asked about the same thing before, also a correction of a correction |
 | "continue" while the browser is yours | It goes to the task the browser was taken from, whatever is on the line, waits for it if it still runs, and is told what you did there |
-| A reply to one task (`follows` in the socket message; nothing on screen sends it yet) | When that task has ended, in that task's own conversation |
+| A reply to one task (**Reply** on its card on the reading panel, `follows` in the socket message) | When that task has ended, in that task's own conversation |
+| A **Reply** to an answer on the reading panel (`about`) | At once, unless something else about the same answer runs or waits, and then after it. Its words are not read as a correction. An answer of a task that ran beside yours goes on in that task's own conversation. One that begins "then" waits as a typed "then" does |
 | A `!` line, an app's ask, a coding session's, the loop's | When nothing runs |
 | An update, what goes with it, a routine | When nothing runs, and nothing starts beside it |
 | Asks that waited for the AI to come back | One after another, in the order asked |
@@ -179,7 +180,7 @@ Stopping a task that never used the browser leaves a browser you have, and its r
 The line keeps its place and its words. It shows one task: one at a red step, else one at an amber step,
 else the newest. The others are chips beside the queue, marked "also", each with a ×. A task that ends
 while others run shows its closing words for six seconds over the line, never over a red step, and stays
-as a chip marked "done" that you press to read again (at most three). The last one to end writes the
+as a chip marked "done" that you press to read again (at most three). For an answer longer than the line holds, the press opens it on the reading panel. The last one to end writes the
 closing line, and it also carries what the earlier ones learned, held for Keep and left running, so that
 none of it is lost with their words. Finished words never cover the closing line: they go when it arrives,
 and reading a "done" chip afterwards lays them over it, so Undo stays. The chips wrap to a second row
@@ -190,8 +191,9 @@ goes on with another that still runs; while several run it does not say "Esc sto
 task on the line. "why" answers for the task on the line, and "What are you holding?" has a row for each,
 with Stop when there are several.
 
-How running tasks and their answers are shown as a conversation is its own design; this page keeps the
-screen change to the smallest that keeps every task seen and stoppable.
+Running tasks and past answers are also on the [reading panel](../architecture/reading-panel.md), with a
+card for each running task: its step, Reply and Stop. How answers are shown as a conversation is its own
+design; this page keeps the change to the line to the smallest that keeps every task seen and stoppable.
 
 ## Interfaces other pieces depend on
 

@@ -284,3 +284,17 @@ def test_a_now_card_that_connects_in_the_middle_knows_every_task(app, tmp_path):
     assert desk.property("turn") == 1 and desk.property("prompt") == "build me a photo tool"
     engine.deleteLater()
     app.processEvents()
+
+
+def test_a_long_answer_that_ended_beside_another_is_read_from_its_chip(bar):
+    two(bar)
+    bar.pill.setProperty("readerHere", True)
+    opened = []
+    bar.pill.readWanted.connect(lambda turn, steps: opened.append((turn, steps)))
+    answer = "To fix it, run this:\n\n```sh\nsudo systemctl restart cups\n```"
+    end(bar, 2, answer, closing="To fix it, run this:", more=True, on_panel=True)
+    bar.call("readDone", 2)
+    assert opened == [(2, False)] and prop(bar, "flash") == "To fix it, run this:"
+    bar.pill.setProperty("readerHere", False)          # no panel: the whole of it, on the line
+    bar.call("readDone", 2)
+    assert prop(bar, "flash") == answer and opened == [(2, False)]

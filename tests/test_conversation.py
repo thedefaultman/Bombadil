@@ -369,5 +369,6 @@ def test_the_answer_of_a_task_that_ran_beside_the_conversation_is_no_new_convers
     assert [e["fresh"] for e in page["entries"]] == [False, False, False] and page["session"] == "s1"
     told, quoted = conversation.about(two, "s1")
     assert quoted and "«It is off.»" in told               # the conversation only got a line about it
+    assert conversation.about(two, "s2", own=True)[1] is False    # the task's own conversation has it
     assert conversation.about(one, "s1") == ("The user is replying to your earlier answer to: build me a photo tool",
                                              False)

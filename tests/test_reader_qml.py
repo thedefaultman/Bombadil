@@ -549,3 +549,43 @@ def test_a_step_of_a_listed_task_is_written_on_its_own_card(reader):
                        {"turn": 3, "prompt": "tidy", "state": "running", "line": ""}])
     reader.send(type="event", kind="status", turn=2, text="Sizing")
     assert reader.texts("taskLine") == ["Sizing", "On it"]
+
+
+def _running(*turns, waiting=()):
+    return ([{"turn": t, "prompt": f"task {t}", "state": "running", "line": ""} for t in turns]
+            + [{"turn": t, "prompt": f"task {t}", "state": "waiting"} for t in waiting])
+
+
+def _middle(reader, item):
+    return item.mapToScene(QtCore.QPointF(item.width() / 2, item.height() / 2)).toPoint()
+
+
+def test_a_press_on_a_card_is_not_lost_while_another_task_writes(reader):
+    reader.open(entry(1, reply="Done."))
+    reader.send(type="status", busy=True, turn=3, queue=[], tasks=_running(2, 3))
+    at = _middle(reader, reader.items("stopTask")[0])
+    QtTest.QTest.mousePress(reader.win, QtCore.Qt.LeftButton, QtCore.Qt.NoModifier, at)
+    reader.send(type="event", kind="status", turn=3, text="Writing")
+    QtTest.QTest.mouseRelease(reader.win, QtCore.Qt.LeftButton, QtCore.Qt.NoModifier, at)
+    reader.pump()
+    assert reader.sent[-1] == {"type": "stop", "turn": 2}
+
+
+def test_a_press_just_after_the_cards_moved_does_nothing(reader):
+    reader.open(entry(1, reply="Done."))
+    reader.send(type="status", busy=True, turn=3, queue=[], tasks=_running(2, 3))
+    reader.send(type="status", busy=True, turn=3, queue=[], tasks=_running(3))    # 2 ended: 3's card moved
+    said = len(reader.sent)
+    reader.click(reader.items("stopTask")[0])
+    reader.click(reader.items("replyTask")[0])
+    assert len(reader.sent) == said and reader.prop(reader.conv, "replyTo") is None
+    reader.conv.setProperty("_movedAt", 0)                            # (half a second later)
+    reader.click(reader.items("stopTask")[0])
+    assert reader.sent[-1] == {"type": "stop", "turn": 3}
+
+
+def test_a_long_queue_shows_two_waiting_cards_and_counts_the_rest(reader):
+    reader.open(entry(1, reply="Done."))
+    reader.send(type="status", busy=True, turn=2, queue=[], tasks=_running(2, waiting=range(3, 9)))
+    assert reader.texts("taskAsk") == ["task 2", "task 3", "task 4"]
+    assert reader.texts("moreWaiting") == ["and 4 more waiting"]

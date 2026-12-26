@@ -364,7 +364,10 @@ QtObject {
         held = held.concat(_facts(ev.held)); kept = kept.concat(_keptRows(ev.kept)).slice(0, 2)
         if (!ev.requeued)
             done = done.filter(d => d.turn !== ev.turn)
-                       .concat([{ turn: ev.turn, prompt: prompt, words: said.line, source: said.source }]).slice(-3)
+                       .concat([{ turn: ev.turn, prompt: prompt, words: said.line, source: said.source,
+                                  // The whole of an answer whose line is only its start, and that the panel has it.
+                                  whole: ev.closing && !ev.stopped && t && t.result ? t.result.trim() : said.line,
+                                  onPanel: ev.more === true && ev.on_panel === true && !ev.stopped }]).slice(-3)
         if (ev.turn === turn) _show(_pick())
         else { const next = _pick(); if (next && next.turn !== turn) _show(next) }
         if (risk !== "irreversible") {      // nothing covers the command of a step that cannot be undone
@@ -374,15 +377,20 @@ QtObject {
         }
     }
 
-    // The words of a task that ended while others ran, on the line again.
+    // The words of a task that ended while others ran, on the line again. An answer with more to it than the line
+    // holds opens on the reading panel, as Read does.
     function readDone(t) {
         const d = done.find(x => x.turn === t)
         if (!d) return
+        if (d.onPanel && readerHere && !fullscreen) {
+            if (!_offline()) readWanted(t, false)
+            return
+        }
         if (risk === "irreversible") return      // nothing covers the command of a step that cannot be undone
         if (mode === "working" || (mode === "closing" && sticky)) {     // over the closing line: its Undo stays
-            flash = d.words; flashAt = _now(); flashFor = 12000; _doneFlash = flash; _doneFlashTurn = t
+            flash = d.whole; flashAt = _now(); flashFor = 12000; _doneFlash = flash; _doneFlashTurn = t
         } else {
-            mode = "local"; line = d.words; source = d.source; sticky = false; undoMsg = null; risk = ""; command = ""
+            mode = "local"; line = d.whole; source = d.source; sticky = false; undoMsg = null; risk = ""; command = ""
             lineAt = _now(); fadeAfter = 30000
         }
     }

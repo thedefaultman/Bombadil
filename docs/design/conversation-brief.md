@@ -19,7 +19,7 @@ This adds one surface to [How Bombadil should feel](ux-brief.md): the reader fro
 2. **The pill is the only place to type.** The panel has no input of its own, so there is one way to talk to the machine.
 3. **What Bombadil makes is a window or a card, never a message.** The panel holds words you asked to read.
 4. **One conversation.** No "new chat", no list of chats, no chat names, no bubbles, faces or avatars.
-5. **Following up is predictable.** Words go to the conversation, or start a task beside one that is busy. They go to a particular task or answer only when the pill says "to: ..." because the person pressed Reply, or because that task ended with a question.
+5. **Following up is predictable.** Words go to the conversation, or start a task beside one that is busy. They go to a particular task or answer when the pill says "to: ..." because the person pressed Reply, or because that task ended with a question. Without the tag, only a short list of first words ties them to a task: "then", and corrections such as "actually" or "continue" ([what starts, and what waits](several-tasks.md#what-starts-and-what-waits)).
 6. **Nothing on screen is fetched or run by showing an answer.** An answer can quote web pages and mail, so it is drawn by Bombadil's own reader of a small set of marks: no images, no HTML, no remote content.
 7. **Esc closes the panel before it stops anything**, the order the Widgets card already uses. × closes it too. Stop is a button on each task.
 8. **It never claims a memory it does not have.** Where the AI's own conversation started again (a restart, a new login, a change of AI), the panel draws a line. A reply to something above the line sends the old ask and answer along, quoted.
@@ -46,7 +46,7 @@ This adds one surface to [How Bombadil should feel](ux-brief.md): the reader fro
 
 **What changes:** a second layer surface owned by the shell (not a separate app window), anchored right with an exclusive zone so windows make room; history read from `~/.local/state/bombadil/turns.jsonl`, which already holds each ask and its full reply.
 
-**Built (2026-12-26), except:** the search in the panel's header drawn on the page; and more than one running task at once, which waits for the work on running several tasks (the panel already lists the `tasks` that `status` reports). Not yet tried on Hyprland or a real laptop: how windows make room, and how smoothly it slides.
+**Built (2026-12-26), except** the search in the panel's header drawn on the page. More than one running task at once came with [several tasks](several-tasks.md): the panel has a card for each, with Reply and Stop. Not yet tried on Hyprland or a real laptop: how windows make room, and how smoothly it slides.
 
 ### 4. What it did, natively
 

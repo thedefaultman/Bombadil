@@ -1420,8 +1420,7 @@ class AgentD:
             elif isinstance(about := msg.get("about"), str) and about:
                 self._about[self.next_id] = about[:80]
             self._origins[self.next_id] = origin
-            if self.next_id not in self._about:     # (a Reply to an answer names it: no guess from its words)
-                self._order(self.next_id, text, _turn_number(msg.get("follows")), _turn_number(msg.get("on")))
+            self._order(self.next_id, text, _turn_number(msg.get("follows")), _turn_number(msg.get("on")))
             # The id lets a client (bombadil ask) follow its own turn among everyone's events.
             await self._send(writer, {"type": "queued", "turn": self.next_id})
             waits = not self._runnable(text)
@@ -5268,6 +5267,23 @@ class AgentD:
                 self._roots.pop(old)
             return first if here(first) else turn
 
+        if (entry := self._about.get(turn_id)) is not None:
+            # A Reply to an answer on the panel names what it is about, so nothing is guessed from its words or from
+            # the line. What is said about one answer runs one after another, and in the conversation of the task
+            # that gave it when that one ran beside yours. A "then" still waits for all, and runs only if that
+            # worked.
+            answered = _turn_of_answer(entry)
+            if answered is not None:
+                about(answered)
+            if known and THEN.match(words):
+                self._waits[turn_id] = set(known)
+                self._needs.add(turn_id)
+            elif answered is not None and (same := {i for i in known if root(i) == root(answered)}):
+                self._waits[turn_id] = same
+            if answered in self._threads:
+                self._follows[turn_id] = answered
+            return
+
         if follows is None:
             given, on = on, on if here(on) else None
             if known and THEN.match(words):
@@ -5293,6 +5309,8 @@ class AgentD:
             # work in its conversation, or on its things, at the same time.
             if waits := ({named, follows} & known) | {i for i in known if root(i) == root(named)}:
                 self._waits[turn_id] = waits
+                if THEN.match(words):          # a "then" said as a Reply runs only if that worked, as a typed one does
+                    self._needs.add(turn_id)
 
     async def _drop_needing(self, turn_id: int, prompt: str):
         """What was asked as the next step after `turn_id` does not run when that did not work: "then delete them"
@@ -5574,7 +5592,7 @@ class AgentD:
         # (Asked for again: a task that was closing when this one was asked may have ended since, and left what it
         # had read with the conversation that this one now resumes or copies.)
         self._carried = (self._page or page if ai is self.provider else page) if talk and not alone else ""
-        mine, fork = self._mine(), False
+        mine, fork, own = self._mine(), False, False
         mine.thread_of = None
         if not alone and not shell and not mine.holds:
             # A task beside the conversation: the one it follows up on, else a copy of the conversation as it is
@@ -5590,6 +5608,7 @@ class AgentD:
                     fork = ai.can_fork()
                     talk = talk if fork else None
                 mine.thread_of = self._follows.get(mine.id) if talk else None
+                own = talk is not None
             else:
                 holder = next((t for t in self._live() if t.holds and t is not mine), None)
                 if holder is not None:
@@ -5620,7 +5639,7 @@ class AgentD:
             if routine is None and self.current in self._about:
                 # A Reply on the reading panel: which answer it means, quoted when this conversation has not got it.
                 told, quoted = await asyncio.to_thread(conversation.about, self._about[self.current],
-                                                       turn.session_id)
+                                                       turn.session_id, own=own)
                 if told:
                     turn.prompt = f"[{told}]\n\n{turn.prompt}"
                 if quoted:
@@ -6676,6 +6695,12 @@ def _pill_words(text) -> str:
         return ""
     line = "".join(ch if ch.isprintable() else " " for ch in text)[:500]
     return line if line.strip() else ""
+
+
+def _turn_of_answer(entry: str) -> int | None:
+    """The turn that gave an answer on the reading panel: its row's id is "<ms>-<turn>". None for an older row."""
+    stem, _, number = entry.rpartition("-")
+    return _turn_number(int(number)) if stem and number.isascii() and number.isdigit() else None
 
 
 def _turn_number(value) -> int | None:

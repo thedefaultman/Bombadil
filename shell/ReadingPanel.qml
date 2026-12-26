@@ -246,13 +246,24 @@ Rectangle {
             visible: panel.conv.rows.length > 0
             spacing: 8
             Repeater {
-                model: panel.conv.rows
+                // By place, so that a card stays the same card while its line changes: a press on it is not lost.
+                model: panel.conv.cards.length
                 ReaderTask {
-                    required property var modelData
+                    required property int index
                     width: parent.width
                     conv: panel.conv
-                    data_: modelData
+                    data_: panel.conv.cards[index] || ({ turn: -1, ask: "", line: "", done: 0, total: 0 })
                 }
+            }
+            Text {
+                objectName: "moreWaiting"
+                visible: panel.conv.moreWaiting > 0
+                width: parent.width
+                text: "and " + panel.conv.moreWaiting + " more waiting"
+                color: Kit.Theme.faint
+                font.family: Kit.Theme.fontFamily
+                font.pixelSize: Kit.Theme.captionSize
+                textFormat: Text.PlainText
             }
         }
     }

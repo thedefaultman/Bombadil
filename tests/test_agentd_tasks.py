@@ -801,3 +801,79 @@ async def test_a_reply_to_an_answer_is_not_taken_for_a_correction_of_the_task_th
     assert {row["prompt"]: row.get("beside", False) for row in rows} == {"tidy the downloads": False,
                                                                          "make it weekly": True}
     await _close(server, w)
+
+
+def _row_of(prompt):
+    """The id of the answer to that ask on the reading panel: its row's."""
+    rows = [json.loads(line) for line in paths.turns_log().read_text().splitlines()]
+    return next(row["id"] for row in reversed(rows) if row.get("prompt") == prompt)
+
+
+def _a_queued(m):
+    return m.get("type") == "queued"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("how", ["fails", "is stopped"])
+async def test_a_then_said_as_a_reply_to_a_task_runs_only_if_that_worked(home, how):
+    d = _daemon()
+    server, r, w = await _start(d)
+    await _ask(w, "copy the photos")
+    await _events_until(r, _started(1))
+    await _say(w, {"type": "prompt", "text": "then delete the originals", "follows": 1})
+    await _events_until(r, _a_queued)
+    if how == "fails":
+        _file("fail-1")
+        _end(1)
+    else:
+        await _say(w, {"type": "stop", "turn": 1})
+    msgs = await _events_until(r, lambda m: m.get("kind") == "local" and m.get("action") == "then")
+    assert msgs[-1]["text"] == "I did not go on to “then delete the originals”: “copy the photos” did not finish."
+    assert not d.pending and not os.path.exists(home / "prompt-2")
+    await _close(server, w)
+
+
+@pytest.mark.asyncio
+async def test_replies_to_one_answer_run_one_after_another_and_a_then_among_them_needs_them(home):
+    d = _daemon()
+    server, r, w = await _start(d)
+    await _ask(w, "set up a backup timer")
+    await _events_until(r, _started(1))
+    _end(1)
+    await _events_until(r, _ended(1))
+    answer = _row_of("set up a backup timer")
+    await _say(w, {"type": "prompt", "text": "make it weekly", "about": answer})
+    await _events_until(r, _started(2))
+    await _say(w, {"type": "prompt", "text": "actually make it daily", "about": answer})
+    await _events_until(r, _a_queued)
+    assert d._waits[3] == {2}
+    await _say(w, {"type": "prompt", "text": "then try it out", "about": answer})
+    await _events_until(r, _a_queued)
+    assert d._waits[4] == {2, 3}
+    _file("fail-2")
+    _end(2)
+    msgs = await _events_until(r, lambda m: m.get("kind") == "local" and m.get("action") == "then")
+    assert "“then try it out”" in msgs[-1]["text"]
+    await _events_until(r, _started(3))              # the correction goes on, whatever became of the first
+    assert [i for i, _ in d.pending] == []
+    _end(3)
+    await _events_until(r, _ended(3))
+    await _close(server, w)
+
+
+@pytest.mark.asyncio
+async def test_a_reply_to_the_answer_of_a_task_that_ran_beside_goes_on_in_that_tasks_conversation(home):
+    d = _daemon()
+    server, r, w = await _two(d, "build me a photo tool", "why is the printer not there")
+    _end(2)
+    await _events_until(r, _ended(2))
+    _end(1)
+    await _events_until(r, _ended(1))
+    await _say(w, {"type": "prompt", "text": "fix it", "about": _row_of("why is the printer not there")})
+    await _events_until(r, _started(3))
+    assert d.provider.turns[-1] == ("s2", False)
+    assert "replying to your earlier answer to: why is the printer not there" in _prompt(3)
+    assert "no longer in your memory" not in _prompt(3)        # that conversation has it, so nothing is quoted
+    _end(3)
+    await _events_until(r, _ended(3))
+    await _close(server, w)
