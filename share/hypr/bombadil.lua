@@ -98,6 +98,9 @@ hl.on("hyprland.start", function()
     hl.exec_cmd("c=; rm $XDG_RUNTIME_DIR/bombadil/after-crash 2>/dev/null && c=1; rm -f $XDG_RUNTIME_DIR/bombadil/starts; systemctl --user --no-block stop bombadil-shell; systemctl --user import-environment; timeout 9 bombadil-lock --again; if [ $c ]; then systemctl --user start bombadil-agentd; systemctl --user restart bombadil-shell; else systemctl --user restart bombadil-agentd bombadil-shell; fi")
     -- Dims, locks and turns the screen off when nobody is there. On its own, so nothing waits for it.
     hl.exec_cmd("systemctl --user import-environment && systemctl --user restart bombadil-idle.service")
+    -- A lid that was closed before the desktop started fires no switch: with no other screen the session locks here,
+    -- since a plugged-in laptop now stays awake that way.
+    hl.exec_cmd("bombadil-key lid-check")
     -- What was copied stays when the window it was copied from closes (wl-clip-persist; secrets are left alone).
     hl.exec_cmd("systemctl --user import-environment && systemctl --user restart bombadil-clipboard.service")
     -- No notification daemon is started: the bar's NotificationServer owns org.freedesktop.Notifications on the

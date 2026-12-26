@@ -42,13 +42,15 @@ The only bind file on `main` is `share/hypr/bombadil.lua`, and it has no `hl.bin
 
 What the line says when a key can do nothing: `There is nothing to play sound on`, `There is no microphone`, `The brightness of this screen can’t be changed here`, `The picture of the screen could not be saved`. The words are a fixed list in `LevelState.says`, so another program that calls the bar cannot put a sentence of its own there.
 
-Four more things on a laptop answer without a key of the keyboard:
+Six more things on a laptop answer without a key of the keyboard:
 
 | What | What it does | Decided by |
 |---|---|---|
-| The lid closes | With another screen connected, the built-in screen goes off and its windows come over. Without one the session locks and the screen goes dark. Whether the computer sleeps is logind's to say | the switch binds on `Lid Switch`, `bombadil-key lid-close`, and `logind.conf.d/50-bombadil.conf` |
+| The lid closes | With another screen connected, the built-in screen goes off and its windows come over. Without one the session locks and the screen goes dark. Whether the computer sleeps is logind's to say: with no other screen it sleeps on battery and stays awake on external power | the switch binds on `Lid Switch`, `bombadil-key lid-close`, and `logind.conf.d/50-bombadil.conf` |
 | The lid opens | The picture goes on. A built-in screen that was turned off comes back as the Hyprland config has it, with the person's own file last | `bombadil-key lid-open` |
+| The desktop starts, or an update has run, with the lid closed already | With another screen the built-in one goes off, without one the session locks. The screen is left lit | `bombadil-key lid-check` |
 | A screen is plugged in or out under a closed lid | The same two rules: another screen turns the built-in one off, and when the last other one is gone the session locks | `monitor.added` and `monitor.removed`, `bombadil-key screens-changed` |
+| The charger is pulled out under a closed lid | logind looks at the lid again, and the computer sleeps unless another screen keeps it awake | `80-bombadil-lid-power.rules` |
 | The power button | A short press sleeps, five seconds power off, also while something works (not while Bombadil or an update installs). In a virtual machine a press powers off | `HandlePowerKey` and `HandlePowerKeyLongPress` in `logind.conf.d/50-bombadil.conf` |
 
 When a closed lid sleeps and when it does not is a table of [the hardware page](../architecture/hardware.md#the-keys-the-lid-and-the-power-button).
@@ -429,8 +431,8 @@ A tip plays once when it comes in front, from its start, and holds its last fram
 | `3` s | The longest `bombadil-key` waits for the bar to take a level. A bar that hangs costs the picture of the level and not the change | `tell` in `bombadil-key` |
 | `15` s | The longest a lid that closes waits for the lid's run before it. A lid that opens gets its screen back in any case | `take` in `bombadil-key` |
 | `20` s, `10` s | The longest `Super+L` waits for `bombadil-lock`; the longest the lid or a change of screens waits for it, and `grim` may take for the picture of the screen | `bombadil-key` |
-| `2.0` s (`LINGER`) | When a turn, a job or a coding session ends, agentd keeps the computer awake this much longer: work often follows work, and with a closed lid any gap would send it to sleep | `src/bombadil/awake.py` |
-| `5.0` s (`POWER_POLL`) | How often agentd looks at the power while something works, since a closed lid is held awake on external power only. With nothing at work it does not look | `src/bombadil/awake.py` |
+| `2.0` s (`LINGER`) | When a turn, a job or a coding session ends, agentd keeps the computer awake this much longer: work often follows work, and a gap could let the computer sleep in between, a closed plugged-in one too where the person's own settings say that such a lid sleeps | `src/bombadil/awake.py` |
+| `5.0` s (`POWER_POLL`) | How often agentd looks at the power while something works, since it holds the lid on external power only. With nothing at work it does not look | `src/bombadil/awake.py` |
 | `3600` s (`TIMER_SOON`) | A timer of the jobs table keeps the computer awake for its last hour only | `src/bombadil/awake.py` |
 | `5.0` s (`TAKE_SECONDS`), `3` (`TRIES`) | How long one `systemd-inhibit` may need to say it holds, and how many refusals in one stretch of work end the trying | `src/bombadil/awake.py` |
 
@@ -1096,7 +1098,7 @@ Most of these values are properties so that tests can shorten them: `foldMs`, `u
 | Taps closer than `400` ms are one, across both shortcuts, and a clock that was set back does not make them deaf | `tests/test_pill_keys_qml.py` |
 | The laptop's keys: which are bound, which work on the lock screen and which repeat; what each does to a made-up `/sys`, a stand-in `wpctl`, `brightnessctl` and `hyprctl`; that a held key leaves one last level and never an older one; the lid with and without another screen | `tests/test_key.py` |
 | The level on the line: `1500` and `3500` ms, the words, the names it refuses, the line underneath coming back as it was | `tests/test_level_qml.py` |
-| The idle times and what each runs, the lock's exit codes and sentences, the lock screen's colours against `Theme.qml`, its measures at other scales, the units and the logind file | `tests/test_lock.py` |
+| The idle times and what each runs, the lock's exit codes and sentences, the lock screen's colours against `Theme.qml`, its measures at other scales, the units, the logind file and the udev rule for a charger that is pulled out | `tests/test_lock.py` |
 | What keeps the computer awake, the lid only on external power, `LINGER`, and that a killed agentd lets go | `tests/test_awake.py` |
 | A `Wait` lasts as long as it says after slow frames, where a `Timer` beside it ends early, and the pill's hold on the keyboard, a send button's first moment and a level use it | `tests/test_bar_clock.py` |
 | `bombadil pill` (kept for scripts) reaches every bar as `summon` | `tests/test_agentd.py:556, 614` |
