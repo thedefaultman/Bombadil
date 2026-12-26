@@ -3,7 +3,11 @@ the same in the kit's apps (AppWindow) and the wiring that brings a right-click 
 window closes is wl-clip-persist's, and the terminal's copy is foot's: their settings are checked here as text.
 """
 
+import json
+import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -102,7 +106,8 @@ def test_a_field_offers_its_edit_rows_and_never_reads_a_password(home):
     TextInput { x: 10; y: 100; width: 200 }
     TextEdit { x: 10; y: 130; width: 200; readOnly: true; text: "read only"; Component.onCompleted: select(0, 4) }
     TextField { x: 10; y: 170; width: 200; text: "one of Qt's" }
-    """, {"plain": (15, 15, True), "password": (15, 45, True), "selected": (15, 75, True), "empty": (15, 105, True),
+    TextInput { x: 10; y: 200; width: 200; text: "a token"; property bool secretText: true }
+    """, {"secret": (15, 205, True), "plain": (15, 15, True), "password": (15, 45, True), "selected": (15, 75, True), "empty": (15, 105, True),
           "readOnly": (15, 135, True), "bare": (15, 15, False), "qt": (15, 185, False),
           "ownReadOnly": (15, 135, False)})
     assert out["plain"] == [("Paste", "paste", False), ("Copy all", "copy", False), ("Select all", "selectAll", False)]
@@ -114,6 +119,7 @@ def test_a_field_offers_its_edit_rows_and_never_reads_a_password(home):
     assert out["bare"] == out["plain"], "a bare field has no menu of its own"
     assert out["qt"] == [], "one of Qt's controls has its own, and keeps it"
     assert out["ownReadOnly"] == [("Copy", "read", False)]
+    assert out["secret"][1] == ("Copy all", "copy", True), "a secret field is marked as one too"
 
 
 # -- the bar's menu (shell/PointerMenu.qml) --
@@ -521,6 +527,10 @@ Window {
             objectName: "pop"; x: 40; y: 400; width: 260
             Body { objectName: "popped"; text: "In a popup" }
         }
+        Drawer {
+            objectName: "side"; edge: Qt.RightEdge; width: 300; height: parent ? parent.height : 0
+            ScrollPane { anchors.fill: parent; Body { objectName: "aside"; text: "In a drawer" } }
+        }
     }
 }
 """
@@ -540,10 +550,172 @@ x, y = at("popped")
 seq = QTest.touchEvent(root, dev); seq.press(0, QPoint(x, y), root); seq.commit(); spin(1100)
 out["popup"] = shown()
 seq = QTest.touchEvent(root, dev); seq.release(0, QPoint(x, y), root); seq.commit(); spin(100)
+close()
+QMetaObject.invokeMethod(pop, "close"); spin(400)
+side = root.findChild(object, "side")
+QMetaObject.invokeMethod(side, "open"); spin(600)
+rclick(*at("aside")); out["drawer"] = shown(); close()
+x, y = at("aside")
+seq = QTest.touchEvent(root, dev); seq.press(0, QPoint(x, y), root); seq.commit(); spin(1100)
+out["drawer held"] = shown()
+seq = QTest.touchEvent(root, dev); seq.release(0, QPoint(x, y), root); seq.commit(); spin(100)
 """)
+    assert out["drawer"] == out["drawer held"] == [["Copy", "In a drawer", False]]
     assert out["dialog"] == [["Copy", "Something went wrong: code 42", False]]
     assert out["copied"] == ["Something went wrong: code 42", True, False], "copying leaves the dialog up"
     assert out["popup"] == [["Copy", "In a popup", False]]
+
+LISTS = """import QtQuick.Controls
+import QtQuick.Layouts
+import QtQuick.Window
+Window {
+    visible: true; width: 500; height: 700
+    property var log: []
+    AppWindow {
+        anchors.fill: parent; title: "T"
+        DataTable {
+            objectName: "table"; Layout.fillWidth: true; Layout.preferredHeight: 120
+            columns: [{key: "name", title: "Name"}, {key: "pid", title: "PID"}]
+            rows: [{name: "alpha", pid: 11}, {name: "beta", pid: 22}]
+            onActivated: log = log.concat(["table"])
+        }
+        ItemList {
+            objectName: "list"; Layout.fillWidth: true; Layout.preferredHeight: 50; model: ["listed one"]
+            onActivated: log = log.concat(["list"])
+        }
+        ScrollPane {
+            objectName: "pane"; Layout.fillWidth: true; Layout.preferredHeight: 40
+            Body { text: "in a scroll pane" }
+        }
+        Button { objectName: "button"; text: "Press me"; onClicked: log = log.concat(["button"]) }
+        ItemDelegate { objectName: "delegate"; text: "A delegate"; onClicked: log = log.concat(["delegate"]) }
+        Body {
+            objectName: "clickable"; text: "A clickable line"
+            MouseArea { anchors.fill: parent; onClicked: log = log.concat(["clickable"]) }
+        }
+        Body {
+            objectName: "own"; text: "Its own long press"
+            Menu { id: theirs; objectName: "theirs"; MenuItem { text: "Theirs" } }
+            MouseArea { anchors.fill: parent; onPressAndHold: theirs.popup() }
+        }
+    }
+}
+"""
+
+
+def test_a_long_press_works_in_lists_and_scroll_panes_and_is_never_also_a_click(home):
+    out = run(home, LISTS, APP_BODY + """
+dev = QTest.createTouchDevice()
+theirs = root.findChild(object, "theirs")
+for name, dx, dy in (("table", 30, 52), ("list", 30, 20), ("pane", 30, 10), ("button", 30, None),
+                     ("delegate", 30, None), ("clickable", 30, None), ("own", 30, None)):
+    before = len(js(root.property("log")))
+    x, y = at(name, dx, dy)
+    seq = QTest.touchEvent(root, dev); seq.press(0, QPoint(x, y), root); seq.commit(); spin(1100)
+    held = [r[1] for r in shown()]
+    seq = QTest.touchEvent(root, dev); seq.release(0, QPoint(x, y), root); seq.commit(); spin(300)
+    out[name] = [held, js(root.property("log"))[before:], theirs.property("visible")]
+    close()
+""")
+    # A row of a list or a table, and words in a scroll pane, are offered; nothing is activated by it.
+    assert out["table"] == [["alpha", "alpha\t11"], [], False]
+    assert out["list"] == [["listed one"], [], False]
+    assert out["pane"] == [["in a scroll pane"], [], False]
+    # What a tap would press keeps the finger: one click, no menu over it.
+    for name in ("button", "delegate", "clickable"):
+        assert out[name] == [[], [name], False], name
+    assert out["own"] == [[], [], True], "an app's own long press is its own"
+
+
+def test_a_press_beside_an_apps_menu_only_puts_it_away(home):
+    out = run(home, EDITS, EDITS_BODY + """
+rclick(*at("bare"))
+out["up"] = menu().property("visible")
+x, y = at("row", 400)
+click(x, y); spin(300)
+out["after"] = [menu().property("visible"), js(root.property("log"))]
+click(x, y); spin(100)
+out["again"] = js(root.property("log"))
+""")
+    assert out["up"] is True
+    assert out["after"] == [False, []], "the row under the press is not clicked"
+    assert out["again"] == ["row"]
+
+
+BRAIN = """
+import json, os, sys
+from pathlib import Path
+from PySide6.QtCore import QPoint, QPointF, Qt
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtTest import QTest
+from bombadil.appkit import context, engine, runtime
+from bombadil.appkit.native.files import from_js as js
+from mail_app_lab import scratch_env, spin, wait_until
+from test_brain_app import FakeBrain, answers
+
+home = Path(os.environ["HOME"])
+scratch_env(home, os.environ.__setitem__)
+os.environ["BOMBADIL_BRAIN_SOCKET"] = str(home / "brain.sock")
+fake = FakeBrain(home / "brain.sock", answers(None))
+ctx = context.for_app("brain")
+qt = engine.make_app(ctx)
+host = runtime.Host(ctx)
+assert host.start(), host.collector.summary()
+win = host.current_window()
+QTest.qWaitForWindowExposed(win)
+spin(300)
+
+def walk(item):
+    yield item
+    for child in item.childItems():
+        yield from walk(child)
+
+def find(test):
+    return next((i for i in walk(win.contentItem()) if i.isVisible() and test(i)), None)
+
+def result():
+    return find(lambda i: i.property("copyGroup") == "Copy row")
+
+def menu():
+    return host.root.findChild(object, "copyMenu")
+
+def on_title(item):
+    p = item.mapToScene(QPointF(60, item.height() / 2))
+    return QPoint(int(p.x()), int(p.y()))
+
+def rclick(at):
+    QTest.mouseClick(win, Qt.MouseButton.RightButton, Qt.KeyboardModifier.NoModifier, at); spin(300)
+
+field = find(lambda i: i.property("focusOnOpen") is True)
+field.forceActiveFocus()
+field.setProperty("text", "py")
+wait_until(lambda: result() is not None, what="the results")
+spin(300)
+out = {}
+rclick(on_title(result()))
+out["menu"] = [menu().property("visible"), [r["label"] for r in js(menu().property("rows"))], result() is not None]
+QTest.keyClick(win, Qt.Key.Key_Down); spin(30); QTest.keyClick(win, Qt.Key.Key_Return); spin(500)
+out["after"] = [QGuiApplication.clipboard().text(), menu().property("visible"), result() is not None]
+# the list goes when the field lets go of the keyboard, and a right-click elsewhere does not bring it back
+field.setProperty("focus", False); spin(300)
+out["gone"] = result() is None
+rclick(QPoint(win.width() - 20, win.height() - 20))
+out["stays gone"] = result() is None
+print("RESULT " + json.dumps(out))
+"""
+
+
+def test_a_search_result_in_the_brain_can_be_copied_with_the_list_still_up(home):
+    env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "QT_QUICK_BACKEND": "software",
+           "PYTHONPATH": os.pathsep.join([str(ROOT / "src"), str(ROOT / "tests")])}
+    r = subprocess.run([sys.executable, "-c", BRAIN], capture_output=True, text=True, env=env, timeout=60,
+                       check=False)
+    lines = [line for line in r.stdout.splitlines() if line.startswith("RESULT ")]
+    assert lines, f"child failed (exit {r.returncode}):\n{r.stdout}\n{r.stderr}"
+    out = json.loads(lines[-1].removeprefix("RESULT "))
+    assert out["menu"] == [True, ["Copy"], True], "the list does not go when the menu takes the keyboard"
+    assert out["after"] == ["a.py", False, True]
+    assert out["gone"] is True and out["stays gone"] is True
 
 
 # -- the wiring --
@@ -557,7 +729,8 @@ def test_the_bar_takes_the_right_click_anywhere_it_takes_presses(home):
     assert re.search(r"acceptedDevices: PointerDevice\.TouchScreen\s+onLongPressed: win\.menuAt", text)
     assert "pointerMenu.close()" in text, "letting go of the keyboard closes it"
     assert "if (idle.running) idle.restart()     // (a menu just asked for is not left alone)" in (SHELL / "shell.qml").read_text()
-    assert "pillState.menuOnCard = inCard(menuFocus)" in text, "a card under the menu stays"
+    assert "pillState.menuOnCard = !!onCard || inCard(menuFocus)" in text, "a card under the menu stays"
+    assert "cardHost.contains(cardHost.mapFromItem(win.contentItem, x, y))" in text, "so do the words on one"
     assert text.count("ContextMenu.menu: null") == 1, "the pill's field does not open Qt's own menu"
     assert "ContextMenu.menu: null" in (SHELL / "PersonaCard.qml").read_text()
 

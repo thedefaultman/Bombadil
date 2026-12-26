@@ -586,10 +586,11 @@ ShellRoot {
                 // On the pill but beside its words: what its field offers (Paste).
                 if (rows.length === 0 && pillBox.contains(pillBox.mapFromItem(win.contentItem, x, y)))
                     rows = Kit.Pointed.rows(input, 1, 1)
-                openMenu(rows, x, win.height - y)
+                openMenu(rows, x, win.height - y,
+                         cardHost.visible && cardHost.contains(cardHost.mapFromItem(win.contentItem, x, y)))
             }
             // `left` from the window's left, `bottom` up from its bottom.
-            function openMenu(rows, left, bottom) {
+            function openMenu(rows, left, bottom, onCard) {
                 if (rows.length === 0) {
                     pointerMenu.close()
                     return
@@ -599,8 +600,8 @@ ShellRoot {
                     menuFocus = summoned ? pointerMenu.Window.activeFocusItem : null
                 }
                 root.cardKeys = false
-                // A card with a field the menu is about stays up under it.
-                pillState.menuOnCard = inCard(menuFocus) || rows.some(r => !!r.target && inCard(r.target))
+                // A card the menu is about stays up under it.
+                pillState.menuOnCard = !!onCard || inCard(menuFocus) || rows.some(r => !!r.target && inCard(r.target))
                 summonHere()     // the keys for the menu, and a press anywhere else puts it away
                 pointerMenu.show(rows, left, bottom)
                 if (idle.running) idle.restart()     // (a menu just asked for is not left alone)

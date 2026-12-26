@@ -154,8 +154,14 @@ AppWindow {
         width: 440
         height: Math.min(results.implicitHeight + 16, 420)
         padding: 8
-        visible: search.text !== "" && search.activeFocus || results.activeFocus
+        // The copy menu takes the keyboard from the list it was asked about: the list stays under it.
+        property bool held: false
+        visible: search.text !== "" && search.activeFocus || results.activeFocus || held
         closePolicy: Popup.NoAutoClose
+        Connections {
+            target: win
+            function onCopyingChanged() { found.held = win.copying && found.visible }
+        }
         BrainList {
             id: results
             anchors.fill: parent

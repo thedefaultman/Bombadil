@@ -987,7 +987,7 @@ The constants of a start that fails and of the card with the recovery key, in th
 
 ## Package lists
 
-The list is `iso/packages.x86_64`: 91 packages. The two driver sets are not in it: they are package files on the stick ([one image, two kinds of computer](architecture/hardware.md#one-image-two-kinds-of-computer)). `scripts/build-package.sh` copies it to `/usr/share/bombadil/packages.x86_64`, in the package. The provider CLIs `claude` and `codex` are not in it; the build installs them with npm.
+The list is `iso/packages.x86_64`: 92 packages. The two driver sets are not in it: they are package files on the stick ([one image, two kinds of computer](architecture/hardware.md#one-image-two-kinds-of-computer)). `scripts/build-package.sh` copies it to `/usr/share/bombadil/packages.x86_64`, in the package. The provider CLIs `claude` and `codex` are not in it; the build installs them with npm.
 
 | Purpose | Packages | Detail in |
 |---|---|---|

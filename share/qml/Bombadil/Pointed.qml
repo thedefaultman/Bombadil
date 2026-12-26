@@ -30,7 +30,7 @@ QtObject {
         if (fields === false && _field(leaf) && leaf.placeholderText !== undefined)
             return []
         if (_field(leaf) && leaf.readOnly === false)
-            return _editRows(leaf)
+            return _editRows(leaf, secret)
         const out = []
         const add = (label, text, hidden) => {
             if (text && !out.some(r => r.text === text))
@@ -51,6 +51,22 @@ QtObject {
         if (group)
             add(group.copyGroup, _gather(group), false)     // (the gathered words leave the secrets out)
         return out
+    }
+
+    // A button or a clickable area at (x, y): it would be clicked as well when a finger that long-pressed it lifts.
+    function onButton(item, x, y) {
+        if (!_shown(item) || !item.enabled)
+            return false
+        const inside = x >= 0 && y >= 0 && x < item.width && y < item.height
+        if (item.clip && !inside)
+            return false
+        if (inside && (item instanceof T.AbstractButton
+                       || (item instanceof MouseArea && (item.acceptedButtons & Qt.LeftButton))))
+            return true
+        return _children(item).some(c => {
+            const p = item.mapToItem(c, x, y)
+            return onButton(c, p.x, p.y)
+        })
     }
 
     // Every word under an item, as its copyGroup row would copy them: for Ctrl+C on a selected row.
@@ -179,18 +195,18 @@ QtObject {
 
     // ---- a field ----
 
-    function _editRows(field) {
+    function _editRows(field, secret) {
         const rows = []
         const selected = _lines(field.selectedText)
         const hidden = _password(field)
         if (selected && !hidden) {
-            rows.push({ label: "Cut", edit: "cut", target: field, text: selected })
-            rows.push({ label: "Copy", edit: "copy", target: field, text: selected })
+            rows.push({ label: "Cut", edit: "cut", target: field, text: selected, secret: secret })
+            rows.push({ label: "Copy", edit: "copy", target: field, text: selected, secret: secret })
         }
         rows.push({ label: "Paste", edit: "paste", target: field, text: "" })
         if (field.length > 0) {
             if (!selected && !hidden)
-                rows.push({ label: "Copy all", edit: "copy", target: field,
+                rows.push({ label: "Copy all", edit: "copy", target: field, secret: secret,
                             text: _lines(field.getText(0, field.length)) })
             rows.push({ label: "Select all", edit: "selectAll", target: field, text: "" })
         }

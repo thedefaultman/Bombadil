@@ -128,8 +128,10 @@ shows the first error line; clicking it shows the whole error.
 
 Copying is built in: a right-click (a long press on a touchscreen) copies the words under the
 pointer, a `ListRow` also offers its whole row, a `DetailGrid` all of it (secrets left out), and
-`Ctrl+C` copies the selected row of an `ItemList` or `DataTable`. Fields keep their own menu. Say
-more only where the words under the pointer are not the useful ones, on any item:
+`Ctrl+C` copies the selected row of an `ItemList` or `DataTable`. Fields keep their own menu. A
+long press on a button or a clickable row is left to the tap. A popup that stays open only while a
+field has the keyboard (search results) should also stay open while `copying` is true on the
+`AppWindow`. Say more only where the words under the pointer are not the useful ones, on any item:
 
 | Property | |
 |---|---|

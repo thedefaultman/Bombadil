@@ -54,13 +54,25 @@ with the clipboard's password hint.
 
 **Apps.** `AppWindow.qml` watches for a right-click with a `PointHandler` and for a touchscreen's long press with a
 `TapHandler`, and opens a `Menu` of the rows `Pointed` gives when nothing else answers the same press. It stays
-away when a menu or a dialog of the app's own is open or opens with that press. It is a `PointHandler` because it
-takes no grab: a `TapHandler` for the right button stops Qt's context menu events, so fields and apps would lose
-their own menus. A Qt Controls field keeps its own edit menu; a bare `TextInput` or `TextEdit` gets `Cut`, `Copy`,
-`Paste`, `Copy all` and `Select all` from this one. A popup stands above the window's handlers, so the kit's
-`Popup` and `Dialog` (`share/qml/Bombadil/Style/`) say where they were pressed through `Pointed`, and the window
-they are in opens the menu over them. Selecting a row in an `ItemList` or a `DataTable` and pressing `Ctrl+C`
-copies the row.
+away when a menu or a dialog of the app's own opens with that press, and an open modal dialog blocks a press
+outside it. It is a `PointHandler` because it takes no grab: a `TapHandler` for the right button stops Qt's context
+menu events, so fields and apps would lose their own menus. A Qt Controls field keeps its own edit menu; a bare
+`TextInput` or `TextEdit` gets `Cut`, `Copy`, `Paste`, `Copy all` and `Select all` from this one. Selecting a row
+in an `ItemList` or a `DataTable` and pressing `Ctrl+C` copies the row.
+
+Four things about the apps' menu are not obvious from reading it:
+
+- **The long press is watched from on top.** The `TapHandler` lies on an item above everything, because a list or
+  a scroll pane under a finger keeps a press to itself and nothing behind it hears of it.
+- **A long press is left alone over what a tap would press.** A button, and a `MouseArea` that takes the left
+  button, would be clicked as the finger lifts, so `Pointed.onButton` keeps the menu away from them. Rows of an
+  `ItemList` and a `DataTable` act on a tap, not on a release, and do get the menu.
+- **The menu is modal**, so the press that puts it away does not also press what is under it. It takes the keyboard
+  while it is up, and `AppWindow.copying` says so: a popup that lives only while its field has the keyboard, such
+  as the Brain's search results, stays open on that too (`share/apps/brain/main.qml`).
+- **A popup stands above the window's handlers**, so the kit's `Popup`, `Dialog` and `Drawer` each hold a
+  `CopyPress` (`share/qml/Bombadil/Style/CopyPress.qml`) that says where they were pressed through `Pointed`, and
+  the window they are in opens the menu over them.
 
 **The terminal.** `share/xdg/foot/foot.ini` includes foot's own settings and then sets `selection-target=both` and
 a right-click to paste. `share/hypr/bombadil.lua` puts `/usr/share/bombadil/share/xdg` first in
@@ -95,12 +107,14 @@ to be registered.
 | `secretText: true` | the words are a secret: left out of a `copyGroup`, copied as one and not shown in the menu |
 | `Kit.Pointed.rows(root, x, y, fields)` | the rows at a point; `fields` false leaves a Qt Controls field to its own menu |
 | `Kit.Pointed.words(item)` | every word under an item, as `copyGroup` would copy it |
+| `Kit.Pointed.onButton(item, x, y)` | whether a button or a clickable area is at that place, where a long press is left to the tap |
+| `AppWindow.copying` | the copy menu is up and has the keyboard |
 | `Kit.Pointed.popupPressed()`, `popupAsked(under, x, y)` | signals: a surface above an app window's handlers says it was pressed, and asks for the menu at a place in its item `under` |
 | `menuAsked(rows, x, y)` on `DeskRails`, `menuAsked(screen, x, y)` on `Wallpaper` | a right-click that wants the menu at a place on the screen |
 | `menuWanted(screen, rows, x, y)` on `shell.qml` | what opens the menu on that screen's bar; `rows` of the desktop menu carry an `action` (`paste`, `browser`, `files`, `terminal`, `screenshot`) |
 
-A desktop action other than `paste` and `screenshot` is typed into the pill's launcher as that word, so the
-desktop menu does nothing that a word cannot.
+`Browser`, `Files` and `Terminal` are typed into the pill's launcher as those words. The bar handles `Paste into
+the ask line` and `Take a screenshot` itself.
 
 ## Where state lives
 
@@ -136,7 +150,7 @@ Nothing is written to disk, and nothing keeps a history.
 
 | File | Covers |
 |---|---|
-| `tests/test_copy_menu.py` (25 cases) | `Pointed` with fields, rich text, groups, buttons, secrets and overlapping items; `PointerMenu`'s placement, keys, clicks, copy, cut and paste; a card held while the menu is up; the kit app's right-click, long press, `Ctrl+C`, fields, dialogs, popups and an app's own menus; and, read as text, the bar's and the desk's wiring, what is marked `copySkip`, `wl-copy`'s arguments, `foot.ini`, the lua and the unit |
+| `tests/test_copy_menu.py` (28 cases) | `Pointed` with fields, rich text, groups, buttons, secrets and overlapping items; `PointerMenu`'s placement, keys, clicks, copy, cut and paste; a card held while the menu is up; the kit app's right-click, long press (lists, scroll panes, and what a tap would press), a press beside the menu, `Ctrl+C`, fields, dialogs, popups, drawers and an app's own menus; the Brain's search results under the menu; and, read as text, the bar's and the desk's wiring, what is marked `copySkip`, `wl-copy`'s arguments, `foot.ini`, the lua and the unit |
 | `tests/test_wallpaper.py` | the wallpaper takes only the right button and a touchscreen's long press, and never moves |
 | `tests/test_key.py` | `XDG_CONFIG_DIRS` in the lua keeps the system's folders, and a failure there leaves the rest of the desktop |
 | `tests/test_launcher.py`, `tests/test_mcp_server.py`, `tests/test_vm_harness.py` | a drawer viewer takes no paste and a typed-into program does; a Codex turn's tools get `XDG_CONFIG_DIRS`; the unit is in the machine test's list of static units |
@@ -152,8 +166,9 @@ grab.
   and the rails' right-click on the `Bottom` layer, are read from the code and the compositor's documented
   behaviour.
 - A picture or a diagram cannot be copied as an image (`shell/CardHost.qml`).
-- Words in a `Drawer`, or in a popup an app builds from `QtQuick.Templates`, have no menu
-  (`share/qml/Bombadil/Style/Drawer.qml`).
+- Words in a popup an app builds from `QtQuick.Templates` have no menu: it holds no `CopyPress`.
+- In an app, a long press on a delegate that is a button, or on a row with a `MouseArea` of its own (the Brain's
+  trail and lines), is left to the tap; a right-click copies there.
 - In a coding session's window a plain right-click does nothing: zellij takes the mouse, and `Shift` with a
   right-click pastes (`share/zellij/config.kdl`).
 - A secret that a program copies without the password hint is kept like any other copy, until something else

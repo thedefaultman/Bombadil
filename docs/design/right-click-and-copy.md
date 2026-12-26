@@ -21,8 +21,9 @@ This note extends the [first brief](ux-brief.md) and leaves its decisions in for
 1. **A right-click on words offers to copy them, with nothing selected first.** The pill and the line above it
    are one elided line in a window that takes the keyboard only when asked, so selecting by dragging is the
    wrong tool there.
-2. **The menu shows what it will do.** Each copy row carries the first words it would copy, and a row does
-   what its label says and nothing else.
+2. **The menu shows what it will do.** A row does what its label says and nothing else. In the bar's menu (the
+   bar, the desk and the wallpaper) each copy row also carries the first words it would copy; the rows of an
+   app's menu show the label.
 3. **One menu in the bar, one rule everywhere.** The bar, the desk and the wallpaper share one menu, and apps
    built from the kit offer the same rows, so what a right-click means does not change from place to place.
 4. **It opens on the person's press and goes with the next one.** Nothing pops up by itself
@@ -42,15 +43,17 @@ This note extends the [first brief](ux-brief.md) and leaves its decisions in for
 | The line, after an answer | Copy answer (the whole answer, not the shortened line) |
 | The line while working | Copy, and Copy command where the step is a command |
 | The pill, a reply box, the name card's field | Cut, Copy, Paste, Copy all, Select all, as the field allows |
-| A card above the pill | Copy (the words under the pointer), Copy card, Copy message or Copy row |
-| A card or a row on the desk | Copy or Copy this, Copy row, Copy card |
+| A card above the pill | Copy or Copy this (the words under the pointer), Copy card, Copy message or Copy row |
+| A card or a row on the desk | Copy, Copy row, Copy card |
 | The wallpaper | Paste into the ask line, Browser, Files, Terminal, Take a screenshot |
 | An app built from the kit | Copy, Copy row, Copy all; `Ctrl+C` copies the selected row; a text field keeps its own menu |
 | The terminal | Selecting copies; a right-click pastes |
 | A coding session's window | Selecting copies; `Shift` with a right-click pastes |
 
-A button, a chip and a switch offer nothing: their label is not something to copy. On a touchscreen a long
-press does what a right-click does. On a touchpad a right-click is a two-finger tap, or a press in its bottom
+A button, a switch and a chip that only acts (on a notice, or during setup) offer nothing: their label is not
+something to copy. A chip that carries words, such as a queued ask or a session's name, offers them. On a
+touchscreen a long press does what a right-click does, except in an app over a button or a row that a tap
+opens: there it is left to the tap. On a touchpad a right-click is a two-finger tap, or a press in its bottom
 right corner.
 
 ## Defaults picked
@@ -96,7 +99,8 @@ done. It adds no setting and no control to the bar at rest ([stupidly simple](..
 
 - No key opens the menu (`Menu` or `Shift+F10`), so it cannot be reached from the keyboard alone.
 - A picture or a diagram cannot be copied as an image, only the words on it.
-- Words in a drawer inside an app have no right-click of their own.
+- In an app, a row that is a button or has a click of its own offers copying to a right-click only, not to a long
+  press.
 - In a coding session's window a plain right-click does nothing. Making it paste would cost zellij its mouse
   scrolling.
 - Text in the browser panel and in other programs has those programs' own menus, not this one.

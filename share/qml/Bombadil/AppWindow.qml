@@ -27,6 +27,9 @@ FocusScope {
     property Item menuBar: null
     property Item header: null
     property Item footer: null
+    // Whether the copy menu is up. It has the keyboard then, so a list that shows while its field has it
+    // stays up on this too.
+    readonly property bool copying: copyMenu.visible
     property int minimumWidth: 0
     property int minimumHeight: 0
     property int maximumWidth: 16777215
@@ -179,10 +182,16 @@ FocusScope {
         }
         onPointChanged: if (active) at = point.position
     }
-    TapHandler {
-        acceptedDevices: PointerDevice.TouchScreen
-        onPressedChanged: if (pressed) root._openBefore = root._openPopups()
-        onLongPressed: root._copyAt(point.position.x, point.position.y)
+    // On top of everything, or a list or a scroll pane under the finger keeps the press to itself.
+    Item {
+        anchors.fill: parent
+        z: 100
+        TapHandler {
+            acceptedDevices: PointerDevice.TouchScreen
+            onPressedChanged: if (pressed) root._openBefore = root._openPopups()
+            onLongPressed: if (!Pointed.onButton(root, point.position.x, point.position.y))
+                               root._copyAt(point.position.x, point.position.y)
+        }
     }
 
     Connections {
@@ -438,6 +447,8 @@ FocusScope {
     Menu {
         id: copyMenu
         objectName: "copyMenu"
+        modal: true      // a press beside it only puts it away
+        dim: false
         property var rows: []
         Instantiator {
             model: copyMenu.rows
