@@ -939,13 +939,25 @@ def test_resting_on_the_line_shows_why_and_a_marked_step_always_does(bar):
     bar.send(kind="turn_start", turn=3, prompt="make the tunnel")
     bar.send(kind="status", turn=3, text="Reading wireguard.com", source="step",
              because="The vendor's page says which port the tunnel needs.")
-    # Quiet until you rest the mouse on it.
-    assert not bar.shown("because")
+    # Quiet until you rest the mouse on it, and then above the line: the line keeps its size, so nothing moves
+    # from under the pointer (and the bar's window is not resized).
+    line = bar.item("statusLine")
+    size = (line.height(), line.mapToScene(QtCore.QPointF(0, 0)).y())
+    assert not bar.shown("because") and not bar.shown("whyCard")
     _hover_line(bar)
-    assert bar.shown("because") and bar.text("because") == "The vendor's page says which port the tunnel needs."
+    assert bar.shown("whyCard") and bar.text("whyText") == "The vendor's page says which port the tunnel needs."
+    assert (line.height(), line.mapToScene(QtCore.QPointF(0, 0)).y()) == size
+    card = bar.item("whyCard")
+    assert card.mapToScene(QtCore.QPointF(0, card.height())).y() <= size[1]
+    bar.snap("4-why-above-the-line")
+    # The agent's own words take the line; the reason stays to be read.
+    bar.send(kind="status", turn=3, text="I will set this up with a tunnel.", source="agent")
+    assert bar.shown("whyCard") and bar.text("whyText") == "The vendor's page says which port the tunnel needs."
+    bar.send(kind="status", turn=3, text="Reading wireguard.com", source="step",
+             because="The vendor's page says which port the tunnel needs.")
     QtTest.QTest.mouseMove(bar.win, QtCore.QPoint(5, 5))
     bar.pump(0.3)
-    assert not bar.shown("because")
+    assert not bar.shown("because") and not bar.shown("whyCard")
     # A step that changes the system shows its reason under the command, and what it followed.
     bar.send(kind="status", turn=3, text="Writing wg0.conf", source="step", risk="system",
              command="write /etc/wireguard/wg0.conf", because="Your router hands out 192.168.1.x, so the tunnel uses 10.8.0.x.",
@@ -958,6 +970,31 @@ def test_resting_on_the_line_shows_why_and_a_marked_step_always_does(bar):
     assert not bar.shown("because") and not bar.shown("after")
     bar.send(kind="turn_end", turn=3, seconds=4, changed=True, summary="Made the tunnel.")
     assert not bar.shown("because") and bar.pill.property("because") == "" and bar.pill.property("after") == ""
+
+
+def test_an_answer_flashed_over_a_turn_stays_while_it_is_read(bar):
+    bar.call("submit", "install docker")
+    bar.send(kind="turn_start", turn=7, prompt="install docker")
+    bar.send(kind="status", turn=7, text="Installing docker", source="step")
+    bar.send(kind="local", action="panel", phase="done", ok=True, text="Opened the browser.")
+    _hover_line(bar)
+    bar.pill.setProperty("flashFor", 200)
+    bar.pump(0.8)
+    assert bar.text() == "Opened the browser."          # not only one with an Undo: anything being read
+    # A step that changes the system is not left covered: its line and command are what Esc is for.
+    bar.send(kind="status", turn=7, text="Writing daemon.json", source="step", risk="system",
+             command="write /etc/docker/daemon.json")
+    bar.pump(0.6)
+    assert bar.text() == "Writing daemon.json" and bar.shown("command")
+    bar.send(kind="local", action="panel", phase="done", ok=True, text="Opened the browser.")
+    bar.send(kind="status", turn=7, text="Installing docker", source="step")
+    _hover_line(bar)
+    bar.pill.setProperty("flashFor", 200)
+    bar.pump(0.8)
+    assert bar.text() == "Opened the browser."
+    QtTest.QTest.mouseMove(bar.win, QtCore.QPoint(5, 5))
+    bar.pump(0.8)
+    assert bar.text() == "Installing docker"
 
 
 def test_why_flashes_the_reason_over_the_running_line_long_enough_to_read_it(bar):

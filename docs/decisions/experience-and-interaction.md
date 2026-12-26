@@ -1,6 +1,6 @@
 # Decision log: Experience and interaction
 
-203 decisions. This is one area of [the decision log](README.md): the columns, the statuses and how to add a row are explained there. The briefs in [`design/`](../design/README.md) hold the reasoning in full and the [roadmap](../roadmap.md) says where each piece stands today.
+204 decisions. This is one area of [the decision log](README.md): the columns, the statuses and how to add a row are explained there. The briefs in [`design/`](../design/README.md) hold the reasoning in full and the [roadmap](../roadmap.md) says where each piece stands today.
 
 | ID | Date | Decision | Why | Status | Source | Built |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -207,3 +207,4 @@
 | <a id="d-1905"></a>D-1905 | 2026-12-25 | Cut: a separate workspace for every task. | The machine is the workspace: a task that installs a package has to install it on this machine. | Cut | [several-tasks: Cut, and why](../design/several-tasks.md#cut-and-why) | n/a |
 | <a id="d-1906"></a>D-1906 | 2026-12-25 | Cut: as many tasks at once as the person likes. | Memory, the plan's limit and a screen that stays readable. | Cut | [several-tasks: Cut, and why](../design/several-tasks.md#cut-and-why) | n/a |
 | <a id="d-1907"></a>D-1907 | 2026-12-25 | Cut: tasks that talk to each other while they run. | Each would need to trust what the other says. What a finished task did reaches the conversation and the person. | Cut | [several-tasks: Cut, and why](../design/several-tasks.md#cut-and-why) | n/a |
+| <a id="d-1910"></a>D-1910 | 2026-12-25 | Showing something on hover moves and resizes nothing, above all not the bar's window: it floats, the window has the room before it is needed, and while the pointer is on the bar the window gets no shorter. | A bar that resizes under a still pointer is told it left, takes down what it had shown, and shows it again, so the details flicker or never stay. | Default | [shell: A hover moves nothing](../architecture/shell.md#a-hover-moves-nothing) | [Shipped](../roadmap.md) · [shell.md](../architecture/shell.md) |

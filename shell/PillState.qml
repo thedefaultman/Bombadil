@@ -33,7 +33,7 @@ QtObject {
     property var queue: []           // prompts waiting their turn: [{turn, prompt, wait, now}]; wait says when it runs or what it waits for
 
     // Several asks can run at once (docs/design/several-tasks.md). The line is of one of them, `turn`; each one that
-    // runs has a record: {turn, prompt, startedAt, line, source, risk, command, because, after, result, ok, error}.
+    // runs has a record: {turn, prompt, startedAt, line, source, risk, command, because, why, after, result, ok, error}.
     property var tasks: []
     readonly property var also: tasks.filter(t => t.turn !== turn)     // the others, as "also" chips
     property var done: []            // ended while others still ran: their words wait here, {turn, prompt, words, source}
@@ -123,6 +123,7 @@ QtObject {
     property string risk: ""         // "", "system" (amber) or "irreversible" (red)
     property string command: ""      // the exact command under a marked step
     property string because: ""      // why this step happens, in the agent's own words from just before it
+    property string why: ""          // the reason of the last step, kept over the agent's own words that follow it
     property string after: ""        // "after reading wireguard.com/quickstart", on a marked step after an outside read
     property double startedAt: 0     // for the seconds counter
     property var turn: null
@@ -288,7 +289,7 @@ QtObject {
 
     function _record(t, prompt, startedAt, line) {
         return { turn: t, prompt: prompt, startedAt: startedAt, line: line, source: "step", risk: "", command: "",
-                 because: "", after: "", result: "", ok: true, error: "" }
+                 because: "", why: "", after: "", result: "", ok: true, error: "" }
     }
 
     function _keep(t, changes) { tasks = tasks.map(x => x.turn === t ? Object.assign({}, x, changes) : x) }
@@ -311,7 +312,8 @@ QtObject {
             if (_shownWas === null || _now() - _shownAt >= glance) _shownWas = turn
             _shownAt = _now(); turn = t.turn
         }
-        line = t.line; source = t.source; risk = t.risk; command = t.command; because = t.because; after = t.after
+        line = t.line; source = t.source; risk = t.risk; command = t.command; because = t.because; why = t.why
+        after = t.after
         startedAt = t.startedAt; _result = t.result; _resultOk = t.ok; _error = t.error
     }
 
@@ -704,7 +706,7 @@ QtObject {
             if (ev.busy && mode !== "working" && ev.turn !== undefined && ev.turn !== null) {
                 // The bar (re)connected in the middle of a turn.
                 mode = "working"; turn = ev.turn; line = "Working"; source = "step"
-                risk = ""; command = ""; because = ""; after = ""; startedAt = _now()
+                risk = ""; command = ""; because = ""; why = ""; after = ""; startedAt = _now()
                 kept = []; learned = []; forgot = []; held = []   // what an older ask left is not this one's
                 const running = (ev.tasks || []).filter(t => t && t.state !== "waiting")
                 tasks = running.map(t => _record(t.turn, t.prompt || "", t.started ? t.started * 1000 : _now(),
@@ -799,10 +801,13 @@ QtObject {
             const now = { line: ev.text || (one ? one.line : line), source: ev.source || "step", risk: ev.risk || "",
                           command: ev.command || "", because: ev.because || "",
                           after: (ev.after && ev.after.text) || "" }
+            // A step gives its own reason or none. The agent's words between steps leave the last one, so that it
+            // does not vanish while it is being read.
+            now.why = now.because !== "" || now.source !== "agent" ? now.because : (one ? one.why : why)
             if (one) { _keep(of, now); _show(_pick()) }
             else if (of === turn) {
                 line = now.line; source = now.source; risk = now.risk; command = now.command; because = now.because
-                after = now.after
+                why = now.why; after = now.after
             }
             if (risk === "irreversible" && flash !== "" && flash === _doneFlash) flash = ""
             break
@@ -835,7 +840,7 @@ QtObject {
             stopped = !!ev.stopped
             changed = !!ev.changed
             irreversible = !!ev.irreversible
-            risk = ""; command = ""; because = ""; after = ""
+            risk = ""; command = ""; because = ""; why = ""; after = ""
             _cutOff = !stopped && !!ev.requeued
             if (_backLine !== "" && flash === _backLine) flash = ""   // the turn's own line is next
             // A note's receipt gives way too: the buttons under the turn's line are the turn's. So do the words of a

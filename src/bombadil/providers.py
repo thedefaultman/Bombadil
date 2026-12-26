@@ -402,8 +402,11 @@ class Claude(Provider):
         # The plan on the desk is Claude Code's own task list, which some models only get when asked.
         return {"CLAUDE_CODE_ENABLE_TODO_TOOLS": "1", "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"}
 
-    # Every `type` this parser reads or knowingly lets pass; any other is drift.
-    known_types = frozenset({"system", "stream_event", "assistant", "user", "result", "rate_limit_event"})
+    # Every `type` this parser reads or knowingly lets pass; any other is drift. The last two lines of the set are
+    # let pass: the turn has nothing to do with them (docs/loop/ledger.md says when each one comes).
+    known_types = frozenset({"system", "stream_event", "assistant", "user", "result", "rate_limit_event",
+                             "tool_progress", "tool_use_summary", "keep_alive", "auth_status",
+                             "conversation_reset", "active_goal", "autocompact_state"})
 
     def parse(self, line):
         m = _json(line)
@@ -940,10 +943,11 @@ class Codex(Provider):
 
     known_types = frozenset({"thread.started", "turn.started", "turn.completed", "turn.failed",
                              "item.started", "item.updated", "item.completed", "error"})
-    # Every item type the parser reads or knowingly lets pass; any other is drift.
+    # Every item type the parser reads or knowingly lets pass; any other is drift. A hook_prompt is what a Stop hook
+    # (bombadil-promise-check) said to keep the turn going, without its words.
     known_items = frozenset({"agent_message", "reasoning", "command_execution", "file_change", "mcp_tool_call",
                              "web_search", "todo_list", "error", "tool_call", "collab_tool_call",
-                             "sub_agent_activity"})
+                             "sub_agent_activity", "hook_prompt"})
 
     def is_progress(self, line):
         # Its own notices about a connection that is not working.

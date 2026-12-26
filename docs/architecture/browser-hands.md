@@ -383,7 +383,7 @@ Each limit is inside the next one out, so that the innermost gives up first and 
 | agentd, for one act of the service | 45 s | `ACT_S`, `src/bombadil/browserd/tools.py:90` |
 | agentd, for one whole tool call with a hand to make first | 50 s | `CALL_S`, `src/bombadil/browserd/tools.py:89` |
 | os-mcp, for agentd | 55 s | `BROWSER_TIMEOUT`, `src/bombadil/browserd/tools.py:88` |
-| Codex, for os-mcp | 1200 s | `TOOL_TIMEOUT_SEC`, `src/bombadil/providers.py:717` |
+| Codex, for os-mcp | 1200 s | `TOOL_TIMEOUT_SEC`, `src/bombadil/providers.py:720` |
 
 | What ends by itself | After | Why |
 |---|---|---|
