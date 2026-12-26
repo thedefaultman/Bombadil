@@ -24,6 +24,7 @@ Everything about how Bombadil is designed, how it is built and how to build on i
 | The OS as tools for the agent | Shipped | [os-mcp](architecture/os-mcp.md) |
 | The pill, the line, the welcome and the name card, the stone, chips, wallpaper, the notification server | Partly shipped | [shell](architecture/shell.md) |
 | Cards in rails and strips (Now, Watching, Needs you, Machine, Away, Tips), dragging them, jobs, and Your desk: what the person keeps, shows when needed or puts away | Partly shipped | [desk](architecture/desk.md) |
+| The panel that shows past asks and whole answers: Read, `chat`, Copy, Reply and what a turn did | Partly shipped | [the reading panel](architecture/reading-panel.md) |
 | Apps the agent writes, the kit and its skill | Partly shipped | [app kit](architecture/app-kit.md) |
 | The browser panel and signing in | Partly shipped | [browser and sign-in](architecture/browser-and-signin.md) |
 | The machine's hands in the browser: it clicks and types while the person watches, moving the mouse takes over, and a button that reaches other people waits for the person | Partly shipped | [browser hands](architecture/browser-hands.md), contract [CONNECT.md](CONNECT.md#the-browser-hands) |

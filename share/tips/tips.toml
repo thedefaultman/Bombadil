@@ -341,6 +341,26 @@ beats = [
 ]
 
 [[tip]]
+id = "chat"
+section = "work"
+order = 10
+line = "Type chat to read past answers."
+words = "chat"
+marks = []
+needs = []
+card = true
+tried_when = ["local:chat"]
+captions = ["You ask", "It works", "You have it"]
+beats = [
+  { key = "super" },
+  { type = "chat" },
+  { key = "enter", phase = 1 },
+  { stone = "rest", line = "Here is the conversation.", tag = "template" },
+  { window = "Conversation", tag = "model", rows = ["How do I back up my photos?", "Use a nightly timer.", "Copy the script"], phase = 2 },
+  { hold = 3500 },
+]
+
+[[tip]]
 id = "toolchain"
 section = "code"
 order = 1

@@ -2,7 +2,7 @@
 
 > **Status:** In progress
 > **Code:** none; the briefs in [`docs/design/`](../design/README.md) are the examples. This guide is on the documentation branch and not yet on `main`; the status becomes Shipped when that branch merges
-> **Design:** there is no brief for the briefs; [the design index](../design/README.md) lists the twelve that exist
+> **Design:** there is no brief for the briefs; [the design index](../design/README.md) lists the thirteen that exist
 > **Verified:** 2026-11-12 against `main` at `7d37bc5`, for what changed since 2026-11-08: that the headings named in the spine table are still in the briefs (the row on where the pieces stand, now including `Build first` in the tips brief), that `main` still has ten briefs, and the tip sentence under "From brief to code" against [TIPS.md](../TIPS.md#how-a-tip-is-added). Before that, 2026-11-08 against `main` at `9d5c729`, and for what `main` lacks against the documentation branch: the spine, the headings in use and the status block against the twelve `*-brief.md` files in `docs/design/` as they stand on that branch (`main` has ten of them: `everyday-work-brief.md` and `installed-os-brief.md` are on the branch only); what a brief adds and how a replaced decision is marked against `docs/design/README.md` and `docs/decisions/README.md`, which are on the branch only too.
 
 Anything the person can see or feel in Bombadil starts as a design brief: a document that says what

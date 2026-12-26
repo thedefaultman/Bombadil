@@ -141,6 +141,15 @@ QtObject {
     property int fadeAfter: 12000    // how long a closing or local line stays (ms)
     property bool lineRead: false    // a line kept by its picture has been there that long (StatusLine keeps the time)
     onLineAtChanged: lineRead = false
+    // The reading panel is there (shell.qml): a finished turn's Details and a click on its line open it there, not in
+    // the drawer. A running turn keeps the drawer, which follows it as it goes.
+    property bool readerHere: false
+    signal readWanted(var turn, bool steps)
+    property bool more: false        // agentd says the answer is longer than the line shows (turn_end "more")
+    // The turn's row is on the panel (turn_end "on_panel"). A routine's run, or a turn that will run again, is not:
+    // its Details keeps the drawer.
+    property bool onPanel: false
+    property bool opened: false      // it has been opened on the panel since: the line fades as any other does
     property string flash: ""        // a local answer shown over a running turn for a moment
     property double flashAt: 0
     property int flashFor: 3500      // how long it stays (ms); the reason for "why" stays longer
@@ -655,7 +664,7 @@ QtObject {
             mode = "working"; turn = ev.turn; busy = true
             line = "On it"; source = "step"; risk = ""; command = ""; because = ""; after = ""
             changed = false; irreversible = false; stopped = false; sticky = false; undoMsg = null; kept = []; offers = []
-            learned = []; forgot = []; held = []
+            learned = []; forgot = []; held = []; more = false; opened = false; onPanel = false
             _result = ""; _resultOk = true; _error = ""
             break
         case "status":
@@ -714,6 +723,9 @@ QtObject {
             learned = _facts(ev.learned); forgot = _facts(ev.forgot, 500); held = _facts(ev.held)
             // (what waits for Keep needs a press, as the update's buttons do)
             sticky = (changed && !stopped) || offers.length > 0 || held.length > 0
+            more = ev.more === true && !stopped
+            onPanel = ev.on_panel === true
+            opened = false
             kept = (Array.isArray(ev.kept) ? ev.kept : []).filter(k => k && typeof k === "object" && typeof k.name === "string"
                                                                   && typeof k.title === "string").slice(0, 2)
             keptAt = _now()
@@ -1134,7 +1146,11 @@ QtObject {
                  wheel: wheel.on ? { line: wheel.line, host: wheel.host, continuing: continuing } : null }
     }
 
-    function submit(text) {
+    function submit(text) { return send(text, null) }
+
+    // `extra` goes beside the words for agentd: what a Reply on the reading panel points at. A launcher word and a
+    // "!command" go without it.
+    function send(text, extra) {
         const t = String(text || "").trim()
         if (!t) return false
         if (!connected) {
@@ -1145,7 +1161,8 @@ QtObject {
         _dropHoldingUntil = 0   // (a typed "holding" is a new ask)
         // A prompt while the card is up simply runs; the card folds with the defaults agentd saved.
         if (personaAsk !== null) personaSkip()
-        outgoing({ type: "prompt", text: t })
+        outgoing(Object.assign({ type: "prompt", text: t },
+                               extra && exact(t) === "" && !t.startsWith("!") ? extra : {}))
         if (resting && !t.startsWith("!")) {
             // The AI rests: the ask waits as a chip and the line says so (a launcher word does not wait:
             // its own answer is the line). Never "On it".
@@ -1323,9 +1340,19 @@ QtObject {
     function dropKept(name) { kept = kept.filter(k => k.name !== name) }
     function keptWent() { kept = [] }
 
-    // Details opens the drawer, and closes it when it already shows this turn.
+    // Read, on a finished line: the answer on the reading panel; with `steps`, what the turn ran opened under it.
+    function read(steps) {
+        if (_offline()) return
+        opened = true
+        readWanted(turn, steps === true)
+    }
+
+    // Details opens the reading panel on a finished turn's steps, else the drawer (which it closes when that
+    // already shows this turn): for a running turn, one that is not on the panel, or under a full-screen window,
+    // which covers the panel.
     function details() {
         if (_offline()) return
+        if (readerHere && onPanel && !fullscreen && mode !== "working" && !busy && turn !== null) { read(true); return }
         handOff()
         drawerUp = !(drawerUp && _drawerTurn === turn)
         _drawerTurn = turn
@@ -1474,7 +1501,7 @@ QtObject {
             if (!k || (s.verb && e.kind === "command")) continue
             if (e.kind === "widget" && (asks || !_opens(e, s.verb)
                     || (s.verb !== "keep " && _widgetVerbs.indexOf(s.verb) < 0))) continue
-            if (asks && ["desk", "widgets", "update"].indexOf(e.name) >= 0) continue
+            if (asks && ["desk", "widgets", "update", "chat", "closechat"].indexOf(e.name) >= 0) continue
             // (A command's name is agentd's own, "showkey"; its words and its title are what a person types.)
             const own = e.kind === "command" ? [] : [e.name]
             for (const w of (e.words || []).concat(own, String(e.title || "").toLowerCase())) {

@@ -82,6 +82,10 @@ CORE_COMMANDS = {
     "desk": ["desk"],
     "widgets": ["widgets", "my widgets", "the widgets", "show widgets", "show my widgets", "show the widgets",
                 "open widgets", "open my widgets", "open the widgets"],
+    # The reading panel (conversation.py): past asks and whole answers. ("history" is taken: it is Rewind's.)
+    "chat": ["chat", "the chat", "open chat", "open the chat", "show chat", "show the chat", "conversation",
+             "open the conversation", "show the conversation"],
+    "closechat": ["close chat", "close the chat", "hide chat", "hide the chat", "close the conversation"],
     "lock": ["lock", "lock screen", "lock the screen"],
     "sleep": ["sleep", "go to sleep", "suspend"],
     "restart": ["restart", "reboot", "restart the computer"],
@@ -277,12 +281,14 @@ KEEP_TAILS = (" on the desk", " on my desk")
 APP_WIDGETS = {w for w in WIDGETS if w in TIPS_COMMANDS}
 # Not offered as completions: Tab should never land on these by accident, and a question
 # is typed rather than completed.
-NO_COMPLETE = {"restart", "shutdown", "lock", "sleep", "stop", "wifi_on", "bluetooth_on", "volume_up", "volume_down",
+NO_COMPLETE = {"restart", "shutdown", "lock", "sleep", "stop", "closechat", "wifi_on", "bluetooth_on", "volume_up",
+               "volume_down",
                "mute", "unmute", "newkey",
                "brightness_up", "brightness_down", "power_saver", "power_balanced", "power_full", "password",
                "why", "whyhere", "version", CALENDAR}
 # Words that change something about the computer, or put it away: with a question mark they ask, and the agent answers.
-NOT_ASKED = {"restart", "shutdown", "sleep", "lock", "desk", "widgets", "wifi_on", "bluetooth_on", "brightness_up",
+NOT_ASKED = {"restart", "shutdown", "sleep", "lock", "desk", "widgets", "chat", "closechat", "wifi_on",
+             "bluetooth_on", "brightness_up",
              "brightness_down", "power_saver", "power_balanced", "power_full", "password", "newkey"}
 # What switches a radio on: the part (hardware.KEYS), its name in rfkill, and the command, which whoever sits at the
 # computer may run without a password. (NetworkManager remembers that the Wi-Fi was off, so it is the one to ask.)
@@ -373,6 +379,19 @@ def _lookup(word: str, table: dict[str, list[str]]) -> str | None:
         if any(_key(w) == k for w in words):
             return name
     return None
+
+
+def _own_chat(t: str, app_list: list, dev_names, use_words: bool) -> "Action | None":
+    """An app, project or word of the person's own that is called what the reading panel's word is: it wins, since it
+    would have no other way to be opened, or closed, by its name."""
+    for verbs, verb in ((OPEN_VERBS, "open"), (CLOSE_VERBS, "close"), (HIDE_VERBS, "hide"), ((), "open")):
+        name = _strip_verb(t, verbs) if verbs else t.removeprefix("the ")
+        app = None if name is None else _find_app(name, app_list)
+        if app is not None:
+            return Action("app", app.name, verb, app.title)
+    if dev_names is not None and (found := _dev_match(t, dev_names)) is not None:
+        return found
+    return _word_action(t, app_list) if use_words else None
 
 
 def _find_app(word: str, app_list: list) -> "apps.App | None":
@@ -587,6 +606,8 @@ def match(text: str, app_list: list | None = None, dev_names=None, busy: bool = 
     if cmd:
         if cmd in NOT_ASKED and raw.endswith("?"):
             return None   # "restart?" asks, it does not tell
+        if cmd in ("chat", "closechat") and (own := _own_chat(t, app_list, dev_names, use_words)) is not None:
+            return own
         return Action(cmd)
     if dev_names is not None and plain and not _fixed_word(t):
         found = _dev_match(t, dev_names)
@@ -776,7 +797,8 @@ def entries(app_list: list | None = None, dev_names=None) -> list[dict]:
     for table in (CORE_COMMANDS, UPDATE_WORDS, BRAIN_COMMANDS, TIPS_COMMANDS, AUTOPILOT_COMMANDS, HOLDING_COMMANDS,
                   MEMORY_COMMANDS, UTILITY_COMMANDS):
         out += [{"name": c, "title": words[0].capitalize(), "kind": "command", "words": words[:1]}
-                for c, words in table.items() if c not in NO_COMPLETE]
+                for c, words in table.items()
+                if c not in NO_COMPLETE and not (c == "chat" and _find_app(c, app_list) is not None)]
     out.append({"name": "signin", "title": "Sign in", "kind": "command", "words": ["sign in"]})
     out += [{"name": name, "title": title, "kind": "command", "words": [name]}
             for name, title in CONNECT_ENTRIES.items()]
@@ -972,6 +994,7 @@ class Launcher:
         self._redone: list[tuple[int, float | None]] = []
         self.offer_redo = True      # whether the last "undo" or "redo" changed anything a Redo button could answer
         self.desk_state = desk if desk is not None else Desk().load()
+        self.on_chat = None          # agentd: tell the bar to open or close the reading panel
         self.dev = sessions
         self._run = runner
         self._spawn = spawn
@@ -1027,6 +1050,7 @@ class Launcher:
                 "holding": "Looking at what I am holding", "memory": "Looking at what I know about you",
                 "newkey": "Making a new recovery key", "showkey": "Looking for your recovery key",
                 "desk": "Changing the desk", "widgets": "Opening the widgets",
+                "chat": "Opening the conversation", "closechat": "Closing the conversation",
                 "update": "Updating", "updates": "Looking at what is waiting",
                 "send": "Sending is yours"}.get(action.kind, "On it")
 
@@ -1075,6 +1099,7 @@ class Launcher:
                 "holding": "Could not look at what I am holding", "memory": "Could not look at what I know",
                 "newkey": "Could not make a new recovery key", "showkey": "Could not show your recovery key",
                 "desk": "Could not change the desk", "widgets": "Could not open the widgets",
+                "chat": "Could not open the conversation", "closechat": "Could not close the conversation",
                 "update": "Could not update", "updates": "Could not look at what is waiting"}.get(
                     action.kind, "That did not work")
 
@@ -1186,6 +1211,19 @@ class Launcher:
 
     def _widgets(self, _a: Action) -> tuple[bool, str]:
         return self.desk_state.apply("widgets")
+
+    def _chat(self, _a: Action) -> tuple[bool, str]:
+        return self._reader("open", "Here is the conversation.")
+
+    def _closechat(self, _a: Action) -> tuple[bool, str]:
+        return self._reader("close", "Put the conversation away.")
+
+    def _reader(self, op: str, said: str) -> tuple[bool, str]:
+        """The reading panel is the bar's: agentd tells it (on_chat)."""
+        if self.on_chat is None:
+            return False, "There is no bar to draw it on."
+        self.on_chat(op)
+        return True, said
 
     def _widget(self, a: Action) -> tuple[bool, str]:
         return self.desk_state.apply({"open": "show", "keep": "keep"}.get(a.verb, "hide"), a.target)

@@ -47,6 +47,10 @@ QtObject {
     property var pill: null             // the PillState: its line decides when Now leaves
     property bool connected: false
     property int screenWidth: 1920      // the desk screen, in logical pixels
+    // What the reading panel reserves at the right edge of that screen: windows, the right rail and the pill keep
+    // left of it (the rails' layer is pushed by the panel's zone, so their places are counted from here).
+    property int panelTaken: 0
+    readonly property int deskWidth: screenWidth - panelTaken
     property int screenHeight: 1080
     property var windows: []            // [{x, y, w, h, kind, fullscreen}] on the stage, screen coordinates
     property real leftStripsWidth: 0    // what the strips on each side measure (DeskStrips reports them)
@@ -189,7 +193,7 @@ QtObject {
     // Two rails and the smallest pill need this much width. A narrower screen (a 1280 panel at 125%,
     // a 1920 one at 200%) keeps its cards as strips, so the line above the pill never covers one.
     readonly property real narrowLimit: 2 * (T.cardWidth + T.railMargin + T.stripGap) + 360
-    readonly property bool narrow: screenWidth < narrowLimit
+    readonly property bool narrow: deskWidth < narrowLimit
     // The pill is as wide as the stage leaves it: up to 900, less what the strips take on each side,
     // and less a rail's width while a card is showing in full (so the line above the pill never
     // covers a card on a small screen).
@@ -197,7 +201,7 @@ QtObject {
     // must not let the pill widen for the 400 ms the cards take to come back.
     readonly property bool anyFull: widgetIds.some(id => present[id] && mode !== "immersive" && !folded
                                                         && !narrow && _stack.fit[id] === true)
-    readonly property real stageRoom: Math.max(360, Math.min(900, screenWidth - 2 * (Math.max(leftStripsWidth, rightStripsWidth, anyFull ? T.cardWidth : 0)
+    readonly property real stageRoom: Math.max(360, Math.min(900, deskWidth - 2 * (Math.max(leftStripsWidth, rightStripsWidth, anyFull ? T.cardWidth : 0)
                                                                               + T.stripGap + T.railMargin)))
     readonly property real pillTarget: mode === "immersive" ? 100
         : mode === "shared" ? 360
@@ -221,7 +225,7 @@ QtObject {
     readonly property real railBottomY: screenHeight - rowZone - T.railBottom
     readonly property real railHeight: railBottomY - T.railTop
 
-    function railX(side) { return side === "left" ? T.railMargin : screenWidth - T.railMargin - T.cardWidth }
+    function railX(side) { return side === "left" ? T.railMargin : deskWidth - T.railMargin - T.cardWidth }
 
     function _model(id) {
         return id === "watching" ? watchModel : id === "needs" ? needsModel : id === "away" ? awayModel

@@ -97,8 +97,12 @@ def base_prompt() -> str:
         "every time, set_routine for work to do again and again (\"every night, do this\"), and for a command you start "
         "yourself job, which says when it ends. Make no timer or crontab for these yourself. The user's list of them "
         "is called Autopilot. "
-        "The user sees your work on screen and your final reply as at most four lines above the "
-        "bar: one or two plain sentences saying what you did, no markdown, no lists. "
+        "The user sees your work on screen, and above the bar the first lines of your final reply. "
+        "When you did something, reply with one or two plain sentences saying what you did, no markdown, "
+        "no lists. When they ask for something to read (an explanation, instructions, a draft, a "
+        "comparison), give it in full, whatever voice is set: they open it on a reading panel that draws "
+        "headings, short lists, tables, bold, code blocks and links, never images or HTML. Start it with "
+        "a sentence that answers, since the line above the bar shows only the start. "
         "When a request takes three or more steps, write the plan first with your task tool, in short plain "
         "words the user will read (no file names, commands or tool names), and keep it updated. "
         "Before each step that changes the machine, say in one short plain sentence why: the reason, not the action. "
@@ -1202,9 +1206,11 @@ class Shell(Provider):
         super().__init__("", None)
         self.tail: list[str] = []
         self.returncode: int | None = None
+        self.printed = 0      # lines, so that it is known when the tail is not all of them
 
     def parse(self, line):
         line = line.rstrip("\n")
+        self.printed += 1
         self.tail = (self.tail + [line])[-200:]
         if line.strip():
             yield {"kind": "output", "text": line}
@@ -1212,7 +1218,7 @@ class Shell(Provider):
     def finish(self):
         out = "\n".join(self.tail).strip()
         yield {"kind": "tool_result", "id": "shell", "output": out, "error": self.returncode not in (0, None),
-               "exit_code": self.returncode}
+               "exit_code": self.returncode, **({"cut": True} if self.printed > len(self.tail) else {})}
         last = "\n".join(line for line in self.tail if line.strip())
         if self.returncode in (0, None):
             yield {"kind": "result", "ok": True, "text": "\n".join(last.splitlines()[-4:])}
