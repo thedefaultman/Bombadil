@@ -30,10 +30,12 @@ SOURCE = "running"
 # What each kind of thing with no window is called in the history ("stopped a service").
 KINDS = {"session": "coding session", "job": "background job", "remote": "remote control", "app": "app",
          "unit": "service", "leftover": "program an ask had left running"}
-MAX_ROWS = 40
+MAX_ROWS = 40                     # the list scrolls; more than this is said in one row
 # How long a close is watched. A window that is going is gone in well under a second, a slow or busy machine takes
 # longer, and saying "has not closed" of a window that then goes is worse than a line that comes late.
-CLOSE_WAIT = 6.0                    # the list scrolls; more than this is said in one row
+CLOSE_WAIT = 6.0
+# Said when Hyprland does not answer: nothing is known about the windows, so nothing is said to be gone or closed.
+_BLIND = "I cannot ask Hyprland about the windows just now"
 
 # The window classes of a terminal. A coding session's viewer and the details drawer are foot too, with classes of
 # their own, and are not terminals a person typed into.
@@ -270,7 +272,7 @@ class Running:
             w = Window(address, int(c.get("pid") or 0), cls, _sq(c.get("title") or ""), kind,
                        shown=(c.get("workspace") or {}).get("name") in up and not c.get("hidden"),
                        focus=int(c.get("focusHistoryID", 1000)), order=order or int(c.get("pid") or 0))
-            if cls != "footclient" and installing(w.pid, table):
+            if installing(w.pid, table):            # (a footclient's is the foot server: any of its windows holds all)
                 w.state, w.what = "installing", "an install"
             elif kind == "terminal":
                 w.state, w.what, shell = inside(w.pid, cls, table)
@@ -365,13 +367,18 @@ class Running:
         return [Item("remote", "remote", "Remote control", "claude.ai/code and the Claude app can reach this computer")]
 
     def _apps(self, windows: list[Window]) -> list[Item]:
+        if self._blind:
+            return []      # an app whose window cannot be seen would look like one with none
         seen = {w.app for w in windows if w.kind == "app"}
         return [Item(f"a:{name}", "app", name.replace("-", " ").capitalize(), "an app with no window", ref=name)
                 for name in sorted(self._apps_running()) if name not in seen]
 
     def _units(self, windows: list[Window]) -> list[Item]:
         """User services that are the person's own: started as an app (app-*.service) or written under
-        ~/.config/systemd/user. Services of the desktop are left out."""
+        ~/.config/systemd/user. Services of the desktop are left out, and so is one that has a window, or work
+        somebody may be in (a tmux server started as a service)."""
+        if self._blind:
+            return []
         try:
             listed = self._run(["systemctl", "--user", "list-units", "--type=service", "--state=running",
                                 "--no-legend", "--plain", "--full"], capture_output=True, text=True, timeout=5,
@@ -388,7 +395,8 @@ class Running:
                                "-p", "MainPID", "--", *names], capture_output=True, text=True, timeout=5, check=False)
         except (OSError, subprocess.SubprocessError):
             return []
-        with_windows = {w.pid for w in windows}
+        table = procs.all_procs()
+        around = _around_windows(windows, table)
         own = str(self.home / ".config" / "systemd" / "user") + "/"
         out = []
         for block in (shown.stdout or "").split("\n\n"):
@@ -397,7 +405,10 @@ class Running:
             if not unit or not (unit.startswith("app-") or props.get("FragmentPath", "").startswith(own)):
                 continue
             main = props.get("MainPID", "0")
-            if main.isdigit() and int(main) in with_windows:
+            mine = _in_units(table, unit)
+            if main.isdigit() and int(main):
+                mine |= {int(main)} | procs.descendants(int(main), table)
+            if mine & around or any(_is_work(table[p]) for p in mine if p in table):
                 continue
             out.append(Item(f"u:{_digest(unit)}", "unit", unit_title(unit),
                             _sq(props.get("Description") or "a service of yours")[:80], ref=unit))
@@ -448,6 +459,10 @@ class Running:
                 return False
             self._sleep(0.1)
 
+    def _unseen(self) -> Outcome | None:
+        """When the windows could not be read just now: a list with nothing in it says nothing about what is open."""
+        return Outcome(False, f"{_BLIND}, so nothing was done.") if self._blind else None
+
     def _question(self, w: Window) -> str:
         """What a first press asks before this window goes, or "" when nothing is lost by closing it."""
         if w.state == "busy":
@@ -481,7 +496,7 @@ class Running:
         named the window, so there is nothing to ask."""
         w = self._find(address)
         if w is None:
-            return Outcome(True, "That window is already gone.")
+            return self._unseen() or Outcome(True, "That window is already gone.")
         if w.state == "installing":
             return Outcome(False, f"{_first_up(w.plain)} is installing. Closing it would stop that halfway, so it "
                                   "stays open until it is done.")
@@ -499,7 +514,7 @@ class Running:
         """"close terminals": every idle one. One with work in it is named and left open."""
         terminals = [w for w in self.windows() if w.terminal]
         if not terminals:
-            return Outcome(True, "No terminals are open.")
+            return self._unseen() or Outcome(True, "No terminals are open.")
         closed, kept = 0, []
         for w in terminals:
             if w.state == "idle" and self._close(w).ok:
@@ -520,7 +535,7 @@ class Running:
         windows = self.windows()
         terminals = [w for w in windows if w.terminal]
         if not terminals:
-            return Outcome(True, "No terminals are open.")
+            return self._unseen() or Outcome(True, "No terminals are open.")
         if number is not None:
             w = next((w for w in terminals if w.number == number), None)
             if w is None:
@@ -540,7 +555,7 @@ class Running:
         """"close window": the one you are looking at."""
         front = self.front(self.windows())
         if front is None:
-            return Outcome(False, "No window is in front.")
+            return self._unseen() or Outcome(False, "No window is in front.")
         if front.state == "installing":
             return self.close_window(front.address)          # which says why not
         if self._question(front):
@@ -554,7 +569,7 @@ class Running:
         """Bring a window to the front (a drawer's window slides in)."""
         w = self._find(address)
         if w is None:
-            return Outcome(False, "That window is gone.")
+            return self._unseen() or Outcome(False, "That window is gone.")
         try:
             self.hypr.dispatch(f'hl.dsp.focus({{ window = "address:{w.address}" }})')
         except (OSError, RuntimeError, subprocess.SubprocessError) as e:
@@ -565,11 +580,32 @@ class Running:
 
     def stop(self, item: Item) -> Outcome:
         try:
+            table = procs.all_procs()
+            if any(installer(table[p]) for p in self._under(item, table) if p in table):
+                return _part_of_an_install(item)
             return getattr(self, f"_stop_{item.kind}")(item)
         except jobs_mod.JobError as e:
             return Outcome(False, str(e))
         except (OSError, RuntimeError, subprocess.SubprocessError) as e:
             return Outcome(False, f"Could not stop {item.title}: {_sq(e)[:120]}")
+
+    def _under(self, item: Item, table: dict[int, procs.Proc]) -> set[int]:
+        """The processes that stopping this row would end. A job, a timer, a coding session and a service end with
+        their whole cgroup; an app and remote control with what they started. (A leftover looks for itself.)"""
+        if item.kind == "job":
+            return _in_units(table, *(f"{jobs_mod._unit(kind, item.ref)}.service" for kind in ("job", "timer")))
+        if item.kind == "session":
+            session = self.dev.sessions.get(item.ref) if self.dev is not None else None
+            return _in_units(table, f"{session.unit}.scope") if session is not None and session.unit else set()
+        if item.kind == "unit":
+            return _in_units(table, item.ref)
+        if item.kind == "app":
+            return _with_children(self._apps_running().get(item.ref, []), table)
+        if item.kind == "remote":
+            panes = self._run(["tmux", "list-panes", "-s", "-t", remote.SESSION, "-F", "#{pane_pid}"],
+                              capture_output=True, text=True, timeout=5, check=False)
+            return _with_children([int(x) for x in (panes.stdout or "").split() if x.isdigit()], table)
+        return set()
 
     def _stop_session(self, item: Item) -> Outcome:
         session = self.dev.sessions.get(item.ref) if self.dev is not None else None
@@ -591,6 +627,12 @@ class Running:
         return Outcome(True, _sq(self._close_app(item.ref)).capitalize() + ".")
 
     def _stop_unit(self, item: Item) -> Outcome:
+        # Looked at again: what runs in it may have changed since the card was drawn.
+        table = procs.all_procs()
+        mine = _in_units(table, item.ref)
+        windows = self.windows()
+        if self._blind or mine & _around_windows(windows, table) or any(_is_work(table[p]) for p in mine):
+            return _has_work_now(item)
         r = self._run(["systemctl", "--user", "stop", "--", item.ref], capture_output=True, text=True, timeout=30,
                       check=False)
         if r.returncode != 0:
@@ -608,10 +650,10 @@ class Running:
         if not tree:
             return Outcome(True, f"{item.title} had already ended.")
         if set(tree) & _around_installs(table):
-            return Outcome(False, f"{item.title} is part of an install, and stopping it would leave that half done.")
+            return _part_of_an_install(item)
         windows = self.windows()
         if self._blind or set(tree) & _around_windows(windows, table) or _holds_work(pid, table):
-            return Outcome(False, f"{item.title} has a window or a shell in it now, so I leave it running.")
+            return _has_work_now(item)
         self._signal(tree, signal.SIGTERM)
         if left := self._still_there(tree, table, 3.0):
             self._signal(left, signal.SIGKILL)       # only those still there: a freed pid may be another's by now
@@ -670,12 +712,16 @@ class Running:
         card = {"type": "list", "id": CARD_ID, "source": SOURCE, "title": "Running now", "rows": rows}
         if windows:
             card["foot"] = "Super+Q closes the window in front."
-        if not rows:
+        if self._blind:
+            card["say"] = f"{_BLIND}."
+        elif not rows:
             card["say"] = "Nothing is running."
         return card
 
     def summary(self) -> str:
         """What the pill says beside the card."""
+        if self._blind:
+            return f"{_BLIND}."
         windows, items = self.counts
         parts = []
         if windows:
@@ -759,13 +805,42 @@ def _around_installs(table: dict[int, procs.Proc]) -> set[int]:
     return out
 
 
+def _is_work(p: procs.Proc) -> bool:
+    """A multiplexer, or a shell that somebody may type into."""
+    return p.comm.startswith(_MULTIPLEXERS) or _interactive_shell(p)
+
+
 def _holds_work(pid: int, table: dict[int, procs.Proc]) -> bool:
     """Is there, in or under this process, a multiplexer or a shell that somebody may type into?"""
-    for one in {pid} | procs.descendants(pid, table):
-        p = table.get(one)
-        if p is not None and (p.comm.startswith(_MULTIPLEXERS) or _interactive_shell(p)):
-            return True
-    return False
+    return any(_is_work(table[one]) for one in {pid} | procs.descendants(pid, table) if one in table)
+
+
+def _in_units(table: dict[int, procs.Proc], *units: str) -> set[int]:
+    """The processes of these systemd units (services and scopes), by their cgroups."""
+    names, out = set(units), set()
+    for pid in table:
+        try:
+            path = (procs.PROC / str(pid) / "cgroup").read_text()
+        except OSError:
+            continue
+        if names & set(path.strip().split("/")):
+            out.add(pid)
+    return out
+
+
+def _with_children(pids: list[int], table: dict[int, procs.Proc]) -> set[int]:
+    out: set[int] = set()
+    for pid in pids:
+        out |= {pid} | procs.descendants(pid, table)
+    return out
+
+
+def _part_of_an_install(item: Item) -> Outcome:
+    return Outcome(False, f"{item.title} is part of an install, and stopping it would leave that half done.")
+
+
+def _has_work_now(item: Item) -> Outcome:
+    return Outcome(False, f"{item.title} has a window or a shell in it now, so I leave it running.")
 
 
 def _first_up(text: str) -> str:

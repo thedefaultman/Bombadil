@@ -21,8 +21,9 @@ see everything that is running, none of which needs the model.
 **The ×.** A small quiet circle at the top right of each terminal and coding session window. One tap closes an idle one.
 A terminal with work in it does not close: the × grows into `Close htop?`, and a second tap closes it. A second tap
 that comes with the first is not an answer, and neither is a tap on a × that slid into the place of the one just tapped.
-A window with an install under it (`pacman`, `pacstrap`, the installer) cannot be closed at all, because stopping an
-install halfway can leave the system unable to start.
+A window with an install under it (`pacman`, `pacstrap`, the installer) is not closed by the ×, the card or the words,
+because stopping an install halfway can leave the system unable to start. Super+Q and Alt+F4 are Hyprland's own and
+still close it.
 
 Windows that draw their own close (Files, the browser) and the apps made on this machine (`Ctrl+W`, and their header's
 buttons sit in that corner) have no ×. The card below lists them all, and its `Close` asks `Close tabs?` of a browser
@@ -54,14 +55,19 @@ Closing has no undo, which is what [principle](../principles.md) "full access, m
 - **Work asks twice.** A terminal is idle only when its window has exactly one child, that child is an interactive shell
   (`bash`, `zsh`, `fish`, `sh`, `dash`, started with no script or `-c`), and nothing runs under it. Everything else,
   including what cannot be told (a `footclient` window, whose one server holds them all), is treated as work. A number
-  is a name: `close terminal 2` closes Terminal 2 whatever runs in it, and a word without one only closes what is idle.
+  is a name: `close terminal 2` closes Terminal 2 whatever runs in it (short of an install), and a word without one
+  only closes what is idle.
 - **Stop asks twice, always.** The rows move as programs come and go, so a single press could stop the wrong one.
 - **The second press must have read the question.** agentd counts it from 0.6 s after the card that asks was sent, for
   30 s, and it must carry the words the button was saying: if `htop` became `vim` in the meantime, it asks again. The ×
-  ignores a tap within 0.6 s of the one before it unless it is on the same window and not yet asking
-  (`CloseTargets.meant`).
-- **An install is never stopped** (as with [Stop](agentd.md)). Not its window, not the processes it started (its hooks),
-  and not the `sudo` and shells above it.
+  ignores a tap within 0.6 s of its own question, and one within 0.6 s of the last tap that lands on another window's ×
+  in the same spot (`CloseTargets.meant`).
+- **An install is not stopped from here** (as with [Stop](agentd.md)). Not its window (any `footclient` window while one
+  runs in any of them, since they share a process), not the processes it started (its hooks), and not the `sudo` and
+  shells above it. A `Stop` on a job, a timer, a session, a service, an app or remote control first looks for an install
+  among what it would end, and says so instead.
+- **Nothing is guessed while Hyprland does not answer.** A press or a word then says it could not ask, and no window is
+  reported as gone or closed; the card lists no app, service or leftover, since it cannot see which of them have windows.
 - **Words that close are the person's.** `close terminals`, `close terminal` and `close window` from a coding session's
   or a turn's process are refused, and so is a press on the card (`_persons`). The agent has a shell for its own. A line
   that ends in a question mark (`close window?`) asks and goes to the model; it closes nothing.
@@ -70,7 +76,8 @@ Closing has no undo, which is what [principle](../principles.md) "full access, m
   `the browser`, `the call`, `Terminal 2`, so a title cannot put words in front of the model.
 - **Only what can be named is listed.** The desktop itself (Hyprland, the bar, agentd and Bombadil's services, sound,
   the portals) is never a row and never has a button. A shell or a multiplexer (`tmux`, `zellij`, `screen`) and what is
-  under it is somebody's work and not a program to stop, and neither is whatever started a window.
+  under it is somebody's work and not a program to stop, and neither is whatever started a window. A service or a
+  leftover that holds one is not listed, and a press looks again before it stops anything.
 - **The keys ask nothing.** Super+Q and Alt+F4 are Hyprland's own, so that they work with everything else down.
 
 ## How it works
@@ -94,7 +101,8 @@ Its parts:
 - `windows()` reads Hyprland's clients and monitors. `kind_of` sorts them (terminal, coding session viewer, kit app,
   Files, browser, details, call, other) and drops the mail engine, which the person never uses as a window. `inside`
   reads `/proc` for what a terminal runs, and `installing` finds an install under any window. When Hyprland cannot be
-  read it lists no program with no window, since a window's processes would look like programs with none.
+  read, `_blind` is set: closing answers that it could not ask, and `items()` leaves out the apps, services and
+  leftovers, since a window's processes would look like programs with none.
 - `items()` lists what has no window, from sources that know for sure what they list (below).
 - `close_window(address, saw, force)` asks when work would be lost, sends the dispatcher and then waits up to 6 s for
   the window to go. A window that has not gone (it asked something) says so.
@@ -111,7 +119,7 @@ which `foot --server` and Chromium share between windows.
 | Background jobs and timers (`jobs.py`) | Running ones | `Jobs.stop` |
 | Remote control (`remote.py`) | When its tmux session is up | `remote.stop` |
 | Apps (`appkit/placement.py`) | A `bombadil-app run` with no window | `placement.close` |
-| Your services | `app-*.service` units (apps you or an installer started) and units under `~/.config/systemd/user`. Not the desktop's own | `systemctl --user stop` |
+| Your services | `app-*.service` units (apps you or an installer started) and units under `~/.config/systemd/user`. Not the desktop's own, and not one whose processes (by its cgroup) have a window, a shell or a multiplexer | `systemctl --user stop` |
 | Left by an earlier ask | Processes still in the scope of a turn that is over (`bombadil-turn-*`), outside every window and not above one, not part of an install, with no shell or multiplexer in them, and not a helper such as `gpg-agent` or `ssh-agent` | SIGTERM, then SIGKILL after 3 s, only to the same processes (pid and start time), looked at again before anything is sent |
 
 A program started from a terminal that was since closed, and one that runs as a system service, are not listed
@@ -125,7 +133,7 @@ where, as pure JavaScript with its own tests:
 
 - only windows with no close of their own and nothing of theirs in that corner: terminals and coding session viewers;
 - none on a window the drawer covers, under a fullscreen window, or where a window above takes the corner (pinned over
-  floating over tiled, and between floating windows the one used last);
+  floating over tiled, and between floating windows the one used last; a pinned window covers a drawer's corner too);
 - on the screen the window is on, from that screen's own corner.
 
 It follows windows the way the desk's cover does (`HyprCover.qml`): on Hyprland's events, and every 400 ms while any ×
@@ -163,6 +171,9 @@ rest, and `sessions` still opens that list. An app of yours with one of these na
 - While agentd is down, terminals have no × (the keys still work).
 - The × sits inside the window, so it covers its top-right 40 px for clicks.
 - A floating window that was raised without taking the focus may hide or show a × wrongly until the next event.
+- The details drawer's own close does not look for an install: Esc in the pill, or anything else that opens the drawer,
+  still ends the installer started with the word `install` on the USB stick.
+- The × on a job's desk card and `end <name>` stop a job or a session without looking for an install.
 - A browser's own tab and window controls are Chromium's; the browser panel is put away with Super+B.
 
 ## How to try it

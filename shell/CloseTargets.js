@@ -46,6 +46,11 @@ function meant(spot, now, last, askedAt) {
     return last.monitor !== spot.monitor || Math.abs(last.x - spot.x) >= SIZE || Math.abs(last.y - spot.y) >= SIZE
 }
 
+// Of those, the ones the bar can draw now: a terminal's × needs agentd, which asks before it takes work.
+function offered(list, connected) {
+    return list.filter(function (t) { return connected || !isTerminal(t.cls) })
+}
+
 // One {address, monitor, x, y, cls} for each × to draw: x and y are the corner of its square on that monitor.
 function targets(clients, monitors) {
     var out = []
@@ -62,6 +67,8 @@ function targets(clients, monitors) {
         }
         // A drawer that is out covers the workspace under it, so only the windows in it take one.
         var front = shown.filter(function (c) { return special === "" || c.workspace.name === special })
+        // A pinned window is drawn over a drawer too, so it takes a corner there as any window on top does.
+        var over = front.concat(shown.filter(function (c) { return c.pinned && front.indexOf(c) < 0 }))
         // A fullscreen window hides the rest; the × comes back when it leaves. A maximized one hides all but itself.
         if (front.some(function (c) { return c.fullscreen === 2 || c.fullscreen === 3 })) continue
         var big = front.filter(function (c) { return c.fullscreen === 1 })
@@ -71,7 +78,7 @@ function targets(clients, monitors) {
             var cls = String(w["class"] || w.initialClass || "")
             if (!wanted(cls) || w.size[0] < SIZE + INSET || w.size[1] < SIZE + INSET) continue
             var spot = { x: w.at[0] + w.size[0] - SIZE - INSET, y: w.at[1] + INSET, w: SIZE, h: SIZE }
-            var covered = front.some(function (o) {
+            var covered = over.some(function (o) {
                 return o !== w && above(o, w) && overlaps(spot, rectOf(o))
             })
             if (covered) continue

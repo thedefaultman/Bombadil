@@ -86,6 +86,15 @@ def test_a_drawer_takes_the_buttons_from_the_workspace_under_it(targets):
     assert addresses(targets([under, drawer], [monitor])) == ["0x2"]
 
 
+def test_a_pinned_window_covers_a_corner_in_a_drawer_too(targets):
+    monitor = {**MONITOR, "specialWorkspace": {"name": "special:terminal"}}
+    drawer = window("0x1", "bombadil-terminal", workspace=-98, name="special:terminal")
+    corner = window("0x2", "bombadil-browser", at=(400, 0), size=(300, 300), floating=True, pinned=True)
+    assert targets([drawer, corner], [monitor]) == []
+    assert addresses(targets([drawer, {**corner, "at": [0, 300]}], [monitor])) == ["0x1"]
+    assert addresses(targets([drawer, {**corner, "pinned": False}], [monitor])) == ["0x1"]
+
+
 def test_a_floating_window_on_top_takes_the_corner(targets):
     under = window("0x1", at=(0, 0), size=(600, 400))
     over = window("0x2", "org.gnome.Nautilus", at=(400, 0), size=(300, 300), floating=True)
@@ -129,6 +138,14 @@ def test_a_double_tap_does_not_close_the_window_that_slid_into_place(tap):
     assert tap({**slid, "monitor": "HDMI-A-1"}, 1300, last, 0)
 
 
+def test_without_agentd_no_terminal_has_one(targets):
+    spots = [{"address": "0x1", "cls": "foot"}, {"address": "0x2", "cls": "bombadil-session-acme"}]
+    for connected, expected in ((True, ["0x1", "0x2"]), (False, ["0x2"])):
+        value = targets.engine.evaluate(f"JSON.stringify(offered({json.dumps(spots)}, {json.dumps(connected)}))")
+        assert not value.isError(), value.toString()
+        assert addresses(json.loads(value.toString())) == expected
+
+
 def test_the_bar_has_the_buttons_and_gives_them_the_answers():
     shell = (SHELL / "shell.qml").read_text()
     assert "CloseButtons {" in shell and "onOutgoing: msg => root.write(msg)" in shell
@@ -137,5 +154,7 @@ def test_the_bar_has_the_buttons_and_gives_them_the_answers():
     # A bare address would be ignored by Hyprland, which would then close the focused window.
     assert "hl.dsp.window.close({ window = \"address:' + address + '\" })" in buttons
     assert '"close_window"' in buttons
+    # The rules tested above are the ones the bar uses.
+    assert "Targets.offered(list, connected)" in buttons and "Targets.meant(spot, now, lastTap" in buttons
     # A window Hyprland closed stays off the list, whatever Quickshell's still says of it.
     assert 'event.name === "closewindow"' in buttons and "!gone[c.address]" in buttons

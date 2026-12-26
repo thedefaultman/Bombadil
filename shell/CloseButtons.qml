@@ -42,7 +42,7 @@ Scope {
 
     // (Also the way a test hands in what Hyprland would have said.)
     function take(list) {
-        const shown = list.filter(t => connected || !Targets.isTerminal(t.cls))
+        const shown = Targets.offered(list, connected)
         const by = {}
         for (const t of shown) by[t.address] = t
         spots = by
