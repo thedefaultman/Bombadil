@@ -502,6 +502,7 @@ def test_shell_qml_only_reaches_for_what_pillstate_and_the_line_declare():
     signals = set(re.findall(r"\bsignal\s+(\w+)", (SHELL / "PillState.qml").read_text()))
     signals |= set(re.findall(r"\bsignal\s+(\w+)", shell))   # (and the shell's own: a Connections to the root)
     signals |= set(re.findall(r"\bsignal\s+(\w+)", (SHELL / "LoopState.qml").read_text()))   # (and the loop's)
+    signals |= set(re.findall(r"\bsignal\s+(\w+)", (SHELL / "ReaderWindow.qml").read_text()))   # (and the reading panel's)
     handlers = set(re.findall(r"\bon([A-Z]\w*)\s*:", _block(shell, "PillState {")))
     handlers |= set(re.findall(r"function\s+on([A-Z]\w*)\s*\(", shell))
     # Hyprland's signal, Quickshell's list of screens and the shell's own draft, on their own Connections.
