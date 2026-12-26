@@ -68,15 +68,16 @@ screen says, because the line is logged and can be told to the AI. `remote stop`
 |---|---|
 | `{"type":"commands"}` | A client asks for the card |
 | card `commands`, source `commands` | The list card's id and source. At most 250 rows (`cards.MAX_COMMAND_ROWS`); `via` reads `This computer` |
-| `layout: "words"` | A list drawn as a word and what it does on one line |
+| `layout: "words"` | A list drawn as a word with what it does beside it |
 | `card_action` `open` on that card | Puts the row's words in the pill (`summon` with `text`) |
 | `Action("commands")` | The launcher action of the words |
 | `bombadil commands` | The same list, printed. An app's title is printed on one line with no control characters, and a long one does not widen the column (`commands.SAY_WIDTH`) |
 
 ## Where state lives
 
-agentd keeps the words behind each row in memory, and the open card as every list card. Nothing is written to disk. The
-words themselves are the launcher's tables.
+agentd keeps the words behind each row in memory, and the open card as every list card. Nothing is written to disk.
+Bombadil's words are the launcher's tables; the person's own are read each time the card is made, from their apps,
+`~/Projects`, their coding sessions and `words.toml`.
 
 ## Principles it keeps
 

@@ -16,8 +16,8 @@ import Bombadil as Kit
 // stretch that is free, is only quieter. Orange is the one Join to press and nothing else.
 //
 // With `layout: "words"` the rows are what can be typed (commands.py): no mark, the words in a column of their own and
-// what they do beside them, on one line. A row that cannot be pressed is what only a terminal does, in the terminal's
-// type, or a word that something of the person's has taken, which is dim.
+// what they do beside them. A row that cannot be pressed is what only a terminal does, in the terminal's type, or a
+// word that would not do it now, which is dim.
 //
 // Rows may be in groups (Autopilot's are): a row's `section` is said in small words above the first row of each.
 //

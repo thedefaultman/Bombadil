@@ -255,7 +255,7 @@ ACTIONS = ("open", "disconnect", "connect", "copy_open", "dismiss", "join",     
            "update",                                                               # ... of the updates card (updates/card.py)
            "keep", "forget", "done",                                               # ... of holding and memory (holding.py)
            "close")                                                                # ... of the running card (running.py)
-# How a list is drawn when it is not a plain one: "day", with the time first; "words", a word and what it does on one line.
+# How a list is drawn when it is not a plain one: "day", with the time first; "words", a word with what it does beside it.
 LAYOUTS = ("day", "words")
 ROW_STYLES = ("primary", "quiet")
 BUTTONS = {"slack_reply": "Send", "copy": "Copy and open", "task_create": "Create", "task_comment": "Comment"}

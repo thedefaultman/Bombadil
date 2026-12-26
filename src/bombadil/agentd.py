@@ -2944,8 +2944,12 @@ class AgentD:
     async def _command_picked(self, row, screen: str = ""):
         """A row of the card was pressed: its words go in the pill, and nothing runs until the person presses Enter."""
         words = self._command_fills.get(row) if isinstance(row, str) else None
-        if words == "why" and self.current is None:
-            await self._commands_card()     # its task has ended: the row goes dim, or "why" would be asked of the AI
+        # With no task, "why" opens something only when an app or a project is called that. Else its task has ended: the
+        # row goes dim, or "why" would be asked of the AI.
+        stale = words == "why" and self.current is None \
+            and await asyncio.to_thread(launcher.match, words, None, self.dev) is None
+        if stale:
+            await self._commands_card()
         elif words:
             await self.broadcast({"type": "summon", "id": self.signals.summon(screen), "text": words})
 

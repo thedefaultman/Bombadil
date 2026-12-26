@@ -358,6 +358,20 @@ async def test_a_row_puts_its_words_in_the_pill_and_runs_nothing(home, monkeypat
 
 
 @pytest.mark.asyncio
+async def test_an_app_called_why_is_put_in_the_pill_with_no_task_running(home, monkeypatch):
+    """The same words as the row about a task's step, and here they open an app."""
+    apps.create("Why", "import QtQuick\nItem {}\n")
+    d, server, r, w = await _agentd(monkeypatch)
+    await _say(w, type="commands")
+    card = (await _until(r, lambda m: m["type"] == "card"))["card"]
+    row = next(row for row in card["rows"] if row["section"] == "Your apps")
+    await _say(w, type="card_action", card="commands", row=row["id"], action="open")
+    again = await _until(r, lambda m: m["type"] in ("summon", "card"))
+    assert again["type"] == "summon" and again["text"] == "why" and not d.running
+    server.cancel()
+
+
+@pytest.mark.asyncio
 async def test_why_pressed_after_its_task_ended_is_not_sent_to_the_ai(home, monkeypatch):
     """The card was made while a task ran. By the press it has ended, and "why" would be an ask."""
     _d, server, r, w = await _agentd(monkeypatch)
