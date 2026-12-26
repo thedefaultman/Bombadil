@@ -1473,6 +1473,7 @@ class AgentD:
         elif t == "updates":
             self._background(self._updates_card())
         elif t == "commands":
+            self._tips_saw(*local_keys("commands"))     # the "?" is the word as a button: pressing it is trying it
             self._background(self._commands_card())
         elif t == "local":
             action = _action(msg)
@@ -2943,7 +2944,9 @@ class AgentD:
     async def _command_picked(self, row, screen: str = ""):
         """A row of the card was pressed: its words go in the pill, and nothing runs until the person presses Enter."""
         words = self._command_fills.get(row) if isinstance(row, str) else None
-        if words:
+        if words == "why" and self.current is None:
+            await self._commands_card()     # its task has ended: the row goes dim, or "why" would be asked of the AI
+        elif words:
             await self.broadcast({"type": "summon", "id": self.signals.summon(screen), "text": words})
 
     # -- what runs, and closing it (running.py) --

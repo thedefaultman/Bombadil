@@ -752,6 +752,18 @@ async def test_a_launcher_word_that_worked_tries_the_tip_it_is(home, monkeypatch
 
 
 @pytest.mark.asyncio
+async def test_the_question_mark_on_the_pill_tries_the_tip_that_names_it(home):
+    """"Press ? to see every word you can type." The press sends no words, so it has to count here."""
+    d = machine()
+    server, r, w, _ = await _serve(d)
+    await _say(w, {"type": "commands"})
+    await _events_until(r, lambda m: m.get("type") == "card")
+    assert d.tips.state.tried == ["commands"]
+    w.close()
+    server.cancel()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("typed", ["today", "Today?", "my day", "calendar"])
 async def test_the_day_drawn_by_the_word_tries_the_tip_that_teaches_it(home, connect, typed):
     """`local:messages:today` is what agentd's own `local` event leaves for the word (`_connect_word`), whichever of

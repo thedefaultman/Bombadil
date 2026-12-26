@@ -174,7 +174,10 @@ TERMINAL_SPELLINGS = {
     "remote": "remote", "remote status": "remote status", "remote stop": "remote stop", "undo": "undo",
     "redo": "redo", "stop": "stop", "history": "history", "signin": "sign in",
     "provider claude": "use claude", "provider codex": "use codex", "model": "model", "autopilot": "autopilot",
+    "autopilot list": "autopilot", "autopilot hold": "hold everything", "autopilot release": "resume everything",
     "dev list": "sessions", "commands": "commands",
+    **{f"model {name}": f"use {name}" for name in config.CLAUDE_MODELS},
+    **{f"effort {level}": f"effort {level}" for level in (config.DEFAULT_EFFORT, *config.EFFORTS)},
 }
 # Checked after app and panel names, so an app you made called "Sound" wins.
 UTILITY_COMMANDS = {

@@ -1536,7 +1536,6 @@ QtObject {
         sticky = false; offers = []
     }
 
-    // A click on the clock: the card about what is waiting to be updated. Again, it goes.
     // The "?" on the pill, and the word "commands": the card of everything that can be typed. Typing puts it away.
     readonly property bool commandsUp: !!card && card.type === "list" && card.id === "commands"
     function toggleCommands() {
@@ -1547,6 +1546,7 @@ QtObject {
     }
     function closeCommands() { if (commandsUp) dismissCard() }
 
+    // A click on the clock: the card about what is waiting to be updated. Again, it goes.
     function toggleUpdates() {
         if (card && card.type === "list" && card.id === "updates") { dismissCard(); return }
         if (_offline()) return

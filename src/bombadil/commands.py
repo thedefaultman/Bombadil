@@ -2,23 +2,26 @@
 `bombadil commands` (docs/architecture/commands.md).
 
 The words live in launcher.py's tables. This file only says which of them to show, in which group, and what each one
-does. tests/test_commands.py walks every launcher table, so a new word with no line here fails the tests.
+does. tests/test_commands.py walks launcher.py's tables of words, its verbs for Autopilot and the forms of a coding
+session, so a new word with no line here fails the tests. The person's own apps, projects and made words come after.
 
-A line is checked against this computer before it is shown (`rows`): a folder or an app of the person's can take a
+A line is checked against this computer before it is shown (`groups`): a folder or an app of the person's can take a
 word, and the card must say what Enter would really do.
 """
 
 from dataclasses import dataclass
 
 from . import dev, launcher
+from .loop import words as wordbook
 
 CARD_ID = "commands"
 SOURCE = "commands"
 TITLE = "What you can type"
 SAID = "Here is what you can type."              # the line above the pill, when the card was asked for in words
 FOOT = "Press a line to put it in the pill. Enter runs it. Scroll for more."
-MAX_YOURS = 30                                  # apps, or projects, listed by name before "and more"
-TAKEN = "A folder or an app of yours has this word."
+MAX_YOURS = 30                                  # apps, projects or made words listed by name before "and more"
+TAKEN = "A folder or an app of yours has this word."        # a word of Bombadil's that something of theirs took
+TAKEN_YOURS = "Typing this name does something else here."  # a name of theirs that something else answers to
 
 
 @dataclass(frozen=True)
@@ -30,6 +33,7 @@ class Line:
     probe: str = ""                             # a whole sentence to check, when `say` still needs a word
     alts: tuple[str, ...] = ()                  # other spellings, for when `say` is taken on this computer
     live: bool = False                          # only on the USB stick
+    installed: bool = False                     # only on an installed computer: the stick cannot do it
     turn: bool = False                          # only while a task runs: dim otherwise, or it would go to the AI
 
 
@@ -40,13 +44,15 @@ def _of(kind: str, *targets: str) -> tuple[tuple[str, str], ...]:
 def key(action: launcher.Action) -> tuple[str, str]:
     """What an action does, in the two words `Line.covers` uses."""
     kind = action.kind
-    if kind in ("hold", "rest"):
-        return kind, action.verb
+    if kind in ("hold", "rest", "widget", "kept"):
+        return kind, action.verb        # (which widget, or which thing in Autopilot, is the person's to say)
+    if kind == "session":
+        return kind, action.tool if action.verb == "start" else ""     # a tool starts one; a name opens one
     if kind == "note":
         return kind, "add" if action.verb == "add" else "open"
     if kind == "picture":
         return kind, action.target.split(":")[0]
-    if kind in ("session", "project", "end", "sessions", "choose", "terminals"):
+    if kind in ("project", "end", "sessions", "choose", "terminals"):
         return kind, ""                 # (which session or which terminal is the person's to say)
     if kind == "noticed":
         return kind, "open"
@@ -58,13 +64,15 @@ GROUPS: tuple[tuple[str, tuple[Line, ...]], ...] = (
         Line("running", "Windows and programs, with Close and Stop", _of("running")),
         Line("what are you holding", "What waits, and what is stuck", _of("holding")),
         Line("autopilot", "Routines, reminders, watchers", _of("autopilot"), alts=("what runs on its own",)),
+        Line("pause …", "One by name. Also resume, stop, run",
+             _of("kept", "pause", "resume", "stop", "run"), fill="pause "),
         Line("history", "Recent tasks", _of("history")),
         Line("chat", "Past questions and full answers", _of("chat"), alts=("open chat",)),
     )),
     ("Stop and undo", (
         Line("stop", "Stops the AI", _of("stop")),
-        Line("undo", "Takes back the last task", _of("undo")),
-        Line("redo", "Puts it back", _of("redo")),
+        Line("undo", "Takes back the last task", _of("undo"), installed=True),
+        Line("redo", "Puts it back", _of("redo"), installed=True),
         Line("why", "Why this step, while a task runs", _of("why"), turn=True),
     )),
     ("From your phone", (
@@ -86,10 +94,10 @@ GROUPS: tuple[tuple[str, tuple[Line, ...]], ...] = (
     ("Desk cards", (
         Line("desk", "Folds or unfolds the cards", _of("desk")),
         Line("widgets", "Choose which cards stay", _of("widgets")),
-        Line("show machine", "Puts a card up (also now, away…)",
-             _of("widget", "now", "watching", "alive", "needs", "away", "machine", "tips")),
-        Line("hide machine", "Puts a card away", _of("widget", "machine")),
-        Line("how’s the machine", "Its health card", _of("widget", "machine")),
+        Line("show machine", "Puts a card up (also now, away…)", _of("widget", "open")),
+        Line("hide machine", "Puts a card away", _of("widget", "hide", "close")),
+        Line("keep machine", "Keeps its card on the desk", _of("widget", "keep")),
+        Line("how’s the machine", "Its health card", _of("widget", "open")),
     )),
     ("Your day and messages", (
         Line("today", "Meetings and what is due", _of("messages", "today"), alts=("my day",)),
@@ -120,7 +128,7 @@ GROUPS: tuple[tuple[str, tuple[Line, ...]], ...] = (
         Line("this computer", "Its hardware, and what works", _of("picture", "computer")),
         Line("will my wifi work", "Also camera, sound, touchpad…", _of("picture", "computer")),
         Line("how am i connected", "Your network, drawn", _of("picture", "network")),
-        Line("where did my disk go", "What fills the disks", _of("picture", "disks")),
+        Line("where did my disk go", "Your disks, and how full each is", _of("picture", "disks")),
         Line("what starts when i boot", "What starts at boot, drawn", _of("picture", "boot")),
         Line("what’s playing where", "Which sound goes where", _of("picture", "sound")),
         Line("my screens", "Your screens, drawn", _of("picture", "screens")),
@@ -152,18 +160,18 @@ GROUPS: tuple[tuple[str, tuple[Line, ...]], ...] = (
         Line("sleep", "Suspends the computer", _of("sleep")),
         Line("restart", "Restarts it at once", _of("restart")),
         Line("shut down", "Powers it off", _of("shutdown")),
-        Line("update", "Installs all updates", _of("update")),
-        Line("updates", "Only shows what waits", _of("updates")),
+        Line("update", "Installs all updates", _of("update"), installed=True),
+        Line("updates", "Only shows what waits", _of("updates"), installed=True),
         Line("install", "Puts Bombadil on this computer", _of("install"), live=True),
-        Line("recovery key", "Shows the disk’s recovery key", _of("showkey")),
-        Line("new recovery key", "Replaces it at once", _of("newkey")),
+        Line("recovery key", "Shows it, until you have saved it", _of("showkey"), installed=True),
+        Line("new recovery key", "Replaces the disk’s key at once", _of("newkey"), installed=True),
         Line("hold everything", "Nothing starts by itself", _of("hold", "hold")),
         Line("resume everything", "Lets it start again", _of("hold", "release")),
     )),
     ("Coding", (
         Line("sessions", "Your coding sessions", _of("sessions")),
-        Line("claude …", "A session in a folder of ~/Projects", _of("session") + _of("project"), fill="claude ",
-             probe="claude acme"),
+        Line("claude …", "A session in ~/Projects. Also codex, shell",
+             _of("session", "claude", "codex", "shell", "") + _of("project"), fill="claude ", probe="claude acme"),
         Line("end …", "Ends a coding session", _of("end"), fill="end ", probe="end claude acme"),
     )),
     ("Help", (
@@ -232,30 +240,50 @@ def _opens(found: launcher.Action | None, entry: dict) -> bool:
     return found.target == entry["name"] or found.kind == "project" and dev.key(found.target) == entry["name"]
 
 
+def _row(say: str, does: str, fill: str, terminal: bool = False) -> dict:
+    return {"say": say, "does": does, "fill": fill, "terminal": terminal}
+
+
+def _cut(found: list, row) -> list[dict]:
+    """A row for each of the first MAX_YOURS, and one that counts the rest."""
+    rows = [row(item) for item in found[:MAX_YOURS]]
+    if len(found) > MAX_YOURS:
+        rows.append(_row("…", f"And {len(found) - MAX_YOURS} more: type a name.", ""))
+    return rows
+
+
+def _own(entry: dict, does: str, app_list: list, dev_names) -> dict:
+    """The row for an app, a project or a named session: the first way of typing it that opens that very thing."""
+    words = entry["words"]
+    if entry["kind"] == "session":      # two projects can each have a "reviewer": then the project is said too
+        more = [f"{word} on {entry['name'].split('/')[0]}" for word in words]
+    else:
+        more = [f"open {word}" for word in words]
+    say = next((w for w in (*words, *more)
+                if _opens(launcher.match(w, app_list, dev_names, use_words=False), entry)), "")
+    return _row(say, does, say) if say else _row(words[0], TAKEN_YOURS, "")
+
+
+def _made(app_list: list, dev_names) -> list[tuple[str, str]]:
+    """(phrase, what it opens) for each word Bombadil made (loop/words.py) that still opens something here."""
+    found = ((w.phrase, launcher.match(w.phrase, app_list, dev_names)) for w in wordbook.active())
+    return [(phrase, action.title) for phrase, action in found if action is not None and action.word == phrase]
+
+
 def _yours(app_list: list, dev_names) -> list[tuple[str, list[dict]]]:
-    """The person's own apps, projects and named sessions, by the words that open them. (A project's three
-    "claude acme" forms are the "claude …" line's.) Past MAX_YOURS they are only counted."""
-    listed = launcher.entries(app_list, dev_names)
-    out = []
-    for title, does, mine in (
-            ("Your apps", "Opens it", lambda e: e["kind"] == "app" and e["name"] != launcher.MAIL_APP),
-            ("Your projects", "Brings it back", lambda e: e["kind"] == "project"
-             or e["kind"] == "session" and "/" in e["name"])):
-        rows, more = [], 0
-        for e in listed:
-            if not (mine(e) and e["words"]):
-                continue
-            if len(rows) == MAX_YOURS:
-                more += 1
-                continue
-            say = next((w for w in e["words"] if _opens(launcher.match(w, app_list, dev_names, use_words=False), e)), "")
-            rows.append({"say": say, "does": does, "fill": say, "terminal": False} if say
-                        else {"say": e["words"][0], "does": TAKEN, "fill": "", "terminal": False})
-        if more:
-            rows.append({"say": "…", "does": f"And {more} more: type a name.", "fill": "", "terminal": False})
-        if rows:
-            out.append((title, rows))
-    return out
+    """The person's own words, apps, projects and named sessions. (A project's three "claude acme" forms are the
+    "claude …" line's.)"""
+    listed = [e for e in launcher.entries(app_list, dev_names) if e["words"]]
+    apps = [e for e in listed if e["kind"] == "app" and e["name"] != launcher.MAIL_APP]
+    projects = [e for e in listed if e["kind"] == "project" or e["kind"] == "session" and "/" in e["name"]]
+    out = [
+        ("Your words", _cut(_made(app_list, dev_names), lambda w: _row(w[0], f"Opens {w[1]}", w[0]))),
+        ("Your apps", _cut(apps, lambda e: _own(e, "Opens it", app_list, dev_names))),
+        ("Your projects", _cut(projects, lambda e: _own(
+            e, "Its session, or how to start one" if e["kind"] == "project" else "Brings it back",
+            app_list, dev_names))),
+    ]
+    return [(title, rows) for title, rows in out if rows]
 
 
 def groups(app_list: list | None = None, dev_names=None, live: bool | None = None,
@@ -269,20 +297,20 @@ def groups(app_list: list | None = None, dev_names=None, live: bool | None = Non
     for title, lines in GROUPS:
         rows = []
         for line in lines:
-            if line.live and not live:
+            if (line.live and not live) or (line.installed and live):
                 continue
             say = _spelling(line, app_list, dev_names)
             if say:
                 fill = line.fill if say == line.say and line.fill else say.replace("’", "'")
                 if line.turn and not busy:
                     fill = ""
-                rows.append({"say": say, "does": line.does, "fill": fill, "terminal": False})
+                rows.append(_row(say, line.does, fill))
             else:
-                rows.append({"say": line.say, "does": TAKEN, "fill": "", "terminal": False})
+                rows.append(_row(line.say, TAKEN, ""))
         if rows:
             out.append((title, rows))
     out[-1:-1] = _yours(app_list, dev_names)      # before Help
-    out.append((TERMINAL_GROUP, [{"say": say, "does": does, "fill": "", "terminal": True} for say, does in TERMINAL]))
+    out.append((TERMINAL_GROUP, [_row(say, does, "", terminal=True) for say, does in TERMINAL]))
     return out
 
 
@@ -310,7 +338,7 @@ def text(app_list: list | None = None, dev_names=None, live: bool | None = None)
     """The same list for a terminal."""
     found = groups(app_list, dev_names, live)
     width = max(len(r["say"]) for _, rows in found for r in rows) + 2
-    out = ["Type these in the pill and press Enter. None of them needs the AI."]
+    out = ["Except for the last group, type these in the pill and press Enter. None of them needs the AI."]
     for title, rows in found:
         out += ["", title] + [f"  {r['say']:<{width}}{r['does']}" for r in rows]
     return "\n".join(out)

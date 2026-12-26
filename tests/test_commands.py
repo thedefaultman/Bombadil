@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from bombadil import apps, cards, commands, dev, launcher
+from bombadil.loop import words as wordbook
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -79,6 +80,17 @@ def test_every_word_the_pill_answers_is_on_the_card(home, monkeypatch):
     assert not nothing
 
 
+def test_every_verb_and_every_kind_of_session_is_on_the_card(home):
+    """The words that are not in a table: what can be done to a thing in Autopilot by its name, what can be done with a
+    desk card, and the tools a coding session starts with."""
+    kept = [("routine-nightly", "nightly backup")]
+    typed = [f"{verb} nightly backup" for verbs, _, _ in launcher.KEPT_VERBS for verb in verbs]
+    typed += [f"{verbs[0]} machine" for verbs, _ in launcher.WIDGET_VERBS] + [f"{tool} acme" for tool in dev.TOOLS]
+    for text in typed:
+        found = launcher.match(text, [], Sessions(), kept=kept)
+        assert found is not None and commands.key(found) in covered(), (text, found)
+
+
 def test_on_a_computer_with_nothing_on_it_every_line_can_be_pressed(home):
     rows = [r for _, group in commands.groups([], dev.Dev(), live=True) for r in group]
     assert [r["say"] for r in rows if not r["terminal"] and not r["fill"]] == []
@@ -98,9 +110,12 @@ def test_what_a_row_puts_in_the_pill_is_what_the_line_says(home, monkeypatch):
             assert found is not None and commands.key(found) in line.covers, (row["say"], fill, found)
 
 
-def test_install_is_only_on_the_usb_stick(home):
-    says = [r["say"] for _, group in commands.groups([], dev.Dev(), live=False) for r in group]
-    assert "install" not in says
+def test_the_stick_and_an_installed_computer_each_show_only_what_they_can_do(home):
+    for live, shown, not_shown in (
+            (False, {"undo", "redo", "update", "updates", "recovery key", "new recovery key"}, {"install"}),
+            (True, {"install"}, {"undo", "redo", "update", "updates", "recovery key", "new recovery key"})):
+        says = {r["say"] for _, group in commands.groups([], dev.Dev(), live=live) for r in group}
+        assert shown <= says and not says & not_shown, live
 
 
 def test_the_terminals_own_commands_are_shown_and_never_pressed(home):
@@ -135,7 +150,7 @@ def test_another_spelling_is_offered_when_a_folder_has_the_word(home):
     (home / "Projects" / "version").mkdir(parents=True)
     rows = [r for _, group in commands.groups([], dev.Dev()) for r in group]
     assert any(r["say"] == "what version" and r["fill"] == "what version" for r in rows)
-    assert [r["does"] for r in rows if r["say"] == "version"] == ["Brings it back"]   # the folder's own row
+    assert [r["does"] for r in rows if r["say"] == "version"] == ["Its session, or how to start one"]   # the folder
 
 
 def test_the_word_remote_stays_bombadils_with_its_folder_there(home):
@@ -157,9 +172,46 @@ def test_a_row_of_your_own_opens_that_very_thing_or_says_it_cannot(home):
             if row["fill"]:
                 action = launcher.match(row["fill"], dev_names=dev.Dev())
                 assert action.verb == "open" and action.kind == ("app" if group == "Your apps" else "project"), row
-    taken = [r["say"] for r in found["Your apps"] if r["does"] == commands.TAKEN]
-    assert "tickets" in taken and "call" not in taken
+    said = {r["say"]: (r["does"], r["fill"]) for r in found["Your apps"]}
+    assert said["tickets"] == (commands.TAKEN_YOURS, "")        # the folder of that name is what opens
+    assert said["call"] == ("Opens it", "call")
     assert [r["fill"] for r in found["Your projects"]] == ["tickets"]
+
+
+def test_a_word_bombadil_made_is_on_the_card_while_it_opens_something(home):
+    apps.create("Passwords", "import QtQuick\nItem {}\n")
+    for phrase, kind, name in (("my keys", "app", "passwords"), ("the site", "panel", "browser"),
+                               ("old ledger", "app", "ledger")):       # no such app: it opens nothing
+        wordbook.add(phrase, {"kind": kind, "name": name}, known=lambda _p: "")
+    found = dict(commands.groups(dev_names=dev.Dev(), live=False))
+    assert found["Your words"] == [
+        {"say": "my keys", "does": "Opens Passwords", "fill": "my keys", "terminal": False},
+        {"say": "the site", "does": "Opens the browser", "fill": "the site", "terminal": False}]
+    wordbook.put_away("my keys")
+    wordbook.remove("the site")
+    assert "Your words" not in dict(commands.groups(dev_names=dev.Dev(), live=False))
+
+
+def test_an_app_named_like_a_command_is_offered_with_open(home):
+    apps.create("Sleep", "import QtQuick\nItem {}\n")
+    rows = dict(commands.groups(dev_names=dev.Dev(), live=False))["Your apps"]
+    assert [(r["does"], r["fill"]) for r in rows if r["say"] == "open sleep"] == [("Opens it", "open sleep")]
+    action = launcher.match("open sleep", dev_names=dev.Dev())
+    assert (action.kind, action.verb, action.target) == ("app", "open", "sleep")
+
+
+def test_two_projects_with_a_session_of_one_name_each_get_their_own_row(home):
+    d = dev.Dev()
+    for project in ("acme", "my-site"):
+        (home / "Projects" / project).mkdir(parents=True)
+        d.sessions[f"{project}/reviewer"] = dev.Session(project=project, role="reviewer", tool="claude",
+                                                        folder=str(home / "Projects" / project))
+    rows = dict(commands.groups([], d, live=False))["Your projects"]
+    assert [r for r in rows if r["does"] != "Its session, or how to start one"] == [
+        {"say": f"reviewer on {project}", "does": "Brings it back", "fill": f"reviewer on {project}",
+         "terminal": False} for project in ("acme", "my-site")]
+    for project in ("acme", "my-site"):
+        assert launcher.match(f"reviewer on {project}", [], d).target == f"{project}/reviewer"
 
 
 def test_why_can_be_pressed_only_while_a_task_runs(home):
@@ -176,6 +228,21 @@ def test_a_long_list_of_apps_is_cut_and_the_rest_still_shows(home, monkeypatch):
     assert len(shown["Your apps"]) == commands.MAX_YOURS + 1
     assert shown["Your apps"][-1] == {"say": "…", "does": "And 70 more: type a name.", "fill": "", "terminal": False}
     assert commands.TERMINAL_GROUP in shown and "Help" in shown
+
+
+def test_the_fullest_card_there_can_be_still_fits(home, monkeypatch):
+    """Past the cap the bar would refuse the whole card, so every group full must stay under it."""
+    many = [apps.App(f"thing-{i}", home, f"Thing {i}") for i in range(commands.MAX_YOURS + 1)]
+    for i in range(commands.MAX_YOURS + 1):
+        (home / "Projects" / f"site{i}").mkdir(parents=True)
+    monkeypatch.setattr(commands, "_made", lambda *_a: [(f"word {i}", "Thing 0") for i in range(commands.MAX_YOURS + 1)])
+    for live in (True, False):
+        card, _ = commands.card(many, dev.Dev(), live=live)
+        found = dict(commands.groups(many, dev.Dev(), live=live))
+        assert [len(found[title]) for title in ("Your words", "Your apps", "Your projects")] \
+            == [commands.MAX_YOURS + 1] * 3
+        shown, errors = cards.accept(card)
+        assert errors == [] and len(shown["rows"]) == len(card["rows"])
 
 
 def test_the_card_is_one_the_bar_accepts(home):
@@ -203,7 +270,7 @@ def test_no_line_starts_with_a_bang(home):
 
 def test_the_text_for_a_terminal(home):
     text = commands.text([], dev.Dev(), live=False)
-    assert text.startswith("Type these in the pill and press Enter.")
+    assert text.startswith("Except for the last group, type these in the pill and press Enter.")
     assert "  remote status" in text and "In a terminal only" in text and "bombadil remote url" in text
 
 
@@ -277,4 +344,23 @@ async def test_a_row_puts_its_words_in_the_pill_and_runs_nothing(home, monkeypat
         await _say(w, type="card_action", card="commands", row=row, action="open")
     await _say(w, type="commands")
     assert (await _until(r, lambda m: m["type"] in ("summon", "card")))["type"] == "card"
+    server.cancel()
+
+
+@pytest.mark.asyncio
+async def test_why_pressed_after_its_task_ended_is_not_sent_to_the_ai(home, monkeypatch):
+    """The card was made while a task ran. By the press it has ended, and "why" would be an ask."""
+    _d, server, r, w = await _agentd(monkeypatch)
+    await _say(w, type="prompt", text="!sleep 30")
+    await _until(r, lambda m: m.get("kind") == "turn_start")
+    await _say(w, type="commands")
+    card = (await _until(r, lambda m: m["type"] == "card"))["card"]
+    row = next(row for row in card["rows"] if row["title"] == "why")
+    assert row["opens"]
+    await _say(w, type="stop")
+    await _until(r, lambda m: m.get("kind") == "turn_end")
+    await _say(w, type="card_action", card="commands", row=row["id"], action="open")
+    again = await _until(r, lambda m: m["type"] in ("summon", "card"))
+    assert again["type"] == "card"
+    assert [row["opens"] for row in again["card"]["rows"] if row["title"] == "why"] == [None]
     server.cancel()

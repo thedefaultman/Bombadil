@@ -2255,7 +2255,7 @@ def test_an_app_called_model_still_opens(home):
 def test_the_pill_completes_the_model_and_effort_words():
     entries = {e["name"]: e for e in launcher.entries([])}
     assert entries["model:opus"] == {"name": "model:opus", "title": "Use Opus", "kind": "command",
-                                     "words": ["use opus"]}
+                                     "words": ["use opus"], "also": ["bombadil model opus"]}
     assert entries["effort:high"]["words"] == ["effort high"] and entries["effort:high"]["title"] == "High effort"
     assert entries["modelcard"]["words"] == ["model"]
 
