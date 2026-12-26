@@ -219,8 +219,8 @@ def test_a_session_with_an_install_in_it_is_not_ended(projects, monkeypatch):
     asked = []
     monkeypatch.setattr(dev.procs, "units_installing", lambda *units: asked.append(units) or True)
     ok, line = d.end(s)
-    assert (ok, line) == (False, "claude on Myapp has an install running, so I have not ended it: that would "
-                                 "leave it half done.")
+    assert not ok and line == ("claude on Myapp has an install running, so I have not ended it: that would "
+                               "leave it half done.")
     assert asked == [(f"{s.unit}.scope",)] and s.alive and s.state != "ended"
     assert not [c for c in z.calls if c[-2:-1] == ["kill-session"]]
     monkeypatch.setattr(dev.procs, "units_installing", lambda *units: False)

@@ -2046,13 +2046,13 @@ class Staged:
 
     def held(self) -> bool:
         r = subprocess.run(["tmux", "-L", procs.INSTALL_SESSION, "has-session", "-t", "=install"], env=self.env,
-                           capture_output=True)
+                           capture_output=True, check=False)
         return r.returncode == 0
 
     def end(self) -> None:
         for t in self.terminals:
             t.close()
-        subprocess.run(["tmux", "-L", procs.INSTALL_SESSION, "kill-server"], env=self.env, capture_output=True)
+        subprocess.run(["tmux", "-L", procs.INSTALL_SESSION, "kill-server"], env=self.env, capture_output=True, check=False)
         shutil.rmtree(self.sockets, ignore_errors=True)
 
 
