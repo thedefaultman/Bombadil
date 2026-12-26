@@ -188,7 +188,7 @@ macOS prints nothing while `dd` runs (Control+T shows how far it is). When it sa
 
 ### 4. Set the firmware up
 
-Plug the stick in first, so that the firmware lists it. Then restart the computer and open its firmware settings (the setup screen). The key to press while it starts is usually F2, F10, F12, Del or Esc. On a Windows computer you can also hold Shift while clicking Restart, then Troubleshoot, Advanced options, **UEFI Firmware Settings**. Write down each value before you change it.
+Plug the stick in first, so that the firmware lists it. Then restart the computer and open its firmware settings (the setup screen). The key to press while it starts is usually F2, F10, F12, Del or Esc. On a Samsung laptop it is F2; leave F4 alone there, because it opens Samsung Recovery, which can erase Windows. On a Windows computer you can also hold Shift while clicking Restart, then Troubleshoot, Advanced options, **UEFI Firmware Settings**. Write down each value before you change it.
 
 | Setting | Value | Why |
 |---|---|---|
@@ -201,7 +201,7 @@ Save the changes and exit. With the boot order set, the computer starts from the
 
 ### 5. Start from the stick and see the desk
 
-If the boot order is not set, open the **one-time boot menu** while the computer starts (usually F12, Esc or F9) and choose the stick. If the stick appears twice, choose the entry marked UEFI. (Some computers list the stick only if it was already plugged in when they were switched on.) You should see:
+If the boot order is not set, open the **one-time boot menu** while the computer starts (usually F12, Esc or F9, and F10 on a Samsung laptop) and choose the stick. If the stick appears twice, choose the entry marked UEFI. (Some computers list the stick only if it was already plugged in when they were switched on.) You should see:
 
 1. A boot menu with two lines of Bombadil's: **Bombadil**, which is chosen by itself after 3 seconds, and **Bombadil (safe graphics)**, for a screen that stays black. (Your firmware may add a line of its own, such as "Reboot Into Firmware Interface"; leave it alone.) If a line says **smoke test**, this is a test image: choose none of them, turn the computer off, take out the stick and write a release image (step 1) instead.
 2. `Copying rootfs image to RAM...` on a dark screen: the computer copies the system into its memory first. With a slow stick this takes **up to three minutes**, so do not switch it off. Then the screen is quiet, in a dark ground colour.
@@ -304,7 +304,11 @@ Last it says "Installed. Take out the USB stick, then Restart." and, in the term
 
 1. At power-on the boot screen shows the mark and **one password line**. Type the password and press Enter. You type it **once**: the system opens the disk a second time by itself. (A disk installed with no password shows no prompt.)
 2. The screen goes quiet, then the desk comes up **already signed in**, with a short welcome line from the voice you chose. On an encrypted disk, a card then shows the recovery key with a QR code of it. Press **I saved it** once you have it on paper or in a photo, which deletes the copy on the computer, or **Later** to see it again at the next start. Say `new recovery key` in the pill to make a fresh one at any time.
-3. **If the screen stays black,** or you need GRUB's menu for another reason: restart, and tap **F4** again and again from the maker's logo on (Fn+F4 on a laptop whose F keys set the brightness and the sound). The third line of the menu is **Bombadil (safe graphics)**: the same system, files and undo, with no graphics driver. With a disk password, tap F4 before the password is asked for, take the line, and type the password then. If the question is already there, press **Esc** and then Enter twice, and the menu shows. Without a key the menu stays hidden, and Bombadil starts after one second.
+3. **If the screen stays black,** or you need GRUB's menu for another reason: restart (on a black screen, hold the power button until the computer is off and switch it on again). Type the disk password, press Enter, and then tap **Esc** again and again until the menu shows. With no disk password, tap Esc from the maker's logo on; ASUS and HP laptops, among others, open their own menu with Esc at power-on, so go on to Bombadil from there and keep tapping. The third line of the menu is **Bombadil (safe graphics)**: the same system, files and undo, with no graphics driver. Take it with the arrow keys and Enter.
+
+   **Do not use F4.** At power-on a Samsung laptop gives F4 to Samsung Recovery, which can erase Windows. If a recovery screen appears, choose nothing and hold the power button until the computer is off.
+
+   Without a key the menu stays hidden, and Bombadil starts after one second. Once Bombadil has reached the desktop, the menu also shows by itself for ten seconds at the start after one that did not. A new install does not do that yet, so after a black first start, tap Esc.
 4. **Leave Secure Boot off.** The installed disk's boot loader is not signed, so turning Secure Boot on again (a firmware update may do it) stops the system from starting. If that happens, open the firmware settings (step 4), turn it off again and restart.
 
 **Check that it is what you installed.** Press Super+Return for a terminal and type these three lines:
@@ -504,7 +508,7 @@ A second `hl.config` call sets only the values it names, so the rest stays Bomba
 | `gpg --verify` does not say `Good signature`, or `sha256sum -c` says `FAILED` | A damaged download, a part missing, or files that are not the owner's | [Step 2](#2-join-the-parts-and-check-them): download again, and do not write a stick from files that failed. |
 | Windows asks for a BitLocker recovery key | Turning Secure Boot off changed what Windows checks | Type the key from aka.ms/myrecoverykey (see Before you start). |
 | "This computer did not start in UEFI mode, which Bombadil needs" | It started the stick through legacy boot | Restart, open the one-time boot menu and choose the entry marked UEFI. |
-| A black screen after the boot menu | From the stick, the first three minutes can be the copy into memory. After that, the graphics driver | Restart and take **Bombadil (safe graphics)**: the second line of the stick's menu ([step 5](#5-start-from-the-stick-and-see-the-desk)), or the third line of the menu F4 shows on an installed computer ([step 9](#9-first-start-of-the-installed-system)). There, say `this computer`. If an update or a change brought the black screen, say `undo` and restart. |
+| A black screen after the boot menu | From the stick, the first three minutes can be the copy into memory. After that, the graphics driver | Restart and take **Bombadil (safe graphics)**: the second line of the stick's menu ([step 5](#5-start-from-the-stick-and-see-the-desk)), or the third line of GRUB's menu on an installed computer ([step 9](#9-first-start-of-the-installed-system)). There, say `this computer`. If an update or a change brought the black screen, say `undo` and restart. |
 | `wifi` says that the Wi-Fi does not work | The laptop's Wi-Fi chip has no driver, or a key or a switch on the laptop holds it off | The sentence says which. Use a network cable, a USB Wi-Fi adapter or your phone's USB sharing. If it is switched off, say `turn wi-fi on`. The install itself needs no network. |
 | The Wi-Fi is gone after an update (some Broadcom chips) | Broadcom's own driver is built again for each new Linux, and that failed | Say `undo` and restart; it needs no network. |
 | The lock screen says "That is not the password" and you are sure it is | The keyboard's layout changed since you set it | Look at the layout named after the sentence ([Another keyboard layout](#another-keyboard-layout)). |

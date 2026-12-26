@@ -70,7 +70,7 @@ stateDiagram-v2
 
 Details that keep the count honest:
 
-- **GRUB counts only when this system can answer it.** The file `/var/lib/bombadil/recovery/armed` must exist in `@` and `grubenv` must be there. Without them nothing is counted, so a system from before this piece, or one that `bombadil-boot off` turned off, can never go back by mistake.
+- **GRUB counts only when this system can answer it.** The file `/var/lib/bombadil/recovery/armed` must exist in `@` and `grubenv` must be there. Without them nothing is counted, so a system from before this piece, or one that `bombadil-boot off` turned off, can never go back by mistake. The file is written by the running system, before the desktop (`bombadil-boot early`), so a new install's first start is not counted, nor is any start after it until one has got that far.
 - **Opening the disk comes first.** GRUB opens the encrypted disk before the count, so a password that was never typed is not a failed start.
 - **A restart on purpose does not count.** If the computer is shut down within 30 seconds of power-on, `bombadil-boot watch` gets SIGTERM and takes one step back. A start that went back to a restore point (`bombadil.rollback=` on its kernel line) is set to 0 instead: the system it put in has not failed yet, and one step back would leave the next start to go back again.
 - **A start that was never meant to reach a desktop does not count.** A rescue or text target on the kernel line resets the count.
