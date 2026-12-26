@@ -280,6 +280,8 @@ def page_in(text: str, provider: str) -> str:
 KIND_WORDS = {"five_hour": "limit", "seven_day": "weekly limit", "seven_day_opus": "Opus limit",
               "seven_day_sonnet": "Sonnet limit", "seven_day_overage_included": "Fable limit",
               "overage": "spending limit"}
+# The windows that are one Claude model's own: choosing another model goes on past them.
+KIND_MODEL = {"seven_day_opus": "opus", "seven_day_sonnet": "sonnet", "seven_day_overage_included": "fable"}
 STILL_WORK = "Your apps and files still work."
 
 
@@ -295,13 +297,15 @@ def words(rest: Rest, title: str, at: float | None = None, tz: tzinfo | None = N
                 "hint": f"Open or find anything. Asks wait until you resume {title}.",
                 "wait": "paused", "note": "Paused", "row": "paused", "when": None}
     word = _limit_word(rest.why, rest.kind)
+    other = {"opus": "sonnet", "fable": "sonnet", "sonnet": "opus"}.get(KIND_MODEL.get(rest.kind or "", ""))
+    after = f'Say "use {other}" to go on now.' if other else STILL_WORK
     if rest.until is None:
-        return {"line": f"{title} is at its {word}. {STILL_WORK}",
+        return {"line": f"{title} is at its {word}. {after}",
                 "hint": f"Open or find anything. Asks wait for {title}.", "wait": "limit",
                 "note": "At its spending limit" if rest.why == "spend" else "At its limit",
                 "row": f"at its {word}", "when": None}
     long, short = when(rest.until, at, tz), when(rest.until, at, tz, short=True)
-    return {"line": f"{title} is at its {word} until {long}. {STILL_WORK}",
+    return {"line": f"{title} is at its {word} until {long}. {after}",
             "hint": f"Open or find anything. Asks wait for {long}.", "wait": short, "note": f"At {short}",
             "row": f"at its {word} until {long}", "when": long}
 
@@ -334,6 +338,11 @@ def _running(waiting: int) -> str:
 
 def back(title: str, waiting: int = 0) -> str:
     return f"{title} is back.{_running(waiting)}"
+
+
+def switched(title: str, waiting: int = 0) -> str:
+    """After another model was chosen than the one at its limit."""
+    return f"{title} answers now.{_running(waiting)}"
 
 
 def trying(title: str, waiting: int = 0) -> str:

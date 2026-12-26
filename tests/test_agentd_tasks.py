@@ -5,6 +5,7 @@ import asyncio
 import json
 import os
 import time
+from pathlib import Path
 
 import pytest
 from browserd_stub import browserd_paths, browserd_service  # noqa: F401 - they are fixtures
@@ -606,6 +607,35 @@ async def test_a_correction_of_a_task_that_is_over_waits_for_the_one_asked_befor
     await _events_until(r, _started(4))
     _end(2, 4)
     await _events_until(r, _ended(4))
+    await _close(server, w)
+
+
+@pytest.mark.parametrize("scoped", [True, False])
+@pytest.mark.asyncio
+async def test_of_tasks_that_run_together_only_one_the_person_asked_for_may_choose_the_model(home, monkeypatch, scoped):
+    d = _daemon()
+    server, r, w = await _start(d)
+    await _say(w, {"type": "prompt", "text": "[from app notes] sum them up"})
+    await _events_until(r, _started(1))
+    await _ask(w, "why is the printer not there")
+    await _events_until(r, _started(2))
+    apps, theirs = d._live()
+
+    async def not_the_person(writer):
+        return False
+    monkeypatch.setattr(d, "_persons", not_the_person)
+    if scoped:
+        apps._unit, theirs._unit = "bombadil-turn-9-1-1", "bombadil-turn-9-2-1"
+        scopes = {apps.proc.pid: apps._unit, theirs.proc.pid: theirs._unit}
+        monkeypatch.setattr(agentd.procs, "cgroup_of", lambda pid: Path(f"/x/{scopes[pid]}.scope"))
+
+    async def may(turn):
+        monkeypatch.setattr(agentd, "_peer_pid", lambda writer: turn.proc.pid)
+        return await d._may_pick(None)
+
+    assert await may(theirs) and not await may(apps)
+    _end(1, 2)
+    await _events_until(r, _ended(2))
     await _close(server, w)
 
 

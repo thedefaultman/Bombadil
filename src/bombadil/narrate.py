@@ -891,6 +891,9 @@ def _command_step(argv: list[str], segment: str, description: str | None) -> Ste
         return Step("Undoing the last change", "Undid the last change")
     if prog in ("bombadil",) and a0 == "redo":
         return Step("Putting it back", "Took the undo back")
+    if prog in ("bombadil",) and a0 in ("model", "effort"):
+        return (Step(f"Changing the {a0}", f"Changed the {a0}") if len(args) > 1
+                else Step(f"Checking the {a0}"))
     if prog in ("snapper",):
         return Step("Checking restore points")
     if prog in ("reboot",):

@@ -17,6 +17,10 @@
   bombadil redo                        take the last undo back
   bombadil provider claude|codex       switch provider, signing in to it if needed
   bombadil signin [claude|codex]       sign in (again): the page opens in the browser panel
+  bombadil model [fable|opus|sonnet|haiku]
+                                       which Claude model answers, or choose it (from the next message on; kept)
+  bombadil effort [default|low|medium|high|xhigh|max]
+                                       how hard Claude thinks, or choose it (the same way)
   bombadil open URL                    open a link in the browser panel (bombadil-browser)
   bombadil dev list                    the coding sessions and what each is doing
   bombadil dev next                    bring the next session waiting for you to the front
@@ -82,6 +86,57 @@ def agentd_listens() -> bool:
         except OSError:
             return False
     return True
+
+
+def reply_to(msg: dict) -> dict | None:
+    """agentd's answer to a message it answers with one of the same type, marked "reply". None: it did not."""
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+        s.settimeout(30)
+        try:
+            s.connect(str(paths.socket_path()))
+            s.sendall((json.dumps(msg) + "\n").encode())
+            for line in s.makefile("r"):
+                got = json.loads(line)
+                if got.get("type") == msg["type"] and got.get("reply"):
+                    return got
+        except (OSError, ValueError):
+            pass
+    return None
+
+
+def choose_command(what: str, args: list[str]) -> int:
+    """`bombadil model [name]` and `bombadil effort [level]`: say what Claude's turns run with, or choose it."""
+    from bombadil import models
+    known = config.CLAUDE_MODELS if what == "model" else (config.DEFAULT_EFFORT, *config.EFFORTS)
+    value = re.sub(r"[\s_-]+", "", " ".join(args).lower()).replace("extrahigh", "xhigh")
+    if value and value not in known:
+        print(f"unknown {what}; choose from {', '.join(known)}", file=sys.stderr)
+        return 2
+    choice = {what: value} if value else {}
+    if agentd_listens():
+        got = reply_to({"type": "model", "op": "set" if value else "get", **choice})
+        if got is None:
+            print("The agent did not answer; see journalctl --user -u bombadil-agentd", file=sys.stderr)
+            return 1
+        print(got.get("text", ""), file=sys.stdout if got.get("ok") else sys.stderr)
+        return 0 if got.get("ok") else 1
+    cfg = config.load()
+    if cfg.provider != "claude":
+        print(f"This machine uses {cfg.provider.capitalize()}. The choice of model and effort is for Claude.")
+        return 1 if value else 0
+    if not value:
+        effort = models.effort_word(cfg.effort_for("claude"))
+        print(f"Claude uses {models.pretty(cfg.model_for('claude'))}, with {effort} effort.")
+        return 0
+    if not config.save_choice("claude", **choice):
+        path = config.user_config_path()
+        if path.exists():       # written by hand in a form that cannot be edited safely: it stays as it is
+            print(f"I couldn't write that to {path}. Set it there by hand.", file=sys.stderr)
+        else:
+            print("Choose which AI runs this computer first: bombadil provider claude", file=sys.stderr)
+        return 1
+    print("Saved. It applies when the agent starts.")
+    return 0
 
 
 def talk(msg: dict, until: str | None = "turn_end"):
@@ -975,6 +1030,8 @@ def main() -> int:
         if paths.socket_path().exists():
             return follow_setup({"type": "setup_action", "id": f"provider:{args[0]}"})
         print(f"wrote {config.save_user(args[0])}; apply it with: systemctl --user restart bombadil-agentd")
+    elif cmd in ("model", "effort"):
+        return choose_command(cmd, args)
     elif cmd == "signin":
         if args and args[0] not in config.PROVIDERS:
             print(f"unknown provider; choose from {config.PROVIDERS}")

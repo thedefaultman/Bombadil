@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 from test_agentd import Scripted, _events_until, _start
 
-from bombadil import agentd, paths
+from bombadil import agentd, config, paths
 
 BOMBADIL = Path(__file__).resolve().parents[1] / "bin" / "bombadil"
 RESTING_LINE = "Claude is at its limit until 15:00. Your apps and files still work."
@@ -347,3 +347,39 @@ def test_an_undo_agentd_never_answered_does_not_look_done(home, monkeypatch, sen
     assert done.returncode == 1 and done.stdout == ""
     assert "agentd went away before it answered" in done.stderr
 
+
+
+def bombadil(*args: str) -> subprocess.CompletedProcess:
+    return subprocess.run([sys.executable, str(BOMBADIL), *args], capture_output=True, text=True, timeout=10)
+
+
+def test_model_and_effort_are_read_and_kept_with_no_daemon(home):
+    path = config.user_config_path()
+    assert bombadil("model", "opus").returncode == 1 and not path.exists()      # no AI is picked yet
+    path.parent.mkdir(parents=True)
+    path.write_text('provider = "claude"\n')
+    done = bombadil("model")
+    assert done.returncode == 0 and done.stdout == "Claude uses Sonnet, with default effort.\n"
+    assert bombadil("model", "opus").returncode == 0 and bombadil("effort", "x-high").returncode == 0
+    assert bombadil("effort").stdout == "Claude uses Opus, with x-high effort.\n"
+    cfg = config.load()
+    assert (cfg.model_for("claude"), cfg.effort_for("claude")) == ("opus", "xhigh")
+    bad = bombadil("model", "gpt-9")
+    assert bad.returncode == 2 and "fable, opus, sonnet, haiku" in bad.stderr
+    path.write_text('provider = "codex"\n')
+    done = bombadil("effort", "high")
+    assert done.returncode == 1 and "is for Claude" in done.stdout + done.stderr
+
+
+@pytest.mark.asyncio
+async def test_model_and_effort_go_through_the_daemon_when_it_listens(home):
+    d = agentd.AgentD(Scripted("pass"), agentd._NoSnapshots())
+    server, r, w = await _start(d)
+    w.close()
+    done = await asyncio.to_thread(bombadil, "model", "haiku")
+    assert done.returncode == 0 and done.stdout == 'Using Haiku from the next message. Say "use sonnet" to go back.\n'
+    done = await asyncio.to_thread(bombadil, "effort", "extra", "high")
+    assert done.returncode == 0 and (d.provider.model, d.provider.effort) == ("haiku", "xhigh")
+    done = await asyncio.to_thread(bombadil, "model")
+    assert done.stdout == "Claude uses Haiku, with x-high effort.\n"
+    server.cancel()
