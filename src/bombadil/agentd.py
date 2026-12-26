@@ -87,7 +87,7 @@ Client -> daemon:  {"type": "prompt", "text": "..."}   a turn, or a launcher wor
                                                         everyone with {"type": "memory", ..., "ok": bool}
                    {"type": "holding", "card"?: "memory"}  a click on the dot at rest, or See on a chip: the
                                                         holding card, or the card of what is known
-                   {"type": "mail-tool", "id": s, "turn": n, "op": "search"|"read"|"draft"|"mark"|"show",
+                   {"type": "mail-tool", "id": s, "turn": n, "op": "search"|"read"|"draft"|"mark"|"show"|"add"|"fix",
                     ...}                                the os-mcp mail tools; answered with mail-result
                    {"type": "press", "kind": "mail", "id": draft, "fingerprint": fp, "again"?: true}
                                                         the person's press on a Send button; answered
@@ -113,6 +113,7 @@ Client -> daemon:  {"type": "prompt", "text": "..."}   a turn, or a launcher wor
                    {"type": "talk", "op": "start"|"latch"|"finish"|"cancel"}
                                                         push to talk, from the bar only (talk.py, which holds
                                                         the answers, sent to that bar only)
+                   {"type": "commands"}                  the "?" on the pill: the card of what can be typed
                    {"type": "notification", "id": n, "app", "summary", "body", "urgency", "icon", "actions"}
                                                         from the bar's notification server (notifications.py)
                    {"type": "notice_action", "id": n, "action": "open"}  a chip on a notice
@@ -379,6 +380,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 
+from . import commands as word_list
 from . import (agenda, autopilot, browser, cards, config, conversation, dev, finder, greet, holding, homefix,
                homeundo, hypr, launcher, models, narrate, notes, notifications, outbox, paths, persona, procs,
                providers, recovery_card, rest, routines, running, signin, snapshots, sysmap, talk, version, voice,
@@ -416,7 +418,7 @@ _WHO = re.compile(r"[a-z][a-z0-9_-]{0,23}")   # a helper's name in "asked_by"
 # What a client that may not choose the model or effort is told (AgentD._may_pick).
 MAY_NOT_PICK = "Only the person, or a turn they asked for, can change the model or effort."
 # Messages that are a person's press: something done since a note, so a typed "undo" is no longer about it.
-PRESSES = frozenset({"stop", "cancel", "unqueue", "found_open", "offer", "updates", "local", "open", "details",
+PRESSES = frozenset({"stop", "cancel", "unqueue", "found_open", "offer", "updates", "commands", "local", "open", "details",
                      "press", "card_action", "notice_action", "notice_dismiss", "wheel", "close_window"})
 LEDGER_V = 2
 # The launcher actions whose row says which way they went ("open", "close", "hide", "keep", "start"); the rest name
@@ -452,6 +454,7 @@ CANNOT_WRITE = frozenset({"Read", "NotebookRead", "Grep", "Glob", "LS", "WebFetc
         "screenshot", "remember", "forget", "unfinished", "finished", "holding", "show_card", "system_map",
         "show_panel", "hide_panel", "desk", "asks", "list_snapshots", "snapshot", "notify", "list_apps",
         "app_guide", "app_status", "app_template", "mail_search", "mail_read", "mail_mark", "mail_draft", "mail_show",
+        "mail_add", "mail_fix",
         "messages_unread", "message_thread", "tasks_waiting", "calendar", "connections", "propose", "browser_open",
         "browser_look", "browser_click", "browser_type", "browser_key", "browser_scroll", "browser_read",
         "browser_hand_over", "later"))
@@ -829,6 +832,7 @@ class AgentD:
         self._desk_last = self.desk.snapshot()      # what the shell was last told
         self.desk.on_change = self._desk_changed
         self.jobs = jobs if jobs is not None else Jobs()
+        self._command_fills: dict[str, str] = {}     # what each row of the commands card puts in the pill
         # What runs, and closing it: the "running" card, the close words and the x on a window (running.py).
         self.programs = running.Running(getattr(self.launcher, "hypr", None), dev=self.dev, jobs=self.jobs,
                                        turn_unit=lambda: [t._unit for t in list(self.running.values()) if t._unit])
@@ -1479,6 +1483,9 @@ class AgentD:
                 self._background(self._offer(msg.get("turn"), str(msg.get("id"))))
         elif t == "updates":
             self._background(self._updates_card())
+        elif t == "commands":
+            self._tips_saw(*local_keys("commands"))     # the "?" is the word as a button: pressing it is trying it
+            self._background(self._commands_card())
         elif t == "local":
             action = _action(msg)
             # No button makes or shows a recovery key: only words the person typed do, checked above.
@@ -2733,12 +2740,17 @@ class AgentD:
         # The raw prompt, as in the desk's gate: the turn's own has notes in front. A coding session's
         # turn has no typed words, so every address in its drafts is one nobody typed; and what was put in
         # front of the person's own words (the screen, a session's request) is not theirs either.
-        typed = mail_tools.typed_words(self.turn_prompt or "")
+        op = str(msg.get("op", ""))
+        # An account is added only for words that are the person's: an app's own ask is not (`_typed_here`), and a
+        # turn that nobody typed (an app's, a helper's, a routine's) is held to that as one that read a page is.
+        typed = self._typed_here() if op in ("add", "fix") else mail_tools.typed_words(self.turn_prompt or "")
+        nobody = self.turn_prompt is None or _app_of(self.turn_prompt) is not None
 
         def alive() -> bool:
             return self.current == turn and not self.stopping
         try:
-            ok, text = await self.mail.call(turn, str(msg.get("op", "")), msg, typed, alive, self.session_id)
+            ok, text = await self.mail.call(turn, op, msg, typed, alive, self.session_id,
+                                            outside=self._tainted(turn) or (op in ("add", "fix") and nobody))
         except Exception as e:  # noqa: BLE001 - a tool call is always answered
             print(f"agentd: mail-tool: {type(e).__name__}: {e}", file=sys.stderr)
             return result(False, f"Mail failed: {launcher._reason(e)}")
@@ -2940,6 +2952,26 @@ class AgentD:
         self.connect_says.proposal_changed(p)
         self._enqueue_all({"type": "proposal", "proposal": p})
 
+    # -- what can be typed (commands.py) --
+
+    async def _commands_card(self):
+        """Make the card from the launcher's words as they are on this computer now, and show it."""
+        busy = self.current is not None     # "why" is a word only while a task runs (_match)
+        card, self._command_fills = await asyncio.to_thread(word_list.card, None, self.dev, None, busy)
+        await self._connect_card(card)
+
+    async def _command_picked(self, row, screen: str = ""):
+        """A row of the card was pressed: its words go in the pill, and nothing runs until the person presses Enter."""
+        words = self._command_fills.get(row) if isinstance(row, str) else None
+        # With no task, "why" opens something only when an app or a project is called that. Else its task has ended: the
+        # row goes dim, or "why" would be asked of the AI.
+        stale = words == "why" and self.current is None \
+            and await asyncio.to_thread(launcher.match, words, None, self.dev) is None
+        if stale:
+            await self._commands_card()
+        elif words:
+            await self.broadcast({"type": "summon", "id": self.signals.summon(screen), "text": words})
+
     # -- what runs, and closing it (running.py) --
 
     async def _running_card(self, refresh: bool = False):
@@ -3047,6 +3079,9 @@ class AgentD:
                 await self._queue_update()
         elif card == running.CARD_ID:
             await self._running_action(row, action)
+        elif card == word_list.CARD_ID:
+            if action == "open":
+                await self._command_picked(row, str(msg.get("screen") or ""))
         else:
             row = row if isinstance(row, str) and row else None
             if not await self.agenda.card_action(card, row, action):
@@ -3640,6 +3675,14 @@ class AgentD:
         if action.kind == "undo":
             self._note_taken = None     # a "redo" from here on is about this undo
         if action.kind == "redo" and mark is not None and await self._note_redo(typed, mark):
+            return
+        if action.kind == "commands":
+            await self._commands_card()
+            text = word_list.SAID
+            await self.event("local", turn=None, action="commands", phase="done", ok=True, text=text)
+            self._log_line({"t": time.time(), "kind": "local", "prompt": typed, "action": action.kind,
+                            "target": action.target, "result": text, "ok": True,
+                            **_local_keys(action, action.kind, via)})
             return
         if action.kind == "running":
             await self._running_card()

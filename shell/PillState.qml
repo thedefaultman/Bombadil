@@ -1384,6 +1384,7 @@ QtObject {
         _forModel = false
         found = null; _foundOwed = false; _gone = []   // its chips reach nobody; its turn numbers may start over
         if (card && card.partial) card = null   // a half-drawn picture will not be finished
+        closeCommands()   // the new agentd does not know what its rows put in the pill
         if (_waiting && _waiting.partial) _waiting = null
         _drawing = false
         // A press that was out may have gone: the button stays dim until agentd says what became of it, and says so.
@@ -1539,6 +1540,16 @@ QtObject {
         outgoing({ type: "offer", turn: offerTurn, id: id })
         sticky = false; offers = []
     }
+
+    // The "?" on the pill, and the word "commands": the card of everything that can be typed. Typing puts it away.
+    readonly property bool commandsUp: !!card && card.type === "list" && card.id === "commands"
+    function toggleCommands() {
+        if (commandsUp) { dismissCard(); return }
+        if (_offline()) return
+        _noteAsk("commands", -1)
+        outgoing({ type: "commands" })
+    }
+    function closeCommands() { if (commandsUp) dismissCard() }
 
     // A click on the clock: the card about what is waiting to be updated. Again, it goes.
     function toggleUpdates() {
@@ -1700,6 +1711,7 @@ QtObject {
     // What an exact launcher word would open ("Passwords"), or "" when it goes to the agent.
     function exact(text) {
         if (String(text || "").trim().startsWith("!")) return ""
+        if (String(text || "").trim() === "?") return "All commands"
         // A "note:" line is written here, with no model, whatever it says.
         if (/^\s*note\s*:\s*\S/i.test(String(text || ""))) return "your notes"
         const s = _split(text)
@@ -1721,10 +1733,20 @@ QtObject {
             if (e.kind === "widget" && (asks || !_opens(e, s.verb)
                     || (s.verb !== "keep " && _widgetVerbs.indexOf(s.verb) < 0))) continue
             if (asks && ["desk", "widgets", "update", "chat", "closechat"].indexOf(e.name) >= 0) continue
-            // (A command's name is agentd's own, "showkey"; its words and its title are what a person types.)
+            // (A command's name is agentd's own, "showkey"; its words and its title are what a person types.
+            // `also`: other spellings that run it, which Tab never completes to, "bombadil remote".)
             const own = e.kind === "command" ? [] : [e.name]
             for (const w of (e.words || []).concat(own, String(e.title || "").toLowerCase())) {
                 if (_key(w) === k) return e.title || e.name
+            }
+            for (const w of (e.also || [])) {
+                // A terminal's spelling runs only as it is written, and as a question it is the agent's, unless
+                // what it names only answers (launcher.TERMINAL_ASKED).
+                if (!w.startsWith("bombadil ")) {
+                    if (_key(w) === k) return e.title || e.name
+                } else if (_title(rest) === w && (!asks || ["commands", "remotestatus"].indexOf(e.name) >= 0)) {
+                    return e.title || e.name
+                }
             }
         }
         // "note" alone opens the notes, unless an app has the name (above). Not an entry: nothing to complete.

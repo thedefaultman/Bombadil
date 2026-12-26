@@ -4,7 +4,9 @@ import Bombadil
 import "words.js" as Words
 
 // One line of the left column: a view (All inboxes, Needs a reply, Drafts) or an account, with its count, and under
-// an account that cannot be read just now a quiet note, and a link to the web when the provider has to be asked.
+// an account that cannot be read just now a quiet note, a link to the web when the provider has to be asked, the
+// sign-in page again for one that waits on it, and for one that has stopped working the way out of it: set it up
+// again, or take it away.
 FocusScope {
     id: root
 
@@ -13,6 +15,8 @@ FocusScope {
 
     signal picked()
     signal webRequested(string url)
+    signal repairRequested()
+    signal removeRequested()
 
     readonly property bool account: info.kind === "account"
     // what the name has of the line: its width less the count and the gap before it
@@ -124,6 +128,22 @@ FocusScope {
             Layout.topMargin: 2
             text: "Open"
             onClicked: root.webRequested(root.info.web.url)
+        }
+        LinkButton {
+            objectName: "sideSignin"
+            visible: !!root.info.signin
+            Layout.leftMargin: 22
+            Layout.topMargin: 2
+            text: "Open the sign-in page again"
+            icon: ""
+            onClicked: root.repairRequested()
+        }
+        BrokenActions {
+            visible: !!root.info.broken
+            Layout.leftMargin: 22
+            Layout.topMargin: 2
+            onRepair: root.repairRequested()
+            onRemove: root.removeRequested()
         }
         // What the note asks for (finishing a sign-in, a password for an app) is done in Thunderbird's own window.
         LinkButton {

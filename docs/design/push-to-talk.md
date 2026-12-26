@@ -35,6 +35,8 @@ left the computer to turn your voice into words.
 - **Grey words.** While you speak, the pill shows what has been heard so far in grey. They are looks at a growing
   recording, so the last word can change; the whole recording is read once more after you let go.
 - **What you had typed stays.** Spoken words are added after it, and the whole line waits for your Enter.
+- **What can I say?** Every word on the [card of what can be typed](what-you-can-type.md) can be said too. Open
+  it with `?`, or say `commands`, and it stays up while you talk, so you can read a word off it as you say it.
 - **Under a full-screen window** the words show on the line beside the dot, `Super+Esc` throws them away, and what
   would need your Enter is not kept: the line says to say it again.
 - **The first time.** The speech model is about 83 MB and comes from the internet on the first press. The pill

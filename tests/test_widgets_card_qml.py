@@ -747,9 +747,8 @@ def test_shell_qml_has_the_card_open_only_while_the_pill_holds_the_keyboard():
     order = [esc.index(x) for x in ("widgetsCard.shown", "pillState.stoppable", "pillState.aiOpen", 'text !== ""')]
     assert order == sorted(order) and len(set(order)) == 4
     # Only words being said go before it (the person is in the middle of saying them).
-    words, rest = esc.lstrip().split("\n", 1)[1].lstrip().split("\n", 1)
-    assert words.startswith("if (talkState.taking && talkState.cancel())")
-    assert rest.lstrip().startswith("else if (widgetsCard.shown) { deskState.closeWidgets(); root.release() }")
+    first = esc[esc.index("if ("):esc.index("else if (widgetsCard.shown) { deskState.closeWidgets(); root.release() }")]
+    assert first.startswith("if (talkState.taking && talkState.cancel())") and "else" not in first
     # ...and that is the card drawn on this screen, so one open in state but not drawn here cannot swallow the Esc.
     assert "deskState.widgetsOpen" not in esc
     assert 'if (text !== "") deskState.closeWidgets()' in code.split("onTextChanged:", 1)[1].split("}", 1)[0]

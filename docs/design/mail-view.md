@@ -120,9 +120,11 @@ of presses. A mail's text is read from Thunderbird when a window needs it and he
 
 ## What the agent can do
 
-Five tools in the OS server: `mail_search`, `mail_read`, `mail_mark` (fills Needs a reply with one line of
-why), `mail_draft` (a draft in the view) and `mail_show` (opens the window on a view). There is no send
-tool, and no tool that moves, archives or deletes mail: those are the person's presses in the view. The
+Seven tools in the OS server: `mail_search`, `mail_read`, `mail_mark` (fills Needs a reply with one line of
+why), `mail_draft` (a draft in the view), `mail_show` (opens the window on a view), and `mail_add` and
+`mail_fix`, which add an account and set up one that does not work
+([why](everyday-work-brief.md#adding-an-account-and-one-that-does-not-work)). There is no send tool, no tool
+that moves, archives or deletes mail, and none that removes an account: those are the person's presses. The
 skill at `share/skills/bombadil-mail/SKILL.md` tells the agent what it may not do.
 
 ## What is a rule, not yet a wall

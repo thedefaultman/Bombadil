@@ -413,7 +413,7 @@ async def test_list_is_answered_on_that_connection_and_holds_what_this_machine_b
     assert ids == ["make-an-app", "picture", "esc", "timer", "machine", "bang",
                    "passwords",
                    "whyhere", "draw", "tell-me-when", "browser", "today", "note", "chat", "toolchain", "disk", "pause",
-                   "keep", "why", "computer"]
+                   "keep", "why", "computer", "commands"]
     assert [t["tried"] for t in answer["list"]][:3] == [False, True, False]
     assert not any(t["new"] for t in answer["list"])
     pause = next(t for t in answer["list"] if t["id"] == "pause")
@@ -747,6 +747,18 @@ async def test_a_launcher_word_that_worked_tries_the_tip_it_is(home, monkeypatch
     else:
         await _typed(d, w, r, typed)
     assert sorted(d.tips.state.tried) == sorted(tried)
+    w.close()
+    server.cancel()
+
+
+@pytest.mark.asyncio
+async def test_the_question_mark_on_the_pill_tries_the_tip_that_names_it(home):
+    """"Press ? to see every word you can type." The press sends no words, so it has to count here."""
+    d = machine()
+    server, r, w, _ = await _serve(d)
+    await _say(w, {"type": "commands"})
+    await _events_until(r, lambda m: m.get("type") == "card")
+    assert d.tips.state.tried == ["commands"]
     w.close()
     server.cancel()
 

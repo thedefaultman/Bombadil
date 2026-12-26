@@ -652,3 +652,21 @@ beats = [
   { hold = 1800 },
 ]
 
+[[tip]]
+id = "commands"
+section = "machine"
+order = 11
+line = "Press ? to see every word you can type."
+words = "What can I type?"
+marks = []
+needs = []
+card = true
+tried_when = ["local:commands"]
+captions = ["You ask", "It works", "You have it"]
+beats = [
+  { key = "super" },
+  { type = "What can I type?" },
+  { key = "enter", phase = 1 },
+  { line = "Here is what you can type.", window = "What you can type", tag = "template", rows = [["stop", "Stops the AI"], ["undo", "Takes back the last task"], ["remote status", "Is remote control on?"]], phase = 2 },
+  { hold = 3500 },
+]

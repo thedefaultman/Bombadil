@@ -1308,6 +1308,10 @@ def _os_tool(tool: str, a: dict) -> Step | None:
         return Step("Writing a draft")
     if tool == "mail_show":
         return Step("Opening Mail")
+    if tool == "mail_add":
+        return Step("Adding your mail account")
+    if tool == "mail_fix":
+        return Step("Setting your mail account up again")
     # Messages and connections: lines only, as for mail. A proposal is a draft on a card, the person's to send.
     if tool == "messages_unread":
         return Step("Reading your messages")

@@ -40,7 +40,8 @@ ASKS_DEFAULT, ASKS_MOST = 10, 50   # how many of the person's most asked request
 STANDING_TIMEOUT = 75.0   # and a promise or a watcher: its check is tried once first, for up to half a minute
 MEMORY_TIMEOUT = 20.0     # and the memory and the holding list: a file or two, and a few reads
 # The tools that put something of the machine's own in front of the browser panel (show_panel with another panel).
-# mail_show and mail_draft do too, and are not here: agentd opens that window itself (mail/tools.py).
+# mail_show, mail_draft, mail_add and mail_fix do too, and are not here: agentd opens that window itself
+# (mail/tools.py).
 HIDES_BROWSER = ("show_panel", "create_app", "open_app", "show_app")
 
 
@@ -321,7 +322,7 @@ class OsTools:
         from . import cardtools  # pictures: show_card, system_map
         cardtools.register(self)
 
-        from .mail import tools as mail_tools  # mail_search, mail_read, mail_mark, mail_draft, mail_show
+        from .mail import tools as mail_tools  # mail_search, mail_read, mail_draft, mail_add and more
         mail_tools.register(self)
 
         from .connect import tools as connect_tools  # messages_unread, message_thread, tasks_waiting, ...

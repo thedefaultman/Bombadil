@@ -21,6 +21,7 @@
                                        which Claude model answers, or choose it (from the next message on; kept)
   bombadil effort [default|low|medium|high|xhigh|max]
                                        how hard Claude thinks, or choose it (the same way)
+  bombadil commands                    every word the pill answers itself, and what only a terminal does
   bombadil open URL                    open a link in the browser panel (bombadil-browser)
   bombadil dev list                    the coding sessions and what each is doing
   bombadil dev next                    bring the next session waiting for you to the front
@@ -41,6 +42,8 @@
   bombadil mail [status]               is Mail running, and how is each account
   bombadil mail accounts               every mail account: id, address, state, unread
   bombadil mail add EMAIL              add an account (finish signing in in the Mail window)
+                                       --provider google|microsoft|icloud|imap says who handles it
+  bombadil mail fix [ID]               set an account that does not work up again (--provider as above)
   bombadil mail remove ID              take an account out of Bombadil (the mail stays with its provider)
   bombadil mail views                  the views the Mail window has
   bombadil mail list [VIEW]            the newest mail in a view (all, needs_reply, drafts, acct:ID)
@@ -443,6 +446,16 @@ def mail_skipped(result) -> list[str]:
     return lines + (["There is more than this; the Mail window has all of it."] if result.get("more") is True else [])
 
 
+def mail_provider_flag(args: list[str]) -> tuple[list[str], dict]:
+    """(the other arguments, {"provider": ...} when `--provider NAME` was among them)."""
+    if "--provider" not in args:
+        return args, {}
+    i = args.index("--provider")
+    if i + 1 >= len(args):
+        return ["--provider", ""], {}   # usage: it needs a name
+    return args[:i] + args[i + 2:], {"provider": args[i + 1]}
+
+
 def mail(args: list[str]) -> int:
     """`bombadil mail ...`: plain lines, and the service's own sentence with exit 1 when it says no. There
     is no send here: a mail goes only by the Send button in the Mail window."""
@@ -451,16 +464,35 @@ def mail(args: list[str]) -> int:
     sub, rest = (args[0], args[1:]) if args else ("status", [])
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(errors="backslashreplace")   # a name that is not UTF-8 still prints
+    failed = False
     try:
         if sub == "status" and not rest:
             lines = mail_status_lines(client.request("status"))
         elif sub == "accounts" and not rest:
             lines = [mail_account(a) for a in mail_items(client.request("accounts"), "accounts")] \
                 or ["No mail account yet."]
-        elif sub == "add" and len(rest) == 1:
-            result = client.request("add_account", timeout=30.0, email=rest[0])
-            lines = [mail_account(result) if isinstance(result, dict) else "Added."]
-            if isinstance(result, dict) and result.get("state") == "signin":
+        elif sub in ("add", "fix"):
+            rest, provider = mail_provider_flag(rest)
+            if sub == "add" and len(rest) == 1:
+                results = [client.request("add_account", timeout=30.0, email=rest[0], **provider)]
+            elif sub == "fix" and len(rest) <= 1 and (rest or not provider):   # a provider is for one account
+                ids = rest or [a.get("id") for a in mail_items(client.request("accounts"), "accounts")
+                               if a.get("state") == "error"]
+                results = []
+                for i in ids:
+                    try:
+                        results.append(client.request("repair_account", timeout=30.0, id=i, **provider))
+                    except client.MailError as e:
+                        if len(ids) == 1:
+                            raise
+                        print(f"{clean(i, 40)}: {clean(e, 300)}", file=sys.stderr)   # the others are still set up
+                        failed = True
+            else:
+                print(__doc__)
+                return 2
+            lines = [mail_account(r) if isinstance(r, dict) else "Done." for r in results] \
+                or ([] if failed else ["Nothing to fix."])
+            if any(isinstance(r, dict) and r.get("state") == "signin" for r in results):
                 lines.append("Finish signing in in the Mail window.")
         elif sub == "remove" and len(rest) == 1:
             client.request("remove_account", timeout=10.0, id=rest[0])
@@ -485,7 +517,7 @@ def mail(args: list[str]) -> int:
         return 1
     for line in lines:
         print(line)
-    return 0
+    return 1 if failed else 0
 
 
 def mail_show(view: str, client, launcher) -> int:
@@ -1065,6 +1097,10 @@ def main() -> int:
             return 2
         import subprocess
         return subprocess.run([str(Path(__file__).resolve().parent / "bombadil-browser"), *args]).returncode
+    elif cmd == "commands":
+        from bombadil import commands, dev
+        print(commands.text(None, dev.Dev()))
+        return 0
     elif cmd == "loop":
         return loop(args)
     elif cmd == "probe":

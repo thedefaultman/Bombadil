@@ -366,6 +366,9 @@ def test_the_shell_hands_what_was_heard_to_the_pills_field():
     # Esc throws the words away before it does anything else, and Enter while talking ends the take.
     escape = qml.index("Keys.onEscapePressed")
     assert qml.index("if (talkState.taking && talkState.cancel())", escape) < qml.index("widgetsCard.shown", escape)
+    # A card that the next Esc puts away keeps the keyboard when the take goes, the card of commands too.
+    assert re.search(r"talkState\.cancel\(\)\) \{\s*const under = [^}]*pillState\.commandsUp\s*"
+                     r'if \(text === "" && !under\) root\.release\(\)', qml)
     # The model's download is stopped by Esc only when there is nothing else to put away.
     assert qml.index('talkState.state === "getting") { talkState.cancel()', escape) > qml.index('text = ""', escape)
     assert re.search(r"onAccepted: \{[^}]*?if \(win\.talking\) talkState\.finish\(\)", qml, re.DOTALL)

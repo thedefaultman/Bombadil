@@ -60,6 +60,7 @@ from .protocol import (
     FOLDERS,
     INTERNAL,
     NO_ACCOUNT,
+    NO_SERVER,
     NOT_FOUND,
     REFUSED,
     TOO_BIG,
@@ -81,7 +82,10 @@ SUPERVISE_S = 3.0
 BACKOFF_MIN, BACKOFF_MAX = 2.0, 60.0
 STABLE_S = 60.0            # Thunderbird up this long is well, and the next stop starts the pauses over
 LINK_WAIT_S = 120.0        # running with no add-on connected for this long is a Thunderbird to start again
-DETECT_S = 8.0
+DETECT_S = 10.0            # looking up where an address's mail is kept (accounts.LOOKUP_S, and room to finish)
+HOST_S = 10.0              # asking whether a server's name exists
+HEAL_FIRST_S = 15.0        # after a start: agentd has subscribed by then, so what is found can be said
+HEAL_S = 600.0             # an account whose server is not there is looked up again this often
 SEED_WAIT_S = 8.0          # how long adding or removing an account waits for Thunderbird to be set up for it
 PUSH_S = 0.25              # "changed" goes out at most four times a second
 REQUESTED_S = 120.0
@@ -122,7 +126,7 @@ PROBE_S = 5.0              # a call that only asks it something
 BLOBS_S = 8.0              # attachments given to the add-on, all of them, before a send begins: with SEND_S, within agentd's 70 s
 UNKNOWN_SENTENCE = "Thunderbird did not say whether this went; look in Sent before pressing again."
 
-OPS = ("ping", "status", "accounts", "add_account", "remove_account", "views", "list", "search", "read",
+OPS = ("ping", "status", "accounts", "add_account", "repair_account", "remove_account", "views", "list", "search", "read",
        "set_flags", "archive", "trash", "mark_reply", "save_attachment", "draft", "draft_edit", "draft_get",
        "draft_discard", "draft_shown", "send", "known", "subscribe", "show", "requested", "recent",
        "engine_window")
@@ -151,6 +155,15 @@ class ProcessTimeout(Exception):
 
 def _bad(sentence: str) -> Refusal:
     return Refusal(BAD_REQUEST, sentence)
+
+
+def _chosen(value) -> str | None:
+    """The provider the person named, when they named one."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, str) and value.strip().lower() in accts.PROVIDERS:
+        return value.strip().lower()
+    raise _bad("Mail knows these: google, microsoft, icloud, and imap for any other server.")
 
 
 def _wire(msg: dict) -> bytes:
@@ -385,13 +398,14 @@ class Service:
     """The service. `serve()` runs until `stop()`."""
 
     def __init__(self, db_path=None, socket_path=None, *, engine=None, process=None, resolver=None, in_turn=None,
-                 clock=time.time, press_log=None, initial_accounts=None):
+                 clock=time.time, press_log=None, initial_accounts=None, host_exists=None):
         self.db_path = Path(db_path or paths.mail_db())
         self.socket_path = Path(socket_path or paths.mail_socket())
         self.press_path = Path(press_log or paths.press_log())
         self.engine = engine if engine is not None else bridge.EngineLink()
         self.process = process
         self.resolver = resolver
+        self.host_exists = host_exists or accts.host_exists
         self.in_turn = in_turn or turn_scope
         self.clock = clock
         self.initial_accounts = list(initial_accounts or [])
@@ -430,12 +444,18 @@ class Service:
         self._eacc_failed = float("-inf")      # when the engine's account list last could not be had
         self._agent_row = (0.0, 0)             # when a refused press was last logged, and how many since
         self._adding = asyncio.Lock()          # no loop is bound until first use
+        self._reseeding: set[str] = set()      # accounts being written afresh: what Thunderbird says of them is old
+        self._no_server: dict[str, str] = {}   # accounts whose server does not exist -> the sentence about it
+        self._next_heal = 0.0
+        self._heal_again = HEAL_FIRST_S  # how soon a look that got no answer is made again, doubling to HEAL_S
+        self._healing = False
 
     # -- running --
 
     async def serve(self) -> None:
         self.loop = asyncio.get_running_loop()
         self._stopping, self._poke, self._event_ready = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        self._next_heal = time.monotonic() + HEAL_FIRST_S
         self._take_locks()
         server = None
         try:
@@ -666,12 +686,21 @@ class Service:
         found = self.store.account_by_email(email.email)
         if found is not None:
             return found
-        hint = row.get("provider")
+        hint = row.get("provider") or self._seeded_as(email.email)
         key = hint if isinstance(hint, str) and hint in accts.PROVIDERS \
             else accts.detect(email.email, resolver=lambda _d: []).key
         state = _state_of(row.get("state"), "syncing")
         return self.store.add_account(email.email, key, state, name=_clean(row.get("name") or email.email, 200),
                                       note=_clean(row.get("note") or row.get("detail"), 300), now=self.clock())
+
+    def _seeded_as(self, email: str) -> str | None:
+        """What Thunderbird was last set up with for this address, so that notes that were lost do not turn a
+        Google Workspace or Microsoft 365 account into a guess."""
+        try:
+            return getattr(self.process, "seeded_provider", lambda _e: None)(email)
+        except Exception as e:  # noqa: BLE001 - adopting goes on without it
+            log(f"what {email} was set up as: {type(e).__name__}: {e}")
+            return None
 
     def _press_row(self, row: dict) -> None:
         """One row per press: when, what, which fingerprint, who, how it ended. Never a word of the mail."""
@@ -691,8 +720,12 @@ class Service:
     def _account_out(self, a: dict, unread: int = 0) -> dict:
         prov = accts.PROVIDERS.get(a["provider"], accts.IMAP)
         web = {"name": a["web_name"] or prov.web_name, "url": a["web_url"] or accts.web_link(prov, a["email"]) or ""}
+        state, note = a["state"], a["note"]
+        missing = self._no_server.get(a["id"]) if state != "ok" else None
+        if missing is not None:   # Thunderbird only says it got nothing: why is what the person needs
+            state, note = "error", missing
         return {"id": a["id"], "email": a["email"], "name": a["name"] or a["email"], "provider": a["provider"],
-                "state": a["state"], "note": a["note"], "web": web, "unread": unread}
+                "state": state, "note": note, "web": web, "unread": unread}
 
     def _unread(self, a: dict) -> int:
         for e in self._eacc or []:
@@ -721,13 +754,16 @@ class Service:
             return False
         self._eacc_failed = float("-inf")
         rows = [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
-        changed = await self.job(self._apply_accounts, rows)
+        broke: list[tuple[dict, str]] = []
+        changed = await self.job(self._apply_accounts, rows, broke)
+        for a, note in broke:
+            self._stuck(a, note)
         self._eacc, self._eacc_at = rows, time.monotonic()
         if changed or push:
             self._changed("accounts", "list")
         return True
 
-    def _apply_accounts(self, rows: list[dict]) -> bool:
+    def _apply_accounts(self, rows: list[dict], broke: list) -> bool:
         changed = False
         for row in rows:
             emails = [e.lower() for e in row.get("emails", []) if isinstance(e, str)] \
@@ -741,6 +777,8 @@ class Service:
                         break
                 if a is None:
                     continue
+            if a["id"] in self._reseeding:
+                continue
             web = row.get("web") if isinstance(row.get("web"), dict) else {}
             identities = row.get("identities") if isinstance(row.get("identities"), list) else []
             sender = next((_clean(i.get("name"), 200) for i in identities
@@ -758,6 +796,8 @@ class Service:
             if any(a[k] != v for k, v in fresh.items()):
                 self.store.update_account(a["id"], **fresh)
                 changed = True
+                if state == "error" and a["state"] != "error":
+                    broke.append((a, note))
         return changed
 
     async def _resolve(self, ref) -> dict:
@@ -1016,28 +1056,113 @@ class Service:
         return {"accounts": await self._accounts_out(fresh=bool(req.get("fresh")))}
 
     async def _op_add_account(self, req, conn):
-        self._yours(conn, "Adding an account")
+        self._yours(conn, "Adding an account")   # an agent's way is its tool (tools.Broker), which asks here itself
         given = req.get("email")
         email = protocol.parse_addr(given.strip()) if isinstance(given, str) else None
         if email is None or email.name or not accts.valid_email(email.email):
             raise _bad("That is not an email address.")
+        chosen = _chosen(req.get("provider"))
         async with self._adding:   # two asks for one address (the window and the CLI) are one account, not an error
             known = await self.job(lambda: self.store.account_by_email(email.email))
-            if known is not None and known["state"] in USABLE:
-                return self._account_out(known, self._unread(known))
+            if known is not None and (known["state"] == "ok" or chosen is None and known["state"] in USABLE
+                                      and known["provider"] != "imap"):
+                return self._account_out(known, self._unread(known))   # it works, or is on its way
+            provider = await self._pick(known, email.email, chosen)
+            if known is not None and known["state"] == "syncing" and known["provider"] == provider.key:
+                return self._account_out(known, self._unread(known))   # still fetching from the right server
+            row = await self._set_up(known, email.email, provider)
+            if row is None:   # removed while its server was being looked up, and now asked for again
+                row = await self._set_up(None, email.email, provider)
+            await self._remember_choice(row, chosen)
+        return await self._seeded(row, provider)
+
+    async def _op_repair_account(self, req, conn):
+        """Set an account that does not work up again, which also brings its sign-in up again. A generic guess
+        is looked up afresh, or the person says who handles their mail. Nothing is removed (marks and drafts
+        stay) and what follows is the person's own sign-in or password, so an agent's turn may ask for it."""
+        a = await self._resolve(req.get("id"))
+        chosen = _chosen(req.get("provider"))
+        if a["state"] == "ok":
+            return self._account_out(a, self._unread(a))
+        async with self._adding:
+            a = await self.job(lambda: self.store.account(a["id"]))
+            if a is None:
+                raise Refusal(NO_ACCOUNT, "There is no mail account like that.")
+            provider = await self._pick(a, a["email"], chosen)
+            row = await self._set_up(a, a["email"], provider)
+            if row is None:
+                raise Refusal(NO_ACCOUNT, "There is no mail account like that.")
+            await self._remember_choice(row, chosen)
+        return await self._seeded(row, provider)
+
+    async def _pick(self, known: dict | None, email: str, chosen: str | None) -> accts.Provider:
+        """What the person said; else what the account already is, when that was found or said rather than guessed
+        (a name the person chose is not undone by what a later lookup says); else what the domain says."""
+        if chosen is None and known is not None and (
+                known["provider"] != "imap" or await self._choice(known["id"]) == "imap"):
+            return accts.for_domain(accts.PROVIDERS.get(known["provider"], accts.IMAP), email.rpartition("@")[2])
+        return await self._find(email, chosen)
+
+    async def _choice(self, aid: str) -> str | None:
+        """Who the person said handles this account's mail, if they ever did."""
+        return await self.job(lambda: self.store.get_meta(f"chosen:{aid}"))
+
+    async def _remember_choice(self, row: dict, chosen: str | None) -> None:
+        if chosen is not None:
+            await self.job(lambda: self.store.set_meta(f"chosen:{row['id']}", chosen))
+
+    async def _find(self, email: str, chosen: str | None) -> accts.Provider:
+        """Who handles this address's mail: what the person said, else what the domain says. Never a guess made
+        on no answer, and never a generic server that does not exist: such an account would sit there, never
+        syncing and never asking for a sign-in."""
+        domain = email.rpartition("@")[2]
+        if chosen is not None:
+            provider = accts.for_domain(accts.PROVIDERS[chosen], domain)
+        else:
             try:
-                provider = await asyncio.wait_for(asyncio.to_thread(accts.detect, email.email, self.resolver),
-                                                  DETECT_S)
+                provider = await asyncio.wait_for(asyncio.to_thread(accts.detect, email, self.resolver), DETECT_S)
             except TimeoutError:
-                provider = accts.detect(email.email, resolver=lambda _d: [])
-            state = "signin" if provider.auth == "oauth2" else "syncing"
-            row = known or await self.job(lambda: self.store.add_account(email.email, provider.key, state,
-                                                                          note=provider.note, now=self.clock()))
-            if known is not None:   # asked again for one that is not working yet: the same steps, once more
-                await self.job(lambda: self.store.update_account(known["id"], state=state, note=provider.note))
-                row = await self.job(lambda: self.store.account(known["id"]))
+                provider = None
+            if provider is None:
+                raise Refusal(NO_SERVER, f"Mail could not look up where {domain}'s mail is kept: the network did "
+                                         "not answer. Try again, or say who handles it.")
+        if provider.key == "imap" and await self._host_there(provider.imap_host) is False:
+            raise Refusal(NO_SERVER, f"There is no mail server at {provider.imap_host}. Check the address, or say "
+                                     f"who handles {domain}'s mail.")
+        return provider
+
+    async def _host_there(self, host: str) -> bool | None:
+        try:
+            return await asyncio.wait_for(asyncio.to_thread(self.host_exists, host), HOST_S)
+        except TimeoutError:
+            return None
+
+    async def _set_up(self, known: dict | None, email: str, provider: accts.Provider) -> dict | None:
+        """The account as it is now to be, in our notes: new, or one set up again (with another provider, when
+        that is what was found). Thunderbird is told by _seeded. None when the account to set up again was
+        removed meanwhile."""
+        state = "signin" if provider.auth == "oauth2" else "syncing"
+        if known is None:
+            row = await self.job(lambda: self.store.add_account(email, provider.key, state, note=provider.note,
+                                                                now=self.clock()))
+            self._reseeding.add(row["id"])
+        else:
+            self._reseeding.add(known["id"])   # first: what Thunderbird still says of the old setup is not heard
+            await self.job(lambda: self.store.update_account(known["id"], provider=provider.key, state=state,
+                                                             note=provider.note, web_name=None, web_url=None))
+            row = await self.job(lambda: self.store.account(known["id"]))
+            if row is None:
+                self._reseeding.discard(known["id"])
+                return None
+        self._no_server.pop(row["id"], None)
+        self._eacc = None
+        return row
+
+    async def _seeded(self, row: dict, provider: accts.Provider) -> dict:
         self._changed("accounts", "list")
-        if self.process is not None:
+        if self.process is None:
+            self._reseeding.discard(row["id"])
+        else:
             await self._soon(self._seed(row, provider))
         return self._account_out(row)
 
@@ -1054,13 +1179,15 @@ class Service:
         try:
             await self._process(self.process.seed_account, dict(row), provider)
             if await self._process(self.process.running, timeout=PROBE_S):
-                await self._restart("a new account was added")
+                await self._restart_when_sent("an account was set up")
             else:
                 self._next_try = 0.0
                 self._poke.set()
         except Exception as e:  # the account is ours either way; the engine is the supervisor's
             log(f"seeding {row['email']}: {type(e).__name__}: {e}")
             raise Refusal(ENGINE_ERROR, "The account was added, but Thunderbird could not be set up for it yet.") from e
+        finally:
+            self._reseeding.discard(row["id"])
 
     async def _op_remove_account(self, req, conn):
         self._yours(conn, "Removing an account")
@@ -1068,6 +1195,7 @@ class Service:
         if await self.job(lambda: any(d["state"] == "sending" for d in self.store.drafts(account=a["id"]))):
             raise Refusal(REFUSED, "A message is being sent from that account. Wait for it to finish.")
         gone = await self.job(lambda: self.store.delete_account(a["id"], self.clock()))
+        self._no_server.pop(a["id"], None)
         for did in gone:
             await self._file(drafts.remove_copies, did)
         self._eacc = None
@@ -1084,7 +1212,7 @@ class Service:
             if not left:
                 await self._process(self.process.stop)
             elif await self._process(self.process.running, timeout=PROBE_S):
-                await self._restart("an account was removed")
+                await self._restart_when_sent("an account was removed")
         except Exception as e:  # noqa: BLE001 - the account is gone from here; Thunderbird's settings follow
             log(f"forgetting {a['email']}: {type(e).__name__}: {e}")
 
@@ -1732,6 +1860,8 @@ class Service:
             raise Refusal(TOO_BIG, f"This is about {size // 1_000_000} MB once it is encoded, over the "
                                    f"{provider.size_limit // 1_000_000} MB that {provider.web_name or 'your mail provider'} "
                                    "allows.")
+        if self._restarting:   # what is handed to a Thunderbird being stopped can never be accounted for
+            raise Refusal(ENGINE_ERROR, "Thunderbird is restarting, so nothing was sent. Press Send again in a moment.")
         if not self.engine.connected:
             raise self._down()
         eid = await self._engine_account(a)
@@ -1974,18 +2104,23 @@ class Service:
         if not isinstance(eid, str) or state is None:
             return
         detail = _clean(event.get("detail"), 300) if state != "ok" else ""
-        changed = await self.job(self._set_sync, eid, state, detail)
+        broke: list[tuple[dict, str]] = []
+        changed = await self.job(self._set_sync, eid, state, detail, broke)
+        for a, note in broke:
+            self._stuck(a, note)
         if changed:
             self._eacc_at = 0.0
             self._changed("accounts", "list")
 
-    def _set_sync(self, eid: str, state: str, detail: str) -> bool:
+    def _set_sync(self, eid: str, state: str, detail: str, broke: list) -> bool:
         a = next((x for x in self.store.accounts() if x["engine_id"] == eid), None)
-        if a is None or (a["state"], a["note"]) == (state, detail):
+        if a is None or a["id"] in self._reseeding or (a["state"], a["note"]) == (state, detail):
             return False
         if a["state"] == "signin" and state == "syncing":
             return False   # see _apply_accounts: the engine cannot tell waiting for a sign-in from fetching
         self.store.update_account(a["id"], state=state, note=detail)
+        if state == "error" and a["state"] != "error":
+            broke.append((a, detail))
         return True
 
     async def _new_mail(self, event: dict) -> None:
@@ -2046,6 +2181,9 @@ class Service:
         if self._restarting:
             return
         accounts = await self.job(lambda: self.store.accounts())
+        if accounts and not self._healing and time.monotonic() >= self._next_heal:
+            self._next_heal, self._healing = time.monotonic() + HEAL_S, True
+            self._spawn(self._heal())
         running = await self._process(self.process.running, timeout=PROBE_S)
         if not accounts:
             if running:
@@ -2086,6 +2224,67 @@ class Service:
             return
         await self._start(accounts)
 
+    # -- accounts that cannot work as they are set up --
+
+    def _stuck(self, a: dict, note: str) -> None:
+        """An account has just stopped working. The one place that is told, however it was found out: the
+        server it names is looked at now rather than at the next round."""
+        log(f"{a['email']} stopped working: {note or 'no reason given'}")
+        self._next_heal = 0.0
+        if self._poke is not None:
+            self._poke.set()
+
+    async def _heal(self) -> None:
+        """An account on a generic guess whose server does not exist can never work. It is looked up again and,
+        when its domain turns out to be Google's or Microsoft's, set up as that, so that a wrong guess (from a
+        time when no answer counted as "not Google or Microsoft") is put right by itself and only the sign-in is
+        left to the person. When nothing is found it says why instead. An account that works, whose server
+        exists, or whose server the person named is never touched. A look that got no answer is made again soon."""
+        unanswered = False
+        try:
+            for a in await self.job(lambda: self.store.accounts()):
+                if a["provider"] != "imap" or a["state"] == "ok" or await self._choice(a["id"]) == "imap":
+                    self._no_server.pop(a["id"], None)
+                    continue
+                there = await self._host_there(accts.for_domain(accts.IMAP, a["email"].rpartition("@")[2]).imap_host)
+                if there is not False:
+                    unanswered = unanswered or there is None
+                    if self._no_server.pop(a["id"], None) is not None:
+                        self._changed("accounts", "list")
+                    continue
+                provider, why = None, ""
+                try:
+                    provider = await self._find(a["email"], None)   # outside the lock: an add is not kept waiting
+                except Refusal as e:
+                    why, unanswered = str(e), True
+                async with self._adding:
+                    now = await self.job(lambda a=a: self.store.account(a["id"]))
+                    if now is None or now["state"] == "ok" or now["provider"] != "imap":
+                        continue
+                    if provider is None:
+                        if self._no_server.get(now["id"]) != why:
+                            self._no_server[now["id"]] = why
+                            self._changed("accounts", "list")
+                        continue
+                    if provider.key == "imap":   # the server answered this time after all: leave it alone
+                        continue
+                    row = await self._set_up(now, now["email"], provider)
+                if row is None:
+                    continue
+                log(f"{row['email']}: its server did not exist; set up again as {provider.name}")
+                await self._seeded(row, provider)
+                self._broadcast({"push": "healed", "account": row["id"], "email": row["email"],
+                                 "provider": provider.name, "state": row["state"]})
+        except Refusal as e:
+            log(f"setting an account up again: {e}")
+        finally:
+            self._healing = False
+            if unanswered:
+                self._next_heal = min(self._next_heal, time.monotonic() + self._heal_again)
+                self._heal_again = min(HEAL_S, self._heal_again * 2)
+            else:
+                self._heal_again = HEAL_FIRST_S
+
     async def _listen_for_it(self) -> None:
         """A Thunderbird that is running and connected may still be hung: its add-on stops answering and nothing
         else says so. One that has been silent a while is asked if it is there, and one that misses a few asks in
@@ -2120,6 +2319,10 @@ class Service:
         try:
             await self._process(self.process.prepare)
             for a in accounts:
+                # as it is now: one set up again (or removed) since the tick read it is not written over
+                a = await self.job(lambda aid=a["id"]: self.store.account(aid))
+                if a is None:
+                    continue
                 try:
                     await self._process(self.process.seed_account, dict(a),
                                         accts.PROVIDERS.get(a["provider"], accts.IMAP))
@@ -2127,8 +2330,10 @@ class Service:
                     raise
                 except Exception as e:  # noqa: BLE001 - one address Thunderbird cannot be given stops no other
                     log(f"seeding {a['email']}: {type(e).__name__}: {e}")
-                    await self.job(lambda a=a: self.store.update_account(
-                        a["id"], state="error", note=f"Thunderbird could not be set up for {a['email']}."))
+                    note = f"Thunderbird could not be set up for {a['email']}."
+                    await self.job(lambda a=a, note=note: self.store.update_account(a["id"], state="error",
+                                                                                    note=note))
+                    self._stuck(a, note)
                     self._changed("accounts", "list")
             await self._process(self.process.start)
         except Exception as e:  # noqa: BLE001 - a failed start is a pause and another try
@@ -2140,6 +2345,13 @@ class Service:
                              f"Thunderbird could not start{': ' + detail if detail else ''}. " + self._waiting())
             return
         self._running_since = time.monotonic()
+
+    async def _restart_when_sent(self, why: str) -> None:
+        """A restart under a send leaves nobody able to say whether it went, so this one waits for what is on its
+        way. A press made once the restart has begun is refused (`_press`)."""
+        while self._flights:
+            await asyncio.wait([f for _, f in self._flights.values()])
+        await self._restart(why)
 
     async def _restart(self, why: str) -> None:
         log(f"restarting Thunderbird: {why}")
@@ -2261,7 +2473,7 @@ def main(argv: list[str] | None = None) -> int:
     if argv:
         print(__doc__.split("\n\n", 1)[0])
         return 0 if argv[0] in ("-h", "--help") else 2
-    engine, process, initial = None, None, []
+    engine, process, initial, host_exists = None, None, [], None
     if os.environ.get("BOMBADIL_MAIL_ENGINE") == "fake":
         from . import fake
         try:
@@ -2271,6 +2483,7 @@ def main(argv: list[str] | None = None) -> int:
         engine = fake.FakeEngine(drip=drip, signin_after=2.0)
         process = fake.FakeProcess(engine)
         initial = engine.account_rows()
+        host_exists = lambda _host: True   # the demo's servers are invented
     else:
         engine = bridge.EngineLink()
         try:
@@ -2278,7 +2491,7 @@ def main(argv: list[str] | None = None) -> int:
             process = ThunderbirdProcess()
         except ImportError as e:
             log(f"no Thunderbird support ({e}); drafts and notes still work")
-    service = Service(engine=engine, process=process, initial_accounts=initial)
+    service = Service(engine=engine, process=process, initial_accounts=initial, host_exists=host_exists)
 
     async def run():
         loop = asyncio.get_running_loop()

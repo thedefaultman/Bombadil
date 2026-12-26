@@ -75,7 +75,9 @@ wait is not kept, and the line says to say it again.
 ### Stopping
 
 Esc in the pill throws a take away at any point before its words are sent, including after the key was let go
-(`TalkState.cancel`, which also ignores late answers of that take). Super+Esc (`bombadil stop`) throws away any
+(`TalkState.cancel`, which also ignores late answers of that take). The pill then gives the keyboard back, unless
+words are in it or a card that the next Esc puts away is up (`shell.qml`): the desk's cards, the reading panel, the
+AI card or [the card of what can be typed](commands.md). Super+Esc (`bombadil stop`) throws away any
 take; while Super+Space is still held, or while a bar with no field listens (`bare` on its `start`), it does only
 that, and does not stop the machine's turn. A bar that disconnects takes its takes with it.
 

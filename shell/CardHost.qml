@@ -47,7 +47,10 @@ Rectangle {
     readonly property bool shown: !!current && !suppressed && (onThisScreen || kind === "diagram")
     readonly property bool partial: !!(last && last.partial)
     // A card of the person's connections is about as wide as its words need (a diagram takes the width it is given).
-    readonly property int preferredWidth: kind === "message" || kind === "task" || day ? 560 : kind === "list" ? 480 : 0
+    // (the list of commands has two columns of words, so it takes what a day does)
+    readonly property bool words: kind === "list" && last.layout === "words"
+    readonly property int preferredWidth: kind === "message" || kind === "task" || day || words ? 560
+                                          : kind === "list" ? 480 : 0
     // On a short screen (CardRoom.qml) a card with a box, which a person types into, is never made smaller: the
     // recovery key card makes way instead. A list and a picture scroll: all but the title and the sentences is theirs,
     // and the least one takes is all of itself where it is small, else `bodyLeast` of what scrolls.

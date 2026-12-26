@@ -62,6 +62,7 @@ Ten files here are not briefs: they are not named `<name>-brief.md` and have no 
 | [`right-click-and-copy.md`](right-click-and-copy.md) | Shipped | What a right-click does everywhere Bombadil draws, written as a design note: seven rules, what each place offers, what the terminal does, the defaults picked and what was cut (a clipboard history among them), and the gaps. |
 | [`push-to-talk.md`](push-to-talk.md) | Shipped | Saying an ask instead of typing it: hold Super+Space or press the mic in the pill, the words come up in grey and go as typed words do, on this computer only, with the microphone on only while you talk. The words with no way back wait for Enter and Esc throws a take away. It builds the first brief's voice input and keeps its one-pill rule. |
 | [`several-tasks.md`](several-tasks.md) | Shipped | Asks that run beside each other instead of one turn at a time: what starts and what waits, one restore point and one Undo for the tasks that ran together, the copy of the conversation a second task works from, how each is stopped, what the screen shows and what was cut. It has eight rules of its own and replaces the first brief's refusal of a second agent. |
+| [`what-you-can-type.md`](what-you-can-type.md) | Shipped | How a person finds every word Bombadil answers by itself: a `?` on the pill and the words `commands` and `?` open a card of them in groups, a press puts the words in the pill and runs nothing, a word taken by an app or folder of yours says so, and `bombadil commands` prints the same list. |
 
 ## The rules in one place
 

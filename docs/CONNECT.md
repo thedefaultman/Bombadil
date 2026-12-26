@@ -538,12 +538,12 @@ yours. It's under the pointer." without a model and without a send, as it is for
 ## Cards
 
 `cards.accept` takes three more kinds beside the diagram. Each of the three has `id` (letters, digits and `_ . : @ / + = -`,
-at most 200), `title` (at most 80 characters), `source` (`"connect"`, `"notification"`, `"mail"`, `"calendar"` or `"autopilot"`; no code makes a card with source `mail`, but the check accepts
+at most 200), `title` (at most 80 characters), `source` (`"connect"`, `"notification"`, `"mail"`, `"calendar"`, `"autopilot"`, `"updates"`, `"holding"`, `"running"` or `"commands"`; no code makes a card with source `mail`, but the check accepts
 it and its `via` is "Mail"), `say` (one sentence, at most 160) and is checked again by agentd, so nothing malformed
 reaches the bar. Text is plain. The check adds `via` (the source word on the card's head:
-"Slack", a tool's name, the app a notification came from, "Mail", "Calendar", "This computer" on Autopilot's list, or "Connections"), `text` (the card in words, for
+"Slack", a tool's name, the app a notification came from, "Mail", "Calendar", "This computer" on a list the computer makes itself (Autopilot's, updates, holding, running and commands), or "Connections"), `text` (the card in words, for
 copying and screen readers), `when` on each thread row and `button` on each reply or proposal. Limits: a message's text
-4000 characters (the cards agentd makes cut a thread row at 1200), the last six of a thread, at most 4 warnings, and for a list at most 12 rows (40 on Autopilot's) with at most 2 buttons
+4000 characters (the cards agentd makes cut a thread row at 1200), the last six of a thread, at most 4 warnings, and for a list at most 12 rows (40 on Autopilot's, holding and running, 250 on [the card of what can be typed](architecture/commands.md)) with at most 2 buttons
 each. The content of a reply (20 000 characters) and each box of a task (5000, at most 12 boxes) is what would be sent,
 so it is refused, never cut or cleaned, when it is over the limit or holds control, invisible or direction-changing
 characters.
@@ -575,10 +575,11 @@ the person ticks "I looked in Slack" (the card's `via`); the press then carries 
 
 **list** (`{"type": "list", ...}`): `rows: [{"id", "title", "sub", "when", "state": "ok"|"warn"|"bad"|"new"|"gone"|"active",
 "actions": [{"id", "label", "style": "primary"|"quiet"}], "opens": {"kind": "card", "value"} | {"kind": "url"|..., "value"} | null}]`,
-at most 12 rows (40 for `source` `autopilot`). A row may also have `section`, the heading of its group, which the list
+at most 12 rows (40 for `source` `autopilot`, `holding` or `running`, 250 for `commands`). A row may also have `section`, the heading of its group, which the list
 draws above the first row of each. An action's `id` is one of the `card_action` words below; `opens` of kind `card` names a card or row id,
 and any other kind is one a diagram box opens (`path`, `unit`, `package`, `url`, `turn`). A list may also have `layout`, of
-which there is one, `"day"` (the time leads each row, and `text` has it first), and `foot`, one line under the rows (at most
+which there are two, `"day"` (the time leads each row, and `text` has it first) and `"words"` (a word, and beside it what it
+does, with no mark), and `foot`, one line under the rows (at most
 160 characters). Unread messages, "Connected here", the day ([CALENDAR.md](CALENDAR.md#the-day)) and
 [Autopilot](architecture/autopilot.md) (the one whose rows have a `section`) are lists.
 
