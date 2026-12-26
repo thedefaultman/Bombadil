@@ -110,6 +110,9 @@ Client -> daemon:  {"type": "prompt", "text": "..."}   a turn, or a launcher wor
                    {"type": "card_action", "card": id, "row"?: id, "action": "open"|"disconnect"|"connect"|
                     "join"|"copy_open"|"dismiss"|"pause"|"resume"|"stop"}
                                                          a button on a card or on one of its rows
+                   {"type": "talk", "op": "start"|"latch"|"finish"|"cancel"}
+                                                        push to talk, from the bar only (talk.py, which holds
+                                                        the answers, sent to that bar only)
                    {"type": "notification", "id": n, "app", "summary", "body", "urgency", "icon", "actions"}
                                                         from the bar's notification server (notifications.py)
                    {"type": "notice_action", "id": n, "action": "open"}  a chip on a notice
@@ -378,7 +381,8 @@ from pathlib import Path
 
 from . import (agenda, autopilot, browser, cards, config, conversation, dev, finder, greet, holding, homefix,
                homeundo, hypr, launcher, models, narrate, notes, notifications, outbox, paths, persona, procs,
-               providers, recovery_card, rest, routines, running, signin, snapshots, sysmap, version, voice, watch)
+               providers, recovery_card, rest, routines, running, signin, snapshots, sysmap, talk, version, voice,
+               watch)
 from . import updates
 from .autopilot import Autopilot
 from .awake import Awake, jobs_work, sessions_work
@@ -785,6 +789,8 @@ class AgentD:
         self._after: dict[int, int] = {}                     # queued turn -> the turn that has to finish first
         self._offers: dict[int, dict] = {}                   # turn -> what the buttons under its closing line do
         self.voice = voice.Voice(self)
+        # Push to talk: the mic, and the words recognised on this computer (talk.py).
+        self.talk = talk.Talk(self)
         # The disk's recovery key card, and the line after a start that went back (recovery_card.py).
         self.keycard = recovery_card.KeyCard(self)
         self.recovered = recovery_card.Recovered(self)
@@ -1186,6 +1192,7 @@ class AgentD:
                 await server.serve_forever()
             finally:
                 self.awake.close()
+                self.talk.close()
                 self.connect_says.close()
                 for task in (*tasks, self._jobs_task, self._notices_task, self._rest_task, self._vitals_task,
                              self._tips_timer):
@@ -1230,6 +1237,7 @@ class AgentD:
                 self.signals.bar_gone()
             # The client hung up or half-closed: what is already queued for it still goes out.
             self.voice.on_disconnect(writer)
+            self.talk.on_disconnect(writer)
             if self.clients.pop(writer, None) is not None:
                 try:
                     queue.put_nowait(None)
@@ -1441,6 +1449,8 @@ class AgentD:
                 # Asked for something while signed out: sign in, and the ask runs after.
                 self._background(self.start_signin())
         elif t in ("stop", "cancel"):
+            if t == "stop" and self.talk.busy and self.talk.stopped(writer):
+                return   # Super+Escape while still holding Super+Space: only the words are thrown away
             only = _turn_number(msg.get("turn"))
             if only is not None and any(i == only for i, _ in self.pending):
                 await self._unqueue(only)       # it had not started: there is nothing to stop
@@ -1507,8 +1517,11 @@ class AgentD:
                 self._presence()
             if t == "bar":
                 await self._send(writer, self._model_msg())   # the chip beside its clock
+                await self.talk.hello(writer)                  # its mic
             if t == "bar" and await self._persons(writer):
                 await self.keycard.on_bar(writer)
+        elif isinstance(t, str) and t in talk.TYPES:
+            await self.talk.handle(msg, writer)
         elif t == "desk":
             await self._desk_op(msg, writer)
         elif t == "desk-tool":

@@ -81,7 +81,9 @@ def test_the_pill_opens_from_super_and_from_alt_space():
     _, binds = _pill_binds()
     assert binds == {"SUPER + SUPER_L": ("bombadil:pill-release", True),
                      "SUPER + SUPER_R": ("bombadil:pill-release", True),
-                     "ALT + space": ("bombadil:pill-press", False)}
+                     "ALT + space": ("bombadil:pill-press", False),
+                     # Held to talk: a bind with no edge of its own hears both, which the talk shortcut needs.
+                     "SUPER + space": ("bombadil:talk", False)}
 
 
 def test_the_pill_keys_start_no_process_the_first_letters_would_wait_for():
@@ -102,14 +104,17 @@ def test_the_shortcuts_the_keys_fire_are_the_ones_the_bar_registers_on_the_edge_
     for block in re.findall(r"GlobalShortcut \{(.*?)\n    \}", qml, re.S):
         appid, name = (re.search(rf'{key}: "([^"]+)"', block).group(1) for key in ("appid", "name"))
         registered[f"{appid}:{name}"] = re.findall(r"^\s*on(Pressed|Released): ", block, re.M)
-    assert registered == {"bombadil:pill-release": ["Released"], "bombadil:pill-press": ["Pressed"]}
+    assert registered == {"bombadil:pill-release": ["Released"], "bombadil:pill-press": ["Pressed"],
+                          "bombadil:talk": ["Pressed", "Released"]}
     for keys, (shortcut, on_release) in binds.items():
-        assert registered[shortcut] == (["Released"] if on_release else ["Pressed"]), keys
+        edges = ["Pressed", "Released"] if shortcut == "bombadil:talk" else ["Released" if on_release else "Pressed"]
+        assert registered[shortcut] == edges, keys
     # Registered once: the protocol refuses a second client with the same appid and name (the second
     # crashes), which a copy per screen would be. The bar loads it only under Hyprland.
     shell = (ISO.parent / "shell/shell.qml").read_text()
     assert shell.count("PillKeys {") == 1 and shell.index("PillKeys {") < shell.index("Variants {")
-    assert re.search(r"Loader \{\s*active: root\.hyprland\s*sourceComponent: PillKeys \{ pill: pillState; loop: loopState \}", shell)
+    assert re.search(r"Loader \{\s*active: root\.hyprland\s*sourceComponent: PillKeys \{ pill: pillState; loop: loopState; "
+                     r"talk: talkState \}", shell)
     # The VM smoke asks Hyprland whether the bar registered them before it taps a key.
     smoke = (PAYLOAD / "usr/bin/bombadil-smoke").read_text()
     assert all(f"'{shortcut}'" in smoke for shortcut in registered) and "hyprctl globalshortcuts" in smoke

@@ -1406,6 +1406,11 @@ QtObject {
         return true
     }
 
+    // A short sentence over the line for a few seconds, from what is not a turn (a take that heard nothing).
+    function say(words) {
+        flash = words; flashAt = _now(); flashFor = 4500
+    }
+
     // Stop on the stone, and Esc: the task on the line. With one task it is a plain Stop, which also calls off a
     // sign-in. (Super+Escape stops them all.)
     function stop() {

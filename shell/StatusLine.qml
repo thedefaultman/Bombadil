@@ -25,10 +25,14 @@ Rectangle {
     property Item field: null        // the pill's: the keyboard comes from it to a notice's chips, and goes back to it
     property var level: null         // a LevelState, where there is one
     property bool levelHere: true    // this is the screen that shows it
+    // What is said while the person talks instead of typing (TalkState.line), on the screen that hears them. It is
+    // drawn over the line, whose own words go on underneath and are back when the take ends.
+    property string talkLine: ""
+    property bool talkQuiet: false     // the talk line is only news (the model is on its way): it covers nothing
     // What a right-click on the line can copy (Kit.Pointed): the whole answer, not only the lines that are
     // drawn, and the exact command of a marked step.
     readonly property var copyActions: {
-        if (!said || levelTop) return []
+        if (!said || levelTop || talkTop) return []
         if (pill.flash !== "") return [{ label: "Copy", text: pill.flash }]
         if (notice) return [{ label: "Copy", text: notice.line }]
         const out = [{ label: pill.mode === "closing" || pill.mode === "local" ? "Copy answer" : "Copy",
@@ -42,10 +46,13 @@ Rectangle {
     readonly property bool said: (pill.mode !== "idle" && (pill.mode !== "welcome" || here)) || pill.flash !== ""
                                  || notice !== null
     readonly property bool levelOn: level !== null && level.on && levelHere
-    readonly property bool shown: said || levelOn
+    readonly property bool shown: said || levelOn || talkLine !== ""
+    readonly property bool talkTop: talkLine !== "" && !levelTop && !(talkQuiet && said)
     // The level is what is drawn: while it is up, and while the line fades after it when there is nothing under it.
     property bool levelTop: false
-    onLevelOnChanged: levelTop = levelOn || (levelTop && !said)
+    // (a level that has ended stays drawn while the line fades, but never over what is being said)
+    onLevelOnChanged: levelTop = levelOn || (levelTop && !said && talkLine === "")
+    onTalkLineChanged: if (talkLine !== "" && !levelOn) levelTop = false
     onSaidChanged: if (said && !levelOn) levelTop = false
     readonly property color edge: pill.mode === "working" && pill.risk === "irreversible" ? Kit.Theme.bad
                                  : pill.mode === "working" && pill.risk === "system" ? Kit.Theme.warn
@@ -122,8 +129,9 @@ Rectangle {
     }
 
     // (a level over a tall line leaves it its height, so nothing jumps when the level goes)
-    implicitHeight: !shown ? 0 : 20 + (said ? Math.max(content.implicitHeight, levelOn ? levelRow.implicitHeight : 0)
-                                            : levelRow.implicitHeight)
+    implicitHeight: !shown ? 0 : 20 + (talkTop ? talkText.implicitHeight
+                                       : said ? Math.max(content.implicitHeight, levelOn ? levelRow.implicitHeight : 0)
+                                              : levelRow.implicitHeight)
     radius: Kit.Theme.radiusLine
     color: Kit.Theme.glassLine
     border.width: 1
@@ -141,7 +149,7 @@ Rectangle {
         width: 3
         radius: 1.5
         color: bar.markEdge
-        visible: bar.markEdge !== "transparent" && !bar.levelTop
+        visible: bar.markEdge !== "transparent" && !bar.levelTop && !bar.talkTop
     }
 
     Timer {
@@ -219,7 +227,7 @@ Rectangle {
     }
     TapHandler {
         // A finished turn opens its details, or its answer when there is more of it; anything else stays.
-        enabled: bar.pill.mode === "closing" && bar.notice === null && !bar.levelTop
+        enabled: bar.pill.mode === "closing" && bar.notice === null && !bar.levelTop && !bar.talkTop
         onTapped: bar.readable ? bar.pill.read(false) : bar.pill.details()
     }
 
@@ -275,10 +283,26 @@ Rectangle {
         Item { visible: levelMeter.visible; Layout.fillWidth: true; Layout.preferredWidth: 0 }
     }
 
+    // Talking: what to do with the keys, or what is being done with the words.
+    Text {
+        id: talkText
+        objectName: "talkLine"
+        visible: bar.talkTop
+        anchors { left: parent.left; right: parent.right; verticalCenter: parent.verticalCenter; leftMargin: 18; rightMargin: 14 }
+        text: bar.talkLine
+        color: Kit.Theme.fg
+        font.family: Kit.Theme.fontFamily
+        font.pixelSize: Kit.Theme.lineSize
+        textFormat: Text.PlainText
+        wrapMode: Text.Wrap
+        maximumLineCount: 2
+        elide: Text.ElideRight
+    }
+
     ColumnLayout {
         id: content
-        // (under a level: not to be seen or clicked, and still what it was, the keyboard on a chip with it)
-        opacity: bar.levelTop ? 0 : 1
+        // (under a level or a take: not to be seen or clicked, and still what it was, the keyboard on a chip with it)
+        opacity: bar.levelTop || bar.talkTop ? 0 : 1
         anchors { left: parent.left; right: parent.right; top: parent.top; margins: 10; leftMargin: 18; rightMargin: 14 }
         spacing: 4
 
@@ -527,7 +551,7 @@ Rectangle {
         id: why
         objectName: "whyCard"
         visible: bar.hovered && bar.pill.mode === "working" && bar.pill.flash === "" && bar.pill.why !== ""
-                 && bar.pill.risk === "" && !bar.levelTop
+                 && bar.pill.risk === "" && !bar.levelTop && !bar.talkTop
         x: 8
         y: -height - 6
         width: Math.min(bar.width - 16, whyText.implicitWidth + 28)
@@ -557,7 +581,7 @@ Rectangle {
     // keyboard to nobody and Enter on Join would do nothing.
     MouseArea {
         anchors.fill: parent
-        visible: bar.levelTop
+        visible: bar.levelTop || bar.talkTop
         hoverEnabled: true
     }
 }
