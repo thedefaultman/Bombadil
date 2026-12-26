@@ -51,7 +51,7 @@ flowchart LR
 | Click a dot above the pill | Brings that session to the front. A dim dot (asleep) resumes the session, as typing its name does. |
 | `claude acme reviewer`, while `claude acme` runs | A second, named session on the same repository, in a `git worktree` of its own. |
 | `codex acme`, `shell acme` | The same, for Codex and for a plain shell. |
-| `end reviewer`, `end claude acme`, `end acme` | Ends that session. A project name alone ends its only session, or says which. |
+| `end reviewer`, `end claude acme`, `end acme` | Ends that session. A project name alone ends its only session, or says which. A session with an install running is not ended, and says so ([running](running.md#an-install-is-never-cut-off-halfway)). |
 | `sessions` | A plain list of every session that has not ended, in the details drawer. |
 | `what's running?` | [The running card](running.md): the sessions among the windows and the other programs, each with a button. |
 

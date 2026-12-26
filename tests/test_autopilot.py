@@ -24,7 +24,7 @@ from test_agentd import (
 from test_standing import NOON, Clock, Systemd, look, old, told
 
 from bombadil import agentd, apps, autopilot, cards, launcher, paths, procs, providers, standing
-from bombadil.jobs import Jobs
+from bombadil.jobs import JobError, Jobs
 from bombadil.standing import Item, Standing
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -491,6 +491,14 @@ async def test_a_job_is_stopped_from_the_list(person):
     assert await d.autopilot.act("job:abc1", "stop") == (True, "Stopped Ubuntu ISO.")
     assert stopped == ["abc1"]
     assert await d.autopilot.act("job:abc1", "stop") == (False, "That job has already ended.")
+
+    def refuses(job_id):
+        raise JobError("Ubuntu ISO has an install running, so I have not stopped it: that would leave it half done.")
+
+    stopped.clear()
+    d.jobs.stop = refuses
+    ok, line = await d.autopilot.act("job:abc1", "stop")
+    assert not ok and line.startswith("Ubuntu ISO has an install running")
 
 
 @pytest.mark.parametrize("text, want", [

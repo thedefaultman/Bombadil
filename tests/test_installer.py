@@ -5,17 +5,25 @@ scripts/test-vm.sh. These tests hold the decisions that are plain shell: what is
 file is given, what a refresh keeps and what it never replaces.
 """
 
+import contextlib
 import json
 import os
+import pty
 import re
+import select
 import shutil
+import signal
 import stat
 import subprocess
+import tempfile
+import time
 from pathlib import Path
 
 import fake_sys
 import pytest
 from payload import PAYLOAD
+
+from bombadil import procs
 
 ROOT = Path(__file__).resolve().parent.parent
 BIN = PAYLOAD / "usr/bin"
@@ -1937,7 +1945,9 @@ def test_the_computer_does_not_sleep_while_the_install_runs_and_may_again_after_
            env={"T": str(tmp_path)}, path_first=tmp_path / "bin")
     assert r.stdout.splitlines() == ["held", "password: secret", "free", "rc 0"], r.stderr
     args = (tmp_path / "args").read_text()
-    assert "--what=sleep:idle:handle-lid-switch:handle-power-key:handle-suspend-key" in args and "--mode=block" in args and "--who=Bombadil" in args
+    assert "--what=sleep:idle:handle-lid-switch:handle-power-key:handle-suspend-key:shutdown" in args and "--mode=block" in args and "--who=Bombadil" in args
+    # agentd knows the disk is being written by this reason, and refuses restart, shut down and undo while it is held.
+    assert f"--why={procs.INSTALL_REASON}" in args
 
 
 def test_a_computer_without_systemd_inhibit_is_installed_all_the_same(tmp_path):
@@ -1954,6 +1964,191 @@ def test_the_lock_is_taken_before_the_disk_is_touched_and_given_back_however_the
     body = text.split("\nrun() {")[1].split("\n}\n")[0]
     assert body.index("trap cleanup EXIT") < body.index("stay_awake") < body.index("refresh_open")
     assert "\n  may_sleep\n" in text.split("\ncleanup() {")[1].split("\n}\n")[0]
+
+
+# -- the window of a run can go away -----------------------------------------------------------------------------
+
+# The disk steps only say that they ran; the copy waits for a file, so the test does what it does in the middle of it.
+STUBS = r"""
+note() { echo "$*" >>"$T/steps"; }
+guided() { :; }; load_plan() { disk=/dev/fake; mode=fresh; P_KIND=internal; version=test; }
+read_password() { :; }; probe() { :; }; confirm() { :; }; stay_awake() { :; }
+partition() { :; }; make_filesystem() { :; }; mount_root() { :; }
+copy_system() { say "copying"; until [[ -e "$T/go" ]]; do sleep 0.05; done; [[ ! -e "$T/fail" ]] || return 3; note copied; }
+mount_extras() { :; }; configure() { :; }; prepare_home() { :; }; carry() { :; }; add_drivers() { :; }
+snapper_setup() { :; }; boot() { :; }; verify() { :; }; record() { :; }; snapshot() { :; }
+replay_stick_packages() { :; }; runs_from_memory() { return 0; }; systemctl() { note "systemctl $*"; }
+"""
+
+
+class Terminal:
+    """A program in a pseudo-terminal, as foot gives it one: closing it hangs the line up."""
+
+    def __init__(self, argv: list[str], env: dict):
+        self.pid, self.fd = pty.fork()
+        if self.pid == 0:
+            os.execvpe(argv[0], argv, env)
+        self.seen, self.open = b"", True
+
+    def shows(self, text: str, wait: float = 15.0) -> None:
+        end = time.monotonic() + wait
+        while text.encode() not in self.seen:
+            assert time.monotonic() < end, self.seen.decode(errors="replace")
+            if select.select([self.fd], [], [], 0.1)[0]:
+                try:
+                    self.seen += os.read(self.fd, 4096)
+                except OSError:
+                    raise AssertionError(self.seen.decode(errors="replace")) from None
+
+    def type(self, keys: bytes) -> None:
+        os.write(self.fd, keys)
+
+    def close(self) -> None:
+        if self.open:
+            self.open = False
+            os.close(self.fd)
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(self.pid, signal.SIGHUP)
+            with contextlib.suppress(ChildProcessError):
+                os.waitpid(self.pid, 0)
+
+
+def eventually(check, wait: float = 15.0) -> None:
+    end = time.monotonic() + wait
+    while not check():
+        assert time.monotonic() < end
+        time.sleep(0.05)
+
+
+class Staged:
+    """The installer with its disk steps stubbed, run at terminals of the test's own, with a tmux server of its own."""
+
+    def __init__(self, tmp_path: Path):
+        main = 'if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then\n'
+        text = INSTALL.read_text().replace("work=/run/bombadil-install", 'work="$T/work"')
+        assert text.count(main) == 1
+        self.dir = tmp_path
+        self.script = tmp_path / "bombadil-install"
+        self.script.write_text(text.replace(main, STUBS + main))
+        self.sockets = tempfile.mkdtemp(prefix="tm-")     # short: a socket's path has a limit
+        self.env = {"PATH": "/usr/bin:/bin", "HOME": "/nonexistent", "TERM": "xterm-256color", "T": str(tmp_path),
+                    "TMUX_TMPDIR": self.sockets, "BOMBADIL_INSTALL_LOG": str(tmp_path / "log"),
+                    "BOMBADIL_TARGET": str(tmp_path / "mnt")}
+        self.terminals: list[Terminal] = []
+
+    def run(self, *args: str, **env: str) -> Terminal:
+        self.terminals.append(Terminal(["bash", str(self.script), *args], {**self.env, **env}))
+        return self.terminals[-1]
+
+    def steps(self) -> list[str]:
+        f = self.dir / "steps"
+        return f.read_text().splitlines() if f.exists() else []
+
+    def held(self) -> bool:
+        r = subprocess.run(["tmux", "-L", procs.INSTALL_SESSION, "has-session", "-t", "=install"], env=self.env,
+                           capture_output=True, check=False)
+        return r.returncode == 0
+
+    def end(self) -> None:
+        for t in self.terminals:
+            t.close()
+        subprocess.run(["tmux", "-L", procs.INSTALL_SESSION, "kill-server"], env=self.env, capture_output=True, check=False)
+        shutil.rmtree(self.sockets, ignore_errors=True)
+
+
+@pytest.fixture
+def staged(tmp_path):
+    if not shutil.which("tmux"):
+        pytest.skip("tmux is not installed")
+    s = Staged(tmp_path)
+    yield s
+    s.end()
+
+
+def test_closing_the_window_leaves_the_install_running_and_the_next_run_shows_it(staged):
+    first = staged.run()
+    first.shows("copying")
+    first.close()
+    (staged.dir / "go").touch()
+    eventually(lambda: "copied" in staged.steps())
+    assert staged.held() and "systemctl reboot" not in staged.steps()    # nobody pressed Enter
+
+    again = staged.run()
+    again.shows("press Enter to restart")
+    again.type(b"\r")
+    eventually(lambda: "systemctl reboot" in staged.steps())
+    assert staged.steps().count("copied") == 1     # the same run, not a second one
+
+
+def test_the_keys_that_would_stop_it_do_nothing_once_it_writes(staged):
+    terminal = staged.run()
+    terminal.shows("copying")
+    terminal.type(b"\x03\x1a\x1c")     # Ctrl+C, Ctrl+Z, Ctrl+\
+    time.sleep(0.5)
+    (staged.dir / "go").touch()
+    eventually(lambda: "copied" in staged.steps())
+
+
+def test_a_run_that_fails_stays_to_be_read(staged):
+    (staged.dir / "fail").touch()
+    (staged.dir / "go").touch()
+    terminal = staged.run()
+    terminal.shows("Press Enter to close this.")
+    assert b"The install stopped" in terminal.seen and staged.held()
+    terminal.type(b"\r")
+    eventually(lambda: not staged.held())
+
+
+def test_a_second_run_with_arguments_says_they_were_not_used(staged):
+    first = staged.run()
+    first.shows("copying")
+    first.close()
+    again = staged.run("/dev/other")
+    again.shows("was not used. Press Enter to see it.")
+    again.type(b"\r")
+    again.shows("copying")
+    (staged.dir / "go").touch()
+    eventually(lambda: "copied" in staged.steps())
+    assert staged.steps().count("copied") == 1
+
+
+@pytest.mark.skipif(not shutil.which("infocmp"), reason="infocmp is not installed")
+def test_a_terminal_tmux_does_not_know_installs_where_it_is(staged):
+    (staged.dir / "go").touch()
+    staged.run("/dev/fake", TERM="no-such-terminal")
+    eventually(lambda: "copied" in staged.steps())
+    assert not staged.held()
+
+
+def test_a_run_the_keyboard_is_not_with_is_not_stopped_for_the_keys(staged):
+    (staged.dir / "go").touch()
+    # `timeout` puts what it runs in a group of its own: stty from there would stop it where it stands.
+    staged.terminals.append(Terminal(["bash", "-c", 'timeout 30 bash "$0" /dev/fake --yes; true', str(staged.script)],
+                                     staged.env))
+    eventually(lambda: "copied" in staged.steps())
+
+
+@pytest.mark.parametrize("args, held", [
+    ([], True),
+    (["/dev/fake"], True),
+    (["/dev/fake", "--yes"], False),            # a script's: it wants the exit status
+    (["--plan", "plan.json"], False),
+])
+def test_only_a_run_somebody_started_moves_into_a_session(staged, tmp_path, args, held):
+    shim(tmp_path / "bin", "tmux", '[[ "$3" != has-session ]] || exit 1\nprintf "%s\\n" "$@" >"$T/tmux-args"')
+    (staged.dir / "go").touch()
+    terminal = staged.run(*args, PATH=f"{tmp_path / 'bin'}:/usr/bin:/bin")
+    asked = staged.dir / "tmux-args"
+    if held:
+        eventually(lambda: asked.exists() and str(staged.script) in asked.read_text())
+        said = asked.read_text().splitlines()
+        at = said.index("new-session")
+        assert said[said.index("-L") + 1] == procs.INSTALL_SESSION and "BOMBADIL_INSTALL_HELD=1" in said[at:]
+        assert said[said.index(str(staged.script)) + 1:] == args and not staged.steps()
+    else:
+        eventually(lambda: "copied" in staged.steps())
+        assert not asked.exists()
+    terminal.close()
 
 
 # -- the safe graphics entry of the installed system ----------------------------------------------------------------

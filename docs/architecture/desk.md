@@ -82,7 +82,7 @@ Plans and statuses stamped with another turn's id are dropped. A bar that connec
 
 With several tasks running ([several tasks](../design/several-tasks.md#screen)) the card follows the newest. `DeskState._running` keeps the turns that run, in the order they started. A newer turn takes the card even when it has nothing to draw, and when the followed turn ends and another still runs, the card goes on with the last of those to start and sends `desk get` for its plan. The line above the pill picks its task another way (a red or an amber step first), so `Esc stops` on the card can be about a different task from the one `Esc` stops.
 
-**`watching`.** One row per entry in the jobs table that the person has not removed. Every row has a `×`: a running job is stopped with `systemctl`, a finished row is dropped, and neither goes through the model.
+**`watching`.** One row per entry in the jobs table that the person has not removed. Every row has a `×`: a running job is stopped with `systemctl`, a finished row is dropped, and neither goes through the model. A job with an install running is not stopped: the pill says so and the row stays ([running](running.md#an-install-is-never-cut-off-halfway)).
 
 | Row | Looks like |
 |---|---|

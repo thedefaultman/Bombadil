@@ -38,6 +38,12 @@ PROTECTED_ARGS = ("--class=bombadil-browser", "--app-id=bombadil-terminal", "--a
 PACMAN_LOCK = Path("/var/lib/pacman/db.lck")
 SHELLS = ("sh", "bash", "dash", "zsh", "fish")
 PACMAN_LOG = Path("/var/log/pacman.log")
+# What changes the system and must run to its end: nothing that ends a program for the person ends one of these.
+INSTALLERS = frozenset({"pacman", "pacstrap", "bombadil-install"})
+# The reason bombadil-install gives systemd-inhibit while it writes to the disk (`stay_awake`).
+INSTALL_REASON = "Bombadil is being installed"
+# The socket of the tmux session bombadil-install moves into when a person starts it (`held_session`).
+INSTALL_SESSION = "installer"
 
 
 @dataclass
@@ -113,6 +119,86 @@ def _downloads_only(p: Proc) -> bool:
 
 
 _RUNNING = "] [PACMAN] Running "
+
+
+def installer(p: Proc) -> bool:
+    """Is this pacman, or what installs the system? A script shows as its interpreter with its path as an argument."""
+    names = {os.path.basename(a) for a in p.cmdline.split("\0")[:3]}
+    return p.comm == "pacman" or bool(names & INSTALLERS)
+
+
+def in_units(table: dict[int, Proc], *units: str) -> set[int]:
+    """The processes of these systemd units (services and scopes), by their cgroups."""
+    names, out = set(units), set()
+    for pid in table:
+        try:
+            path = (PROC / str(pid) / "cgroup").read_text()
+        except OSError:
+            continue
+        if names & set(path.strip().split("/")):
+            out.add(pid)
+    return out
+
+
+def has_install(pids, table: dict[int, Proc]) -> bool:
+    """Is an install among these processes? (For what runs under one of them, give `descendants` too.)"""
+    return any(installer(table[pid]) for pid in pids if pid in table)
+
+
+def units_installing(*units: str) -> bool:
+    """Is an install running in any of these units? Stopping one would end it halfway."""
+    table = all_procs()
+    return any(runs_install(table[pid]) for pid in in_units(table, *units) if pid in table)
+
+
+def _program(p: Proc) -> str:
+    """The name of what this process runs, past `sudo`, `env` and a shell that runs it."""
+    argv = [a for a in p.cmdline.split("\0") if a]
+    while argv and os.path.basename(argv[0]) in ("sudo", "env", *SHELLS):
+        argv = argv[1:]
+        while argv and argv[0].startswith("-"):
+            argv = argv[1:]
+    return os.path.basename(argv[0]) if argv else ""
+
+
+def runs_install(p: Proc) -> bool:
+    """Is this an install itself, and not a program that only names one (`man pacman`, `nano bombadil-install`)?"""
+    return p.comm == "pacman" or _program(p) in INSTALLERS
+
+
+def _runs_bombadil_install(p: Proc) -> bool:
+    """Is this bombadil-install itself, and not a program that only names it (`less bombadil-install`)?"""
+    return _program(p) == "bombadil-install"
+
+
+def system_installers(table: dict[int, Proc]) -> list[Proc]:
+    """The processes that are bombadil-install: the script, the sudo above it and the shells it starts of itself."""
+    return [p for p in table.values() if _runs_bombadil_install(p)]
+
+
+def in_install_session(pids, table: dict[int, Proc]) -> bool:
+    """Is one of these inside bombadil-install's own tmux session? Closing its window leaves it running there, and
+    `sudo bombadil-install` brings it back."""
+    for pid in pids:
+        seen = set()
+        while pid in table and pid not in seen:
+            seen.add(pid)
+            argv = table[pid].cmdline.split("\0")
+            if os.path.basename(argv[0]) == "tmux" and any(
+                    argv[i:i + 2] == ["-L", INSTALL_SESSION] for i in range(len(argv))):
+                return True
+            pid = table[pid].ppid
+    return False
+
+
+def installer_is_writing(table: dict[int, Proc] | None = None) -> bool:
+    """Is bombadil-install writing to the disk now? It holds sleep and shutdown off from just before its first write
+    to the end of its clean-up (`stay_awake`), so asking who holds that is asking whether it can still be called off."""
+    for p in (all_procs() if table is None else table).values():
+        argv = p.cmdline.split("\0")
+        if f"--why={INSTALL_REASON}" in argv and "systemd-inhibit" in {os.path.basename(a) for a in argv[:2]}:
+            return True
+    return False
 
 
 def _runs_since(path: Path, since: float) -> list[str]:
@@ -272,10 +358,11 @@ def _protected(pid: int, procs: dict[int, Proc], memo: dict[int, bool]) -> bool:
 
 class Stopper:
     def __init__(self, sudo=("sudo", "-n"), grace: float = 3.0, runner=subprocess.run,
-                 pacman_grace: float = 900.0):
+                 pacman_grace: float = 900.0, install_grace: float = 3600.0):
         self.sudo = list(sudo)
         self.grace = grace
         self.pacman_grace = pacman_grace   # how long a package may take to finish after Stop
+        self.install_grace = install_grace   # and bombadil-install, which copies a system to a disk or a stick
         self._run = runner
 
     def members(self, root: int, cg: Path | None = None, pgid: int | None = None,
@@ -364,9 +451,28 @@ class Stopper:
         return {pid: p for pid, p in members.items() if p.comm == "pacman" and not _zombie(pid) and installing([p])}
 
     def _spared(self, members: dict[int, Proc]) -> set[int]:
-        """An installing pacman, what it started and the sudo above it: Stop never signals these."""
+        """An installing pacman or bombadil-install, what it started and the sudo above it: Stop never signals
+        these."""
         top, hooks = self._pacman_tree(members, self._installers(members))
-        return set(top) | set(hooks)
+        return set(top) | set(hooks) | set(self._system_install(members))
+
+    @staticmethod
+    def _system_install(members: dict[int, Proc]) -> dict[int, Proc]:
+        """The turn's own bombadil-install while it writes to the disk: its script, what it started and the sudo
+        above it. Empty before it has written anything, when it stops like anything else."""
+        own = {p.pid: p for p in system_installers(members) if not _zombie(p.pid)}
+        if not own or not installer_is_writing():
+            return {}
+        table = all_procs()
+        tree = dict(own)
+        for p in own.values():
+            for pid in descendants(p.pid, table):
+                tree[pid] = members.get(pid) or table[pid]
+            parent = members.get(p.ppid)
+            while parent is not None and parent.comm == "sudo":
+                tree[parent.pid] = parent
+                parent = members.get(parent.ppid)
+        return tree
 
     @staticmethod
     def _shells_above(members: dict[int, Proc], pacman: dict[int, Proc]) -> dict[int, Proc]:
@@ -380,6 +486,33 @@ class Stopper:
                     out[parent.pid] = parent
                 parent = members.get(parent.ppid)
         return out
+
+    def _finish_system_install(self, root: int, cg: Path | None, seen: dict[int, Proc], tree: dict[int, Proc],
+                               notify) -> float:
+        """Let the turn's bombadil-install run to its end, holding still the shells that would run the next command
+        of their line. Nothing else is frozen or signalled: whoever reads its output must go on reading it, or the
+        script ends on its next line. Returns how long it waited."""
+        held = {}
+        for p in tree.values():
+            parent = seen.get(p.ppid)
+            while parent is not None:
+                if parent.pid not in tree and parent.comm in SHELLS and not _reads_a_pipe(parent.pid):
+                    held[parent.pid] = parent
+                parent = seen.get(parent.ppid)
+        self._signal(held, signal.SIGSTOP)
+        t0 = time.monotonic()
+        try:
+            if notify is not None:
+                notify("Finishing the install first")
+            while busy := self._system_install(self.members(root, cg, root, roots=seen)):
+                left = t0 + self.install_grace - time.monotonic()
+                if left <= 0:
+                    break
+                self._wait(busy, min(left, 1.0))
+        finally:
+            # Killed, not interrupted: bash ignores a SIGINT once the command it waited for has ended well.
+            self._signal(held, signal.SIGKILL)
+        return time.monotonic() - t0
 
     def _wait_install(self, root: int, cg: Path | None, seen: dict[int, Proc], seconds: float) -> dict[int, Proc]:
         """Wait until no pacman of the turn is changing the system, the next one of a chain of them too. Returns the
@@ -400,6 +533,13 @@ class Stopper:
         cg = cgroup_of(root) or scope_cgroup(unit, self._run)
         first = self.members(root, cg, root)
         out = {"interrupted": 0, "terminated": 0, "killed": 0, "waited": 0.0}
+        if tree := self._system_install(first):
+            out["waited"] = round(self._finish_system_install(root, cg, first, tree, notify), 1)
+            first = self.members(root, cg, root, roots=first)
+            # Still writing after all that time: it is left as it is, and nothing below is done to it (its own
+            # pacman, in the new system, writes a log that says nothing to `installing`).
+            left_alone = self._system_install(first)
+            first = {pid: p for pid, p in first.items() if pid not in left_alone}
         pacman, hooks = self._pacman_tree(first)
         busy = {}   # pacman still running after its long grace: left alone for good
         interrupted: set[int] = set()
@@ -412,7 +552,7 @@ class Stopper:
                     notify("Finishing the install first")
                 t0 = time.monotonic()
                 busy = self._wait_install(root, cg, first, self.pacman_grace)
-                out["waited"] = round(time.monotonic() - t0, 1)
+                out["waited"] = round(out["waited"] + time.monotonic() - t0, 1)
             finally:
                 # Killed, not interrupted: bash ignores a SIGINT once the command it waited for has ended well,
                 # and would go on to the next one of its line.
@@ -426,7 +566,7 @@ class Stopper:
                 t0 = time.monotonic()
                 self._signal(pacman, signal.SIGINT, relayed=True)
                 busy = self._wait({pid: p for pid, p in pacman.items() if p.comm == "pacman"}, self.pacman_grace)
-                out["waited"] = round(time.monotonic() - t0, 1)
+                out["waited"] = round(out["waited"] + time.monotonic() - t0, 1)
             finally:
                 # The rest gets its SIGINT before it runs again.
                 self._signal(frozen, signal.SIGINT, relayed=True)

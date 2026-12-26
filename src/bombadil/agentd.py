@@ -1480,7 +1480,7 @@ class AgentD:
         elif t == "details":
             self._background(self.details(msg.get("turn")))
         elif t == "close_details":
-            self._background(asyncio.to_thread(self.launcher.close_details))
+            self._background(self._close_details())
         elif t == "open":
             if msg.get("kind") != "url" or await self._may_open(writer):
                 self._background(self.open_thing(msg.get("kind"), msg.get("value")))
@@ -3679,6 +3679,12 @@ class AgentD:
             await self.event("local", turn=None, action=action.kind, phase="done", ok=False,
                              text=update_turn.INSTALLING)
             return
+        if action.kind in ("undo", "redo", "restart", "shutdown") and \
+                await asyncio.to_thread(procs.installer_is_writing):
+            # A restart would end the installer halfway, and undo would have to stop a task that may be running it.
+            await self.event("local", turn=None, action=action.kind, phase="done", ok=False,
+                             text=launcher.STILL_INSTALLING)
+            return
         if action.kind == "redo" and self._anything_runs():
             # "redo" takes an undo back; it never ends the turn that is running to do it.
             these = "the running tasks end" if len(self._live()) > 1 else "this turn ends"
@@ -4067,6 +4073,13 @@ class AgentD:
                     break
         if found is not None and not self._anything_runs() and self._closed_turn == turn:
             await self._show(found, turn)
+
+    async def _close_details(self):
+        """Esc in the pill: the drawer goes away. An installer in it runs on behind, and the line says where it is."""
+        await asyncio.to_thread(self.launcher.close_details)
+        if self.launcher.kept_install:
+            await self.event("local", turn=None, action="install", phase="done", ok=True,
+                             text=launcher.INSTALL_GOES_ON)
 
     async def details(self, turn):
         path = self.turn_logs.get(turn) if turn is not None else watch.last_turn_file()

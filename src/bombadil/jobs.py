@@ -31,7 +31,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import paths
+from . import paths, procs
 
 KINDS = ("job", "watch", "timer")
 STATES = ("running", "done", "failed")
@@ -554,12 +554,15 @@ class Jobs:
     def stop(self, job_id) -> dict | None:
         """Stop a job (`systemctl --user stop` on its unit, and on a timer's own unit too) and drop it
         at once, with its output. Returns its record, or None when there is no such job. Raises
-        JobError when systemd would not stop it, and then the job stays."""
+        JobError when systemd would not stop it, or an install runs in it, and then the job stays."""
         with self._lock:
             rec = self._known(job_id)
             if rec is None:
                 return None
             if rec["state"] == "running":
+                if procs.units_installing(f"{_unit(rec['kind'], rec['id'])}.service"):
+                    raise JobError(f"{rec['title']} has an install running, so I have not stopped it: "
+                                   "that would leave it half done.")
                 units = [_unit(rec["kind"], rec["id"])] + ([f"{_unit(rec['kind'], rec['id'])}.timer"]
                                                            if rec["kind"] == "timer" else [])
                 try:

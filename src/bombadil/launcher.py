@@ -50,6 +50,7 @@ from . import (
     models,
     notes,
     paths,
+    procs,
     recovery,
     remote,
     running,
@@ -330,6 +331,12 @@ read -r _
 """
 
 DETAILS_CLASS = "bombadil-details"
+# How the word "install" runs the installer in the drawer: a drawer started with this is the installer's, and is not
+# closed while it runs (close_details).
+INSTALL_ARGV = ["sudo", "bombadil-install"]
+# Said when the drawer is put away over an install, and when a word would end one (agentd).
+INSTALL_GOES_ON = "The installer is still open. Type install to see it again."
+STILL_INSTALLING = "Bombadil is still being installed. Try this when it has finished."
 # The widget's name. Not a command table entry: an app of the person's own called Noticed must win, and the
 # loop service (not the launcher) does what it says.
 NOTICED = "noticed"
@@ -371,6 +378,23 @@ CLOSING = ("terminals", "window")      # the action kinds above
 def _live() -> bool:
     """True on the USB stick, false on an installed computer."""
     return Path("/run/archiso").exists()
+
+
+def _drawers(table: dict) -> list[int]:
+    """The drawer's terminals that run now."""
+    return [p.pid for p in table.values() if f"--app-id={DETAILS_CLASS}" in p.cmdline.split("\0")]
+
+
+def _installer_drawers(drawers: list[int], table: dict) -> set[int]:
+    """Those of the drawers that are the installer's: started for it (the script may not have begun yet), or with
+    bombadil-install running in them."""
+    out = set()
+    for pid in drawers:
+        argv = [a for a in table[pid].cmdline.split("\0") if a]
+        under = {c: table[c] for c in procs.descendants(pid, table) if c in table}
+        if argv[-len(INSTALL_ARGV):] == INSTALL_ARGV or procs.system_installers(under):
+            out.add(pid)
+    return out
 
 
 def normalize(text: str, keep_case: bool = False) -> str:
@@ -1083,6 +1107,7 @@ class Launcher:
         self._run = runner
         self._spawn = spawn
         self._drawer: list[str] | None = None   # what the details drawer shows, as its argv
+        self.kept_install = False     # the last close_details put the drawer away over an install
 
     # -- words for the line while it works --
 
@@ -1943,7 +1968,7 @@ class Launcher:
         if toggle and shows == self._drawer and self._drawer_open():
             self.close_details()
             return "hidden"
-        self.close_details()
+        self.close_details(hide=False)     # one is about to take its place
         # The viewers (watch, view, history, and a job's output: jobs.why) go away at any key, so a right-click must not
         # paste into them.
         viewer = argv and (Path(argv[0]).name == "bombadil" or argv[:2] == ["bash", "-c"])
@@ -1989,16 +2014,52 @@ class Launcher:
         return True
 
     def _drawer_open(self) -> bool:
+        """Is there a viewer in the drawer? (An installer put away behind it is not one: Details opens, not closes.)"""
         r = self._run(["pgrep", "-f", "--", f"--app-id={DETAILS_CLASS}"], capture_output=True, check=False)
-        return getattr(r, "returncode", 1) == 0
+        if getattr(r, "returncode", 1) != 0:
+            return False
+        table = procs.all_procs()
+        drawers = _drawers(table)
+        return not drawers or len(_installer_drawers(drawers, table)) < len(drawers)
 
-    def close_details(self) -> bool:
+    def close_details(self, hide: bool = True) -> bool:
         """Put the drawer away (Esc in the pill, a second click on Details). Hyprland hides a
-        special workspace when its last window closes."""
+        special workspace when its last window closes.
+
+        The installer's drawer (the word "install" on the USB stick) is not closed, since that would end the
+        install halfway: it runs on, and with `hide` the drawer is slid away over it. True when something was
+        closed or put away."""
         self._drawer = None
-        # "--" first: the pattern itself starts with dashes.
-        r = self._run(["pkill", "-f", "--", f"--app-id={DETAILS_CLASS}"], capture_output=True, check=False)
-        return getattr(r, "returncode", 1) == 0
+        self.kept_install = False
+        table = procs.all_procs()
+        drawers = _drawers(table)
+        held = _installer_drawers(drawers, table)
+        if not held:
+            # "--" first: the pattern itself starts with dashes.
+            r = self._run(["pkill", "-f", "--", f"--app-id={DETAILS_CLASS}"], capture_output=True, check=False)
+            return getattr(r, "returncode", 1) == 0
+        others = [str(pid) for pid in drawers if pid not in held]
+        if others:
+            self._run(["kill", *others], capture_output=True, check=False)
+        if hide:
+            self.kept_install = self._hide_drawer()
+        return bool(others) or self.kept_install
+
+    def _hide_drawer(self) -> bool:
+        """Slide the drawer away without closing what is in it. True when it was on the screen."""
+        if not self.hypr.available:
+            return False
+        try:
+            for m in json.loads(self.hypr.request("j/monitors")):
+                if (m.get("specialWorkspace") or {}).get("name") != "special:details":
+                    continue
+                if not m.get("focused", True):      # toggle_special acts on the focused monitor
+                    self.hypr.dispatch(f'hl.dsp.focus({{ monitor = "{m.get("name", "")}" }})')
+                self.hypr.dispatch('hl.dsp.workspace.toggle_special("details")')
+                return True
+        except (OSError, RuntimeError, ValueError):
+            pass
+        return False
 
     # -- what a box in a picture names --
 
@@ -2108,11 +2169,26 @@ class Launcher:
         return True, "Opened the password." + (f" {DISK_PASSWORD}" if _disk_locked() else "")
 
     def _install(self, _a: Action) -> tuple[bool, str]:
-        """On the USB stick: the installer, in the terminal drawer, asking its own questions."""
+        """On the USB stick: the installer, in the terminal drawer, asking its own questions. One at a time: a
+        second one would work on the same disk, so the word brings back the one that runs. That one may have no
+        window any more (it was closed): `sudo bombadil-install` shows it again from its own session."""
         if not _live():
             return False, "Bombadil is already installed on this computer."
-        self.details(["sudo", "bombadil-install"])
-        return True, "Opened the installer."
+        table = procs.all_procs()
+        held = _installer_drawers(_drawers(table), table)
+        if held:
+            if self.hypr.available:
+                try:
+                    self.hypr.dispatch(f'hl.dsp.focus({{ window = "pid:{min(held)}" }})')   # it shows the drawer
+                except (OSError, RuntimeError, ValueError):
+                    return False, "The installer is already running, and I could not bring it up."
+            return True, "The installer is already open."
+        running = {p.pid for p in procs.system_installers(table)}
+        closed = procs.in_install_session(running, table)
+        if running and not closed:
+            return False, "An install is already running, so I have not started another."
+        self.details(list(INSTALL_ARGV))
+        return True, "Opened the installer again." if closed else "Opened the installer."
 
     def _remote(self, _a: Action) -> tuple[bool, str]:
         """Remote control: a Claude Code session on this computer that claude.ai/code steers (bombadil remote)."""

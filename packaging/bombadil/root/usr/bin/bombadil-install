@@ -17,6 +17,8 @@
 #         @log (/var/log) and @pkg (/var/cache/pacman/pkg) beside @ because undo swaps @ for a snapshot.
 #       Inside @home, nested subvolumes for what a restore point of the home folder must skip.
 #
+# Closing the terminal of a run that asks before it writes does not stop it: run it again to see it (held_session).
+#
 # Sourced by the tests, which call the functions; run directly it does the install.
 set -euo pipefail
 
@@ -59,13 +61,15 @@ die()  { printf 'Error: %s\n' "$*" >&2; exit 1; }
 usage() { sed -n '2,11p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 # While the install runs the computer does not sleep: not by itself, not because the lid was closed, and not because the
-# power button was pressed (held down for long enough it still cuts the power, which is the firmware's doing).
+# power button was pressed (held down for long enough it still cuts the power, which is the firmware's doing). Nor does
+# it restart or power off: `systemctl reboot` is refused, to the agent's sudo too, and agentd reads the reason given here
+# to know that the disk is being written (procs.INSTALL_REASON, so change the two together).
 # systemd-inhibit holds that for as long as the command it was given runs: here a cat at the other end of a pipe from
 # this script, so it also ends when the script is killed. (Running the whole script under systemd-inhibit would be shorter, but it
 # closes every file descriptor past the first three, and the password comes on one.) Without it the install goes on.
 stay_awake() {
   command -v systemd-inhibit >/dev/null || return 0
-  local what=sleep:idle:handle-lid-switch:handle-power-key:handle-suspend-key
+  local what=sleep:idle:handle-lid-switch:handle-power-key:handle-suspend-key:shutdown
   exec {awake_fd}> >(exec systemd-inhibit --what="$what" --mode=block --who=Bombadil \
     --why="Bombadil is being installed" cat >/dev/null 2>&1)
   awake_pid=$!
@@ -79,6 +83,51 @@ may_sleep() {
 }
 
 # -- arguments, plan, password ------------------------------------------------------------------
+
+# A run a person started sits in a tmux session of its own, which stays when its window goes: Super+Q, Alt+F4 or a
+# crashed terminal only detaches, and bombadil-install run again brings it back. Without it, closing the window hangs
+# the install up half done. A run with --yes, --plan or --password-fd is a script's: it keeps this terminal, with its
+# exit status and its descriptors.
+held_session() {  # held_session ARGS...: moves this run into the session, or returns when it cannot
+  [[ -z "${BOMBADIL_INSTALL_HELD:-}" && -t 0 && -t 1 && "${TERM:-dumb}" != dumb ]] || return 0
+  command -v tmux >/dev/null || return 0
+  # tmux gives up on a terminal it has no description of, and nothing would be asked at all.
+  ! command -v infocmp >/dev/null || infocmp "$TERM" >/dev/null 2>&1 || return 0
+  local a
+  for a; do
+    case "$a" in --yes|--plan|--password-fd|-h|--help) return 0 ;; esac
+  done
+  # One install at a time: the session that is open is shown, and it cannot take what this run was given.
+  if (($#)) && tmux -L installer has-session -t =install 2>/dev/null; then
+    read -r -p "An install is already open, so what you gave after bombadil-install was not used. Press Enter to see it. " _ || true
+  fi
+  # No status line and no prefix key, so it looks and types as the terminal did; its lines stay in foot's scrollback.
+  exec tmux -u -L installer -f /dev/null \
+    set -g status off \; set -g prefix None \; set -g prefix2 None \; set -g history-limit 50000 \; \
+    set -ga terminal-overrides ',*:smcup@:rmcup@' \; \
+    new-session -A -s install env BOMBADIL_INSTALL_HELD=1 bash "$(readlink -f "${BASH_SOURCE[0]}")" "$@"
+}
+
+# The session ends with this script, and what it said would go with it: wait to be read. The guided run's last
+# question, to restart, has waited already.
+held_end() {
+  local rc=$?
+  (( rc == 0 && guided_run )) || read -r -p "Press Enter to close this. " _ || true
+}
+
+# Is the keyboard with this run? stty from any other (`timeout`, `&`) would stop the run where it stands (SIGTTOU).
+keyboard_is_ours() {
+  [[ -t 0 ]] || return 1
+  local me=$BASHPID stat pgrp foreground
+  stat=$(<"/proc/$me/stat")
+  read -r _ _ pgrp _ _ foreground _ <<<"${stat##*) }"
+  [[ "$pgrp" == "$foreground" ]]
+}
+
+# From the first write to the end, Ctrl+C, Ctrl+Z and Ctrl+\ do nothing. The terminal stops sending the signals:
+# ignoring them here would not be enough, since pacman takes them itself.
+hold_keys() { ! keyboard_is_ours || stty -isig 2>/dev/null || true; }
+give_keys() { ! keyboard_is_ours || stty isig 2>/dev/null || true; }
 
 parse_args() {
   plan_file=""; disk_arg=""; mode_arg=""; yes=0; pw_fd=""
@@ -1076,6 +1125,7 @@ cleanup() {
   [[ "${opened_luks:-0}" == 1 ]] && (( ! leave )) && cryptsetup close root
   rm -rf "$work/root.key" "$work/hooks"
   may_sleep
+  give_keys
   if (( rc != 0 )); then
     case "$phase:$mode" in
       checking:*) say "The install stopped before anything on the disk was changed." ;;
@@ -1143,6 +1193,7 @@ ask_new_password() {
 guided() {
   local lines count pick n path _offered bombadil encrypted what zone default_zone zone_source host model seed answer enc why
   say "Bombadil installer"
+  [[ -z "${BOMBADIL_INSTALL_HELD:-}" ]] || say "Ctrl+C gives up. Closing this window only hides the installer."
   say ""
   say "These are the disks in this computer:"
   lines=$(PYTHONPATH="$SRC_LIB" python3 -m bombadil.installplan --disks --stick "$(stick_disk)") || die "could not look at the disks"
@@ -1252,6 +1303,9 @@ run() {
   phase=checking; mode=${mode:-fresh}
   trap cleanup EXIT
   stay_awake
+  hold_keys
+  [[ -z "${BOMBADIL_INSTALL_HELD:-}" ]] ||
+    say "From here the install runs to the end. Closing this window does not stop it: run install again to see it."
   mkdir -p "$work"
   opened_luks=0; old=""; recovery=""; stick_brought=(); drivers_added=(); made_log=0; made_pkg=0; resume=0
   if [[ "$mode" == refresh ]]; then
@@ -1302,6 +1356,9 @@ carry_notes() {
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  held_session "$@"
+  # A trap, not a line at the end: `set -e` leaves at once when the run fails, which is when there is most to read.
+  [[ -z "${BOMBADIL_INSTALL_HELD:-}" ]] || trap held_end EXIT
   mkdir -p "$(dirname "$LOG")"
   # With nothing to go on and a person at the keyboard, ask. (Decided here: inside the pipe below nothing is a terminal.)
   if (($# == 0)) && [[ -t 0 && -t 1 ]]; then guided_run=1; exec 3>&1; fi

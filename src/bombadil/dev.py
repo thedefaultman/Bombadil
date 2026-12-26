@@ -344,6 +344,9 @@ class Dev:
                     s.state, s.since, s.unseen = "ended", self.clock(), False
                     self._changed()
                     return True, f"Ended {s.title}."
+                if s.unit and procs.units_installing(f"{s.unit}.scope"):
+                    return False, (f"{s.title} has an install running, so I have not ended it: that would "
+                                   "leave it half done.")
                 s.state, s.alive, s.since, s.unseen = "ended", False, self.clock(), False
                 self._changed()
             self._kill(s)

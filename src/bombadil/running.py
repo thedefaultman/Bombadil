@@ -47,8 +47,6 @@ _CALL = re.compile(r"^chrome-.*-Default$")
 _ADDRESS = re.compile(r"^0x[0-9a-fA-F]+$")
 _PLAIN_ARG = re.compile(r"^[\w./:@-]{1,32}$")
 _SECRETISH = re.compile(r"token|key|pass|secret|auth|cred", re.IGNORECASE)
-# What changes the system and must run to its end: the window it runs in is never closed, nor is it stopped.
-_INSTALLERS = frozenset({"pacman", "pacstrap", "bombadil-install"})
 # What holds other people's work inside it: a terminal multiplexer, or a shell somebody types into. Never a row.
 _MULTIPLEXERS = ("tmux", "zellij", "screen", "SCREEN")
 # Helpers that a program starts for itself; stopping them only breaks what still uses them.
@@ -151,15 +149,9 @@ def _interactive_shell(p: procs.Proc) -> bool:
     return all(a in _SHELL_ARGS for a in p.cmdline.split("\0")[1:] if a)
 
 
-def installer(p: procs.Proc) -> bool:
-    """Is this pacman, or what installs the system? A script shows as its interpreter with its path as an argument."""
-    names = {os.path.basename(a) for a in p.cmdline.split("\0")[:3]}
-    return p.comm == "pacman" or bool(names & _INSTALLERS)
-
-
 def installing(window_pid: int, table: dict[int, procs.Proc]) -> bool:
     """Is an install running in this window?"""
-    return any(installer(table[c]) for c in procs.descendants(window_pid, table) | {window_pid} if c in table)
+    return procs.has_install(procs.descendants(window_pid, table) | {window_pid}, table)
 
 
 def inside(window_pid: int, cls: str, table: dict[int, procs.Proc]) -> tuple[str, str, int]:
@@ -405,7 +397,7 @@ class Running:
             if not unit or not (unit.startswith("app-") or props.get("FragmentPath", "").startswith(own)):
                 continue
             main = props.get("MainPID", "0")
-            mine = _in_units(table, unit)
+            mine = procs.in_units(table, unit)
             if main.isdigit() and int(main):
                 mine |= {int(main)} | procs.descendants(int(main), table)
             if mine & around or any(_is_work(table[p]) for p in mine if p in table):
@@ -582,7 +574,7 @@ class Running:
     def stop(self, item: Item) -> Outcome:
         try:
             table = procs.all_procs()
-            if any(installer(table[p]) for p in self._under(item, table) if p in table):
+            if procs.has_install(self._under(item, table), table):
                 return _part_of_an_install(item)
             return getattr(self, f"_stop_{item.kind}")(item)
         except jobs_mod.JobError as e:
@@ -594,12 +586,12 @@ class Running:
         """The processes that stopping this row would end. A job, a timer, a coding session and a service end with
         their whole cgroup; an app and remote control with what they started. (A leftover looks for itself.)"""
         if item.kind == "job":
-            return _in_units(table, *(f"{jobs_mod._unit(kind, item.ref)}.service" for kind in ("job", "timer")))
+            return procs.in_units(table, *(f"{jobs_mod._unit(kind, item.ref)}.service" for kind in ("job", "timer")))
         if item.kind == "session":
             session = self.dev.sessions.get(item.ref) if self.dev is not None else None
-            return _in_units(table, f"{session.unit}.scope") if session is not None and session.unit else set()
+            return procs.in_units(table, f"{session.unit}.scope") if session is not None and session.unit else set()
         if item.kind == "unit":
-            return _in_units(table, item.ref)
+            return procs.in_units(table, item.ref)
         if item.kind == "app":
             return _with_children(self._apps_running().get(item.ref, []), table)
         if item.kind == "remote":
@@ -630,7 +622,7 @@ class Running:
     def _stop_unit(self, item: Item) -> Outcome:
         # Looked at again: what runs in it may have changed since the card was drawn.
         table = procs.all_procs()
-        mine = _in_units(table, item.ref)
+        mine = procs.in_units(table, item.ref)
         windows = self.windows()
         if self._blind or mine & _around_windows(windows, table) or any(_is_work(table[p]) for p in mine):
             return _has_work_now(item)
@@ -777,7 +769,7 @@ def _protected(p: procs.Proc) -> bool:
     """A window the agent opened is the person's now (procs.PROTECTED_ARGS), an install is never touched, and helpers
     belong to whatever uses them."""
     args = p.cmdline.split("\0")
-    return p.comm in _HELPERS or installer(p) or any(a in procs.PROTECTED_ARGS for a in args)
+    return p.comm in _HELPERS or procs.installer(p) or any(a in procs.PROTECTED_ARGS for a in args)
 
 
 def _ancestors(pid: int, table: dict[int, procs.Proc]) -> set[int]:
@@ -801,7 +793,7 @@ def _around_installs(table: dict[int, procs.Proc]) -> set[int]:
     """An install, its hooks, and the sudo and shells above it: none of them is stopped (as in procs.Stopper)."""
     out: set[int] = set()
     for pid, p in table.items():
-        if installer(p):
+        if procs.installer(p):
             out |= {pid} | procs.descendants(pid, table) | _ancestors(pid, table)
     return out
 
@@ -814,19 +806,6 @@ def _is_work(p: procs.Proc) -> bool:
 def _holds_work(pid: int, table: dict[int, procs.Proc]) -> bool:
     """Is there, in or under this process, a multiplexer or a shell that somebody may type into?"""
     return any(_is_work(table[one]) for one in {pid} | procs.descendants(pid, table) if one in table)
-
-
-def _in_units(table: dict[int, procs.Proc], *units: str) -> set[int]:
-    """The processes of these systemd units (services and scopes), by their cgroups."""
-    names, out = set(units), set()
-    for pid in table:
-        try:
-            path = (procs.PROC / str(pid) / "cgroup").read_text()
-        except OSError:
-            continue
-        if names & set(path.strip().split("/")):
-            out.add(pid)
-    return out
 
 
 def _with_children(pids: list[int], table: dict[int, procs.Proc]) -> set[int]:

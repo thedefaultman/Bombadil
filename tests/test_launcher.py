@@ -418,6 +418,98 @@ def test_close_details_puts_the_drawer_away(home, monkeypatch):
     assert lx.details(["bombadil", "watch"], toggle=True) == "shown"   # nothing to toggle off now
 
 
+FOOT = ["foot", "--app-id=bombadil-details", "--title=Details"]
+
+
+def _drawers_running(tmp_path, monkeypatch, *processes):
+    """A made-up /proc: (pid, parent, argv) for each process."""
+    proc = tmp_path / "proc"
+    for pid, ppid, argv in processes:
+        d = proc / str(pid)
+        d.mkdir(parents=True)
+        fields = ["S", str(ppid), str(pid), "0", "0", "-1"] + ["0"] * 13 + ["100"]
+        (d / "stat").write_text(f"{pid} ({argv[0]}) " + " ".join(fields))
+        (d / "cmdline").write_bytes(b"\0".join(a.encode() for a in argv) + b"\0")
+        (d / "status").write_text("Uid:\t1000\t1000\t1000\t1000\n")
+    proc.mkdir(exist_ok=True)
+    monkeypatch.setattr(launcher.procs, "PROC", proc)
+
+
+INSTALLER = [(4000, 1, [*FOOT, "sudo", "bombadil-install"]), (4001, 4000, ["sudo", "bombadil-install"]),
+             (4002, 4001, ["bash", "/usr/bin/bombadil-install"])]
+
+
+class DetailsUp(FakeHypr):
+    """The details drawer is on the screen."""
+    def request(self, cmd):
+        assert cmd == "j/monitors"
+        return json.dumps([{"name": "DP-1", "focused": True, "specialWorkspace": {"name": "special:details"}}])
+
+
+def test_putting_the_drawer_away_never_closes_the_installer(home, monkeypatch, tmp_path):
+    h = DetailsUp()
+    lx, _, ran = _drawer(monkeypatch, h)
+    _drawers_running(tmp_path, monkeypatch, *INSTALLER, (5000, 1, [*FOOT, "bombadil", "history"]))
+    assert lx.close_details() is True
+    assert ran == [["kill", "5000"]] and lx.kept_install   # the other viewer goes, the installer's terminal stays
+    assert h.calls == [("dispatch", 'hl.dsp.workspace.toggle_special("details")')]
+    # Already put away: nothing is toggled back, and the line does not say it again.
+    h2 = FakeHypr()
+    lx, _, ran = _drawer(monkeypatch, h2)
+    assert lx.close_details() is True and ran == [["kill", "5000"]] and not lx.kept_install and h2.calls == []
+
+
+def test_the_installer_started_in_the_drawer_is_kept_before_the_script_has_begun(home, monkeypatch, tmp_path):
+    lx, _, ran = _drawer(monkeypatch, DetailsUp())
+    _drawers_running(tmp_path, monkeypatch, INSTALLER[0])     # only foot so far
+    lx.close_details()
+    assert ran == [] and lx.kept_install
+
+
+def test_another_drawer_opens_beside_the_installer_without_closing_it(home, monkeypatch, tmp_path):
+    lx, spawned, ran = _drawer(monkeypatch, MappingHypr(after=0))
+    _drawers_running(tmp_path, monkeypatch, *INSTALLER)
+    assert lx.details(["nmtui", "connect"]) == "shown"
+    assert ran == [] and spawned[-1][-2:] == ["nmtui", "connect"]
+    assert not lx.kept_install      # nothing was put away: the new one slides in over it
+
+
+def test_the_word_install_brings_back_the_installer_and_never_starts_two(home, monkeypatch, tmp_path):
+    monkeypatch.setattr(launcher, "_live", lambda: True)
+    h = DetailsUp()
+    lx, spawned, ran = _drawer(monkeypatch, h)
+    _drawers_running(tmp_path, monkeypatch, *INSTALLER)
+    assert lx.run(launcher.Action("install")) == (True, "The installer is already open.")
+    assert h.calls == [("dispatch", 'hl.dsp.focus({ window = "pid:4000" })')] and spawned == [] and ran == []
+
+
+def test_the_word_install_shows_an_installer_again_after_its_window_was_closed(home, monkeypatch, tmp_path):
+    monkeypatch.setattr(launcher, "_live", lambda: True)
+    lx, spawned, ran = _drawer(monkeypatch, MappingHypr(after=0))
+    server = (700, 1, ["tmux", "-u", "-L", "installer", "new-session", "-A", "-s", "install"])
+    _drawers_running(tmp_path, monkeypatch, server, (701, 700, ["bash", "/usr/bin/bombadil-install"]))
+    assert lx.run(launcher.Action("install")) == (True, "Opened the installer again.")
+    assert spawned[-1][-2:] == ["sudo", "bombadil-install"]     # which attaches to it
+    assert not any(argv[0] == "kill" for argv in ran)
+
+
+def test_the_word_install_starts_nothing_while_an_install_runs_elsewhere(home, monkeypatch, tmp_path):
+    monkeypatch.setattr(launcher, "_live", lambda: True)
+    lx, spawned, ran = _drawer(monkeypatch, DetailsUp())
+    _drawers_running(tmp_path, monkeypatch, (600, 1, ["bash", "/usr/bin/bombadil-install", "/dev/sda", "--yes"]))
+    ok, line = lx.run(launcher.Action("install"))
+    assert not ok and line == "An install is already running, so I have not started another."
+    assert spawned == [] and ran == []
+
+
+def test_the_word_install_opens_the_installer_when_none_runs(home, monkeypatch, tmp_path):
+    monkeypatch.setattr(launcher, "_live", lambda: True)
+    lx, spawned, _ = _drawer(monkeypatch, MappingHypr(after=0))
+    _drawers_running(tmp_path, monkeypatch, (600, 1, ["less", "/usr/bin/bombadil-install"]))
+    assert lx.run(launcher.Action("install")) == (True, "Opened the installer.")
+    assert spawned[-1][-2:] == ["sudo", "bombadil-install"]
+
+
 def test_a_drawer_closed_before_its_window_maps_is_not_shown_empty(home, monkeypatch):
     h = MappingHypr(after=10 ** 6)
     lx, _, _ = _drawer(monkeypatch, h, foot=Foot(4242, exited=-15))

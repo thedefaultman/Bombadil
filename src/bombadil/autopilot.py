@@ -549,7 +549,10 @@ class Autopilot:
                        None)
             if row is None:
                 return False, "That job has already ended."
-            await self._stop_job(row["id"])
+            try:
+                await self._stop_job(row["id"])
+            except JobError as e:       # it would not stop: an install runs in it, or systemd refused
+                return False, str(e)
             return True, f"Stopped {row['title']}."
         if verb == "run":
             try:
