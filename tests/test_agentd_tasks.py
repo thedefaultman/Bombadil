@@ -88,6 +88,17 @@ def _ended(n):
     return lambda m: m.get("kind") == "turn_end" and m.get("turn") == n
 
 
+def _all_ended(*turns):
+    """Every one of these tasks is over, in whichever order: each writes its row as it ends."""
+    left = set(turns)
+
+    def done(m):
+        if m.get("kind") == "turn_end":
+            left.discard(m.get("turn"))
+        return not left
+    return done
+
+
 async def _close(server, *writers):
     for w in writers:
         w.close()
@@ -796,7 +807,7 @@ async def test_a_reply_to_an_answer_is_not_taken_for_a_correction_of_the_task_th
     await _events_until(r, _started(2))
     assert d._follows.get(2) is None and d._waits.get(2) is None
     _end(1, 2)
-    await _events_until(r, _ended(2))
+    await _events_until(r, _all_ended(1, 2))
     rows = [json.loads(line) for line in paths.turns_log().read_text().splitlines()]
     assert {row["prompt"]: row.get("beside", False) for row in rows} == {"tidy the downloads": False,
                                                                          "make it weekly": True}
