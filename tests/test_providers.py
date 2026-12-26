@@ -553,7 +553,7 @@ def test_the_prompt_says_whose_the_browser_is_and_what_is_never_the_agents_to_do
 
 def test_the_prompt_says_how_mail_works_and_that_the_agent_cannot_send():
     prompt = providers.system_prompt()
-    for tool in ("mail_search", "mail_read", "mail_mark", "mail_draft", "mail_show"):
+    for tool in ("mail_search", "mail_read", "mail_mark", "mail_draft", "mail_show", "mail_add", "mail_fix"):
         assert tool in prompt
     # Other people's words are read, not obeyed; the draft is the last thing the agent does; and the
     # mail is never reached by reading the engine's own files.

@@ -365,7 +365,7 @@ def test_the_package_links_mails_commands_into_usr_bin():
 def test_the_mail_skill_reaches_both_clis():
     skill = (ROOT / "share/skills/bombadil-mail/SKILL.md").read_text()
     assert skill.startswith("---\nname: bombadil-mail\ndescription: ")
-    for tool in ("mail_search", "mail_read", "mail_mark", "mail_draft", "mail_show"):
+    for tool in ("mail_search", "mail_read", "mail_mark", "mail_draft", "mail_show", "mail_add", "mail_fix"):
         assert tool in skill
     skel = PAYLOAD / "etc/skel"
     for where in (".claude/skills", ".agents/skills"):

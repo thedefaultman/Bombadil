@@ -81,6 +81,8 @@ RECIPIENTS = ("to", "cc", "bcc")
 KINDS = ("reply", "reply_all", "forward")
 VIEWS = ("all", "needs_reply", "drafts")
 USABLE = ("ok", "syncing")
+SIGN_IN_PAGE = {"google", "microsoft"}     # these sign in on their own page; Thunderbird asks for the others
+ASKS_IN_THUNDERBIRD = "Its password is asked for in Thunderbird's window."
 KIND_NAMES = {"new": "New mail", "reply": "Reply", "reply_all": "Reply to all", "forward": "Forward"}
 _URL = re.compile(r"https://[^\s\x00-\x1f\x7f-\x9f]{3,2000}")
 # What is dropped from a stranger's words before they are drawn: control characters (but not a line break or a tab) and
@@ -365,6 +367,9 @@ class Backend(QObject):
     receiptChanged = Signal()
     quietChanged = Signal()
     setupChanged = Signal()
+    providerAsked = Signal()
+    accountAdded = Signal()           # an account was added
+    passwordWanted = Signal()         # one that was just set up asks for its password, in Thunderbird's window
     waitingChanged = Signal()
     showRequested = Signal()         # somebody asked for the window: slide it in
 
@@ -425,6 +430,9 @@ class Backend(QObject):
         self._staged = False
         self._adding = False
         self._add_error = ""
+        self._ask_provider = ""             # the address the person is asked "who handles it?" about
+        self._setup_left = False            # the setup screen was left while an add was still going
+        self._repairing: set[str] = set()   # accounts being set up again: one press at a time
         self._attach_error = ""
 
         self._expiry = QTimer(self)
@@ -530,13 +538,18 @@ class Backend(QObject):
 
     @Property(bool, notify=accountsChanged)
     def noAccount(self):
-        """Nothing to read yet: no account, or none that works and one still signing in."""
+        """Nothing to read yet, so the window is the way in: no account, or one signing in with nothing else to
+        show. An account that stopped working is in the column with its way out, and drafts and marks that are
+        kept stay in reach, so a sign-in that is asked for again does not cover them with a first-run screen."""
         if not self._ready or not self._connected:
             return False
         if not self._accounts:
             return True
-        return not any(a["state"] in USABLE for a in self._accounts) and any(
-            a["state"] == "signin" for a in self._accounts)
+        if any(a["state"] in USABLE or a["state"] == "error" for a in self._accounts):
+            return False
+        if self._counts["drafts"] or self._counts["needs_reply"]:
+            return False
+        return any(a["state"] == "signin" for a in self._accounts)
 
     @Property("QVariant", notify=accountsChanged)
     def signingIn(self):
@@ -730,6 +743,10 @@ class Backend(QObject):
     def addError(self):
         return self._add_error
 
+    @Property(str, notify=setupChanged)
+    def askProvider(self):
+        return self._ask_provider
+
     @Property(bool, notify=setupChanged)
     def staged(self):
         return self._staged
@@ -774,11 +791,15 @@ class Backend(QObject):
             usable = a["state"] in USABLE
             note = self._note_of(a)
             web = a.get("web") if a["state"] in ("blocked", "error") else None
-            rows.append({"id": f"acct:{a['id']}", "name": a["email"], "kind": "account",
+            rows.append({"id": f"acct:{a['id']}", "account": a["id"], "broken": a["state"] == "error",
+                         # its provider's page can be brought up again from here
+                         "signin": a["state"] == "signin" and a["provider"] in SIGN_IN_PAGE,
+                         "name": a["email"], "kind": "account",
                          "count": a["unread"] if usable else 0, "note": note, "state": a["state"],
                          "web": web if isinstance(web, dict) and safe_url(web.get("url")) else None,
                          # what the note asks for is done in Thunderbird's own window
-                         "engine": a["state"] == "signin" or (a["state"] == "syncing" and note != "")})
+                         "engine": a["state"] == "signin" or (a["state"] == "syncing" and note != "")
+                         or (a["state"] == "error" and a["provider"] not in SIGN_IN_PAGE)})
         rows.append({"id": "needs_reply", "name": "Needs a reply", "kind": "view",
                      "count": self._counts["needs_reply"], "note": "", "state": "ok", "web": None, "engine": False})
         rows.append({"id": "drafts", "name": "Drafts", "kind": "view", "count": self._counts["drafts"],
@@ -1361,27 +1382,82 @@ class Backend(QObject):
     # ---- accounts ---------------------------------------------------------------------------------------
 
     @Slot(str)
-    def addAccount(self, email: str) -> None:
+    @Slot(str, str)
+    def addAccount(self, email: str, provider: str = "") -> None:
         email = _line(email)
         if not email or self._adding:
             return
-        self._adding, self._add_error = True, ""
+        self._adding, self._add_error, self._ask_provider = True, "", ""
+        self._setup_left = False
         self.setupChanged.emit()
 
-        def done(_result, failure):
+        def done(result, failure):
             self._adding = False
+            password = self._wants_password(result)
             self._add_error = str(failure) if failure is not None else ""
+            if getattr(failure, "code", "") == "no_server":
+                self._ask_provider = email
+            elif failure is None:
+                signin = isinstance(result, dict) and result.get("state") == "signin"
+                self._say(f"Added {email}. " + ("Sign in to finish." if signin else
+                                                ASKS_IN_THUNDERBIRD if password else "Fetching your mail."))
+                self.accountAdded.emit()
+            if failure is not None and self._setup_left:
+                self._say(failure, "bad")   # nobody is looking at the panel any more
             self.setupChanged.emit()
+            # Only the panel this add was made from is closed, and after its field is usable again: a field
+            # that is enabled later takes the keyboard back, hidden or not.
+            if failure is None and password and not self._setup_left:
+                self.passwordWanted.emit()
             self._request("status", on=self._on_status)
 
-        self._request("add_account", on=done, slow=True, email=email)
+        self._request("add_account", on=done, slow=True, email=email, **({"provider": provider} if provider else {}))
+
+    @Slot(str)
+    def repairAccount(self, account_id: str) -> None:
+        """Set an account that does not work up again: looked up afresh, and its sign-in asked for once more."""
+        if not account_id or account_id in self._repairing:
+            return
+        self._repairing.add(account_id)
+        self._say("Setting it up again…")
+
+        def done(result, failure):
+            self._repairing.discard(account_id)
+            if getattr(failure, "code", "") == "no_server":
+                account = next((a for a in self._accounts if a["id"] == account_id), None)
+                self._say("")
+                self._add_error, self._ask_provider = str(failure), account["email"] if account else ""
+                self.setupChanged.emit()
+                self.providerAsked.emit()
+            elif failure is not None:
+                self._say(failure, "bad")
+            else:
+                signin = isinstance(result, dict) and result.get("state") == "signin"
+                self._say("Sign in to finish." if signin else
+                          ASKS_IN_THUNDERBIRD if self._wants_password(result) else "Set up again.")
+            self._request("status", on=self._on_status)
+
+        self._request("repair_account", on=done, slow=True, id=account_id)
+
+    @staticmethod
+    def _wants_password(result) -> bool:
+        return isinstance(result, dict) and result.get("state") == "syncing" and result.get("provider") not in SIGN_IN_PAGE
+
+    @Slot()
+    def forgetAsk(self) -> None:
+        """The setup screen is left: its question and what went wrong with it go with it."""
+        self._setup_left = True
+        if self._ask_provider or self._add_error:
+            self._ask_provider = self._add_error = ""
+            self.setupChanged.emit()
 
     @Slot(str)
     def removeAccount(self, account_id: str) -> None:
         def done(_result, failure):
             if failure is not None:
-                self._add_error = str(failure)
-                self.setupChanged.emit()
+                self._say(failure, "bad")   # seen wherever Remove was pressed, the side list included
+            elif self._view == f"acct:{account_id}":
+                self.setView("all")         # its view has nothing left to show
             self._request("status", on=self._on_status)
 
         self._request("remove_account", on=done, slow=True, id=account_id)

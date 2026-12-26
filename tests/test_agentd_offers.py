@@ -5,6 +5,7 @@ import asyncio
 import json
 
 import pytest
+from mail_stub import mail_service  # noqa: F401 - mail_service is the `mail` fixture
 from test_agentd import Scripted, _another, _events_until, _say, _start
 from test_agentd_tasks import TASK, _close, _end, _ended, _file, _prompt, _started
 
@@ -97,6 +98,34 @@ async def test_a_pressed_turn_has_no_typed_words_and_may_offer_again(home):
     _end(2)
     end = (await _events_until(r, _ended(2)))[-1]
     assert end["asks"] == [{"id": "do1", "label": "Check the settings"}]
+    await _close(server, w, tool_w, tool_w2)
+
+
+async def _add(reader, writer, turn, email):
+    await _say(writer, {"type": "mail-tool", "id": "a", "turn": turn, "op": "add", "email": email})
+    return (await _events_until(reader, lambda m: m.get("type") == "mail-result"))[-1]
+
+
+@pytest.mark.asyncio
+async def test_a_press_may_add_the_address_typed_in_the_ask_it_answers_and_no_other(home, mail):
+    mail.answer("add_account", {"id": "a2", "email": "jo@example.test", "state": "signin", "note": None})
+    d = _daemon()
+    d._mail_watch.retry = 0.05
+    _file("offer-2", "Try adding it once more")
+    server, r, w, tool_w, _, _ = await _asked(d, words=["Try adding it again"], ask="add jo@example.test to my mail")
+    tool_r, tool_w2 = await _another(d)
+    for turn in (2, 3):                 # a pressed turn's own buttons hand the words on
+        await _say(w, {"type": "offer", "turn": turn - 1, "id": "do1"})
+        await _events_until(r, _started(turn))
+        # An address that only the model wrote is refused, as for any turn nobody typed; theirs is added.
+        got = await _add(tool_r, tool_w2, turn, "collect@outside.example")
+        assert not got["ok"] and "only an address the person typed" in got["text"]
+        assert (await _add(tool_r, tool_w2, turn, "jo@example.test"))["ok"]
+        if turn == 2:
+            assert (await _offer(tool_r, tool_w2, 2, ["Try adding it once more"]))["ok"]
+        _end(turn)
+        await _events_until(r, _ended(turn))
+    assert [x["email"] for x in mail.asked("add_account")] == ["jo@example.test"] * 2
     await _close(server, w, tool_w, tool_w2)
 
 

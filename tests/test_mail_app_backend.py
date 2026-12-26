@@ -1376,6 +1376,108 @@ def test_a_sign_in_that_is_given_up_on_is_not_a_dead_end(lab, window):
     wait_until(lambda: b.signingIn is not None and b.signingIn["email"] == "other@workspace.example", 8.0, "the sign-in")
 
 
+def test_a_network_that_does_not_answer_adds_nothing_and_asks_who_handles_the_mail(lab, window):
+    lb = lab(samples=False)
+    b = window(lb)
+    added = []
+    b.accountAdded.connect(lambda: added.append(1))
+    b.addAccount("priya@silent.example")
+    wait_until(lambda: b.adding is False and b.askProvider, 8.0, "the question")
+    assert b.askProvider == "priya@silent.example" and "did not answer" in b.addError
+    assert b.accounts == [] and added == []
+    b.addAccount("priya@silent.example", "google")
+    wait_until(lambda: b.signingIn is not None, 8.0, "the sign-in")
+    assert b.signingIn["provider"] == "google" and b.askProvider == "" and b.addError == ""
+    assert added == [1] and b.quiet == "Added priya@silent.example. Sign in to finish."
+
+
+def test_an_account_that_does_not_work_is_broken_in_the_column_and_can_be_set_up_again(lab, window):
+    lb = lab(samples=False)
+    b = window(lb)
+    b.addAccount("someone@workspace.example")
+    wait_until(lambda: b.signingIn is not None, 8.0, "the sign-in")
+    acct = b.signingIn
+    seed = lb.process.seed_account
+
+    def reseed(account, provider):
+        seed(account, provider)
+        lb.engine.set_state(account["email"], "signin")     # a restarted Thunderbird starts the account over
+
+    lb.process.seed_account = reseed
+    lb.engine.set_state(acct["email"], "error", "The sign-in may not have worked.")
+    wait_until(lambda: b.accounts and b.accounts[0]["state"] == "error", 8.0, "the error")
+    row = next(r for r in b.sidebar if r["id"] == f"acct:{acct['id']}")
+    assert row["broken"] is True and row["account"] == acct["id"]
+    b.repairAccount(acct["id"])
+    wait_until(lambda: b.signingIn is not None, 8.0, "the sign-in again")
+    assert b.accounts[0]["state"] == "signin" and b.calls.ops("repair_account")
+    assert next(r for r in b.sidebar if r["id"] == f"acct:{acct['id']}")["broken"] is False
+
+
+def test_a_remove_that_is_refused_is_said_where_it_can_be_seen(lab, window):
+    lb = lab()
+    b = window(lb)
+    b.removeAccount("a99")
+    wait_until(lambda: b.quiet, 8.0, "the sentence")
+    assert b.quietTone == "bad" and len(b.accounts) == 3
+
+
+def test_removing_the_account_you_are_looking_at_goes_back_to_all_inboxes(lab, window):
+    lb = lab()
+    b = window(lb)
+    gone = b.accounts[1]["id"]
+    b.setView(f"acct:{gone}")
+    b.removeAccount(gone)
+    wait_until(lambda: len(b.accounts) == 2 and b.view == "all", 8.0, "the view to move")
+
+
+def test_a_sign_in_asked_for_again_does_not_cover_drafts_with_the_first_run_screen(lab, window):
+    lb = lab(samples=False)
+    b = window(lb)
+    b.addAccount("someone@workspace.example")
+    wait_until(lambda: b.signingIn is not None, 8.0, "the sign-in")
+    assert b.noAccount is True                                        # nothing to read yet: the way in
+    b._counts["drafts"] = 1                                           # (something kept, as after "Try again")
+    b.accountsChanged.emit()
+    assert b.noAccount is False
+
+
+def test_an_account_that_asks_for_a_password_says_where_and_shows_its_row(lab, window):
+    lb = lab()
+    b = window(lb)
+    wanted = []
+    b.passwordWanted.connect(lambda: wanted.append(1))
+    b.addAccount("maya@icloud.com")
+    wait_until(lambda: wanted, 8.0, "the password")
+    assert b.quiet == "Added maya@icloud.com. Its password is asked for in Thunderbird's window."
+    wait_until(lambda: any(a["email"] == "maya@icloud.com" for a in b.accounts), 8.0, "the row")
+    assert next(r for r in b.sidebar if r["name"] == "maya@icloud.com")["engine"] is True
+
+
+def test_trying_a_password_account_again_leaves_an_open_panel_alone(lab, window):
+    lb = lab()
+    b = window(lb)
+    wanted = []
+    b.addAccount("maya@icloud.com")
+    wait_until(lambda: any(a["email"] == "maya@icloud.com" for a in b.accounts), 8.0, "the row")
+    aid = next(a["id"] for a in b.accounts if a["email"] == "maya@icloud.com")
+    lb.engine.set_state("maya@icloud.com", "error", "The password was not accepted.")
+    wait_until(lambda: next(a for a in b.accounts if a["id"] == aid)["state"] == "error", 8.0, "the error")
+    b.passwordWanted.connect(lambda: wanted.append(1))
+    b.repairAccount(aid)
+    wait_until(lambda: b.calls.ops("repair_account") and "password" in b.quiet, 8.0, "the sentence")
+    assert wanted == []
+
+
+def test_an_add_that_fails_after_the_screen_was_left_is_still_said(lab, window):
+    lb = lab()
+    b = window(lb)
+    b.addAccount("priya@silent.example")
+    b.forgetAsk()                                                     # Back, while it is still looking
+    wait_until(lambda: b.adding is False and b.quiet, 8.0, "the sentence")
+    assert "did not answer" in b.quiet and b.quietTone == "bad"
+
+
 # ---- the limits of a line --------------------------------------------------------------------------------------
 
 def test_a_long_draft_in_another_script_goes_as_text_and_one_too_long_does_not_go_at_all(lab, window):

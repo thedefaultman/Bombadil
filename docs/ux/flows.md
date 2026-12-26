@@ -1420,6 +1420,7 @@ sequenceDiagram
 | `tmux` will not start the session | `Could not start it: <tmux's message>` | `src/bombadil/remote.py` (`start`) |
 | The folder given is not a folder | `<folder> is not a folder.` | `src/bombadil/remote.py` (`start`) |
 | It is slow to connect | After 25 s the starting line above, which is not a failure; `bombadil remote url` gives the link once it is up | `src/bombadil/remote.py` (`start`, `STARTING`, `url`) |
+| It lost its connection and is trying again | `Remote control lost its connection and is trying again. Check the Wi-Fi if it does not come back. `bombadil remote show` shows it.` The link from before is not offered until it is back | `src/bombadil/remote.py` (`RECONNECTING`, `LOST`) |
 | A sentence about a remote anything | `why is my remote desktop slow` is not a word: it goes to the agent | `src/bombadil/launcher.py` (`match`) |
 | A remote prompt on a computer with no restore points | It runs, and no restore point exists to undo it. The remote session has permission questions off | `bin/bombadil` (`snapshot`), `src/bombadil/remote.py` (`FOLDER_SETTINGS`) |
 

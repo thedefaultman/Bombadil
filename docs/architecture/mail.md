@@ -65,10 +65,36 @@ The pictures show the window on the fake engine, so every person and address in 
 
 ### Accounts
 
-1. The window's address card, or `bombadil mail add EMAIL`, sends `add_account`. `accounts.detect` finds the provider from a known domain, else the domain's MX record (a small standard-library DNS client), else a guess at `imap.<domain>`. Google and Microsoft are IMAP and SMTP with OAuth, iCloud is IMAP with an app-specific password, anything else is IMAP with a password.
+1. The window's address card, the agent's `mail_add` tool, or `bombadil mail add EMAIL`, sends `add_account`. `accounts.detect` finds the provider from a known domain, else the domain's MX record (a small standard-library DNS client), else a generic server at `imap.<domain>`. Google and Microsoft are IMAP and SMTP with OAuth, iCloud is IMAP with an app-specific password, anything else is IMAP with a password.
 2. The service stores the account in state `signin` (OAuth) or `syncing`, has `ThunderbirdProcess.seed_account` write it into the profile as Thunderbird's own setup would, and starts or restarts Thunderbird.
 3. The person finishes in Thunderbird's own window, which "Show Thunderbird's window" brings up (`engine_window` with `action: "stage"`) and "Done" puts away. An OAuth consent page opens in the system browser, which on the ISO is the browser panel (`packaging/bombadil/root/etc/xdg/mimeapps.list`); a password account gets Thunderbird's password prompt. Bombadil never sees the password or the token.
 4. After that the state is the add-on's reading of Thunderbird (`sync` events). `remove_account` deletes the account's marks, drafts and attachment copies and makes Thunderbird forget it: prefs, folder, caches and sign-in, unless another account uses the same sign-in.
+
+### Finding the server, and recovering
+
+An account is only ever made for a server that was found. A lookup that got no answer is not the same as a domain with no MX record, and mixing the two is how a Google Workspace address once became an account on an `imap.<domain>` that does not exist, which never asked for a sign-in.
+
+```mermaid
+flowchart TD
+    A[add_account or repair_account] --> B{provider said now?}
+    B -- Google, Microsoft<br/>or iCloud --> G[save it, seed Thunderbird,<br/>ask for the sign-in]
+    B -- another server --> F{imap.domain exists?}
+    B -- no --> K{already found,<br/>or said before?}
+    K -- yes --> G
+    K -- no --> C{MX lookup answered?}
+    C -- no --> D[refused: no_server<br/>nothing saved]
+    C -- yes --> E{Google or Microsoft?}
+    E -- yes --> G
+    E -- no --> F
+    F -- no --> D
+    F -- yes, or cannot be asked --> G
+    D -. the window asks who handles the mail .-> A
+```
+
+- The lookup (`accounts.mx_hosts`) asks the servers in `/etc/resolv.conf` in turn and goes round again, on the same sockets and waiting longer each time, for up to 8 seconds, so one lost packet or one slow resolver does not decide anything. A `SERVFAIL` or a network that is not up yet is asked again; only an answer that says there is no record counts as "no mail server named".
+- An account that does not work can always be set up again (`repair_account`: the window's "Try again", the agent's `mail_fix`, `bombadil mail fix`). Nothing is removed, so drafts and marks stay. While it is being set up, what Thunderbird still says about the old setup is ignored.
+- The service heals one case by itself: a generic account, not `ok`, whose `imap.<domain>` does not exist. It looks the domain up again (after start, when an account goes to `error`, every 10 minutes, and sooner after a look that got no answer: 15 seconds, then doubling), and when it finds Google or Microsoft it sets the account up and says so above the pill. This is what an account saved wrongly by an earlier version gets after an update.
+- A domain whose IMAP server has some other name still cannot be added: there is no field for server names.
 
 ### A send
 
@@ -93,7 +119,7 @@ sequenceDiagram
 1. A draft's `fingerprint` is the SHA-256 of its account, kind, what it answers, recipients, subject, body and each attachment's name, size and hash. An edit changes it and clears the "shown" mark.
 2. The window reports `draft_shown` once its reply box has drawn that fingerprint. Send is enabled only while the draft on screen is the one the service last answered with, the service has been told it was drawn, someone is addressed, and the service and agentd are both there. `Backend.press` is the only place a press is made, and `SendBar.qml`'s click handler its only caller.
 3. agentd's `Outbox.press` refuses a sender it cannot name, a process that is gone, a process in an agent's scope (a turn's, a coding session's, or that of a job, a timer, a promise or a watcher: `procs.AGENT_SCOPES`) and, for a turn without a scope, one in the process tree of the newest turn that runs ([known gaps](#known-gaps)). It also turns away a second press of the same draft while the first runs, with code `busy` and the line "That is already being sent.". Each press leaves a row in `presses.jsonl` with no mail text. The performer for `mail` is called once, within 90 seconds, and its answer is final.
-4. The service refuses a draft that is discarded, sending, or `unknown` without `again`; one whose pressed, stored, shown or recomputed fingerprint differs; and one with no recipient, a gone account, a size over the provider's limit or no live engine. It reads each attachment copy again and checks its hash, so the bytes sent are the bytes checked.
+4. The service refuses a draft that is discarded, sending, or `unknown` without `again`; one whose pressed, stored, shown or recomputed fingerprint differs; and one with no recipient, a gone account, a size over the provider's limit or no live engine, and every press while Thunderbird is being restarted. A restart the service makes itself, after an account is set up or removed, waits for the sends that are on their way. It reads each attachment copy again and checks its hash, so the bytes sent are the bytes checked.
 5. `sending` is written to `mail.db` before the engine is asked. For a reply, a forward or a mail from an identity with a signature, the add-on opens a compose window, fills it, reads it back and sends only if it matches the request. A new mail from an identity with no signature goes through `messages.sendMessage`, which opens no window.
 6. A send that never answered, or whose link dropped after the request was written, is `unknown`. So is a draft the service finds `sending` when it starts, because it stopped or crashed after step 5: `store.lose_sends` turns it into `unknown` and the service writes a row to the press log (`src` `mail`, code `unknown_outcome`). The service says so ("Thunderbird did not say whether this went; look in Sent before pressing again.") and nothing retries it. Only the person's own second press, with `again: true` after ticking that they looked in Sent, can. Pressing twice sends once. At the service a second `send` for the same draft gets the first's answer. Through agentd, which is the window's only path, a second press while the first runs never reaches the service: it is refused with code `busy`. A press on a sent draft gets the receipt back, with `already: true` at the service.
 7. The receipt is stored, the addresses are remembered as ones the person sent to, the mail it answered stops needing a reply, a `sent` push goes out and agentd says the receipt above the pill. The next turn is told "the person pressed Send: ...".
@@ -102,14 +128,15 @@ A typed "send it" sends nothing. While a draft waits, agentd answers the words i
 
 ### Who may do what
 
-The service asks the kernel who is on the other end of `mail.sock` for every request. A process counts as the agent's when it is in an agent's scope, `bombadil-turn-` for a turn, `bombadil-dev-` for a coding session, or the unit of a job, a timer, a promise, a watcher or a routine (`procs.cgroup_of`), when the kernel cannot name it, or when it has gone since it connected, because a socket outlives the process that opened it.
+The service asks the kernel who is on the other end of `mail.sock` for every request. The agent may add and repair accounts because the gate is the sign-in: a password, or the provider's Allow button, which only the person can give. A process counts as the agent's when it is in an agent's scope, `bombadil-turn-` for a turn, `bombadil-dev-` for a coding session, or the unit of a job, a timer, a promise, a watcher or a routine (`procs.cgroup_of`), when the kernel cannot name it, or when it has gone since it connected, because a socket outlives the process that opened it.
 
 | | The agent (a process in a turn or a coding session) | The person (the window, `bombadil mail` outside a turn) |
 |---|---|---|
 | Search mail, read a mail's text, list views and accounts | Yes, through the tools or straight on the socket. Through the tools the text is wrapped in marks and the turn is remembered as a reader. A read or search made straight on `mail.sock`, or a `bombadil mail list`, is neither wrapped nor remembered, and only the skill tells the agent not to use that route. A read leaves the mail unread either way | Yes |
 | Mark "Needs a reply" with a line of why, make or edit a draft, show the Mail window | Yes. A mark is stored in `mail.db` only. At most 20 drafts are open, they are flagged more strongly after mail was read, and an attachment that looks like a credential is refused | Yes |
 | Send | Never. No tool sends, and `send` and `draft_shown` refuse an agent's process | The press on Send |
-| Mark read or flagged, archive, delete, save an attachment, discard a draft, add or remove an account, show Thunderbird's window | No: `refused` (`PERSONS_ONLY` and `_yours` in `service.py`) | Yes |
+| Add an account, or set up one that does not work | Yes, through `mail_add` and `mail_fix`, which agentd asks for; straight on the socket, only `repair_account`. The sign-in is the person's | Yes |
+| Mark read or flagged, archive, delete, save an attachment, discard a draft, remove an account, show Thunderbird's window | No: `refused` (`PERSONS_ONLY` and `_yours` in `service.py`) | Yes |
 
 This is a rule with a check, not yet a wall. The agent runs as the person. A process it starts outside its scope, with `systemd-run --user` for one, passes the scope check, and anything running as the person can read Thunderbird's profile or connect to `mail.sock`. Against that stand the skill and the system prompt telling the agent not to, the fingerprints, the draft warnings and the press log. Closing the rest is the hardening order in [Mail view](../design/mail-view.md#what-is-a-rule-not-yet-a-wall): connections as their own system user, presses accepted only from the shell's own process, and the agent without `sudo`. It is designed and not built, and the [installed OS](installed-os.md) design keeps the agent's passwordless `sudo`. What the agent reads goes to its provider, as every word of a turn does.
 
@@ -121,13 +148,14 @@ This is a rule with a check, not yet a wall. The agent runs as the person. A pro
 
 JSON lines, each at most 1 MiB, at `paths.mail_socket()` (`BOMBADIL_MAIL_SOCKET`). A request is `{"id", "op", "rid"?, ...}`. An answer is `{"id", "rid"?, "ok": true, "result": ...}` or `{"id", "ok": false, "error": "one sentence", "code": ...}`. `id` is the request's and, for an op that names a mail or a draft, also that op's argument, so a client with calls in flight together adds `rid` and matches on it. A connection is served in order: a `send` (up to 60 seconds) holds its connection, and everything else goes over another. At most 64 connections are served, 8 of them an agent's. One that is not a subscribed window and is silent for 10 minutes is closed, and so is a client that stops reading.
 
-Codes: `engine_down`, `no_account`, `not_found`, `bad_request`, `changed` (the draft is not what was shown), `refused`, `too_big`, `engine_error`, `unknown_outcome` and `internal`.
+Codes: `engine_down`, `no_account`, `no_server` (who handles an address could not be looked up, or there is no server: nothing was saved), `not_found`, `bad_request`, `changed` (the draft is not what was shown), `refused`, `too_big`, `engine_error`, `unknown_outcome` and `internal`.
 
 | Op | Arguments | Result |
 |---|---|---|
 | `ping`, `status` | | `{pong, t}`; `{engine, detail, text, accounts, unread, needs_reply, drafts, fake}`, with `engine` one of `off`, `starting`, `up`, `restarting`, `down`, `blocked` |
 | `accounts` | `fresh?` | `{accounts}`; an account is `{id, email, name, provider, state, note, web, unread}`, with `state` one of `ok`, `syncing`, `signin`, `blocked`, `error` |
-| `add_account` †, `remove_account` † | `email`; `id` | the account; `{}` |
+| `add_account` †, `remove_account` † | `email`, `provider?`; `id` | the account; `{}` |
+| `repair_account` | `id`, `provider?` | the account, set up again; one that is `ok` is returned as it is |
 | `views`, `list` | `view?` (`all`, `acct:<id>`, `needs_reply`, `drafts`), `limit?` (50, at most 200), `cursor?` | `{views}`; for `drafts` a list of drafts, else `{view, messages, cursor, more, skipped}` where `skipped` names accounts that could not be read, and why |
 | `search` | `text?`, `from?`, `account?`, `unread?`, `since?`, `limit?` (20, at most 100) | `{messages}` from Inbox, Archive, Sent and other folders |
 | `read` | `id` | `{message, text, truncated, html_only, attachments, reply_to, web_url}`; the text is cut at 200 000 characters and is made from HTML only when there is no plain part |
@@ -145,7 +173,7 @@ Codes: `engine_down`, `no_account`, `not_found`, `bad_request`, `changed` (the d
 
 † Refused to a process inside an agent's turn or coding session, which also cannot be taken for the engine (`engine_hello`).
 
-Pushes, after `subscribe`: `changed` (`what`, at most four a second), `new_mail` (`message`, `known`; Inbox mail under a day old, at most 20 a burst, never text), `show` (`view`, `id`, `reply`, `seq`), `sent` (`receipt`) and `status` (`engine`, `detail`, `text`).
+Pushes, after `subscribe`: `changed` (`what`, at most four a second), `new_mail` (`message`, `known`; Inbox mail under a day old, at most 20 a burst, never text), `show` (`view`, `id`, `reply`, `seq`), `sent` (`receipt`) `status` (`engine`, `detail`, `text`) and `healed` (`account`, `email`, `provider`, `state`).
 
 Shapes. A mail id is `<account>/<key>`, like `a1/...`. A message is `{id, account, key, from, to, cc, subject, ts, unread, flagged, attachments, folder, needs_reply, why, thread}` (addresses are `{name, email}`; `folder` is `inbox`, `sent`, `drafts`, `archive`, `trash` or `other`). A draft is `{id, account, kind, reply_to, from, to, cc, bcc, subject, body, attachments: [{name, size, sha256}], fingerprint, created_by, warnings, adds, state, receipt, updated}`: `kind` is `new`, `reply`, `reply_all` or `forward`, `state` is `open`, `sending`, `sent`, `discarded` or `unknown`, and `created_by` is `person` or `agent`. A warning is `{kind, text, addresses}` with `kind` `new_address` (a recipient not in the thread, the person's typed words, their Sent mail or Thunderbird's address books), `sensitive_file`, `big` or `other` (a Reply-To that is not the sender). A receipt is `{draft, to, from, ts, message_id, web: {name, url}, line}`. Limits: a body of 500 000 characters, 100 recipients, 20 attachments of 25 MiB, 200 open drafts and 1 GiB of attachment copies, of which the agent may hold 20 drafts and 256 MiB.
 
@@ -163,7 +191,7 @@ One JSON object per line between the service and the host, and the same objects 
 
 ### The agent's tools
 
-Five os-mcp tools in `src/bombadil/mail/tools.py`. Each is one `mail-tool` line to agentd for the turn that calls (`BOMBADIL_TURN`), answered by `mail-result` to its sender only; os-mcp waits up to 30 seconds. agentd refuses it unless that turn is still running and not stopping. There is no send tool.
+Seven os-mcp tools in `src/bombadil/mail/tools.py`. Each is one `mail-tool` line to agentd for the turn that calls (`BOMBADIL_TURN`), answered by `mail-result` to its sender only; os-mcp waits up to 45 seconds. agentd refuses it unless that turn is still running and not stopping. There is no send tool, and none that removes an account.
 
 | Tool | Arguments | Does |
 |---|---|---|
@@ -172,6 +200,8 @@ Five os-mcp tools in `src/bombadil/mail/tools.py`. Each is one `mail-tool` line 
 | `mail_mark` | `id`, `needs_reply`, `why` | Fills or clears Needs a reply; a mark needs a line of why, which is cut to 140 characters |
 | `mail_draft` | `body`, and `reply_to` or `to`; `subject?`, `cc?`, `attachments?`, `account?` | A draft in the Mail view, which opens on it. Credentials are refused as attachments |
 | `mail_show` | `view?`, `id?` | The Mail window on a view or a mail |
+| `mail_add` | `email`, `provider?` | Adds the account and opens the Mail window on the sign-in, which is the person's. A turn that has read other people's words, or that nobody typed, may add only an address the person typed in this conversation, and give a `provider` only when they said it. A turn that a next-step button started counts what was typed for the ask the button answers ([acting and offering](../design/acting-and-offering.md)) |
+| `mail_fix` | `account?`, `provider?` | Sets up again the account named, or every one in `error`, and opens the Mail window. One waiting to sign in is left alone unless named, since setting it up again drops a sign-in under way |
 
 A turn that read mail (a read, or a search with results) is remembered, and so is the conversation it ends in, so a resumed conversation stays a reader. Turns that run beside each other have conversations of their own ([several tasks](../design/several-tasks.md)), so besides the person's conversation the last 32 of theirs are remembered, and a turn that is given a copy of one, or is told what such a turn read, is a reader too (`Broker.note_read`). One asked while a reader was still closing gets the mark when it chooses its conversation. The tools that read messages, tasks and the calendar (`messages_unread`, `message_thread`, `tasks_waiting`, `calendar`) write to the same record, so a turn that read a message, a task or an event also makes `tainted` mail drafts, and a turn that read mail makes a flagged proposal ([connect](connect.md)). That memory is in agentd's memory only (`Broker._carried` and `_beside`). agentd restarts by itself and keeps its conversation across a restart (`agentd-state.json` in the runtime directory, see [agentd](agentd.md#starting-it)), but not this memory, so after a restart that conversation is not a reader until a turn reads mail again ([Known gaps](#known-gaps)). A turn that is a reader makes drafts that go to the service as `tainted`, which flags addresses the person never typed more strongly. agentd replaces what `mail_read` and `mail_search` returned with `[mail text not kept]` before the turn's log and the clients see it. The skill (`share/skills/bombadil-mail/SKILL.md`, linked into both CLIs' skill folders) and the system prompt in `providers.py` give the agent the same rules in its own words.
 
@@ -184,7 +214,7 @@ A turn that read mail (a read, or a search with results) is remembered, and so i
 | `notice`, `notice_end`, `notice_action`, `notice_dismiss` | The stack of at most 4 lines with up to 3 chips (`MAX_NOTICES`, `MAX_ACTIONS`), drawn by `shell/PillState.qml`, `StatusLine.qml` and `NoticeChips.qml`. A chip or a dismissal counts only from a client that is not an agent's process |
 | `presses.jsonl`, `told.json` | One row per press (`t`, `kind`, `id`, `fingerprint`, `ok`, `code`, `pid`, `src`) with no mail text, written by agentd and by the service; and the once-ever sentence "I never press Send for you. Change anything in it first if you like.", kept under `mail-press` for the first draft the agent makes and under `connect-press` for the first reply or task it puts on a card |
 
-Mail says four things above the pill. Mail from someone the person knows, as "Priya Shah: Launch date" with Reply and Open, for 5 minutes (a stranger's mail waits in the view). "Reply to Priya is ready. Sending is yours." with Open, until it is sent or put away. The receipt, with "Open in Gmail", for 2 minutes. And, as an error that stays, a send nobody can be sure of or one the person did not press.
+Mail says five things above the pill. Mail from someone the person knows, as "Priya Shah: Launch date" with Reply and Open, for 5 minutes (a stranger's mail waits in the view). "Reply to Priya is ready. Sending is yours." with Open, until it is sent or put away. The receipt, with "Open in Gmail", for 2 minutes. An account the service put right by itself, "Set up mail for x@acme.example again with Google. Sign in to finish." with Open, until the sign-in is done. And, as an error that stays, a send nobody can be sure of or one the person did not press.
 
 ### Words, commands and environment
 
@@ -192,7 +222,7 @@ Mail says four things above the pill. Mail from someone the person knows, as "Pr
 |---|---|
 | `mail`, `email`, `e-mail`, `inbox`, `my mail`, `my email`, `my inbox` | Pill words (`launcher.MAIL_WORDS`) that open the Mail window with no model, checked before the person's own apps |
 | `send`, `send it`, `send that`, `send this`, with "yes", "ok", "please" or "now" around them | Pill words (`launcher.SEND_WORDS`), answered locally only while a draft waits: a mail draft, or a reply or a task on a card, or while the agent's pointer waits on a button in the browser. A question is left to the agent |
-| `bombadil mail [status\|accounts\|add EMAIL\|remove ID\|views\|list [VIEW]\|show [VIEW]]` | The CLI in `bin/bombadil`: plain lines, and no send |
+| `bombadil mail [status\|accounts\|add EMAIL\|fix [ID]\|remove ID\|views\|list [VIEW]\|show [VIEW]]` | The CLI in `bin/bombadil`: plain lines, and no send. `add` and `fix` take `--provider google\|microsoft\|icloud\|imap` |
 | `bombadil-app check mail`, `BOMBADIL_CHECK=1`, `BOMBADIL_MAIL_SAMPLE` | Loads the window offscreen on sample mail, with no socket. `BOMBADIL_MAIL_SAMPLE` picks the sample screen: `first-run`, `reply`, or the list when it is empty |
 | `BOMBADIL_MAIL_SOCKET`, `BOMBADIL_MAIL_DB`, `BOMBADIL_MAIL_FILES`, `BOMBADIL_MAIL_PROFILE`, `BOMBADIL_PRESS_LOG` | Where the state below lives |
 | `BOMBADIL_MAIL_ENGINE=fake`, `BOMBADIL_MAIL_FAKE_DRIP`, `BOMBADIL_MAIL_THUNDERBIRD` | The fake engine, the seconds between its sample mails, and a Thunderbird binary to run instead of the one on `PATH` |
@@ -220,7 +250,7 @@ Mail says four things above the pill. Mail from someone the person knows, as "Pr
 - [The person's press reaches people](../principles.md#the-persons-press-reaches-people): the agent has `mail_draft` and no tool that sends, and a draft goes only on a press on the Send the window drew, for exactly what it drew. The traps are a `mail_send` tool, a typed "send it" that sends, a second path to the service's `send` that skips the fingerprints, and calling the check a wall.
 - [Full access with undo](../principles.md#full-access-with-undo): the agent has full access, so what a hostile mail can talk it into must be visible and reversible (a draft, a mark, a window). Mail text sits between marks, the tool results of `mail_read` and `mail_search` are not logged or sent to clients (the model's own words can still quote a mail and reach the turn log), and addresses nobody typed are flagged. A sent mail is the one step undo cannot follow, which is why it is the press. The trap is a tool that moves, deletes or saves mail; `PERSONS_ONLY` and the skill keep it from the agent.
 - [Nothing runs unseen](../principles.md#nothing-runs-unseen): Thunderbird fetches mail all day out of sight, so each account and the engine have a state the person can read, and removing the last account stops Thunderbird. The trap is a Thunderbird that does something with nowhere to see or stop it; the quiet prefs and the policy file stop popups, updates and telemetry, and the add-on never sends on its own.
-- [Degrade and recover](../principles.md#degrade-and-recover): the pill, turns and undo carry on with no mail service. Every call has a limit (4 to 20 seconds for the tools, 1 for "is a draft waiting", up to 70 for a press), a damaged `mail.db` is set aside and made again, with the accounts found again in Thunderbird (its marks, open drafts, receipts and sent-to addresses are lost, and no mail text was ever in it), and an unknown send is said as that. The trap is a turn, word or press that waits on Thunderbird without a limit.
+- [Degrade and recover](../principles.md#degrade-and-recover): the pill, turns and undo carry on with no mail service. Every call has a limit (4 to 20 seconds for the tools, 1 for "is a draft waiting", up to 70 for a press), a damaged `mail.db` is set aside and made again, with the accounts found again in Thunderbird, each with the provider the profile says it was set up with (its marks, open drafts, receipts and sent-to addresses are lost, and no mail text was ever in it), and an unknown send is said as that. The trap is a turn, word or press that waits on Thunderbird without a limit.
 - [Plain files stay the truth](../principles.md#plain-files-stay-the-truth): Thunderbird's profile is the mail, and `mail.db` is Bombadil's own notes about it, never a mail's text; a lost `mail.db` costs the notes, not the mail ([Where state lives](#where-state-lives)). A saved attachment goes to `~/Downloads` under its real name and never over a file. The trap is a second store of mail text in `mail.db` or the Brain.
 - [Real native apps](../principles.md#real-native-apps): the window is a kit app in the OS's look, and a mail's HTML is turned into text and never loaded (hidden text is dropped, a link shows where it goes). The trap is a web view of a mail.
 

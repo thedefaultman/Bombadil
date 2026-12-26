@@ -91,7 +91,7 @@ Client -> daemon:  {"type": "prompt", "text": "..."}   a turn, or a launcher wor
                                                         everyone with {"type": "memory", ..., "ok": bool}
                    {"type": "holding", "card"?: "memory"}  a click on the dot at rest, or See on a chip: the
                                                         holding card, or the card of what is known
-                   {"type": "mail-tool", "id": s, "turn": n, "op": "search"|"read"|"draft"|"mark"|"show",
+                   {"type": "mail-tool", "id": s, "turn": n, "op": "search"|"read"|"draft"|"mark"|"show"|"add"|"fix",
                     ...}                                the os-mcp mail tools; answered with mail-result
                    {"type": "press", "kind": "mail", "id": draft, "fingerprint": fp, "again"?: true}
                                                         the person's press on a Send button; answered
@@ -462,6 +462,7 @@ CANNOT_WRITE = frozenset({"Read", "NotebookRead", "Grep", "Glob", "LS", "WebFetc
         "screenshot", "remember", "forget", "unfinished", "finished", "holding", "show_card", "system_map",
         "show_panel", "hide_panel", "desk", "asks", "list_snapshots", "snapshot", "notify", "list_apps",
         "app_guide", "app_status", "app_template", "mail_search", "mail_read", "mail_mark", "mail_draft", "mail_show",
+        "mail_add", "mail_fix",
         "messages_unread", "message_thread", "tasks_waiting", "calendar", "connections", "propose", "browser_open",
         "browser_look", "browser_click", "browser_type", "browser_key", "browser_scroll", "browser_read",
         "browser_hand_over", "later", "offer_actions"))
@@ -825,6 +826,7 @@ class AgentD:
         # for providers.limit(), what a rerun is told, and what the turn changed before it was refused.
         self._resume_notes: dict[int, list[str]] = {}   # waiting turn -> what its cut-off tries had done
         self._ask_notes: dict[int, str] = {}        # waiting turn -> what whoever asked for it adds to its words
+        self._pressed_words: dict[int, str] = {}    # turn a button started -> what they typed in the ask it answers
         self._about: dict[int, str] = {}            # waiting turn -> the answer on the reading panel it replies to
         self._rest_cur: rest.Rest | None = None     # why the provider rests, while access is "resting"
         self._found: dict[int, list[finder.Match]] = {}   # what the finder offered for a waiting ask, by turn
@@ -2738,12 +2740,22 @@ class AgentD:
         # The raw prompt, as in the desk's gate: the turn's own has notes in front. A coding session's
         # turn has no typed words, so every address in its drafts is one nobody typed; and what was put in
         # front of the person's own words (the screen, a session's request) is not theirs either.
-        typed = mail_tools.typed_words(self.turn_prompt or "")
+        op = str(msg.get("op", ""))
+        # An account is added only for words that are the person's: an app's own ask is not (`_typed_here`), and a
+        # turn that nobody typed (an app's, a helper's, a routine's) is held to that as one that read a page is.
+        # A pressed button's turn is held so too, with what they typed for the ask the button answers: the address
+        # in it can be tried again, and one that only the button or the model wrote cannot.
+        if op in ("add", "fix"):
+            typed = self._typed_here() or self._pressed_words.get(turn, "")
+        else:
+            typed = mail_tools.typed_words(self.turn_prompt or "")
+        nobody = self.turn_prompt is None or _app_of(self.turn_prompt) is not None
 
         def alive() -> bool:
             return self.current == turn and not self.stopping
         try:
-            ok, text = await self.mail.call(turn, str(msg.get("op", "")), msg, typed, alive, self.session_id)
+            ok, text = await self.mail.call(turn, op, msg, typed, alive, self.session_id,
+                                            outside=self._tainted(turn) or (op in ("add", "fix") and nobody))
         except Exception as e:  # noqa: BLE001 - a tool call is always answered
             print(f"agentd: mail-tool: {type(e).__name__}: {e}", file=sys.stderr)
             return result(False, f"Mail failed: {launcher._reason(e)}")
@@ -4990,22 +5002,25 @@ class AgentD:
     def _keep_asks(self, labels: list[str], entry: str) -> list[dict]:
         """The buttons `offer_actions` asked for, as turn_end sends them. What a press on one sends is kept here, so
         a client names a button and can never write the words. `entry` is the answer on the reading panel they
-        belong to."""
+        belong to. So are the words the person typed for the ask that answer replies to (`_mail_tool`); a pressed
+        turn's own buttons hand them on."""
         asks = [{"id": f"do{i}", "label": label} for i, label in enumerate(labels, 1)]
         self._offers[self.current] = {"ids": [a["id"] for a in asks], "snapshot": None, "entry": entry,
-                                      "asks": {a["id"]: a["label"] for a in asks}}
+                                      "asks": {a["id"]: a["label"] for a in asks},
+                                      "words": self._typed_here() or self._pressed_words.get(self.current, "")}
         for old in sorted(self._offers)[:-5]:
             self._offers.pop(old, None)
         return asks
 
-    async def _press_ask(self, label: str, entry: str):
+    async def _press_ask(self, label: str, entry: str, words: str = ""):
         """A button offered under an answer, pressed by the person: its words are their next ask, about that
-        answer, queued as a typed one is."""
+        answer, queued as a typed one is. `words` is what they typed for the ask that answer replies to."""
         self.next_id += 1
         turn_id = self.next_id
         self._about[turn_id] = entry
         self._origins[turn_id] = "offer"
         self._ask_notes[turn_id] = PRESSED
+        self._pressed_words[turn_id] = words
         self._order(turn_id, label, None, None)
         waits = not self._runnable(label)
         if waits:
@@ -5157,7 +5172,7 @@ class AgentD:
             return
         self._offers.pop(turn, None)
         if offer in kept.get("asks", {}):
-            await self._press_ask(kept["asks"][offer], kept["entry"])
+            await self._press_ask(kept["asks"][offer], kept["entry"], kept.get("words", ""))
         elif offer == "restart":
             await self.local(launcher.Action("restart"), "restart", via="button")
         elif offer == "back" and kept["snapshot"] is not None:
@@ -5511,6 +5526,7 @@ class AgentD:
             if not any(i == turn_id for i, _ in self.pending):     # not one that runs again, in the same place
                 self._resume_notes.pop(turn_id, None)
                 self._ask_notes.pop(turn_id, None)
+                self._pressed_words.pop(turn_id, None)
                 if self._chain_kind.get(turn_id) == "news" and not self._chain[turn_id].done:
                     await self._drop_after(turn_id)     # however it ended, short of doing the step
                 self._chain.pop(turn_id, None)
@@ -5599,6 +5615,7 @@ class AgentD:
         self._origins = {i: who for i, who in self._origins.items() if i > self.current or i in waiting}
         self._mends = {i: name for i, name in self._mends.items() if i >= self.current or i in waiting}
         self._ask_notes = {i: note for i, note in self._ask_notes.items() if i >= self.current or i in waiting}
+        self._pressed_words = {i: w for i, w in self._pressed_words.items() if i >= self.current or i in waiting}
         self._about = {i: entry for i, entry in self._about.items()
                        if i >= self.current or i in waiting or i in self.running}
         self._facts = _Facts(log.stem, self.current, started,

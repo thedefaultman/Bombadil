@@ -30,6 +30,8 @@ and the rule that only your press reaches other people.
    agent is told that a press covers neither.
 5. **A press is your go-ahead, not your typing.** It starts the work. Nothing that asks for your own words
    (an address, a draft's text, the desk, a routine) accepts a button's, and no button offers to do one.
+   One thing looks back: adding a mail account again counts the address you typed for the ask the button
+   answers, so that a retry works.
 6. **Long work ends in the same turn.** It is not handed back halfway. What it starts reports back before
    the turn ends, and Stop stops all of it.
 7. **Helpers are seen.** What a helper does is narrated as the turn's own, its words are not passed off
@@ -94,7 +96,10 @@ from the CLI's stream: a helper reaches the same tool and its call puts up nothi
 **What a press does.** agentd keeps the words (a client names a button and never writes them), and queues
 them like a typed ask, straight to the model and never through the pill's words. The turn has no typed words,
 like the loop's: `turn_prompt` is empty, so the desk, the memory's own check, mail and browser addresses and a
-promise's words see nothing you did not type, and the words are not added to what you have said. The turn is
+promise's words see nothing you did not type, and the words are not added to what you have said. The one
+exception is `mail_add` and `mail_fix`: agentd keeps what you typed for the ask beside the buttons offered
+under its answer, and a pressed turn may add an address that was in it, or name who handles the mail if you
+did. An address that only a button or the model wrote is refused ([mail](../architecture/mail.md)). The turn is
 told which answer it is about, and that you pressed a button it wrote: a go-ahead for that step, never for
 sending, posting, pushing or paying. `turns.jsonl` records it with origin `offer`, which the finder does not show
 as one of your past asks.
@@ -119,7 +124,8 @@ the conversation was compacted.
 - **Is a button's ask separate from its words?** No. Not taken: a short label with a longer hidden
   instruction, which a page the agent had read could have written.
 - **Is a press the same as typing?** No. Not taken: counting it as your words, which would let the model
-  write the words that the desk, the memory, the mail draft and the browser take as yours.
+  write the words that the desk, the memory, the mail draft and the browser take as yours. Also not taken:
+  refusing the address you typed one ask earlier when a button tries the mail account again.
 - **Where are the buttons?** Under the answer, in a row of their own that wraps. Not taken: a card (it covers
   more screen) or the reading panel (it is for reading).
 - **Which helpers?** Claude's own. A workflow only when you ask for one: it is Claude Code's own rule, it
