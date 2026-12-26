@@ -76,8 +76,9 @@ check "every package, and the database, has a signature" bash -c "cd $T/v1 && fo
 check "the keyring package holds the key and trusts it" bash -c "
   cd $T && mkdir k && bsdtar -xf v1/bombadil-keyring-*.pkg.tar.zst -C k && test -s k/usr/share/pacman/keyrings/bombadil.gpg &&
   grep -qx '$K1:4:' k/usr/share/pacman/keyrings/bombadil-trusted"
+# (flipped, as further down: the letter once written here can already be there, and then nothing changed)
 check "a tampered file is found by the check that ships with the build" bash -c "
-  cp -r $T/v1 $T/v1-bad && printf X | dd of=$T/v1-bad/bombadil.db.tar.zst bs=1 seek=40 conv=notrunc 2>/dev/null &&
+  cp -r $T/v1 $T/v1-bad && python3 -c 'import sys; p = sys.argv[1]; d = bytearray(open(p, \"rb\").read()); d[40] ^= 0xff; open(p, \"wb\").write(d)' $T/v1-bad/bombadil.db.tar.zst &&
   ! $root/scripts/release/verify-repo.sh $T/v1-bad $T/key1/public.asc"
 
 # -- 2. the first computer: the keyring package brings the key, the package brings the repository file -----------------
