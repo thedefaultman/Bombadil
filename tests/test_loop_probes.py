@@ -576,6 +576,29 @@ def test_the_provider_changing_under_bombadil_shows_as_drift():
     assert "a, b, c" in one("provider-drift", Observation(ledger=[many])).observed
 
 
+def test_a_type_the_adapter_has_learned_since_is_no_longer_drift():
+    """Rows written before an update stay in the ledger for days: what the adapter knows by now is not news."""
+    learned = turn("a-1", T0, drift={"tool_progress": 3})
+    codex = turn("a-2", T0, provider="codex", drift={"item:hook_prompt": 2})
+    assert one("provider-drift", Observation(ledger=[learned, codex])).ok is True
+    # A row with something still unknown reads as it did, so that it stays the finding it was.
+    mixed = turn("a-3", T0, drift={"tool_progress": 1, "hologram": 1})
+    assert one("provider-drift", Observation(ledger=[mixed])).observed == \
+        "claude sent message types Bombadil does not know: hologram, tool_progress"
+    # One provider's words are not the other's, and neither is a provider it has never heard of.
+    for row in (turn("a-4", T0, provider="codex", drift={"tool_progress": 1}),
+                turn("a-5", T0, provider="acme", drift={"tool_progress": 1})):
+        assert one("provider-drift", Observation(ledger=[row])).ok is False
+
+
+def test_only_a_name_is_quoted_as_a_message_type():
+    """The sentence can go to the project's public page: nothing but a name is carried into it."""
+    row = turn("a-1", T0, drift={"/home/alex/taxes 2025.pdf": 1, "alex's secret plan": 1, "item:new_kind": 1})
+    observed = one("provider-drift", Observation(ledger=[row])).observed
+    assert observed == "claude sent message types Bombadil does not know: itemnew_kind, unreadable"
+    assert "alex" not in observed and "taxes" not in observed
+
+
 def test_esc_pressed_again_and_again_with_something_up_is_friction():
     row = {"t": T0 - 50, "kind": "friction", "what": "esc", "count": 3, "seconds": 8, "drawer": True}
     r = one("esc-friction", events(row))
