@@ -3037,6 +3037,32 @@ check("the change is in the ledger as their own tap, with an undo that takes the
       improve and improve[-1].get("title") == "Made “my passwords” open Passwords."
       and improve[-1].get("undo", {}).get("op") == "remove_word", improve[-1:])
 
+# 53. The × on a window. Sway has no Hyprland to say where the windows are, so where one goes comes over IPC: what
+# is checked here is that the bar draws an × there and takes it away again (CloseButtons.qml needs Quickshell).
+def closes_ipc(spots):
+    return run("quickshell", "ipc", "-p", str(REPO / "shell" / "shell.qml"), "call", "closes", "take",
+               json.dumps({"spots": spots}))
+
+
+def corner(name):
+    from PySide6.QtGui import QImage
+    return QImage(str(OUT / f"{name}.png")).copy(600, 200, 40, 40)
+
+
+time.sleep(1.0)
+shot("53-no-close")
+closes_ipc([{"address": "0x1", "monitor": "HEADLESS-1", "x": 600, "y": 200, "cls": "foot"}])
+time.sleep(1.0)
+shot("54-close")
+check("a window said to be there gets an × where it is said to be", corner("54-close") != corner("53-no-close"))
+closes_ipc([])
+time.sleep(1.0)
+shot("55-close-gone")
+check("and none once it is not", corner("55-close-gone") == corner("53-no-close"))
+loops = [p.name for p in OUT.glob("quickshell*.log")
+         if any("Binding loop" in line and "CloseButtons" in line for line in p.read_text(errors="replace").splitlines())]
+check("the × draws with no binding loop", not loops, loops)
+
 (OUT / "results.json").write_text(json.dumps(results, indent=2))
 for p in procs[::-1]:
     p.terminate()

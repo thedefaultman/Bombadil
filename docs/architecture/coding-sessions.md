@@ -52,7 +52,8 @@ flowchart LR
 | `claude acme reviewer`, while `claude acme` runs | A second, named session on the same repository, in a `git worktree` of its own. |
 | `codex acme`, `shell acme` | The same, for Codex and for a plain shell. |
 | `end reviewer`, `end claude acme`, `end acme` | Ends that session. A project name alone ends its only session, or says which. |
-| `what's running?` | A plain list of every session that has not ended, in the details drawer. |
+| `sessions` | A plain list of every session that has not ended, in the details drawer. |
+| `what's running?` | [The running card](running.md): the sessions among the windows and the other programs, each with a button. |
 
 ### Hosting
 
@@ -155,7 +156,7 @@ Everything in this table is on `main`.
 | `~/.local/state/bombadil/dev/sessions.json` (`{"sessions": [...]}`; a row is a `dev.Session` with `project`, `role`, `tool`, `folder`, `copy`, `conversation`, `zellij`, `unit`, `run`, `state`, `alive`, `unseen`, `started`, `since`, `boot`, `last`, `lines`, `yours`, `pid`, `pid_start`, `code`, `why`, and for Codex `turn`, `transcript` and `question`), `signals.jsonl` (what hooks wrote while agentd was away), `<slug of key>.last` (for example `acme-reviewer.last`); `{"kind": "dev"}` rows in `turns.jsonl` | registry, spool, last screen, log | `Dev.registry`, `dev.spool`, `dev.run` |
 | `bombadil-dev-<project>-<role>-<run>.scope` in `bombadil-dev-<project>.slice` (the project cut at 24 characters; the slice name writes its hyphens as underscores); the `zellij` session `bombadil-<project cut at 24>-<role>`; a copy's git branch `bombadil/<role>` in the person's repository; `share/zellij/config.kdl`; lingering for the user; `zellij` in `iso/packages.x86_64` | units, host config | `Dev._launch_now`, `bombadil-live.service`, `bombadil-install` |
 | `BOMBADIL_SESSION=1`, `BOMBADIL_DEV_ID`, `BOMBADIL_DEV_RUN`, `BOMBADIL_PROJECT` (set in a session's environment; the first and the last are read by nothing); `BOMBADIL_PROJECTS` (the projects folder, default `~/Projects`); `BOMBADIL_OS=1`, set by agentd in every turn's environment and in the brain's describer run, read by `bombadil-signal` and removed from a session's environment | environment | `dev.session_env`, `paths.projects_dir` |
-| `claude\|codex\|shell <project> [role]`; `<project>`; `<role>`, `<role> <project>` and `<role> on <project>`; `end <role>` (with the same project forms), `end <tool> <project> [role]` and `end <project>`; `whats running`, `what is running`, `sessions`, `coding sessions` and `list sessions`. A word that names a role on two projects, or a project with several sessions to end, is answered "say which" (Action kind `choose`) | launcher words | `launcher._dev_match` |
+| `claude\|codex\|shell <project> [role]`; `<project>`; `<role>`, `<role> <project>` and `<role> on <project>`; `end <role>` (with the same project forms), `end <tool> <project> [role]` and `end <project>`; `sessions`, `coding sessions` and `list sessions`. A word that names a role on two projects, or a project with several sessions to end, is answered "say which" (Action kind `choose`) | launcher words | `launcher._dev_match` |
 | `launcher.Action` kinds `session`, `project`, `end`, `choose` and `sessions`, with the fields `tool` and `role`; `launcher.match(text, app_list, dev_names, busy)` and `launcher.entries(app_list, dev_names)` take the registry; window app id `bombadil-session-<slug>`; `quickshell ipc call dev chips` (the desktop test) | launcher, window | `launcher.py`, `Dev.app_id`, `shell/shell.qml` |
 
 Interfaces it adds that are designed, with no code anywhere:
@@ -302,6 +303,6 @@ The code differs from the brief in places:
 - Windows are matched by an app id per session, not `--toplevel-tag`, and focus follows `activewindow`, not `activewindowv2` (`AgentD._follow_focus`).
 - Codex `notify` sits in `/etc/codex/config.toml`, not the skel, and `Dev.signal` handles `CwdChanged` and `Elicitation` although no managed hook file registers them.
 - The chips sit in a row above the pill's left end (`shell/shell.qml`), not left of it, and a `dev` row reaches `turns.jsonl` only when a tool exits by itself; starts and ends typed as words are logged as `local` rows.
-- The "what's running?" answer is a plain list in the details drawer (`bombadil dev list`), not a card.
+- The "what's running?" answer is [the running card](running.md), which lists sessions with their state among everything else; it does not yet show files changed, PR state or memory (D-375, D-768). `sessions` shows the plain list in the details drawer (`bombadil dev list`).
 
 Not decided: the brief records its 19 defaults as confirmed on 2026-09-27 and names no open question for them. Still undecided are the items under [not designed yet](../design/dev-brief.md#not-designed-yet): several monitors, the pill's words from the phone, quota headroom for the pill, per-session databases, conflicts git cannot see, adopting existing sessions, secrets in copies, and IDEs as ordinary apps.

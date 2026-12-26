@@ -252,7 +252,7 @@ sent are in [connections](connect.md) and in [the contract](../CONNECT.md#cards)
 |---|---|
 | `id` | required: letters, digits and `_ . : @ / + = -`, up to 200. The id is stable per thing (`msg:<ref>`, `task:<ref>`, `list:unread`, `list:connected`, `list:today`, and `autopilot` for what runs on its own), so showing the same thing again swaps the card in place |
 | `title` | required, up to 80 characters. A longer title is cut with an ellipsis, not refused (a diagram's is an error) |
-| `source` | required: `connect`, `notification`, `mail`, `calendar` or `autopilot` |
+| `source` | required: `connect`, `notification`, `mail`, `calendar`, `autopilot`, `updates`, `holding` or `running` |
 | `say` | optional, one sentence, cut at 160 characters |
 | `open` | `message` and `task`: what the card's own "Open in <via>" button opens, checked like a diagram box's `opens` |
 
@@ -260,7 +260,7 @@ sent are in [connections](connect.md) and in [the contract](../CONNECT.md#cards)
 |---|---|
 | `message` | `thread`: the last 6 messages, oldest first (a longer thread is cut at its start). Each has `ref` (such as `slack:T1/C1/1700000000.000100`), `ts` (seconds since 1970, not negative), `from` (up to 120 characters, "Someone" when empty), `text` (up to 4000, line breaks kept, at most one blank line in a row), `mine` and `unread` (true only for `true`). `reply`: the draft, or none |
 | `task` | `service` (required, up to 40 characters), `status` (60), `why` (240), `fields` and `proposal` (required: a draft of kind `task_create` or `task_comment`; a `reply` is read as it). At most 12 `fields`, each `key` (starts with a letter, up to 40, unique), `label` (required, 40), `value` and `edit` (`line`, `text`, `date` or none: a box the person can write in, or a row only the service can change) |
-| `list` | `rows`, at most 12 (more is an error; 40 when `source` is `autopilot`). Each has `id` (unique), `title` (required, 80), `sub` (240), `when` (24), `state` (one of the six states of a diagram box, `ok` unless given) and `opens`: `{"kind": "card", "value": <card or row id>}` or what a diagram box opens. At most 2 `actions` per row, each `id` one of `open`, `disconnect`, `connect`, `copy_open`, `dismiss`, `join` (a call on the day), `pause`, `resume` and `stop` of a row of [Autopilot](autopilot.md), or `update` (the updates card), `label` (required, 24) and `style` (`primary` or `quiet`). `section` (40) says the group a row is in; rows of one group come one after the other. Optional and in the card only when given: `layout`, which can only be `day` (anything else is an error), and `foot`, one plain line under the rows, cut at 160 |
+| `list` | `rows`, at most 12 (more is an error; 40 when `source` is `autopilot`, `holding` or `running`). Each has `id` (unique), `title` (required, 80), `sub` (240), `when` (24), `state` (one of the six states of a diagram box, `ok` unless given) and `opens`: `{"kind": "card", "value": <card or row id>}` or what a diagram box opens. At most 2 `actions` per row, each `id` one of `open`, `disconnect`, `connect`, `copy_open`, `dismiss`, `join` (a call on the day), `pause`, `resume` and `stop` of a row of [Autopilot](autopilot.md), or `update` (the updates card), `label` (required, 24) and `style` (`primary` or `quiet`). `section` (40) says the group a row is in; rows of one group come one after the other. Optional and in the card only when given: `layout`, which can only be `day` (anything else is an error), and `foot`, one plain line under the rows, cut at 160 |
 
 The draft of a card (a message's `reply`, a task's `proposal`) is where the person's words and the button stand:
 
@@ -286,7 +286,7 @@ other than what would go must never light the button. Each validator returns eve
 
 What both the picture and the twin say is worked out once, so they cannot disagree: `via` (the source word on the
 card's head: "Slack" for a message, the service for a task, the app a notification came from, "Mail" for source `mail`,
-"Calendar" for source `calendar`, "This computer" for a list of source `autopilot`, "Connections" for any other list), `when` on each message (the time today, the weekday and time within six days, else the day
+"Calendar" for source `calendar`, "This computer" for a list of source `autopilot`, `updates`, `holding` or `running`, "Connections" for any other list), `when` on each message (the time today, the weekday and time within six days, else the day
 and month), `button`, and `lines` on a message and a task: the two sentences a draft can say that the receipt does not,
 `sending` ("Sending…") and `unknown` ("I can't tell whether that went. Look in <via> before you press again."), so a
 face that hears of a change of state without another card says them in the words the twin does. `text` is the card in

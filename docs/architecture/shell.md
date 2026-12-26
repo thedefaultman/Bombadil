@@ -512,6 +512,17 @@ What the box and the button do together is `Draft.qml`, which draws nothing, and
 
 The config folder is `$BOMBADIL_CONFIG`, else `$XDG_CONFIG_HOME/bombadil`, else `~/.config/bombadil`, the folder `paths.config_dir` gives agentd. A `FileView` with `watchChanges` reloads the file when it changes. The skeleton ships the file with only comments in it, because a file that does not exist cannot be watched (the comment in `Wallpaper.qml`): with it there, a first path is noticed with no restart; where the file did not exist when the bar started, a first one needs the bar started again (`Super+Ctrl+Escape`). `dim` is 0.6 so that the muted text keeps a contrast of 4.5 on the quietest glass (`glassChip`) over a pure white picture; `tests/test_wallpaper.py` works that out from the tokens. `reducedMotion` takes the fade-in and the fade of the dim to 0.
 
+### The × on windows
+
+`shell/CloseButtons.qml` draws an × at the top right of every terminal and coding session viewer, which have no close of
+their own: Hyprland draws no title bar. Each is a `PanelWindow` of its own on `WlrLayer.Top` (above the
+windows, under the bar and its cards), placed from the window's own geometry; `shell/CloseTargets.js` says which windows
+and where, with none under a fullscreen window, behind a drawer or under a window that takes the corner. A tap sends
+`close_window`; agentd looks at what the window runs and either closes it or answers with the words to tap again for
+(`Close htop?`). With agentd down terminals have no × (nothing can say what they run) and a session viewer is closed
+with `Hyprland.dispatch`. Without Hyprland it draws nothing.
+The whole of it, with the card of what runs, is in [running](running.md).
+
 ### The desk's hosts
 
 `shell.qml` hosts the desk and does not draw it: `DeskState` (fed by the same messages), a `DeskRails` per screen (inactive on all but the desk's screen), the two `DeskStrips` in the bar window, and `HyprCover`. The desk's screen is the one `desk.toml` names, else the first. `HyprCover` is the compositor-facing half: it asks Hyprland where the windows are and gives `desk.setWindows` the list. The Away card, which agentd's `away` message fills, has a strip chip like the other cards: `back · N things`, or `back · nothing new` for a count of zero (`DeskState._stripOf` and `_applyAway`, `shell/DeskState.qml:430-431, 950`). A tap on the card's title or the line under it, or on one of its rows, sends `{"type": "away", "op": "seen"}` and agentd takes the card away (`DeskState.awaySeen`, `DeskRail.qml`); a tap on a strip chip calls `DeskState.stripClicked` (`DeskStrips.qml:63`), which opens the Tips app for the `tips` chip and does nothing for the others, as the code's comment says: they are not wired to a press ([the Tips card](#the-tips-card)). The card's own rules are in [desk.md](desk.md). The Widgets card is a desk surface too, but an item of the bar's column and not of a rail ([The Widgets card](#the-widgets-card)).
@@ -609,6 +620,7 @@ Field lists are in [agentd.md](agentd.md#messages-agentd-sends). This table says
 | `widgets` | not read | `op` `open`: `openWidgets()` and `widgetsRequested`; the shell takes the keyboard for the card ([The Widgets card](#the-widgets-card)). It does not wait for a drag, and nothing closes the card from agentd's side |
 | `dev` | not read: `DeskState` sets `PillState.needsYou` from it | `sessions` and `attention` become the Needs you rows (`DeskState._applyDev`); while a row exists, `needsYou` is true and a `Binding` in `DeskState` sets `PillState.needsYou`, so the stone's `needs` face shows. `DevState` reads the whole message (`sessions`, `attention`, `line`, `front`) for the dots, the pill's empty line and Tab ([The session dots](#the-session-dots)) |
 | `away` | not read | the "While you were away" card: `rows` of kind `dot` or `plain`, at most six, each with a button `Open` or `Why?` or none, and `count` for the strip's `back · N things` (`DeskState._applyAway`; the card is in [desk.md](desk.md)). A message with no row it can draw takes the card away, and `lost()` clears it |
+| `close_window` | not read | not read. `CloseButtons.handle` reads it: `confirm` arms that window's ×, its absence disarms it |
 | `event` `snapshot`, `text`, `tool`, `file_change`, `output`; `card_ack`, `desk-result`, `job-result` | not read | not read |
 
 ### Messages the shell sends
@@ -618,6 +630,7 @@ Field lists are in [agentd.md](agentd.md#messages-agentd-sends). This table says
 | `{"type": "prompt", "text"}` | Enter on a non-blank line | `PillState.submit` |
 | `{"type": "prompt", "text": "continue"}` | Continue on the browser's row | `PillState.continueTurn`, through `submit` |
 | `{"type": "wheel", "op": "done"}` | Done on the browser's row | `PillState.wheelDone` |
+| `{"type": "close_window", "address", "confirm"?}` | A tap on the × of a window; `confirm` when the × was saying what a second tap does | `CloseButtons.press` |
 | `{"type": "wheel", "op": "show"}` | a press on the words of the browser's row | `PillState.wheelShow` |
 | `{"type": "stop"}` | `Esc` or the Stop button while `stoppable` | `PillState.stop` |
 | `{"type": "unqueue", "turn"}` | the × on a queued chip | `PillState.unqueue` |
