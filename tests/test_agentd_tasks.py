@@ -877,3 +877,42 @@ async def test_a_reply_to_the_answer_of_a_task_that_ran_beside_goes_on_in_that_t
     _end(3)
     await _events_until(r, _ended(3))
     await _close(server, w)
+
+
+@pytest.mark.asyncio
+async def test_a_reply_to_an_answer_of_an_earlier_run_is_not_taken_for_the_turn_with_the_same_number(home):
+    first = _daemon()
+    server, r, w = await _start(first)
+    await _ask(w, "why is the printer not there")
+    await _events_until(r, _started(1))
+    _end(1)
+    await _events_until(r, _ended(1))
+    old = _row_of("why is the printer not there")
+    await _close(server, w)
+    d = _daemon()
+    server, r, w = await _start(d)
+    await _ask(w, "download the film")                   # turn 1 again: numbers begin again with each run
+    await _events_until(r, _started(1))
+    await _say(w, {"type": "prompt", "text": "fix it", "about": old})
+    await _events_until(r, _a_queued)
+    assert d._waits.get(2) is None and d._follows.get(2) is None
+    await _events_until(r, _started(2))
+    await _say(w, {"type": "prompt", "text": "and try a test page", "about": old})
+    await _events_until(r, _a_queued)
+    assert d._waits[3] == {2}                            # the same answer, so one after the other
+    _end(1, 2, 3)
+    await _events_until(r, _ended(3))
+    await _close(server, w)
+
+
+@pytest.mark.asyncio
+async def test_a_task_that_ends_after_a_switch_of_ai_leaves_no_conversation_of_the_old_one(home):
+    d = _daemon()
+    server, r, w = await _two(d, "build me a photo tool", "why is the printer not there")
+    d.provider = Tasks()
+    _end(2)
+    await _events_until(r, _ended(2))
+    assert 2 not in d._threads                           # a Reply would ask the new AI to resume it
+    _end(1)
+    await _events_until(r, _ended(1))
+    await _close(server, w)

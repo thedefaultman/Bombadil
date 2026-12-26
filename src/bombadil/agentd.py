@@ -5272,13 +5272,15 @@ class AgentD:
             # the line. What is said about one answer runs one after another, and in the conversation of the task
             # that gave it when that one ran beside yours. A "then" still waits for all, and runs only if that
             # worked.
-            answered = _turn_of_answer(entry)
+            answered = self._turn_of_answer(entry)
             if answered is not None:
                 about(answered)
+            same = {i for i in known if self._about.get(i) == entry
+                    or (answered is not None and root(i) == root(answered))}
             if known and THEN.match(words):
                 self._waits[turn_id] = set(known)
                 self._needs.add(turn_id)
-            elif answered is not None and (same := {i for i in known if root(i) == root(answered)}):
+            elif same:
                 self._waits[turn_id] = same
             if answered in self._threads:
                 self._follows[turn_id] = answered
@@ -5311,6 +5313,11 @@ class AgentD:
                 self._waits[turn_id] = waits
                 if THEN.match(words):          # a "then" said as a Reply runs only if that worked, as a typed one does
                     self._needs.add(turn_id)
+
+    def _turn_of_answer(self, entry: str) -> int | None:
+        """The turn of this run that gave an answer on the reading panel, whose row is named after its log. None for
+        an older one: turn numbers begin again with each run of agentd, so a number alone would name the wrong one."""
+        return next((turn for turn, log in self.turn_logs.items() if log.stem == entry), None)
 
     async def _drop_needing(self, turn_id: int, prompt: str):
         """What was asked as the next step after `turn_id` does not run when that did not work: "then delete them"
@@ -5521,7 +5528,8 @@ class AgentD:
         self._origins = {i: who for i, who in self._origins.items() if i > self.current or i in waiting}
         self._mends = {i: name for i, name in self._mends.items() if i >= self.current or i in waiting}
         self._ask_notes = {i: note for i, note in self._ask_notes.items() if i >= self.current or i in waiting}
-        self._about = {i: entry for i, entry in self._about.items() if i >= self.current or i in waiting}
+        self._about = {i: entry for i, entry in self._about.items()
+                       if i >= self.current or i in waiting or i in self.running}
         self._facts = _Facts(log.stem, self.current, started,
                              routines.WHO if routine is not None else "session" if asked_by else origin, asked_by)
         # Something true on screen before snapper, which can take a second.
@@ -6102,7 +6110,8 @@ class AgentD:
         follow-up to the task goes on in the task's own."""
         outside, mail = self._outside_of(turn), self.mail.tainted(turn.id)
         # (A copy that never said what it is called leaves nothing: what it was copied from is another's to write.)
-        if session := turn.session_seen or (None if turn.forked else turn.talk):
+        session = turn.session_seen or (None if turn.forked else turn.talk)
+        if session and turn._turn_provider in (None, self.provider):     # (not one of the AI switched away from)
             self._threads[turn.id] = (session, outside, mail)
             if turn.thread_of in self._threads:   # it went on in that task's conversation: more about it does so
                 self._threads[turn.thread_of] = (session, outside, mail)
@@ -6695,12 +6704,6 @@ def _pill_words(text) -> str:
         return ""
     line = "".join(ch if ch.isprintable() else " " for ch in text)[:500]
     return line if line.strip() else ""
-
-
-def _turn_of_answer(entry: str) -> int | None:
-    """The turn that gave an answer on the reading panel: its row's id is "<ms>-<turn>". None for an older row."""
-    stem, _, number = entry.rpartition("-")
-    return _turn_number(int(number)) if stem and number.isascii() and number.isdigit() else None
 
 
 def _turn_number(value) -> int | None:

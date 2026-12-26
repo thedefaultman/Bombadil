@@ -295,6 +295,17 @@ def test_a_long_answer_that_ended_beside_another_is_read_from_its_chip(bar):
     end(bar, 2, answer, closing="To fix it, run this:", more=True, on_panel=True)
     bar.call("readDone", 2)
     assert opened == [(2, False)] and prop(bar, "flash") == "To fix it, run this:"
-    bar.pill.setProperty("readerHere", False)          # no panel: the whole of it, on the line
+    bar.pump(6.5)                                      # the words from its end are long gone by now
     bar.call("readDone", 2)
-    assert prop(bar, "flash") == answer and opened == [(2, False)]
+    bar.call("submit", "actually try the other printer")
+    assert bar.sent[-1] == {"type": "prompt", "text": "actually try the other printer", "on": 2}
+
+
+def test_a_done_chip_shows_a_marked_answer_without_its_marks(bar):
+    two(bar)
+    bar.pill.setProperty("readerHere", True)
+    opened = []
+    bar.pill.readWanted.connect(lambda turn, steps: opened.append(turn))
+    end(bar, 2, "The printer is **off**.", closing="The printer is off.", on_panel=True)
+    bar.call("readDone", 2)
+    assert prop(bar, "flash") == "The printer is off." and opened == []     # all of it is on the line
