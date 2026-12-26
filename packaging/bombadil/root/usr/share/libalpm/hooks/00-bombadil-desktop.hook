@@ -1,0 +1,15 @@
+# Hyprland reads its config again the moment a file of it changes, and during an update that is while pacman is writing
+# Bombadil's part anew: it finds the file gone, and the desktop is left without Bombadil's keys, the lid's lock among
+# them. One more read, after every file is in place, puts them back.
+#
+# The 00 makes it the first hook after the transaction, before the initramfs and the rest, so the gap is short.
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Package
+Target = bombadil
+
+[Action]
+Description = Bombadil: the desktop reads its settings again
+When = PostTransaction
+Exec = /usr/bin/bombadil-desktop-reload
