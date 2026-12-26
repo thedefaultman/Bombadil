@@ -591,8 +591,8 @@ class Broker:
         self._hid_until = 0.0                   # ... and until when the panel's going is still their doing
         self._hand: Hand | None = None
         self._talk = Talk()
-        self._notes: list[str] = []             # what the person's next turn is told
-        self._told: tuple[int, str] | None = None   # ... and the turn that was told it, for its rerun
+        self._notes: list[tuple[int | None, str]] = []   # (whose hand, what the person's next turn is told)
+        self._told: tuple[int, str] | None = None   # ... and the turn of the conversation told it, for its rerun
         self._acting = asyncio.Lock()       # one act at a time: the next looks again at who has the browser
         self._calls: set[asyncio.Task] = set()
         self._tasks: set[asyncio.Task] = set()
@@ -750,28 +750,40 @@ class Broker:
             with contextlib.suppress(browserd_client.BrowserdUnavailable, browserd_client.BrowserdError):
                 await self.ask("hands_end", CLOSE_S, hand=hand.name)
 
-    def notes(self, turn: int | None = None, conversation: bool = True) -> str:
+    def notes(self, turn: int | None = None, conversation: bool = True,
+              about: Callable[[int], bool] = lambda hand_turn: False) -> str:
         """What the turn that is starting is told the person did with the browser, "" when there is nothing or
         it is not the person's turn. The same turn run again (after a sign-in, or a usage limit) is told
         again, also when they have taken the browser since. `turn` names one that began beside others and has
         not used the browser yet, and `conversation` is False for one that does not hold the person's
-        conversation: it hears only of a browser that is its to take back."""
+        conversation: it hears of a browser that is its to take back, and of what was done with the hand of a
+        task it goes on with (`about`, of that hand's turn). Neither takes anything from the conversation,
+        which hears it all with its own next turn."""
         turn = self._turn if turn is None else turn
         if turn is None:
             return ""
         asked = self._asks.get(turn)
         persons = self._persons if turn == self._turn else asked is not None and asked[2]
         left = asked[4] if asked is not None and turn != self._turn else None
-        told = [self._told[1]] if self._told is not None and self._told[0] == turn else []
+        again = [self._told[1]] if self._told is not None and self._told[0] == turn else []
+        told = list(again)
         if persons and conversation:
-            told, self._notes = [*told, *self._notes], []
-        if left is not None and left == (self._hand, self._takes) and (note := _note(self._hand, bool(told))):
-            told.append(note)       # they have it still, and the turn that may take it back hears what they did
-            self._hand.noted = _note(self._hand)
+            told += [note for _, note in self._notes]
+            self._notes = []
+        elif persons and not again:
+            told = [note for hand_turn, note in self._notes if hand_turn is not None and about(hand_turn)]
+        # (They have it still, and the turn that may take it back hears what they did, once.)
+        if (left is not None and left == (self._hand, self._takes)
+                and not (again and _note(self._hand) == self._hand.noted)
+                and (note := _note(self._hand, bool(told)))):
+            told.append(note)
+            if conversation:
+                self._hand.noted = _note(self._hand)
         if not told:
             return ""
         told = "\n".join(told)
-        self._told = (turn, told)
+        if conversation:
+            self._told = (turn, told)
         self._ledger._seen.add(turn)      # titles and names in it are a page's words
         return told
 
@@ -779,7 +791,7 @@ class Broker:
         """The turn will not run again after all (a limit had stopped it, and its ask was taken out of the queue):
         what it was told goes to their next one."""
         if self._told is not None and self._told[0] == turn:
-            self._notes, self._told = [self._told[1], *self._notes][-NOTES_MAX:], None
+            self._notes, self._told = [(None, self._told[1]), *self._notes][-NOTES_MAX:], None
 
     def asked_for(self, url) -> None:
         """The model asked for `url` when the conversation had read nothing of anybody else's: that address, letter for
@@ -1236,7 +1248,7 @@ class Broker:
         turn can have had a hand of its own in between."""
         note = _note(hand, bool(self._notes))
         if note and _note(hand) != hand.noted:
-            self._notes = [*self._notes, note][-NOTES_MAX:]
+            self._notes = [*self._notes, (hand.turn, note)][-NOTES_MAX:]
 
     def _lost(self, hand: Hand) -> None:
         """The service does not know the hand any more: it started again, or the hand's time was up."""

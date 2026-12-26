@@ -569,6 +569,47 @@ async def test_a_follow_up_that_takes_the_browser_back_hears_what_was_done_with_
 
 
 @pytest.mark.asyncio
+async def test_a_follow_up_hears_of_the_browser_with_nothing_else_running_and_so_does_the_conversation(home, browserd):
+    d = _daemon()
+    server, r, w = await _two(d, "tidy my downloads", "order the printer ink")
+    assert (await _tool(d, 2, "look"))[0] and (await _tool(d, 2, "over", why="signin"))[0]
+    browserd.did({"kind": "page", "url": "https://example.com/cart/checkout", "title": "Checkout"})
+    _end(2)
+    await _events_until(r, _ended(2))
+    _end(1)
+    await _events_until(r, _ended(1))
+    await _say(w, {"type": "prompt", "text": "continue"})
+    await _events_until(r, _started(3))
+    assert d.provider.turns[-1] == ("s2", False) and "checkout" in _prompt(3)
+    _end(3)
+    await _events_until(r, _ended(3))
+    await _ask(w, "and what is on my list")
+    await _events_until(r, _started(4))
+    assert d.provider.turns[-1] == ("s1", False) and "checkout" in _prompt(4)     # it took nothing from this one
+    _end(4)
+    await _events_until(r, _ended(4))
+    await _close(server, w)
+
+
+@pytest.mark.asyncio
+async def test_a_correction_of_a_task_that_is_over_waits_for_the_one_asked_before_it(home):
+    d = _daemon()
+    server, r, w = await _two(d, "build me a photo tool", "why is the printer not there")
+    await _say(w, {"type": "prompt", "text": "actually use the other folder", "on": 1})
+    await _events_until(r, _queued)
+    _end(1)
+    await _events_until(r, _started(3))                  # (the first task left no conversation of its own)
+    await _say(w, {"type": "prompt", "text": "make it blue", "on": 1})
+    await _events_until(r, _queued)
+    assert [t.id for t in d._live()] == [2, 3] and [i for i, _ in d.pending] == [4]
+    _end(3)
+    await _events_until(r, _started(4))
+    _end(2, 4)
+    await _events_until(r, _ended(4))
+    await _close(server, w)
+
+
+@pytest.mark.asyncio
 async def test_a_task_that_ends_while_another_is_reading_its_memory_lines_ends_as_it_should(home):
     d = _daemon()
     server, r, w = await _start(d)

@@ -4913,10 +4913,13 @@ class AgentD:
             if GO_ON.match(words) and self.hands.wheel["on"]:
                 had = self.hands.row_turn      # not the newest task: the one the browser was taken from
                 follows = had if here(had) else None
+                if had is not None:            # (and it hears what was done with that one's hand)
+                    self._roots[turn_id] = root(had)
             elif MORE.match(words):
                 # (The one on the line when it was typed. When that one is over and left no conversation of its
-                # own, it was the person's: nothing else stands in for it.)
-                follows = on if on is not None else max(known, default=None) if given is None else None
+                # own, it was the person's: nothing else stands in for it, but what was asked about it before.)
+                follows = on if on is not None else max(
+                    (i for i in known if given is None or root(i) == root(given)), default=None)
         if follows is not None:
             named, follows = follows, about(follows)
             self._follows[turn_id] = follows
@@ -5249,7 +5252,8 @@ class AgentD:
                 turn.prompt = ("[Done by the user without you since your last turn: "
                                + "; ".join(self.notes) + "]\n\n" + turn.prompt)
                 self._turn_notes, self.notes = self.notes, []
-            seen = self.hands.notes(self.current, conversation=mine.holds)
+            seen = self.hands.notes(self.current, conversation=mine.holds,
+                                    about=lambda t: self._roots.get(t, t) == self._roots.get(mine.id, mine.id))
             if seen:
                 # What the person did in the browser since the machine had it: which pages, never what they
                 # typed. Next to their own words and after the rest, and in brackets of its own: it holds a

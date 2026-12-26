@@ -73,7 +73,7 @@ flowchart TB
 | Typed by you, the cap running | When one ends (`!` lines do not count against the cap) |
 | Begins "then", "after that", "once that's done", "when you're finished" | When every task running or queued now has ended, and only if each of them worked. If not, it is dropped and the line says so |
 | A correction or a word that only points ("actually, use the other folder", "make it blue", "continue") | When the task that was on the line when you typed it has ended, however it ended, and so has everything asked about the same thing before, also a correction of a correction |
-| "continue" while the browser is yours | It goes to the task the browser was taken from, whatever is on the line, and waits for it if it still runs |
+| "continue" while the browser is yours | It goes to the task the browser was taken from, whatever is on the line, waits for it if it still runs, and is told what you did there |
 | A reply to one task (`follows` in the socket message; nothing on screen sends it yet) | When that task has ended, in that task's own conversation |
 | A `!` line, an app's ask, a coding session's, the loop's | When nothing runs |
 | An update, what goes with it, a routine | When nothing runs, and nothing starts beside it |

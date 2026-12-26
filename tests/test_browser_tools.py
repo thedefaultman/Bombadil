@@ -1538,3 +1538,37 @@ async def test_taking_the_browser_mid_run_does_not_forget_a_window_another_task_
     browserd.takes("hidden")                                   # ... and the window goes in front of the panel
     await asyncio.sleep(0.3)
     assert told.row() == "" and (await told("look", turn=2))[0]
+
+
+@pytest.mark.asyncio
+async def test_a_task_beside_that_is_told_of_the_browser_takes_nothing_from_the_conversation(browserd, told):
+    told.broker.begin(1, "s1", "order the ink")
+    assert (await told("look"))[0]
+    browserd.takes()
+    browserd.did({"kind": "click", "name": "Pay now"})
+    await until(lambda: told.broker._hand.did)
+    told.broker.join(2, "s1", "what time is it in Tokyo", persons=True)
+    assert "“Pay now”" in told.broker.notes(2, conversation=False)
+    told.broker.end(2, "s1")
+    told.broker.end(1, "s1")
+    told.broker.done()
+    told.broker.begin(3, "s1", "did it go out?")
+    assert "“Pay now”" in told.broker.notes()
+
+
+@pytest.mark.asyncio
+async def test_a_task_beside_neither_takes_the_conversations_rerun_note_nor_is_told_twice(browserd, told):
+    await told("look")
+    browserd.takes()
+    await until(lambda: told.row())
+    told.broker.end(1, "s1")
+    told.broker.begin(2, "s1", "continue")
+    first = told.broker.notes()
+    assert first.startswith("[The browser: ")
+    assert (await told("look", turn=2))[0]
+    browserd.takes("signin")
+    await until(lambda: told.row())
+    told.broker.join(3, "s1", "why is the printer not there", persons=True)
+    for _ in range(2):                                          # (a run again is told it once, not twice over)
+        assert told.broker.notes(3, conversation=False).count("[The browser") == 1
+    assert told.broker.notes(2) == first                        # the conversation's turn, run again
