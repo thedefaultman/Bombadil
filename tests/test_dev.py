@@ -919,3 +919,11 @@ def test_bombadils_own_words_are_never_shadowed_by_a_project_of_the_same_name(pr
     assert launcher.match("claude tips", [], d).kind == "session"
     # And a project that is no word of ours is named plainly, as before.
     assert launcher.match("myapp", [], d).kind == "project"
+    # The pill hints and completes what Enter will do, so those projects are not in its list by that word, and a
+    # session with such a role is not completed by it.
+    d.open("claude", "myapp", "remote")
+    shown = launcher.entries([], d)
+    projects_listed = {e["name"] for e in shown if e["kind"] == "project"}
+    assert "myapp" in projects_listed and not {"remote", "mail", "calendar", "tips"} & projects_listed
+    assert next(e for e in shown if e["name"] == "myapp/remote")["words"] == []
+    assert launcher.match("remote", [], d).kind == "remote"
