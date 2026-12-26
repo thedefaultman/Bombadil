@@ -245,6 +245,11 @@ def test_an_item_nobody_reads_is_drift(codex):
     assert ev == [{"kind": "meta", "drift": "item:hologram"}]
 
 
+def test_what_the_promise_check_says_to_go_on_is_an_item_that_is_known(codex):
+    """Codex 0.180.0 prints a hook_prompt item, without its words, when a Stop hook keeps the turn going."""
+    assert read(codex, began("hook_prompt"), done("hook_prompt")) == []
+
+
 @pytest.mark.parametrize("message, busy, network", [
     ("Reconnecting... 1/5 (stream disconnected before completion)", False, False),
     ("Reconnecting... 2/5 (exceeded retry limit, last status: 503 Service Unavailable)", True, False),

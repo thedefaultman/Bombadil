@@ -15,7 +15,12 @@ QtObject {
     property var attention: []       // keys waiting for you, in Tab's order
     property string line: ""         // "reviewer on Bombadil: run the migration?" ("" = nothing waits)
     property string front: ""        // the session whose window is in front
-    property string peeked: ""       // the session whose dot is hovered
+    property string peeked: ""       // the session whose details are up: the one the pointer rests on
+    // How long the details stay after the pointer leaves the chips and the details themselves: long enough to cross
+    // the gap between them, and for a hand that slips off the edge to come back.
+    property int leaveDelay: 300
+    property bool _overChips: false
+    property bool _overPeek: false
     property bool expanded: false    // the folded chip was opened
     property int foldAbove: 3        // more projects than this fold into one chip
 
@@ -24,6 +29,7 @@ QtObject {
     readonly property int waiting: attention.length
     readonly property string foldText: projects.length + " projects" + (waiting > 0 ? " · " + waiting + " waiting" : "")
     readonly property var peekSession: _find(peeked)
+    onPeekedChanged: if (peeked === "") _overPeek = false    // (a hidden card is told of no leave)
 
     function handle(ev) {
         if (!ev || ev.type !== "dev") return
@@ -110,6 +116,24 @@ QtObject {
         outgoing({ type: "dev", action: s.state === "failed" && !s.alive ? "why" : "open", key: key })
     }
 
-    function peek(key) { peeked = key }
-    function unpeek(key) { if (peeked === key) peeked = "" }
+    // The pointer over the chips: `key` is the session under it, "" on a part of the chips that names none.
+    function overChips(key) {
+        _overChips = true
+        _leave.stop()
+        if (key !== "") peeked = key
+    }
+    function leftChips() { _overChips = false; _maybeLeave() }
+    // Over the details: they stay while they are being read.
+    function overPeek(on) {
+        _overPeek = on
+        if (on) _leave.stop()
+        else _maybeLeave()
+    }
+    function _maybeLeave() { if (!_overChips && !_overPeek && peeked !== "") _leave.restart() }
+
+    // (A QtObject has no default property: the timer is a property.)
+    property Timer _leave: Timer {
+        interval: dev.leaveDelay
+        onTriggered: if (!dev._overChips && !dev._overPeek) dev.peeked = ""
+    }
 }

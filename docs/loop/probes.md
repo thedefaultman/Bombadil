@@ -69,7 +69,7 @@ attach_words(finding, prompts, fired=None) -> list[str]   # the one function tha
 | `stop-soon` | friction | no turn stopped within 5 s of starting | ledger |
 | `rephrase` | friction | no typed ask repeated within 120 s of a failed, stopped or undone turn (shared words, or similarity 0.6) | ledger |
 | `slow-turn` | friction | no turn took 3 times its group's median | ledger, groups, medians |
-| `provider-drift` | drift | no turn had a stream message type the provider adapter does not know (`drift` in the row) | ledger |
+| `provider-drift` | drift | no turn had a stream message type that today's provider adapter does not know (`drift` in the row). A row whose types were all learned since it was written is left alone. Only a name is quoted: anything else in that place reads `unreadable` | ledger |
 | `esc-friction` | friction | no bar `friction` row `what: esc` of 3 presses or more in 10 s or less (the drawer or a card that was up when the burst began is named) | events |
 | `app-health` | invariant | no app that did not load (`ok` and `loaded` false) is gone without having been closed (`closed` in its status file), and no FATAL line after the log's last `---` run marker; the sentence says only that a log has a fatal line (the line goes to the evidence and, stripped, to the fingerprint) | apps |
 

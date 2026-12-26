@@ -2654,6 +2654,40 @@ check("the bar shows the project's chip above the pill's left end",
       geo.get("visible") and geo["width"] > 40 and geo["height"] == 28 and geo["y"] + geo["height"] <= geo["pillY"]
       and geo["pillX"] <= geo["x"] < geo["pillX"] + geo["pillWidth"] / 2, geo)
 
+
+def chips_geo():
+    try:
+        return json.loads(run("quickshell", "ipc", "-p", str(REPO / "shell" / "shell.qml"), "call", "dev", "chips").stdout)
+    except ValueError:
+        return {}
+
+
+# Resting on the chip shows the session's details and they stay. Only a real compositor can tell: a bar that
+# resized its window to show them was told the pointer had left, took them down, and showed them again.
+if geo.get("visible"):
+    at = (round(geo["x"] + 20), round(800 - geo["windowHeight"] + geo["y"] + geo["height"] / 2))
+    pointer(f"move {at[0]} {at[1]}")
+    time.sleep(0.4)
+    seen = []
+    for i in range(10):
+        if i == 5:
+            pointer(f"move {at[0] + 1} {at[1]}")
+        g = chips_geo()
+        seen.append((g.get("peeked"), g.get("windowHeight")))
+        time.sleep(0.2)
+    shot("32b-resting-on-the-chip")
+    check("resting on the chip shows the session's details, and they stay",
+          set(seen) == {("spike/claude", geo["windowHeight"])}, (geo["windowHeight"], seen))
+    card = chips_geo().get("peek") or {}
+    check("the details are over the chip and inside the room the window keeps for them",
+          card and card["y"] >= 0 and card["y"] + card["height"] <= geo["y"], (card, geo))
+    pointer("move 20 20")
+    check("and they go when the pointer leaves", until(lambda: chips_geo().get("peeked") == "", 3), chips_geo())
+    # sway hands the keys to the bar while the pointer is on it, and leaves them there over an empty desktop
+    # (Hyprland gives the bar none until it is summoned): give them back to the window.
+    run("swaymsg", '[app_id="bombadil-session-spike-claude"] focus')
+    time.sleep(0.5)
+
 # c. Shift+Enter reaches Claude Code through foot and zellij: a newline, not a send.
 before = api_requests()
 typ("line one")
