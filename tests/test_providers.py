@@ -567,7 +567,7 @@ def test_claude_keeps_the_model_the_cost_the_tokens_and_a_rate_limit_notice():
 def test_the_fixtures_the_adapter_was_written_against_show_no_drift():
     """Every line a real Claude turn prints is of a type the parser knows; if this fails the parser is wrong,
     or the fixture is newer than it."""
-    for name in ("claude-install-ffmpeg.jsonl", "claude-interrupted.jsonl"):
+    for name in ("claude-install-ffmpeg.jsonl", "claude-interrupted.jsonl", "claude-long-tool.jsonl"):
         ev = _kinds(providers.Claude("x"), name)
         assert not [m for m in _metas(ev) if "drift" in m], name
     ev = _kinds(providers.Claude("x"), "claude-install-ffmpeg.jsonl")
@@ -595,9 +595,24 @@ def test_a_line_of_an_unknown_type_is_drift_and_does_nothing_else():
 
 def test_every_type_the_claude_parser_handles_is_one_it_knows():
     handled = {"system", "stream_event", "assistant", "user", "result", "rate_limit_event"}
-    assert providers.Claude.known_types == handled
+    let_pass = {"tool_progress", "tool_use_summary", "keep_alive", "auth_status", "conversation_reset",
+                "active_goal", "autocompact_state"}
+    assert providers.Claude.known_types == handled | let_pass
     for t in handled:
         assert not [e for e in providers.Claude("x").parse(json.dumps({"type": t})) if e.get("drift")]
+    for t in let_pass:
+        assert list(providers.Claude("x").parse(json.dumps({"type": t}))) == [], t
+
+
+def test_a_long_tool_call_s_heartbeats_are_known_and_add_nothing():
+    """Claude Code 2.1.358 prints a tool_progress line every 30 s that a tool runs, and more while a helper agent in
+    the foreground asks the API again. The turn reads the same with them and without them."""
+    lines = (FIXTURES / "claude-long-tool.jsonl").read_text().splitlines()
+    beats = [line for line in lines if json.loads(line)["type"] == "tool_progress"]
+    assert len(beats) == 5
+    with_them = [e for line in lines for e in providers.Claude("x").parse(line)]
+    without = [e for line in lines if line not in beats for e in providers.Claude("x").parse(line)]
+    assert with_them == without and [e["kind"] for e in with_them].count("tool_result") == 2
 
 
 def test_claude_meta_ignores_what_it_cannot_use():

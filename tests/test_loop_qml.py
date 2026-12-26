@@ -485,6 +485,50 @@ def test_the_card_rises_above_the_chip_with_its_right_edge_on_the_chips(bar):
     assert card_item.property("reach") > card_item.height()    # the layer is asked to grow for it
 
 
+def _line_up(bar, text="Opened the browser."):
+    bar.pill_send(kind="local", action="panel", phase="done", ok=True, text=text)
+    bar.pump(0.3)                                      # the line grows to its height first
+
+
+def test_the_bar_keeps_the_cards_room_while_the_chip_is_up(bar):
+    card_item = bar.item("noticedCard")
+    assert card_item.property("room") == 0
+    bar.noticed(OFFER, FOUND)
+    room = card_item.property("room")
+    assert not bar.shown("noticedCard") and room > 0
+    bar.peek()
+    assert 0 < card_item.property("reach") <= room     # opening it asks for nothing more: no resize under the hand
+
+
+def test_a_slow_hand_gets_from_the_chip_to_the_card_past_the_pills_whole_column(bar):
+    bar.noticed(OFFER)
+    _line_up(bar)
+    bar.peek()
+    chip, card = bar.box(bar.item("noticedChip")), bar.box(bar.item("noticedCard"))
+    assert chip.y0 - card.y1 > 30                      # a real gap: longer than the loop waits
+    x, y = int((chip.x0 + chip.x1) / 2), int(chip.y0)
+    while y > card.y1 - 8:
+        QtTest.QTest.mouseMove(bar.win, QtCore.QPoint(x, y))
+        bar.pump(0.12)
+        assert bar.prop("peeked") is True, y
+        y -= 6
+
+
+def test_the_card_does_not_sink_from_under_the_pointer_but_rises_over_a_new_line(bar):
+    bar.noticed(OFFER)
+    _line_up(bar)
+    bar.peek()
+    bar.hover(bar.item("noticedRowTitle"), fresh=False)
+    card_item = bar.item("noticedCard")
+    top = bar.box(card_item).y0
+    bar.pill.setProperty("mode", "idle")               # the line under it fades
+    bar.pump(0.6)
+    assert bar.box(card_item).y0 == top and bar.prop("peeked") is True
+    bar.pill.setProperty("mode", "local")              # and one comes back: never over its Stop or Undo
+    bar.pump(0.6)
+    assert bar.box(card_item).y1 <= bar.box(bar.item("statusLine")).y0
+
+
 def test_the_card_shows_on_the_screen_of_its_chip_only(bar):
     bar.win.setProperty("screens", 2)
     bar.pump(0.2)

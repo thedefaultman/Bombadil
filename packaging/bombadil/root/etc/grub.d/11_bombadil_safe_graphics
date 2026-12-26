@@ -1,5 +1,5 @@
 #!/bin/sh
-# "Bombadil (safe graphics)" in the menu F4 shows at the start: the same system with no graphics driver, on the picture the
+# "Bombadil (safe graphics)" in GRUB's menu: the same system with no graphics driver, on the picture the
 # firmware set up, for a screen that stays black.
 #
 # The entry is 10_linux's own first one with one more kernel argument, so its disk, its password, its kernel and
