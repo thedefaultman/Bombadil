@@ -2104,3 +2104,36 @@ def test_noticed_has_its_own_sentences_and_is_not_run_by_the_launcher(home):
     # agentd hands these to the loop service; if one gets here, nothing is running to do it.
     assert lx.run(opening) == (False, "Noticed is not running.")
     assert lx.run(hiding) == (False, "Noticed is not running.")
+
+
+@pytest.mark.parametrize("text, kind, target", [
+    ("use fable", "model", "fable"), ("switch to haiku", "model", "haiku"), ("use claude opus", "model", "opus"),
+    ("back to sonnet", "model", "sonnet"), ("effort high", "effort", "high"), ("High effort!", "effort", "high"),
+    ("set the effort to x-high", "effort", "xhigh"), ("extra high effort", "effort", "xhigh"),
+    ("effort default", "effort", "default"), ("max effort", "effort", "max"),
+    ("model", "modelcard", ""), ("which model?", "modelcard", ""), ("change model", "modelcard", ""),
+    ("effort", "modelcard", ""),
+])
+def test_the_model_and_effort_words(text, kind, target):
+    action = launcher.match(text, [])
+    assert (action.kind, action.target) == (kind, target)
+
+
+@pytest.mark.parametrize("text", ["haiku please", "fable please", "think harder", "use a high effort model",
+                                  "which model is best for coding?", "model the data", "no effort"])
+def test_a_sentence_about_models_or_effort_is_for_the_agent(text):
+    assert launcher.match(text, []) is None
+
+
+def test_an_app_called_model_still_opens(home):
+    app = apps.App("model", paths.apps_dir() / "model", "Model")
+    assert launcher.match("model", [app]).kind == "app"
+    assert not [e for e in launcher.entries([app]) if e["name"] == "modelcard"]
+
+
+def test_the_pill_completes_the_model_and_effort_words():
+    entries = {e["name"]: e for e in launcher.entries([])}
+    assert entries["model:opus"] == {"name": "model:opus", "title": "Use Opus", "kind": "command",
+                                     "words": ["use opus"]}
+    assert entries["effort:high"]["words"] == ["effort high"] and entries["effort:high"]["title"] == "High effort"
+    assert entries["modelcard"]["words"] == ["model"]

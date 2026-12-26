@@ -547,10 +547,12 @@ shot("18-faded-after-12s")
 
 # 5b. The model: Sonnet by default, "use opus" for the next turns and "use sonnet" back, each word
 # answering at once without a model call.
-check("turns so far asked for Sonnet", api_models() and set(api_models()) == {"claude-sonnet-5-5"}, set(api_models()))
+# Bombadil asks by family name, and Claude Code picks the newest of it: the request says which family it was.
+check("turns so far asked for Sonnet", api_models() and all(m.startswith("claude-sonnet-") for m in api_models()),
+      set(api_models()))
 
 
-def model_turn(word, expect):
+def model_turn(word, family):
     summon()
     before = api_requests()
     typ(word)
@@ -564,11 +566,12 @@ def model_turn(word, expect):
     n = mark()
     key("Return")
     end = wait(ev("turn_end"), 40, n)
-    check(f"the next turn ran {expect}", end is not None and api_models()[-1] == expect, api_models()[-3:])
+    check(f"the next turn ran {family}", end is not None and api_models()[-1].startswith(f"claude-{family}-"),
+          api_models()[-3:])
 
 
-model_turn("use opus", "claude-opus-5-5")
-model_turn("use sonnet", "claude-sonnet-5-5")
+model_turn("use opus", "opus")
+model_turn("use sonnet", "sonnet")
 
 # 6. undo and details.
 summon()

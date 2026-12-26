@@ -388,6 +388,7 @@ tip's words, and what it draws is what the desk draws.
 | `computer` | "this computer"; "Drawing this computer"; the picture with its one box, "Everything works"; "Everything works here." | `launcher`, `agentd.picture`, `sysmap.capture_computer` |
 | `lock` | "lock"; the sentence that asks for a password first; "set a password", "Opened the password."; "lock" again; "Locked." | `bombadil-lock`, `launcher.Launcher._lock`, `_password` |
 | `bluetooth` | "bluetooth"; "Opening Bluetooth", "Opened Bluetooth."; a window with the headphones that go from New to Connected | `launcher.Launcher._bluetooth`; the window's rows are examples |
+| `model` | Super; "use opus", Enter; the line that says Opus is used from the next message and how to go back; "effort high", Enter; the same about High effort | `models.picked_model`, `models.picked_effort`, the words in `launcher` |
 
 Where a scene is less than the whole tip, it says so here, so the next person does not take it for a mistake:
 

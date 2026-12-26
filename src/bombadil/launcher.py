@@ -42,10 +42,12 @@ from pathlib import Path, PurePosixPath
 from . import (
     apps,
     browser,
+    config,
     dev,
     hardware,
     homeundo,
     hypr,
+    models,
     notes,
     paths,
     recovery,
@@ -90,12 +92,23 @@ CORE_COMMANDS = {
     "newkey": ["new recovery key", "make a new recovery key"],
     "showkey": ["recovery key", "show recovery key", "show my recovery key", "my recovery key"],
 }
-# Switch the session's model (agentd does it; it is a setting, not a turn). Checked with the core commands.
-MODEL_WORDS = {
-    "opus": ["use opus", "switch to opus", "use claude opus", "opus please"],
-    "sonnet": ["use sonnet", "switch to sonnet", "use claude sonnet", "sonnet please", "back to sonnet"],
-}
-MODEL_TITLES = {"opus": "Opus", "sonnet": "Sonnet"}
+# Choose Claude's model and how hard it thinks (agentd does it; it is a setting, not a turn, and it is kept). Checked
+# with the core commands. "model" opens the AI card, where both are picked with the pointer. ("think harder" is not
+# here: it is kept for redoing one answer.)
+MODEL_WORDS = {m: [f"use {m}", f"switch to {m}", f"use claude {m}"] for m in config.CLAUDE_MODELS}
+MODEL_WORDS["opus"].append("opus please")          # ("haiku please" asks for a poem, so no model has it by that rule)
+MODEL_WORDS["sonnet"] += ["sonnet please", "back to sonnet"]
+MODEL_TITLES = models.TITLES
+
+
+def _effort_words(name: str) -> list[str]:
+    return [f"effort {name}", f"{name} effort", f"set effort to {name}", f"set the effort to {name}"]
+
+
+EFFORT_WORDS = {level: _effort_words(level) for level in (config.DEFAULT_EFFORT, *config.EFFORTS)}
+EFFORT_WORDS["xhigh"] += _effort_words("extra high")
+MODEL_CARD_WORDS = {"modelcard": ["model", "models", "model and effort", "which model", "what model", "change model",
+                                  "choose model", "change the model", "effort", "change effort", "choose effort"]}
 
 # Checked after the core commands and before app names: the brain's words, about what is
 # in front of you. "brain" opens the Brain on it; the questions answer in the line.
@@ -499,7 +512,7 @@ def _fixed_word(t: str) -> bool:
     """Is this text one of Bombadil's own words: a model, the brain's, Tips, Mail, Autopilot, what it holds, what it
     knows, Noticed, messages, the day, a panel? A project or a session named like one never stands in for it ("open
     mail" opens Mail whatever ~/Projects holds); its own form, "claude mail", still names the project."""
-    if any(_lookup(t, table) is not None for table in (MODEL_WORDS, BRAIN_COMMANDS, TIPS_COMMANDS, AUTOPILOT_COMMANDS,
+    if any(_lookup(t, table) is not None for table in (MODEL_WORDS, EFFORT_WORDS, MODEL_CARD_WORDS, BRAIN_COMMANDS, TIPS_COMMANDS, AUTOPILOT_COMMANDS,
                                                        HOLDING_COMMANDS, MEMORY_COMMANDS)):
         return True
     for verbs in (OPEN_VERBS, CLOSE_VERBS, HIDE_VERBS, ()):
@@ -598,6 +611,11 @@ def match(text: str, app_list: list | None = None, dev_names=None, busy: bool = 
     model = _lookup(t, MODEL_WORDS) if plain else None
     if model:
         return Action("model", model, title=MODEL_TITLES[model])
+    effort = _lookup(t, EFFORT_WORDS) if plain else None
+    if effort:
+        return Action("effort", effort, title=models.EFFORT_TITLES[effort])
+    if plain and _lookup(t, MODEL_CARD_WORDS) and _find_app(t, app_list) is None:
+        return Action("modelcard", title="Model and effort")
     brain = _lookup(t, BRAIN_COMMANDS) if plain else None
     if brain:
         return Action(brain)
@@ -778,6 +796,12 @@ def entries(app_list: list | None = None, dev_names=None) -> list[dict]:
         out += [{"name": c, "title": words[0].capitalize(), "kind": "command", "words": words[:1]}
                 for c, words in table.items() if c not in NO_COMPLETE]
     out.append({"name": "signin", "title": "Sign in", "kind": "command", "words": ["sign in"]})
+    out += [{"name": f"model:{m}", "title": f"Use {title}", "kind": "command", "words": [f"use {m}"]}
+            for m, title in MODEL_TITLES.items()]
+    out += [{"name": f"effort:{e}", "title": f"{title} effort", "kind": "command", "words": [f"effort {e}"]}
+            for e, title in models.EFFORT_TITLES.items()]
+    if _find_app("model", app_list) is None:
+        out.append({"name": "modelcard", "title": "Model and effort", "kind": "command", "words": ["model"]})
     out += [{"name": name, "title": title, "kind": "command", "words": [name]}
             for name, title in CONNECT_ENTRIES.items()]
     if _find_app(NOTICED, app_list) is None:   # an app called Noticed is listed above already
@@ -992,6 +1016,10 @@ class Launcher:
             return f"{verb} {action.title}" + (" away" if action.verb == "hide" else "")
         if action.kind == "model":
             return f"Switching to {action.title or action.target}"
+        if action.kind == "effort":
+            return f"Setting {(action.title or action.target).lower()} effort"
+        if action.kind == "modelcard":
+            return "Opening model and effort"
         if action.kind == "picture":
             return f"Drawing {action.title}"
         if action.kind == "widget":

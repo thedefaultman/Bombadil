@@ -26,8 +26,8 @@ def prompt(kind, turn, home) -> str:
 
 
 def expected(kind) -> str:
-    """The same prompt for both, with Codex's few lines of its own ahead of the voice."""
-    return providers.system_prompt(kind, providers.CODEX_PROMPT if kind == "codex" else "")
+    """The same prompt for both, with the few lines that are true of one CLI ahead of the voice."""
+    return providers.system_prompt(kind, providers.CODEX_PROMPT if kind == "codex" else providers.CLAUDE_PROMPT)
 
 
 def write_file(text) -> None:
@@ -59,7 +59,7 @@ def test_both_providers_carry_the_sentence_on_a_fresh_and_a_resumed_turn(kind, t
 def test_with_no_file_only_the_clause_on_how_to_change_it_is_added(kind, turn, home):
     assert not persona.exists()
     sp = prompt(kind, turn, home)
-    own = " " + providers.CODEX_PROMPT if kind == "codex" else ""
+    own = " " + (providers.CODEX_PROMPT if kind == "codex" else providers.CLAUDE_PROMPT)
     assert sp == providers.base_prompt() + own + "\n\n" + persona.note()
     assert "goes by" not in sp and "brisk" not in sp and str(paths.persona_file()) in sp
     assert "greet = true | false" in sp

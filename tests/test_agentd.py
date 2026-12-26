@@ -297,7 +297,7 @@ async def test_use_opus_and_use_sonnet_switch_the_model_for_the_next_turns(home)
     assert ok and text == "Using Sonnet from the next message."
     await _ask(w, "easy again")
     await _read_until(r, "turn_end")
-    assert p.models == ["claude-sonnet-5-5", "claude-opus-5-5", "claude-sonnet-5-5"]
+    assert p.models == ["claude-sonnet-5-5", "opus", "sonnet"]     # the CLI's own names: the newest of each
     assert d.turns == 3   # the switch is a setting, not a turn
     w.close()
     server.cancel()
@@ -316,7 +316,7 @@ async def test_a_switched_model_survives_a_restart_of_the_daemon(home):
     server, r, w = await _start(d2)
     await _ask(w, "hello")
     await _read_until(r, "turn_end")
-    assert p2.models == ["claude-opus-5-5"]
+    assert p2.models == ["opus"]
     w.close()
     server.cancel()
 

@@ -608,3 +608,27 @@ beats = [
   { window = "Bluetooth", tag = "model", rows = [["Headphones", "Connected"], ["Mouse", "Connected"]], reload = true },
   { hold = 1300 },
 ]
+
+[[tip]]
+id = "model"
+section = "machine"
+order = 10
+line = "Harder job? Say use opus."
+words = "use opus"
+marks = []
+needs = ["claude"]
+card = true
+tried_when = ["local:model", "local:effort"]
+captions = ["You ask", "It works", "You have it"]
+beats = [
+  { key = "super" },
+  { type = "use opus" },
+  { key = "enter", phase = 1 },
+  { stone = "rest", line = 'Using Opus from the next message. Say "use sonnet" to go back.', tag = "template" },
+  { hold = 1500 },
+  { type = "effort high" },
+  { key = "enter" },
+  { stone = "rest", line = 'High effort from the next message. Say "effort default" to go back.', tag = "template", phase = 2 },
+  { hold = 1800 },
+]
+
