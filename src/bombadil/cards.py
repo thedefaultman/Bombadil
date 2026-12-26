@@ -239,7 +239,7 @@ def validate_diagram(spec: dict) -> tuple[dict | None, list[str]]:
 # -- the kinds that come from connections: message, task, list --
 
 KINDS = ("message", "task", "list")
-CARD_SOURCES = ("connect", "notification", "mail", "calendar", "autopilot", "updates", "holding")
+CARD_SOURCES = ("connect", "notification", "mail", "calendar", "autopilot", "updates", "holding", "running")
 REPLY_KINDS = ("slack_reply", "task_create", "task_comment", "copy")     # `copy` is no send: see the shell
 PROPOSAL_STATES = ("open", "sending", "sent", "unknown", "discarded")
 WARNING_KINDS = {
@@ -252,7 +252,8 @@ EDITS = ("line", "text", "date")
 ACTIONS = ("open", "disconnect", "connect", "copy_open", "dismiss", "join",       # what a button may ask agentd for
            "pause", "resume", "stop",                                              # ... of a row of Autopilot (autopilot.py)
            "update",                                                               # ... of the updates card (updates/card.py)
-           "keep", "forget", "done")                                               # ... of holding and memory (holding.py)
+           "keep", "forget", "done",                                               # ... of holding and memory (holding.py)
+           "close")                                                                # ... of the running card (running.py)
 LAYOUTS = ("day",)          # how a list is drawn when it is not a plain one: a day, with the time first
 ROW_STYLES = ("primary", "quiet")
 BUTTONS = {"slack_reply": "Send", "copy": "Copy and open", "task_create": "Create", "task_comment": "Comment"}
@@ -345,7 +346,7 @@ def _via(card: dict) -> str:
     if card.get("type") == "task":
         return VIA.get(card.get("service", ""), str(card.get("service", "")).capitalize())
     if card.get("type") == "list":
-        return "This computer" if source in ("autopilot", "updates", "holding") else "Connections"
+        return "This computer" if source in ("autopilot", "updates", "holding", "running") else "Connections"
     return "Slack"
 
 
@@ -619,7 +620,7 @@ def validate_list(spec, now: float | None = None) -> tuple[dict | None, list[str
     if not isinstance(rows_in, list):
         errors.append("rows must be a list")
         rows_in = []
-    most = MAX_AUTOPILOT_ROWS if spec.get("source") in ("autopilot", "holding") else MAX_ROWS
+    most = MAX_AUTOPILOT_ROWS if spec.get("source") in ("autopilot", "holding", "running") else MAX_ROWS
     if len(rows_in) > most:
         errors.append(f"{len(rows_in)} rows; a list holds at most {most}")
     rows: list[dict] = []

@@ -2384,6 +2384,20 @@ def test_a_screen_too_narrow_for_two_rails_and_a_pill_keeps_its_cards_as_strips(
     assert desk.prop("narrow") is False and desk.faces["now"] == "full"
 
 
+def test_the_reading_panel_takes_its_width_from_the_desk(desk):
+    # The panel's zone pushes the rails' layer left: the desk counts from what is left of the screen.
+    desk.resize(1920, 1080)
+    desk.turn(1, steps=TWO)
+    assert desk.prop("deskWidth") == 1920 and desk.prop("narrow") is False
+    desk.desk.setProperty("panelTaken", 520)
+    desk.pump(0.2)
+    assert desk.prop("deskWidth") == 1400 and desk.prop("pillWidth") <= 1400 - 2 * (300 + 12 + 16)
+    assert desk.call("railX", "right") == 1400 - 16 - 300
+    desk.desk.setProperty("panelTaken", 960)      # too little left for two rails: the cards fold to strips
+    desk.pump(0.2)
+    assert desk.prop("narrow") is True and desk.faces["now"] == "strip"
+
+
 def test_the_pill_does_not_widen_for_the_moments_the_cards_take_to_come_back(laptop):
     laptop.turn(1, steps=TWO)
     laptop.cover((0, 400, 1280, 300))

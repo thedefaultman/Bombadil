@@ -146,7 +146,7 @@ def launched(said, home, monkeypatch):
     routes = {}
     for words in ("How am I connected?", "Where did my disk go?", "How's the machine?", "pause Claude",
                   "resume Claude", "undo", "desk", "widgets", "brain", "where did this come from?", "today",
-                  "this computer", "lock", "set a password", "bluetooth"):
+                  "this computer", "lock", "set a password", "bluetooth", "chat"):
         routes[words] = launcher.match(words, [SimpleNamespace(name="tickets", title="Tickets")], busy=True)
     said.routes = routes
     for action in (routes["How am I connected?"], routes["Where did my disk go?"], routes["undo"], routes["today"],
@@ -186,6 +186,11 @@ def launched(said, home, monkeypatch):
     for wid, widget in desk.WIDGETS.items():
         said.add("label", widget.title, f"desk.WIDGETS[{wid}]")
     computer_words(said, lx, monkeypatch)
+    # The word "chat" opens the reading panel (agentd tells the bar, on_chat) and says so.
+    lx.on_chat = lambda op: None
+    ok, text = lx.run(routes["chat"])
+    assert ok
+    said.add("line", text, "launcher.Launcher._chat")
 
 
 def computer_words(said, lx, monkeypatch):

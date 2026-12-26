@@ -1,7 +1,7 @@
 # Right-click and copy
 
 > **Status:** Shipped
-> **Code:** `shell/PointerMenu.qml`, `shell/Copier.qml`, `shell/shell.qml`, `shell/PillState.qml`, `shell/DeskRails.qml`, `shell/Wallpaper.qml`, `share/qml/Bombadil/Pointed.qml`, `share/qml/Bombadil/AppWindow.qml`, `share/xdg/foot/foot.ini`, `share/hypr/bombadil.lua`, `bin/bombadil-shell`, `packaging/bombadil/root/usr/lib/systemd/user/bombadil-clipboard.service`
+> **Code:** `shell/PointerMenu.qml`, `shell/Copier.qml`, `shell/shell.qml`, `shell/PillState.qml`, `shell/DeskRails.qml`, `shell/Wallpaper.qml`, `shell/ReadingPanel.qml`, `shell/ReaderWindow.qml`, `share/qml/Bombadil/Pointed.qml`, `share/qml/Bombadil/AppWindow.qml`, `share/xdg/foot/foot.ini`, `share/hypr/bombadil.lua`, `bin/bombadil-shell`, `packaging/bombadil/root/usr/lib/systemd/user/bombadil-clipboard.service`
 > **Design:** [Right-click and copy](../design/right-click-and-copy.md)
 > **Verified:** 2026-12-26 by running `tests/test_copy_menu.py`, `tests/test_wallpaper.py`, `tests/test_key.py` and `tests/test_launcher.py`; by screenshots and `wl-paste` in a headless sway desktop; and by checking that foot loads the settings file and that `wl-clip-persist` 0.5.0 keeps a plain copy and drops one marked as a secret. No computer running Hyprland has run it ([known gaps](#known-gaps))
 
@@ -15,6 +15,7 @@ what the person sees; this page says how it is built.
 flowchart LR
     BAR["a press on the bar"] --> READ["Kit.Pointed reads what is under it"]
     DESK["a press on a desk card"] --> ASK["menuAsked, in screen coordinates"]
+    PANEL["a press on the reading panel"] --> ASK
     WALL["a press on the wallpaper"] --> ASK
     DESK -.-> READ
     ASK --> MENU
@@ -44,9 +45,9 @@ a field on one, `PillState.menuOnCard` holds back the next card until the menu c
 keyboard back after a quiet spell starts over. A long press that opens the menu on a chip or on a card's cross
 does not also press it.
 
-**The desk and the wallpaper.** Their windows are on other layers, so they do not draw menus. `DeskRails` reads the
-card's rows and `Wallpaper` only reports the place; both emit `menuAsked` in screen coordinates, and
-`shell.qml` opens the menu on that screen's bar. The bar's menu sits on the `Overlay` layer, above every window.
+**The desk, the wallpaper and the reading panel.** Their windows are on other layers, so they do not draw menus.
+`DeskRails` and the [reading panel](reading-panel.md) read the rows under the pointer and `Wallpaper` only reports
+the place; all emit `menuAsked` in screen coordinates, and `shell.qml` opens the menu on that screen's bar. The bar's menu sits on the `Overlay` layer, above every window.
 
 **Copying.** `Copier.qml` runs `wl-copy --type text/plain;charset=utf-8` with the words on standard input, so that
 they are never an argument another process can read, and adds `--sensitive` for a secret, which marks the copy
@@ -110,7 +111,7 @@ to be registered.
 | `Kit.Pointed.onButton(item, x, y)` | whether a button or a clickable area is at that place, where a long press is left to the tap |
 | `AppWindow.copying` | the copy menu is up and has the keyboard |
 | `Kit.Pointed.popupPressed()`, `popupAsked(under, x, y)` | signals: a surface above an app window's handlers says it was pressed, and asks for the menu at a place in its item `under` |
-| `menuAsked(rows, x, y)` on `DeskRails`, `menuAsked(screen, x, y)` on `Wallpaper` | a right-click that wants the menu at a place on the screen |
+| `menuAsked(rows, x, y)` on `DeskRails` and `ReaderWindow`, `menuAsked(screen, x, y)` on `Wallpaper` | a right-click that wants the menu at a place on the screen |
 | `menuWanted(screen, rows, x, y)` on `shell.qml` | what opens the menu on that screen's bar; `rows` of the desktop menu carry an `action` (`paste`, `browser`, `files`, `terminal`, `screenshot`) |
 
 `Browser`, `Files` and `Terminal` are typed into the pill's launcher as those words. The bar handles `Paste into

@@ -784,3 +784,20 @@ async def test_a_copy_that_never_started_leaves_no_conversation_to_write(home):
     _end(1)
     await _events_until(r, _ended(1))
     await _close(server, w)
+
+
+@pytest.mark.asyncio
+async def test_a_reply_to_an_answer_is_not_taken_for_a_correction_of_the_task_that_runs(home):
+    d = _daemon()
+    server, r, w = await _start(d)
+    await _ask(w, "tidy the downloads")
+    await _events_until(r, _started(1))
+    await _say(w, {"type": "prompt", "text": "make it weekly", "about": "an-older-answer", "on": 1})
+    await _events_until(r, _started(2))
+    assert d._follows.get(2) is None and d._waits.get(2) is None
+    _end(1, 2)
+    await _events_until(r, _ended(2))
+    rows = [json.loads(line) for line in paths.turns_log().read_text().splitlines()]
+    assert {row["prompt"]: row.get("beside", False) for row in rows} == {"tidy the downloads": False,
+                                                                         "make it weekly": True}
+    await _close(server, w)

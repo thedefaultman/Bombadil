@@ -2121,6 +2121,20 @@ def test_noticed_has_its_own_sentences_and_is_not_run_by_the_launcher(home):
     assert lx.run(hiding) == (False, "Noticed is not running.")
 
 
+@pytest.mark.parametrize("title, name", [("Chat", "chat"), ("Conversation", "conversation")])
+def test_an_app_of_yours_called_what_the_reading_panel_is_keeps_its_name(home, title, name):
+    other = "conversation" if name == "chat" else "chat"
+    assert launcher.match(name, []).kind == "chat"
+    _app_from_before(title)                              # apps.create refuses the name now (apps.CLAIMED)
+    app_list = apps.list_apps()
+    for text, verb in ((name, "open"), (f"open {name}", "open"), (f"show the {name}", "open"), (f"close {name}", "close")):
+        a = launcher.match(text, app_list)
+        assert (a.kind, a.target, a.verb) == ("app", name, verb), text
+    assert launcher.match(other, app_list).kind == "chat"              # the other word still opens the panel
+    entries = launcher.entries(app_list)
+    assert [e["kind"] for e in entries if e["name"] == name] == ["app"]
+
+
 @pytest.mark.parametrize("text, kind, target", [
     ("use fable", "model", "fable"), ("switch to haiku", "model", "haiku"), ("use claude opus", "model", "opus"),
     ("back to sonnet", "model", "sonnet"), ("effort high", "effort", "high"), ("High effort!", "effort", "high"),

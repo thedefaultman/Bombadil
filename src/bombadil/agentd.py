@@ -115,6 +115,12 @@ Client -> daemon:  {"type": "prompt", "text": "..."}   a turn, or a launcher wor
                    {"type": "notice_action", "id": n, "action": "open"}  a chip on a notice
                    {"type": "notice_dismiss", "id": n}  put a notice away
                    {"type": "status"}
+                   {"type": "conversation", "before"?: id}  a page of asks and whole answers for the reading panel,
+                                                        newest last; "before" is the oldest one already there
+                   {"type": "conversation_steps", "id": id}  what one of those turns ran
+                   {"type": "conversation_copy", "id": id, "block"?: n, "step"?: n}
+                                                        a Copy button on the panel, from the person only
+                   (a "prompt" may carry "about": id, the answer on the panel that it replies to)
                    {"type": "dev", "action": "next"|"open"|"end"|"why", "key": "..."}
                                                         coding sessions: Tab's walk, a dot's click
                    {"type": "dev-signal", ...}          a coding tool's hook (bombadil-signal)
@@ -199,6 +205,14 @@ Daemon -> clients: {"type": "event", "kind": "turn_start"|"snapshot"|"status"|"t
                                                         changes, to every client and to one that joins
                    {"type": "notice_end", "id": n}      it is gone (handled, dismissed, or out of time)
                    {"type": "pong", "t": seconds, "pid": n}
+                   {"type": "conversation", "before": "", "entries": [{"id", "t", "ask", "app", "blocks",
+                    "note", "failed", "model", "seconds", "fresh", "steps"}], "more": bool, "fresh_now": bool}
+                                                        conversation.py and blocks.py say what these hold
+                   {"type": "conversation_steps", "id", "steps": [{"words", "command", "risk", "why", "after",
+                    "output", "outcome"}], "read": [...], "irreversible": bool, "missing": bool}
+                   {"type": "conversation_copied", "id", "block", "step", "ok": bool}
+                   {"type": "conversation_changed", "turn": n, "id": id}   a turn's row is written
+                   {"type": "reader", "op": "open"|"close"}   the words "chat" and "close chat"
 
 "status" events are the live line above the pill: {"text": "Installing ffmpeg", "risk": null |
 "system" | "irreversible", "command": "sudo pacman -S ffmpeg" | null, "source": "step" | "agent"}.
@@ -217,7 +231,8 @@ turn_start carries "asked_by": "builder" (or another helper's name) when the tur
 session, else null.
 turn_end carries how the turn ended: {"seconds", "summary": "Installed ffmpeg.", "changed",
 "irreversible", "stopped", "line": "Stopped while installing ffmpeg.", "read": [{"label", "kind",
-"outside"}]}; the same list goes into turns.jsonl.
+"outside"}]}; the same list goes into turns.jsonl. "on_panel": true when its row will be on the reading panel (not a
+routine's run, nor a turn that will run again); "closing" and "more" are what the line says of an answer with parts.
 
 "card" events carry a picture for the bar: {"card": {"type": "diagram", "id", "shape", "title", "nodes",
 "links", "highlight", "say", "text", ...}}. One drawn from a request the user typed ("how am I connected")
@@ -361,9 +376,9 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 
-from . import (agenda, autopilot, browser, cards, config, dev, finder, greet, holding, homefix, homeundo, hypr,
-               launcher, models, narrate, notes, notifications, outbox, paths, persona, procs, providers,
-               recovery_card, rest, routines, signin, snapshots, sysmap, version, voice, watch)
+from . import (agenda, autopilot, browser, cards, config, conversation, dev, finder, greet, holding, homefix,
+               homeundo, hypr, launcher, models, narrate, notes, notifications, outbox, paths, persona, procs,
+               providers, recovery_card, rest, routines, running, signin, snapshots, sysmap, version, voice, watch)
 from . import updates
 from .autopilot import Autopilot
 from .awake import Awake, jobs_work, sessions_work
@@ -398,11 +413,11 @@ _WHO = re.compile(r"[a-z][a-z0-9_-]{0,23}")   # a helper's name in "asked_by"
 MAY_NOT_PICK = "Only the person, or a turn they asked for, can change the model or effort."
 # Messages that are a person's press: something done since a note, so a typed "undo" is no longer about it.
 PRESSES = frozenset({"stop", "cancel", "unqueue", "found_open", "offer", "updates", "local", "open", "details",
-                     "press", "card_action", "notice_action", "notice_dismiss", "wheel"})
+                     "press", "card_action", "notice_action", "notice_dismiss", "wheel", "close_window"})
 LEDGER_V = 2
 # The launcher actions whose row says which way they went ("open", "close", "hide", "keep", "start"); the rest name
 # themselves ("undo", "lock").
-VERBED = {"app", "panel", "noticed", "mail", "widget", "session", "project", "end"}
+VERBED = {"app", "panel", "noticed", "mail", "widget", "session", "project", "end", "terminals", "window"}
 ORIGINS = {"typed", "button", "app", "session", "routine", "loop", "retry", "cli"}
 MAX_DRIFT_TYPES = 20   # kinds of unknown line counted on one row; a stream gone wild says "other"
 MAX_OUTPUT = 16_000   # characters of one command's output kept in events and the turn's log
@@ -413,6 +428,10 @@ SEND_TIMEOUT = 5.0
 # After a turn's process exits, how long its output may take to drain. Longer means a job it
 # left in the background (`!server &`) still holds the pipe; the turn ends without it.
 OUTPUT_GRACE = 1.0
+# A second press on the "running" card counts from this long after the card that asked for it was sent (a double
+# click is not an answer), and for this long.
+RUNNING_READ = 0.6
+RUNNING_ARMED = 30.0
 # Paths kept per turn row for each of wrote and read; a turn that touched more is a build or
 # a bulk edit, and the brain's watcher sees those writes anyway.
 MAX_TURN_FILES = 200
@@ -790,6 +809,7 @@ class AgentD:
         # for providers.limit(), what a rerun is told, and what the turn changed before it was refused.
         self._resume_notes: dict[int, list[str]] = {}   # waiting turn -> what its cut-off tries had done
         self._ask_notes: dict[int, str] = {}        # waiting turn -> what whoever asked for it adds to its words
+        self._about: dict[int, str] = {}            # waiting turn -> the answer on the reading panel it replies to
         self._rest_cur: rest.Rest | None = None     # why the provider rests, while access is "resting"
         self._found: dict[int, list[finder.Match]] = {}   # what the finder offered for a waiting ask, by turn
         self._found_said: dict[int, dict] = {}            # and the message that said so, to say again
@@ -803,6 +823,14 @@ class AgentD:
         self._desk_last = self.desk.snapshot()      # what the shell was last told
         self.desk.on_change = self._desk_changed
         self.jobs = jobs if jobs is not None else Jobs()
+        # What runs, and closing it: the "running" card, the close words and the x on a window (running.py).
+        self.programs = running.Running(getattr(self.launcher, "hypr", None), dev=self.dev, jobs=self.jobs,
+                                       turn_unit=lambda: [t._unit for t in list(self.running.values()) if t._unit])
+        self.launcher.running = self.programs
+        # The row of its card that waits for a second press, the words on its button, and when the card saying so was
+        # sent (0 until it is): a press sooner than a person can read it is not the second press.
+        self._running_armed = ("", "", 0.0)
+        self._running_stale = False                  # a window came or went and the card has not been drawn since
         self._jobs_task: asyncio.Task | None = None  # looks at the jobs while the table has anything
         self._jobs_again = False                    # a job started while that task was deciding to stop
         self._jobs_dirty = False
@@ -874,6 +902,7 @@ class AgentD:
         self._vitals_last: dict | None = None       # what the shell was last told
         self.desk.on_ask = self._desk_asked
         self.desk.on_widgets = self._widgets_asked
+        self.launcher.on_chat = self._chat_asked
         # Tips (docs/TIPS.md): what a new person can ask, and what this one has been taught. agentd is the
         # only writer of tips.json. The desk says whether Tips is put away and whether it is kept (a calm widget:
         # desk.py), and a change of either makes Tips look again (_desk_broadcast). BOMBADIL_TIPS=0 turns Tips off
@@ -1330,6 +1359,13 @@ class AgentD:
                                           "text": "The recovery key is yours to see. It cannot be asked for from an "
                                                   "agent's turn."})
                 return
+            if action is not None and not mine and (action.kind in launcher.CLOSING
+                    or (action.kind, action.target, action.verb) == ("panel", "terminal", "close")):
+                # Closing has no undo, so the words that close windows are the person's alone.
+                await self._send(writer, {"type": "event", "kind": "error",
+                                          "text": "Closing windows is yours to do. It cannot be asked for from an "
+                                                  "agent's turn."})
+                return
             if (action is not None and action.kind in ("model", "effort") and writer is not None
                     and (msg.get("asked_by") or not await self._may_pick(writer))):
                 # What the next turns run and spend is the person's choice, or that of a turn they asked for: the
@@ -1365,7 +1401,7 @@ class AgentD:
                 return
             if action is not None:
                 row = action.kind == "stop" and await self._ends_row(writer)
-                if mark is not None and action.kind in ("app", "panel", "mail"):
+                if mark is not None and action.kind in ("app", "panel", "mail", "terminals", "window"):
                     self.hands.theirs()
                 await self._send(writer, {"type": "local", "action": action.kind})
                 self._background(self.local(action, text, row=row, mark=mark, on=_turn_number(msg.get("on"))))
@@ -1381,8 +1417,11 @@ class AgentD:
             self.next_id += 1
             if who:
                 self.asked_by[self.next_id] = who
+            elif isinstance(about := msg.get("about"), str) and about:
+                self._about[self.next_id] = about[:80]
             self._origins[self.next_id] = origin
-            self._order(self.next_id, text, _turn_number(msg.get("follows")), _turn_number(msg.get("on")))
+            if self.next_id not in self._about:     # (a Reply to an answer names it: no guess from its words)
+                self._order(self.next_id, text, _turn_number(msg.get("follows")), _turn_number(msg.get("on")))
             # The id lets a client (bombadil ask) follow its own turn among everyone's events.
             await self._send(writer, {"type": "queued", "turn": self.next_id})
             waits = not self._runnable(text)
@@ -1423,6 +1462,9 @@ class AgentD:
                 await self.broadcast(self._status())
         elif t == "found_open":
             self._background(self._open_found(msg.get("turn"), msg.get("id")))
+        elif t == "close_window":
+            if await self._persons(writer):
+                self._background(self._close_window(msg, writer))
         elif t == "offer":
             if await self._persons(writer):
                 self._background(self._offer(msg.get("turn"), str(msg.get("id"))))
@@ -1523,6 +1565,13 @@ class AgentD:
             self._background(self._notice_dismiss(msg.get("id"), writer))
         elif t == "status":
             await self._send(writer, self._status())
+        elif t == "conversation":
+            self._background(self._conversation(msg, writer))
+        elif t == "conversation_steps":
+            self._background(self._conversation_steps(msg, writer))
+        elif t == "conversation_copy":
+            if await self._persons(writer):
+                self._background(self._conversation_copy(msg, writer))
         elif t == "ping":
             await self._send(writer, {"type": "pong", "t": time.time(), "pid": os.getpid()})
         elif t == "hello":
@@ -1556,6 +1605,41 @@ class AgentD:
                 self._background(self.open_url(str(msg.get("url", "")), msg.get("signin")))
         else:
             self._loop_hook("message", msg, writer)   # the loop's own messages (noticed_do, ...)
+
+    # -- the reading panel (conversation.py reads the log; the bar draws it) --
+
+    async def _conversation(self, msg: dict, writer: asyncio.StreamWriter):
+        before = str(msg.get("before") or "")[:80]
+        page = await asyncio.to_thread(conversation.page, before)
+        session = page.pop("session")
+        # The last answer is in a conversation the AI is no longer in (a restart, a new login, another AI): the
+        # panel says so under it, before the person asks for "that" again.
+        page["fresh_now"] = not before and bool(session) and session != self.session_id
+        await self._send(writer, {"type": "conversation", "before": before, **page})
+
+    async def _conversation_steps(self, msg: dict, writer: asyncio.StreamWriter):
+        entry = str(msg.get("id") or "")[:80]
+        found = await asyncio.to_thread(conversation.steps, entry)
+        await self._send(writer, {"type": "conversation_steps", "id": entry, **found})
+
+    async def _conversation_copy(self, msg: dict, writer: asyncio.StreamWriter):
+        """A Copy button on the panel: the whole answer, one code block of it or one step's command, read from the log
+        so that what is copied is all of it, however long."""
+        entry = str(msg.get("id") or "")[:80]
+        block, step = msg.get("block"), msg.get("step")
+        ok = False
+        if all(v is None or (isinstance(v, int) and not isinstance(v, bool)) for v in (block, step)):
+            text = await asyncio.to_thread(conversation.copy_text, entry, block, step)
+            ok = bool(text) and await asyncio.to_thread(notifications.copy_text, text, conversation.REPLY_CHARS)
+        await self._send(writer, {"type": "conversation_copied", "id": entry, "block": block, "step": step, "ok": ok})
+
+    def _chat_asked(self, op: str):
+        """Launcher.on_chat, from a worker thread: "chat" and "close chat". The bar on the focused screen opens it."""
+        try:
+            if self._loop is not None:
+                self._loop.call_soon_threadsafe(self._enqueue_all, {"type": "reader", "op": op})
+        except RuntimeError:
+            pass   # the loop is closed: agentd is stopping
 
     async def _step_line(self, text: str):
         """A live step line about the turn itself (the CLI is up, quiet, back), with what the turn
@@ -1772,6 +1856,8 @@ class AgentD:
                     while line := await reader.readline():
                         ev, _, data = line.decode(errors="replace").rstrip("\n").partition(">>")
                         cls = data.split(",", 1)[0]
+                        if ev in ("openwindow", "closewindow") and self._card_is_open(running.CARD_ID):
+                            self._background(self._running_changed())
                         # The pill taking the keyboard is no window: the session stays in front.
                         if ev == "activewindow" and cls:
                             await asyncio.to_thread(self.dev.focused, cls)
@@ -2842,6 +2928,88 @@ class AgentD:
         self.connect_says.proposal_changed(p)
         self._enqueue_all({"type": "proposal", "proposal": p})
 
+    # -- what runs, and closing it (running.py) --
+
+    async def _running_card(self, refresh: bool = False):
+        """Make the "running" card and show it. `refresh`: it is up and only its rows are new."""
+        if refresh and not self._card_is_open(running.CARD_ID):
+            return
+        card = await asyncio.to_thread(self.programs.card, self._running_armed[0])
+        if refresh and not self._card_is_open(running.CARD_ID):
+            return
+        await self._connect_card(card, refresh)
+
+    async def _running_changed(self):
+        """A window came or went: draw the card again, once, after the burst has settled."""
+        if self._running_stale:
+            return
+        self._running_stale = True
+        await asyncio.sleep(0.3)
+        self._running_stale = False
+        await self._running_card(refresh=True)
+
+    async def _running_done(self, outcome: running.Outcome, what: str):
+        """Say what a press did. `what` is what the history and the next turn hear, in words of ours (a window's title
+        is its page's, so it is never there), or "" for a press that ended nothing."""
+        # A question to press again is no failure: the line says it plainly, not as an error.
+        await self.event("local", turn=None, action="running", phase="done", ok=outcome.ok or bool(outcome.confirm),
+                         text=outcome.text)
+        if what and outcome.ok:
+            self.notes = (self.notes + [f"the user {what}"])[-10:]
+            self._log_line({"t": time.time(), "kind": "local", "prompt": what, "action": "running", "target": "",
+                            "result": outcome.text, "ok": True, "v": LEDGER_V, "verb": "close", "via": "button",
+                            "word": None, "of": None, "of_snapshot": None})
+
+    async def _running_action(self, row, action: str):
+        """A button on the "running" card: Show, Close, Stop, or "Close them" for the idle terminals."""
+        if not isinstance(row, str):
+            return
+        armed, saw, at = self._running_armed
+        again = armed == row and at > 0 and RUNNING_READ <= time.monotonic() - at < RUNNING_ARMED
+        self._running_armed = ("", "", 0.0)
+        target = self.programs.row(row)
+        what = ""
+        if row == "idle" and action == "close":
+            outcome = await asyncio.to_thread(self.programs.close_terminals)
+            what = "closed the idle terminals"
+        elif isinstance(target, running.Window) and action == "open":
+            outcome = await asyncio.to_thread(self.programs.show, target.address)
+        elif isinstance(target, running.Window) and action == "close":
+            outcome = await asyncio.to_thread(self.programs.close_window, target.address, saw if again else "")
+            what = f"closed {target.plain}"
+        elif isinstance(target, running.Item) and action == "stop":
+            if again:
+                outcome = await asyncio.to_thread(self.programs.stop, target)
+                what = f"stopped a {running.KINDS[target.kind]}"
+            else:     # nothing that runs stops on one press: the rows move as things come and go
+                outcome = running.Outcome(False, f"Press again to stop {target.title}.", confirm="Stop it?")
+        else:
+            outcome = running.Outcome(False, "That is not running any more.")
+        if outcome.confirm:
+            self._running_armed = (row, outcome.confirm, 0.0)
+        await self._running_done(outcome, "" if outcome.confirm else what)
+        await self._running_card(refresh=True)
+        if outcome.confirm and self._running_armed[0] == row:
+            self._running_armed = (row, outcome.confirm, time.monotonic())
+
+    async def _close_window(self, msg: dict, writer: asyncio.StreamWriter):
+        """The x on a window. `confirm` is what the x said when it asked a second time."""
+        address, saw = msg.get("address"), msg.get("confirm")
+        if not isinstance(address, str):
+            return
+        outcome = await asyncio.to_thread(self.programs.close_window, address, saw if isinstance(saw, str) else "")
+        await self._send(writer, {"type": "close_window", "address": address, "ok": outcome.ok,
+                                  "confirm": outcome.confirm})
+        if outcome.confirm:
+            return
+        if outcome.ok:
+            self._log_line({"t": time.time(), "kind": "local", "prompt": "close window", "action": "running",
+                            "target": "", "result": outcome.text, "ok": True, "v": LEDGER_V, "verb": "close",
+                            "via": "button", "word": None, "of": None, "of_snapshot": None})
+        else:
+            await self.event("local", turn=None, action="running", phase="done", ok=False, text=outcome.text)
+        await self._running_card(refresh=True)
+
     async def _card_action(self, msg: dict, writer: asyncio.StreamWriter):
         """A button on a card, or on one of its rows. It never reaches the model, and it is the person's: Disconnect
         and Connect change what is read, so a process of an agent's turn has neither."""
@@ -2865,6 +3033,8 @@ class AgentD:
         elif card == update_card.CARD_ID:
             if action == update_card.UPDATE:
                 await self._queue_update()
+        elif card == running.CARD_ID:
+            await self._running_action(row, action)
         else:
             row = row if isinstance(row, str) and row else None
             if not await self.agenda.card_action(card, row, action):
@@ -3458,6 +3628,14 @@ class AgentD:
         if action.kind == "undo":
             self._note_taken = None     # a "redo" from here on is about this undo
         if action.kind == "redo" and mark is not None and await self._note_redo(typed, mark):
+            return
+        if action.kind == "running":
+            await self._running_card()
+            text = self.programs.summary()
+            await self.event("local", turn=None, action="running", phase="done", ok=True, text=text)
+            self._log_line({"t": time.time(), "kind": "local", "prompt": typed, "action": action.kind,
+                            "target": action.target, "result": text, "ok": True,
+                            **_local_keys(action, action.kind, via)})
             return
         if action.kind in ("update", "updates"):
             if action.kind == "update":
@@ -5325,6 +5503,7 @@ class AgentD:
         self._origins = {i: who for i, who in self._origins.items() if i > self.current or i in waiting}
         self._mends = {i: name for i, name in self._mends.items() if i >= self.current or i in waiting}
         self._ask_notes = {i: note for i, note in self._ask_notes.items() if i >= self.current or i in waiting}
+        self._about = {i: entry for i, entry in self._about.items() if i >= self.current or i in waiting}
         self._facts = _Facts(log.stem, self.current, started,
                              routines.WHO if routine is not None else "session" if asked_by else origin, asked_by)
         # Something true on screen before snapper, which can take a second.
@@ -5378,11 +5557,15 @@ class AgentD:
             await self.event("turn_end", seconds=round(time.time() - started, 1), summary="",
                              changed=all_of is not None and all_of.changed,
                              irreversible=all_of is not None and all_of.irreversible, stopped=True, line=line,
-                             read=narrator.read_list(), **({"together": len(all_of.members)} if all_of else {}))
+                             read=narrator.read_list(), **({"together": len(all_of.members)} if all_of else {}),
+                             **({"on_panel": True} if routine is None else {}))
             self._outcome = (None, "", str(log))
             self._log(prompt, {"text": "", "ok": None}, snap, [], True, "", narrator.read_list(), n=n,
                       started=started, files=files)
             self._poke(kind="turn_end", n=n)
+            if routine is None:
+                await self.broadcast({"type": "conversation_changed", "turn": self.current,
+                                      "id": self._facts.id if self._facts is not None else ""})
             return
         # (A switch of AI cleared the conversation, and what it had read from outside, for the new one. This turn
         # still resumes its own, so what that one had read still counts for it.)
@@ -5434,6 +5617,15 @@ class AgentD:
         else:
             if self.current in self._ask_notes:
                 turn.prompt = f"[{self._ask_notes[self.current]}]\n\n{prompt}"
+            if routine is None and self.current in self._about:
+                # A Reply on the reading panel: which answer it means, quoted when this conversation has not got it.
+                told, quoted = await asyncio.to_thread(conversation.about, self._about[self.current],
+                                                       turn.session_id)
+                if told:
+                    turn.prompt = f"[{told}]\n\n{turn.prompt}"
+                if quoted:
+                    # Words this conversation has not read, which may hold a page's or a mail's: as read from outside.
+                    self._glimpse = self._glimpse or "an earlier answer"
             if routine is not None:
                 turn.prompt = routines.told(routine, time.time(), self._is_away())
             elif self.notes and mine.holds:
@@ -5696,6 +5888,13 @@ class AgentD:
             if done_by_all is not None:
                 # Its Undo takes back all of them, so it is offered when any of them changed something.
                 ends = {**ends, "together": len(done_by_all.members)}
+            if (result["ok"] is True and not stopped and not shell and routine is None
+                    and "requeued" not in ends and "closing" not in ends):
+                # The line says the answer's first words without its marks, and offers the rest on the panel.
+                ends = {**ends, **conversation.line_for(result["text"])}
+            if routine is None and "requeued" not in ends and not rerun:
+                # Its row will be on the reading panel: Read and Details on the line may open it there.
+                ends = {**ends, "on_panel": True}
             await self.event("turn_end", seconds=round(time.time() - started, 1), summary=summary,
                              changed=done_by_all.changed if done_by_all else bool(narrator.done),
                              irreversible=done_by_all.irreversible if done_by_all else narrator.irreversible,
@@ -5707,6 +5906,10 @@ class AgentD:
             self._closed_turn = self.current
             if not shell and not self._alone(self.current) and not mine.holds and "requeued" not in ends:
                 self._report_beside(mine, prompt, result, stopped)
+            if routine is None:
+                # After the row, so that a panel that asks now finds it.
+                await self.broadcast({"type": "conversation_changed", "turn": self.current,
+                                      "id": self._facts.id if self._facts is not None else ""})
             # (A before and after of a task that ran with others would show their changes as its own.)
             if "requeued" not in ends and (mine.stretch is None or len(mine.stretch.members) == 1):
                 self._background(self._receipt(self.current, narrator, before, self._befores, ai.name))
@@ -6043,7 +6246,10 @@ class AgentD:
         elif kind == "error":
             reported_error = True
         if kind == "tool_result" and len(ev.get("output") or "") > MAX_OUTPUT:
-            ev = {**ev, "output": ev["output"][:MAX_OUTPUT] + "\n[... cut]"}
+            if ev.get("id") == "shell":      # a command of theirs: how it ended matters most
+                ev = {**ev, "output": "[... cut]\n" + ev["output"][-MAX_OUTPUT:], "cut": True}
+            else:
+                ev = {**ev, "output": ev["output"][:MAX_OUTPUT] + "\n[... cut]"}
         if kind in ("tool", "file_change") and self.narrator is not None:
             # The step's reason and what it followed, for Details, next to the step they explain.
             ev = {**ev, **self.narrator.last_notes}
@@ -6117,6 +6323,8 @@ class AgentD:
                         "provider": "shell" if prompt.startswith("!") else self._turn_provider.name,
                         "model": None if prompt.startswith("!") else self._asked_model(),
                         "session": None if routine else self.session_id, "stopped": stopped, "summary": summary,
+                        **({"beside": True} if routine is None and not self._mine().holds
+                           and not prompt.startswith("!") else {}),
                         "changed": bool(summary), "made": list(getattr(self.narrator, "made", ())),
                         # What the turn read, yours or outside.
                         "read": read or [],
