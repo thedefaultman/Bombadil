@@ -69,8 +69,8 @@ def rows(*, held=(), sessions=(), proposals=0, browser=None, now=None, asks=(), 
     what holds it up, what runs on its own (`running` is autopilot.rows_of), the loose ends and the memory.
 
     `browser` is None or the row over the pill ({"line", "host"}, browserd/tools.py) while the browser is the
-    person's or a button in it waits for them; `now` is None or {"title", "sub", "when"}; `asks` are {"turn", "prompt", "wait"}; `sessions` are
-    {"key", "title", "sub"}."""
+    person's or a button in it waits for them; `now` has a {"turn", "title", "sub", "when"} for each task that runs;
+    `asks` are {"turn", "prompt", "wait"}; `sessions` are {"key", "title", "sub"}."""
     out = list(held_rows(list(held)))
     out += [_row(f"dev:{safe_id(s['key'])}", s["title"], YOURS, s.get("sub") or "Asks for you", "warn",
                  opens=True) for s in sessions]
@@ -79,8 +79,11 @@ def rows(*, held=(), sessions=(), proposals=0, browser=None, now=None, asks=(), 
                         "Nothing is sent until you press it", "warn"))
     if browser:
         out.append(_row(BROWSER_ROW, browser["line"], YOURS, browser.get("host", ""), "warn", opens=True))
-    if now:
-        out.append(_row("now", now["title"], NOW, now.get("sub", ""), "active", now.get("when", "")))
+    for one in now or ():
+        # With several, each has its own Stop: Esc is for the one the pill shows.
+        several = len(now) > 1
+        out.append(_row(f"now:{one['turn']}" if several else "now", one["title"], NOW, one.get("sub", ""), "active",
+                        one.get("when", ""), actions=[{"id": "stop", "label": "Stop"}] if several else []))
     for a in asks:
         out.append(_row(f"ask:{a['turn']}", a["prompt"], ASKS, a.get("wait") or "Next in line", "ok",
                         actions=[{"id": "stop", "label": "Remove"}]))

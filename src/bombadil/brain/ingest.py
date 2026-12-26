@@ -104,6 +104,9 @@ class Ingest:
         self._sessions: dict[str, int] = {}      # session key -> its thing, so a write does not rewrite it
         self.specials: dict[str, object] = {}    # exact path -> callback(ev, who): witnesses' files
         self.running: dict | None = None         # the turn agentd last said began: n, unit, start, end
+        # The turns that ran together with it, itself included: tasks can run at once (docs/design/several-tasks.md),
+        # and what any of them writes is their own work, undone together.
+        self.stretch: list[dict] = []
         self._ignored: set[str] = set()
 
     # -- batches from the watcher --
@@ -186,19 +189,19 @@ class Ingest:
         running writes while another turn runs."""
         if any(procs._is_window("\0".join(actors._argv(entry))) for entry in ev.get("chain") or []):
             return True
-        run = self.running
-        return run is not None and t >= run["start"] and actor.key != f"unit:{run['unit']}"
+        runs = self.stretch
+        return bool(runs) and t >= runs[0]["start"] and actor.key not in {f"unit:{r['unit']}" for r in runs}
 
     def _turns_job(self, ev: dict) -> bool:
         """A save by a job or a timer the running turn started: the turn's own work, though it runs in a unit of its
         own, so "undo" takes it back with the rest."""
-        run = self.running
+        runs = self.stretch
         unit = JOB_UNIT.search(str(ev.get("cgroup") or ""))
-        if run is None or unit is None:
+        if not runs or unit is None:
             return False
         try:
             record = json.loads((paths.jobs_dir() / f"{unit[1]}.json").read_text(encoding="utf-8"))
-            return float(record["started"]) >= run["start"]
+            return float(record["started"]) >= runs[0]["start"]
         except (OSError, ValueError, KeyError, TypeError):
             return False
 
@@ -218,10 +221,11 @@ class Ingest:
         chain = ev.get("chain") or []
         if not chain or not is_agentd(chain[0]):
             return actor
-        end = run["end"]
-        if t < run["start"] or (end is not None and t > end + LATE_TURN_S):
-            return actor
-        return actors.Actor("turn", f"unit:{run['unit']}")   # the program left; agentd's name says nothing
+        # The newest of the turns that ran at that moment (a task beside another can have ended before it).
+        for one in reversed(self.stretch):
+            if t >= one["start"] and (one["end"] is None or t <= one["end"] + LATE_TURN_S):
+                return actors.Actor("turn", f"unit:{one['unit']}")   # the program left; agentd's name says nothing
+        return actor
 
     def who(self, actor: actors.Actor) -> Who:
         if actor.kind == "turn":
@@ -635,18 +639,22 @@ class Ingest:
         self.changed.add(tid)
         return tid
 
-    def turn_started(self, n: int, unit: str | None, prompt: str | None, t: float) -> int:
+    def turn_started(self, n: int, unit: str | None, prompt: str | None, t: float, joined: bool = False) -> int:
         """agentd says turn n began in this scope: its thing now, and the saves whose writer left
-        early are its own until it ends."""
+        early are its own until it ends. `joined` says it began beside turns that still ran."""
         tid = self.turn(n, unit, prompt, t)
         unit = unit.removesuffix(".scope") if unit else None
         self.running = {"n": n, "unit": unit, "start": t, "end": None} if unit else None
+        if not joined:
+            self.stretch = []
+        if self.running is not None:
+            self.stretch.append(self.running)
         return tid
 
     def turn_ended(self, t: float | None = None, n: int | None = None) -> None:
-        run = self.running
-        if run is not None and run["end"] is None and (n is None or n == run["n"]):
-            run["end"] = time.time() if t is None else t
+        for run in [self.running] if n is None else self.stretch:
+            if run is not None and run["end"] is None and (n is None or n == run["n"]):
+                run["end"] = time.time() if t is None else t
 
     def turn_row(self, row: dict, n: int) -> int:
         """One finished turn from turns.jsonl: its thing, and the files it wrote and read."""

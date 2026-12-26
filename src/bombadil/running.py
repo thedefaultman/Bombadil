@@ -221,7 +221,7 @@ class Running:
     """The windows and the programs, and closing them. Blocking: agentd calls it in a thread."""
 
     def __init__(self, hyprland: hypr.Hyprland | None = None, *, dev=None, jobs=None,
-                 turn_unit: Callable[[], str | None] | None = None, home: Path | None = None,
+                 turn_unit: Callable[[], str | list[str] | None] | None = None, home: Path | None = None,
                  runner=subprocess.run, clock=time.time, sleep=time.sleep, kill=os.kill,
                  apps_running=placement.running, close_app=placement.close):
         self.hypr = hyprland or hypr.Hyprland()
@@ -419,7 +419,8 @@ class Running:
         if self._blind:
             return []      # without the windows, their processes would look like programs with none
         table = procs.all_procs()
-        current = self.turn_unit()
+        current = self.turn_unit()     # one unit, or one for each turn that runs
+        ours = {f"{unit}.scope" for unit in ([current] if isinstance(current, str) else current or ())}
         spared = {os.getpid()} | _around_windows(windows, table) | _around_installs(table)
         found: dict[int, str] = {}
         for pid, p in table.items():
@@ -428,7 +429,7 @@ class Running:
             cg = procs.cgroup_of(pid)
             if cg is None or not cg.name.startswith("bombadil-turn-"):
                 continue
-            if current and cg.name == f"{current}.scope":
+            if cg.name in ours:
                 continue
             found[pid] = cg.name
         out = []

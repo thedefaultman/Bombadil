@@ -1209,7 +1209,7 @@ class Brain:
             prompt = req.get("prompt")
             prompt = prompt[:PROMPT_MAX] if isinstance(prompt, str) and prompt.strip() else None
             t = _float(req.get("t")) or time.time()
-            await self.job(self.ingest.turn_started, n, unit, prompt, t)
+            await self.job(self.ingest.turn_started, n, unit, prompt, t, req.get("joined") is True)
             return {"noted": kind, "n": n}
         if kind == "turn_end":
             n = req.get("n")

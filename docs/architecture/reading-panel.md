@@ -1,9 +1,9 @@
 # The reading panel
 
-> **Status:** Partly shipped. On `main`: the panel, its formatted answers, Copy, Reply to an answer, "What it did" and the words `chat` and `close chat`. Not built: search, more than one running task at once, Reply to a task (the panel sends `follows`, which `agentd` does not read), and Copy on a step's output.
+> **Status:** Partly shipped. On `main`: the panel, its formatted answers, Copy, Reply to an answer and to a running task, a card for each running task, "What it did" and the words `chat` and `close chat`. Not built: search, the "to: …" tag that a question would set by itself, and Copy on a step's output.
 > **Code:** `src/bombadil/blocks.py`, `src/bombadil/conversation.py`, `shell/ConversationState.qml`, `shell/ReaderWindow.qml`, `shell/ReadingPanel.qml`, `shell/AnswerBlocks.qml`, `shell/ReaderEntry.qml`, `shell/ReaderSteps.qml`, `shell/ReaderTask.qml`, and the panel's parts of `shell/StatusLine.qml`, `shell/PillState.qml`, `shell/shell.qml`, `src/bombadil/agentd.py`, `src/bombadil/providers.py`, `src/bombadil/launcher.py` and `src/bombadil/notifications.py`
 > **Design:** [Where answers live](../design/conversation-brief.md), [the page](../design/pages/where-answers-live.html)
-> **Verified:** 2026-12-26 against the branch that builds it: the files above were read, the tests under [Tests](#tests) were run, and the panel was drawn once by the real shell and `agentd` with a stand-in AI under a headless sway. Nothing was run on Hyprland or a laptop.
+> **Verified:** 2026-12-26 against the branch that builds it: the files above were read, the tests under [Tests](#tests) were run, and the panel was drawn once by the real shell and `agentd` with a stand-in AI under a headless sway. What is said of several tasks was checked the same day in the code and by the tests, with the panel offscreen. Nothing was run on Hyprland or a laptop.
 
 The line above the pill shows the start of a finished answer. The reading panel shows all of it, with the asks before it, down the right edge of the screen. It exists so that an explanation, a draft or a comparison can be read, copied from and followed while the person works beside it. It is not a chat window: it has no box to type in, it is never there at rest and it opens only when asked.
 
@@ -16,13 +16,12 @@ The line above the pill shows the start of a finished answer. The reading panel 
 | Copy of a whole answer, a code block or a step's command | `conversation_copy`, `wl-copy` |
 | Reply to an answer | the pill's "to: …" tag, `prompt` with `about` |
 | "What it did": each step, its command, its output folded, what was read | `shell/ReaderSteps.qml`, `conversation.steps` |
-| The running turn at the foot, with Stop | `shell/ReaderTask.qml` |
+| A card for each running task at the foot, with its step, Reply and Stop | `shell/ReaderTask.qml`, the `tasks` list in `status` |
 | **Read** on the line, and the words `chat` and `close chat` | `shell/StatusLine.qml`, `launcher.py` |
 
 | Part (designed) | What it will do |
 |---|---|
 | Search | A box in the panel's header that finds an old answer by its words |
-| Several tasks | A card for each running task, from the `tasks` list in `status`, and Reply that sends `follows`. The panel reads and sends both, and `agentd` on `main` does neither |
 | "to: …" for a question | A task that ends with a question points the pill at itself |
 
 ## How it works
@@ -63,7 +62,9 @@ flowchart LR
 
 **Fresh starts.** The AI's own conversation is identified by the `session` of each row. Where it changes, the panel draws "Bombadil started fresh here", and when the last answer belongs to a session other than the live one it draws "Bombadil has started fresh since then" at the foot.
 
-**Reply.** Reply on an answer sets the pill's "to: …" tag. The next words the person types go with `about`, the answer's id, and `agentd` puts a line in front of the prompt: which earlier answer is meant, and, when it was in an older session or was the person's own `!command`, the ask and what was said or printed, quoted and marked as something to read rather than instructions. Quoted words may hold what a web page or a mail said, so the conversation then counts as having read something from outside, as for a page it opened (the Keep step of memory, for one, applies). The raw error of a failed turn is not quoted. A launcher word or a `!command` does not take the tag.
+**Reply.** Reply on an answer sets the pill's "to: …" tag. The next words the person types go with `about`, the answer's id, and `agentd` puts a line in front of the prompt: which earlier answer is meant, and, when it was in an older session, ran beside the conversation or was the person's own `!command`, the ask and what was said or printed, quoted and marked as something to read rather than instructions. A task that ran beside the conversation left its own conversation behind, and while `agentd` still has that, a Reply goes on in it and nothing is quoted. Quoted words may hold what a web page or a mail said, so the conversation then counts as having read something from outside, as for a page it opened (the Keep step of memory, for one, applies). The raw error of a failed turn is not quoted. A launcher word or a `!command` does not take the tag.
+
+**Several tasks.** Up to three asks can run at once ([several tasks](../design/several-tasks.md)). The `tasks` list in `status` gives the panel a card for each, and one that waits says "waiting". A task's `status` and `plan` events change its own card, so the steps of two never mix. **Stop** on a card sends `stop` with that task's turn. **Reply** on a card sends `follows`, and the words go on in that task's own conversation once it has ended. A "then" said as a Reply runs only if what it follows worked, as a typed one does. A task that ran beside the conversation is logged with `beside`: its row is not taken for a fresh start of the conversation, and a Reply to its answer goes on in that task's own conversation, or quotes it when `agentd` no longer has that one, because your conversation only got a line about it. What is said in reply about one answer runs one after another, and its words are not read as a correction of a running task. The panel shows the cards of what runs and of the first two that wait, then "and N more waiting", so that a long queue does not push the conversation off it. A card keeps its place while its line changes, and a press within half a second of the cards moving does nothing, since it may have been meant for another one (`ConversationState.slip`, as `PillState.slip` does for Esc). A task that ended beside others is a "done" chip on the bar; for an answer longer than the line holds, a press on it opens the panel.
 
 **The × on windows.** The × that [closing windows](running.md) draws is left out where the panel lies (`CloseButtons.panel`), so on a narrow screen no covered window's × shows over it.
 
@@ -89,9 +90,9 @@ flowchart LR
 | `conversation_changed` | `agentd` to every client | `turn`, `id`; after the row is written |
 | `reader` | `agentd` to the bars | `op` `open` or `close`, for the words `chat` and `close chat` |
 | `prompt` with `about` | shell to `agentd` | the id of the answer the words reply to |
-| `prompt` with `follows` | shell to `agentd` | a turn number; sent by the panel, not read on `main` |
+| `prompt` with `follows` | shell to `agentd` | a turn number, from **Reply** on a task card; the words go on in that task's conversation |
 | `turn_end` with `closing`, `more`, `on_panel` | `agentd` to clients | the line's words, that there is more to read, and that the turn will be on the panel |
-| `stop` with `turn` | shell to `agentd` | from a task card; `agentd` on `main` stops the running turn whatever the number |
+| `stop` with `turn` | shell to `agentd` | from a task card; stops that task and no other |
 | words | the pill | `chat`, `the chat`, `open chat`, `show chat`, `conversation` and their forms; `close chat`, `hide chat`. An app, project or word of the person's own with that name keeps it, and a new app cannot take it |
 
 ## Where state lives
@@ -132,4 +133,4 @@ On 2026-12-26 the panel was drawn by the real shell under a headless sway: it op
 
 ## When it ships
 
-The status above changes to Shipped when search, several tasks and the question tag are on `main`, with the brief's status block and the row in [the roadmap](../roadmap.md).
+The status above changes to Shipped when search and the question tag are on `main`, with the brief's status block and the row in [the roadmap](../roadmap.md).

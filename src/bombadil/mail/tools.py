@@ -160,26 +160,39 @@ class Broker:
         # The conversation a turn that read mail ended in. A resumed session still holds what was read, so
         # its later turns are as much a reader of it as the turn that read.
         self._carried: str | None = None
+        # ... and the same for tasks that ran beside it, each with a conversation of its own, newest last.
+        self._beside: dict[str, None] = {}
         self._inherits: set[int] = set()   # turns that began in that conversation
 
     def begin(self, turn: int, session: str | None = None) -> None:
         """A turn starts in conversation `session` (None: a new one). If that is the one that has read mail, the
         turn is a reader of it from the start, and stays so when the provider names the conversation anew."""
-        if session is not None and session == self._carried:
+        if session is not None and (session == self._carried or session in self._beside):
             self._inherits.add(turn)
 
-    def end(self, turn: int, session: str | None = None) -> None:
+    def end(self, turn: int, session: str | None = None, beside: bool = False) -> None:
         """The turn is over. What it read, or what it began with, is remembered for the conversation it leaves
-        (`session`), and for no other: a turn of a new conversation has not read anything."""
+        (`session`), and for no other: a turn of a new conversation has not read anything. `beside` says that it
+        is a task's own conversation, so it does not take the place of the person's."""
         if turn in self._seen or turn in self._inherits:
             self._seen.discard(turn)
             self._inherits.discard(turn)
-            self._carried = session
+            if not beside:
+                self._carried = session
+            elif session is not None:
+                self._beside.pop(session, None)
+                self._beside[session] = None
+                while len(self._beside) > 32:
+                    self._beside.pop(next(iter(self._beside)))
 
     def forget(self, turn: int) -> None:
         """The turn is over and leaves no conversation behind (a routine's): the person's own is what it was."""
         self._seen.discard(turn)
         self._inherits.discard(turn)
+
+    def note_read(self, turn: int) -> None:
+        """Other people's words reached this turn another way: a task that ran beside it told it what it read."""
+        self._seen.add(turn)
 
     def seen_mail(self, turn: int) -> bool:
         return turn in self._seen

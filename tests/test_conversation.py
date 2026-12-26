@@ -332,7 +332,7 @@ async def test_a_reply_to_an_older_answer_is_told_what_it_answers(home, tmp_path
     await _say(w, {"type": "prompt", "text": "make it weekly", "about": n})
     await _read_until(r, "turn_end")
     # The quoted words may be a page's or a mail's: the conversation now holds something read from outside.
-    assert d._glimpse == "an earlier answer"
+    assert d._outside() == "an earlier answer"
     await _ask(w, "and daily?")
     await _read_until(r, "turn_end")
     assert d._glimpse == "" and d._outside() == "an earlier answer"
@@ -359,3 +359,16 @@ async def test_the_words_chat_and_close_chat_tell_the_bar(home):
     assert launcher.match("chat?") is None and launcher.match("can we chat about my disk") is None
     w.close()
     server.cancel()
+
+
+def test_the_answer_of_a_task_that_ran_beside_the_conversation_is_no_new_conversation_and_is_quoted(home):
+    one = _row("build me a photo tool", "Built.", at=1)
+    two = _row("why is the printer not there", "It is off.", at=2, session="s2", beside=True)
+    _row("and now?", "Ready.", at=3)
+    page = conversation.page()
+    assert [e["fresh"] for e in page["entries"]] == [False, False, False] and page["session"] == "s1"
+    told, quoted = conversation.about(two, "s1")
+    assert quoted and "«It is off.»" in told               # the conversation only got a line about it
+    assert conversation.about(two, "s2", own=True)[1] is False    # the task's own conversation has it
+    assert conversation.about(one, "s1") == ("The user is replying to your earlier answer to: build me a photo tool",
+                                             False)

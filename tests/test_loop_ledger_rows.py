@@ -171,7 +171,7 @@ async def test_a_stream_gone_wild_counts_its_odd_lines_under_one_name(home):
 
 @pytest.mark.asyncio
 async def test_origin_comes_from_the_message_or_the_apps_prefix_and_follows_a_queued_turn(home):
-    d = agentd.AgentD(providers.Fake("x"), agentd._NoSnapshots())
+    d = agentd.AgentD(providers.Fake("x"), agentd._NoSnapshots(), tasks_at_once=1)   # so that they queue
     server, r, w = await _start(d)
     await _send(w, type="prompt", text="!sleep 0.4")
     await _until(r, _kind("turn_start"))
@@ -190,7 +190,7 @@ async def test_origin_comes_from_the_message_or_the_apps_prefix_and_follows_a_qu
 
 @pytest.mark.asyncio
 async def test_an_unqueued_prompt_leaves_no_origin_behind(home):
-    d = agentd.AgentD(providers.Fake("x"), agentd._NoSnapshots())
+    d = agentd.AgentD(providers.Fake("x"), agentd._NoSnapshots(), tasks_at_once=1)   # so that they queue
     server, r, w = await _start(d)
     await _send(w, type="prompt", text="!sleep 0.4")
     await _until(r, _kind("turn_start"))

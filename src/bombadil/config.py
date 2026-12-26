@@ -22,6 +22,8 @@ CLAUDE_MODELS = ("fable", "opus", "sonnet", "haiku")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 DEFAULT_EFFORT = "default"
 EXPLAIN = ("brief", "normal", "teach")
+TASKS_AT_ONCE = 3     # how many asks run beside each other (docs/design/several-tasks.md); 1 is one at a time
+MOST_TASKS = 8
 TABLES = ("models", "effort")   # tables the two config files are merged key by key in
 
 
@@ -33,6 +35,7 @@ class Config:
     effort: dict[str, str] = field(default_factory=dict)   # [effort] claude = "high"
     snapshots: bool = True
     explain: str = "normal"     # brief | normal | teach: how much it shows without being asked
+    tasks_at_once: int = TASKS_AT_ONCE
 
     def model_for(self, provider: str) -> str | None:
         """What to pass the CLI as --model: the [models] entry, else a bare `model` for the
@@ -55,6 +58,12 @@ def user_config_path() -> Path:
     return paths.config_dir() / "config.toml"
 
 
+def _tasks(value) -> int:
+    if not isinstance(value, int) or isinstance(value, bool):
+        return TASKS_AT_ONCE
+    return min(max(value, 1), MOST_TASKS)
+
+
 def load() -> Config:
     merged: dict = {}
     for path in (SYSTEM_CONFIG, user_config_path()):
@@ -75,6 +84,7 @@ def load() -> Config:
         effort=_table(merged, "effort"),
         snapshots=bool(merged.get("snapshots", True)),
         explain=merged.get("explain", "normal"),
+        tasks_at_once=_tasks(merged.get("tasks_at_once")),
     )
     if cfg.explain not in EXPLAIN:
         cfg.explain = "normal"
@@ -149,6 +159,8 @@ def save_user(provider: str, model: str | None = None) -> Path:
         lines.append(f'model = "{model}"')
     if before.get("explain") in EXPLAIN:   # a setting people made in words stays when the provider changes
         lines.append(f'explain = "{before["explain"]}"')
+    if isinstance(before.get("tasks_at_once"), int):
+        lines.append(f'tasks_at_once = {_tasks(before["tasks_at_once"])}')
     for key in ("snapshots", "recovery"):   # and the switches a person set by hand
         if isinstance(before.get(key), bool):
             lines.append(f"{key} = {str(before[key]).lower()}")

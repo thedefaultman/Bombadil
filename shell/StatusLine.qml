@@ -463,7 +463,8 @@ Rectangle {
                 LineButton {
                     objectName: "undoButton"
                     visible: closingRow.flashed
-                             || (bar.pill.sticky && (bar.pill.mode === "local" || (bar.pill.changed && !bar.pill.stopped)))
+                             || (bar.pill.sticky && (bar.pill.mode === "local"
+                                                     || (bar.pill.changed && (!bar.pill.stopped || bar.pill.together))))
                     label: "Undo"
                     onClicked: closingRow.flashed ? bar.pill.undoFlash() : bar.pill.undo()
                 }

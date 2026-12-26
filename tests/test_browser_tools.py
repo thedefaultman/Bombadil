@@ -1420,3 +1420,155 @@ async def test_the_stub_refuses_what_the_service_would(browserd):
         with pytest.raises(client.BrowserdError) as e:
             await client.ask("hands_begin", 2, **args)
         assert e.value.code == "bad_request"
+
+
+# -- several tasks (docs/design/several-tasks.md) --
+
+@pytest.mark.asyncio
+async def test_an_ask_beside_others_takes_back_a_browser_kept_from_a_turn_that_is_over(browserd, told):
+    await told("look")
+    browserd.takes()
+    await until(lambda: told.row() == "You have the browser")
+    told.broker.end(1, "s1")
+    assert told.row() == "You have the browser"                         # theirs, until they ask for something
+    told.broker.join(3, "s1", "continue", persons=True)                 # (turn 2 runs beside it)
+    assert "the user had it" in told.broker.notes(3)                    # and hears what they did there
+    assert told.row() == "You have the browser"                         # theirs until that task uses it
+    assert (await told("look", turn=3))[0]
+    assert told.row() == ""
+    told.broker.end(3, "s1")
+    told.broker.begin(4, "s1", "and now?")
+    assert told.broker.notes(4) == ""                                   # said once
+
+
+@pytest.mark.asyncio
+async def test_a_task_from_before_they_took_the_browser_does_not_take_it_back(browserd, told):
+    # The first task (turn 1) has not used the browser; a task beside it does, hands it over and ends.
+    told.broker.join(2, "s1", "sign me in", persons=True)
+    assert (await told("look", turn=2))[0]
+    browserd.takes()
+    await until(lambda: told.row() == "You have the browser")
+    told.broker.end(2, "s1")
+    ok, text = await told("look", turn=1)
+    assert not ok and "The user has the browser" in text
+    assert told.row() == "You have the browser"
+    assert (await told("hiding", turn=1, id="c1"))[0] and told.row() == "You have the browser"
+
+
+@pytest.mark.asyncio
+async def test_stopping_a_task_that_never_used_the_browser_leaves_what_they_have(browserd, told):
+    told.broker.join(2, "s1", "sign me in", persons=True)
+    assert (await told("look", turn=2))[0]
+    browserd.takes()
+    await until(lambda: told.row() == "You have the browser")
+    told.broker.end(2, "s1")
+    assert not told.broker.stop(1)                                      # turn 1 had nothing to do with it
+    assert told.row() == "You have the browser"
+    assert told.broker.stop()                                           # the row's own goes when nothing runs
+    assert told.row() == ""
+
+
+@pytest.mark.asyncio
+async def test_an_ask_beside_the_task_they_took_it_from_leaves_it_with_them(browserd, told):
+    await told("look")
+    browserd.takes()
+    await until(lambda: told.row() == "You have the browser")
+    told.broker.join(2, "s1", "why is the printer not there", persons=True)
+    assert told.row() == "You have the browser"
+    assert await told("look", turn=2) == (False, tools.TASK_BUSY)
+
+
+@pytest.mark.asyncio
+async def test_another_task_may_say_a_window_is_coming_but_not_put_the_browser_away(browserd, told):
+    await told("look")
+    told.broker.join(2, "s1", "open the files app", persons=True)
+    assert (await told("hiding", turn=2, id="c1"))[0]
+    assert await told("put_away", turn=2) == (False, tools.TASK_BUSY)
+    assert (await told("look"))[0]                                       # the first task still has it
+
+
+@pytest.mark.asyncio
+async def test_an_ask_typed_while_the_task_they_took_it_from_winds_up_takes_it_back_after(browserd, told):
+    told.broker.begin(1, "s1", "order the ink")
+    assert (await told("look"))[0]
+    browserd.takes()
+    await until(lambda: told.row() == "You have the browser")
+    told.broker.join(3, "s1", "continue", persons=True)       # asked after they took it, turn 1 still at work
+    assert await told("look", turn=3) == (False, tools.TASK_BUSY)
+    told.broker.end(1, "s1")
+    assert (await told("look", turn=3))[0] and told.row() == ""
+
+
+@pytest.mark.asyncio
+async def test_a_task_that_was_only_refused_the_browser_keeps_nobody_else_out(browserd, told):
+    told.broker.begin(1, "s1", "order the ink")
+    told.broker.join(2, "s1", "check the price", persons=True)     # asked before they took it
+    assert (await told("look"))[0]
+    browserd.takes()
+    await until(lambda: told.row() == "You have the browser")
+    told.broker.end(1, "s1")
+    ok, text = await told("look", turn=2)
+    assert not ok and "The user has the browser" in text
+    told.broker.join(3, "s1", "continue", persons=True)
+    assert (await told("look", turn=3))[0] and told.row() == ""
+
+
+@pytest.mark.asyncio
+async def test_a_browser_they_got_after_an_ask_is_not_that_asks_to_take(browserd, told):
+    told.broker.begin(1, "s1", "write the mail")
+    assert (await told("look"))[0]
+    browserd.stop_at("hands_click", "leaving", "Send")
+    await told("click", ref="e1")
+    told.broker.end(1, "s1")
+    assert told.row() == "Yours: Send"
+    browserd.results.clear()
+    told.broker.join(3, "s1", "what is on that page", persons=True)    # asked while only a button waits
+    browserd.takes()                                                  # then they take the browser
+    await until(lambda: told.row() == "You have the browser")
+    ok, _ = await told("look", turn=3)
+    assert not ok and told.row() == "You have the browser"
+
+
+@pytest.mark.asyncio
+async def test_taking_the_browser_mid_run_does_not_forget_a_window_another_task_has_coming(browserd, told):
+    told.broker.begin(1, "s1", "open the files app")
+    told.broker.join(2, "s1", "look up the manual", persons=True)
+    assert (await told("hiding", id="w1"))[0]                  # turn 1's window is on its way
+    assert (await told("look", turn=2))[0]                     # turn 2 first uses the browser
+    browserd.takes("hidden")                                   # ... and the window goes in front of the panel
+    await asyncio.sleep(0.3)
+    assert told.row() == "" and (await told("look", turn=2))[0]
+
+
+@pytest.mark.asyncio
+async def test_a_task_beside_that_is_told_of_the_browser_takes_nothing_from_the_conversation(browserd, told):
+    told.broker.begin(1, "s1", "order the ink")
+    assert (await told("look"))[0]
+    browserd.takes()
+    browserd.did({"kind": "click", "name": "Pay now"})
+    await until(lambda: told.broker._hand.did)
+    told.broker.join(2, "s1", "what time is it in Tokyo", persons=True)
+    assert "“Pay now”" in told.broker.notes(2, conversation=False)
+    told.broker.end(2, "s1")
+    told.broker.end(1, "s1")
+    told.broker.done()
+    told.broker.begin(3, "s1", "did it go out?")
+    assert "“Pay now”" in told.broker.notes()
+
+
+@pytest.mark.asyncio
+async def test_a_task_beside_neither_takes_the_conversations_rerun_note_nor_is_told_twice(browserd, told):
+    await told("look")
+    browserd.takes()
+    await until(lambda: told.row())
+    told.broker.end(1, "s1")
+    told.broker.begin(2, "s1", "continue")
+    first = told.broker.notes()
+    assert first.startswith("[The browser: ")
+    assert (await told("look", turn=2))[0]
+    browserd.takes("signin")
+    await until(lambda: told.row())
+    told.broker.join(3, "s1", "why is the printer not there", persons=True)
+    for _ in range(2):                                          # (a run again is told it once, not twice over)
+        assert told.broker.notes(3, conversation=False).count("[The browser") == 1
+    assert told.broker.notes(2) == first                        # the conversation's turn, run again

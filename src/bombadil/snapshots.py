@@ -16,7 +16,10 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+from . import paths
+
 SNAPPER_CONFIGS = Path("/etc/snapper/configs")
+STRETCHES_KEPT = 100   # more than the restore points snapper keeps (30), so none of those is forgotten
 
 
 @dataclass
@@ -38,6 +41,52 @@ def label_from_hook(text: str, where: str = "remote") -> str:
         prompt = ""
     prompt = " ".join(prompt.split())
     return f"turn: {where}: {prompt[:60]}".rstrip(": ") if prompt else f"turn: {where}"
+
+
+def _stretches() -> dict[str, list[int]]:
+    try:
+        data = json.loads((paths.state_dir() / "stretches.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {k: v for k, v in data.items() if k.isdigit() and isinstance(v, list) and all(isinstance(n, int) for n in v)}
+
+
+def note_stretch(number: int, turns: list[int]) -> None:
+    """The turns that ran together on restore point `number` (docs/design/several-tasks.md). Its description names
+    only the first; undoing it takes back what each of them learned and promised too."""
+    kept = _stretches()
+    kept[str(number)] = sorted(set(turns))
+    for old in sorted(kept, key=int)[:-STRETCHES_KEPT]:
+        kept.pop(old)
+    try:
+        paths.replace_text(paths.state_dir() / "stretches.json", json.dumps(kept))
+    except OSError:
+        pass
+
+
+def forget_stretch(number: int) -> None:
+    """A restore point taken anew: what an older one of the same number stood for is gone."""
+    kept = _stretches()
+    if kept.pop(str(number), None) is not None:
+        try:
+            paths.replace_text(paths.state_dir() / "stretches.json", json.dumps(kept))
+        except OSError:
+            pass
+
+
+def stretch_of(number: int) -> list[int]:
+    """The turns that ran together on restore point `number`, [] when it was one turn's alone."""
+    return _stretches().get(str(number), [])
+
+
+def together(turn: int) -> list[int]:
+    """Every turn that shared a restore point with `turn`, itself included."""
+    for turns in _stretches().values():
+        if turn in turns:
+            return turns
+    return [turn]
 
 
 def _when(date) -> float | None:

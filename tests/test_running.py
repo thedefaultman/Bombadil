@@ -571,8 +571,8 @@ async def _agentd(machine, monkeypatch, cgroup="/user.slice/session-2.scope"):
     monkeypatch.setattr(agentd.sysmap, "snapshot", lambda *a, **k: {})
     machine.process(os.getpid(), 1, "python", cgroup=cgroup)      # the test is the client: by default a person's
     d = agentd.AgentD(providers.Fake("x"), agentd._NoSnapshots())
-    d.running = make(machine)
-    d.launcher.running = d.running
+    d.programs = make(machine)
+    d.launcher.running = d.programs
     server = asyncio.create_task(d.serve())
     await _ready(d)
     reader, writer = await asyncio.open_unix_connection(str(d.socket_path), limit=1 << 24)
@@ -621,7 +621,7 @@ async def test_show_ends_nothing_and_a_stop_takes_two_presses(home, machine, mon
     machine.process(50, 1, "server", cgroup="/user.slice/bombadil-turn-1-2-3.scope")
     d, server, r, w = await _agentd(machine, monkeypatch)
     stopped = []
-    d.running._kill = lambda pid, how: (stopped.append(pid), machine.end(pid))
+    d.programs._kill = lambda pid, how: (stopped.append(pid), machine.end(pid))
     await _say(w, type="prompt", text="running")
     card = (await _until(r, lambda m: m["type"] == "card"))["card"]
     row = next(x for x in card["rows"] if x["title"] == "server")

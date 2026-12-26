@@ -342,7 +342,7 @@ connection to the same browser.
 
 The ops of `browserd.sock` that act in a page, for the agent's browser tools. How they behave and why, what the person
 sees, the guard and the tests are in [`architecture/browser-hands.md`](architecture/browser-hands.md); this section is
-the wire. It was checked on 2026-12-25 against the code at `9635d26`, after a second round of fixes.
+the wire. It was checked on 2026-12-25 against the code at `9635d26`, after a second round of fixes. That of turns that run at once one has the browser was read in the code on 2026-12-25.
 
 A **hand** is one turn's use of the browser. Its name is 8 to 64 characters of `a-f0-9`, chosen by agentd, and one is out
 at a time: `hands_begin` ends the one before it. Each of its acts waits for the one before, and none of them is done
@@ -424,7 +424,7 @@ machine's had left before the act was stopped:
 
 | Message | Who | What |
 |---|---|---|
-| `{"type": "browser-tool", "id", "turn", "op", ...}` | os-mcp to agentd | one of the agent's browser tools: `op` is `open`, `look`, `click`, `type`, `key`, `scroll`, `read`, `over`, `put_away` (`hide_panel` sends it first, so that the machine's own putting away is not taken for the person's), or `hiding` (a tool that opens a panel or an app in front of the browser sends it before it does, for the same reason; it holds until that connection closes). Taken only for the turn that is running |
+| `{"type": "browser-tool", "id", "turn", "op", ...}` | os-mcp to agentd | one of the agent's browser tools: `op` is `open`, `look`, `click`, `type`, `key`, `scroll`, `read`, `over`, `put_away` (`hide_panel` sends it first, so that the machine's own putting away is not taken for the person's), or `hiding` (a tool that opens a panel or an app in front of the browser sends it before it does, for the same reason; it holds until that connection closes). Taken only for a turn that is running. Of turns that run at once, one has the browser until it ends and the others are refused it ([several tasks](design/several-tasks.md)) |
 | `{"type": "browser-result", "id", "ok", "text"}` | agentd to that client | the sentence for the model. Page words stand between marks, as a mail's do. A turn that runs by itself (a routine's, or one that goes with an unattended update) gets one refusal for all of them but `put_away` and `hiding`, since nobody watches it. `put_away` is refused while the person has the browser and while a button waits for them |
 | `{"type": "wheel", "on", "line", "host"}` | agentd to every client | the row above the pill: `line` is `You have the browser` or `Yours: ` and the button. Sent at every change, and last in the greeting while it is on. Sent again, unchanged, when an ask from before the person had the browser starts, so that the bar goes on offering Continue |
 | `{"type": "wheel", "op": "done"}` | the bar to agentd | the person is done with the browser. Heard only from the person (`_persons`), so not from inside a turn |
@@ -471,7 +471,7 @@ proposal that was sent already with its old receipt and asks the service nothing
 `busy`. `again` works as for mail: only after the person's choice. Each press that goes ahead is a try of its own: the
 service is given `p3` the first time and `p3-2`, then `p3-3` for the next presses of the same proposal, so no press is
 repeated under the same id: after one that the service refused, that did not reach it or that ended `unknown`, the
-person's next press sends the next id. When a press went, the next turn is told in fixed
+person's next press sends the next id. When a press went, the next turn that takes up the conversation is told in fixed
 words (`the person pressed Send on your reply`, `... Create on your new task`, `... Comment on your comment`) and
 never the receipt, which names a person or a place. A proposal that was `sending` when agentd stopped
 comes back `unknown`: agentd says "I can't tell whether your reply in #launch went when I restarted. Look there
@@ -483,7 +483,7 @@ press came from inside an agent's turn, and sending is yours..."; `no_peer` when
 others are ignored. A `card` that a client
 writes to agentd's socket is taken as a picture only (`cards.accept(..., diagrams_only=True)`): a message, task or
 list card is made by agentd's own connection code, never by `show_card`, since a message card in the agent's hands would
-be words dressed as somebody else's. A `connect-tool` for a turn that is not the one running is answered "That turn is
+be words dressed as somebody else's. A `connect-tool` for a turn that is not running is answered "That turn is
 over, so connections stay as they are."
 
 **The agent's tools** (os-mcp, `connect/tools.py`; each one line to agentd as `{"type": "connect-tool", ...}`, answered

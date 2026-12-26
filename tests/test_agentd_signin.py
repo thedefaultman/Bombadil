@@ -393,7 +393,8 @@ async def test_calling_off_a_sign_in_that_was_not_needed_keeps_the_login_and_the
     (Path.home() / ".fake-signin").write_text("signed in")
     monkeypatch.setenv("BOMBADIL_FAKE_SIGNIN", "never")
     panel = FakePanel(follow=False)
-    d = agentd.AgentD(providers.Fake("x"), agentd._NoSnapshots(), panel=panel)
+    # (One at a time: "hello" has to wait in the queue for this.)
+    d = agentd.AgentD(providers.Fake("x"), agentd._NoSnapshots(), panel=panel, tasks_at_once=1)
     server, r, w, setup = await _start(d)
     assert setup["state"] == "ready"
     await _send(w, {"type": "prompt", "text": "!sleep 1"})     # a turn is running...

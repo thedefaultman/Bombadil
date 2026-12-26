@@ -67,6 +67,9 @@ class Turns(Scripted):
         super().__init__(scripts[0])
         self.scripts, self.started = list(scripts), 0
 
+    def for_turn(self):
+        return self          # it counts the turns it has run, so agentd must not hand it a copy per turn
+
     def command(self, turn, workdir):
         self.script = self.scripts[min(self.started, len(self.scripts) - 1)]
         self.started += 1

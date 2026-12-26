@@ -112,15 +112,22 @@ def _downloads_only(p: Proc) -> bool:
     return any(a in ("-w", "--downloadonly") or (a.startswith("-S") and "w" in a) for a in p.cmdline.split("\0"))
 
 
-def _last_run(path: Path) -> list[str]:
-    """pacman.log from its last "Running" line on, however long that run has been (all of it, when there is none)."""
+_RUNNING = "] [PACMAN] Running "
+
+
+def _runs_since(path: Path, since: float) -> list[str]:
+    """pacman.log from a "Running" line written before `since` on, however long that is (all of it, when there is
+    none): every run begun since then is in it."""
     with open(path, "rb") as f:
         position, tail = f.seek(0, os.SEEK_END), b""
-        while position > 0 and b"] [PACMAN] Running " not in tail:
+        while position > 0:
             step = min(65536, position)
             position -= step
             f.seek(position)
             tail = f.read(step) + tail
+            if any(_RUNNING in line and (_stamp(line) or since) < since
+                   for line in tail.decode(errors="replace").splitlines()[1 if position else 0:]):
+                break
     return tail.decode(errors="replace").splitlines()
 
 
@@ -137,15 +144,21 @@ def installing(pacmen: list[Proc], log: Path | None = None) -> bool:
     pacmen = [p for p in pacmen if not _downloads_only(p)]
     if not pacmen:
         return False
+    since = min(started_at(p) for p in pacmen) - 5
     try:
-        lines = _last_run(log or PACMAN_LOG)
+        lines = _runs_since(log or PACMAN_LOG, since)
     except OSError:
         return False
-    since = min(started_at(p) for p in pacmen) - 5
-    for i in range(len(lines) - 1, -1, -1):
-        if "] [PACMAN] Running " in lines[i]:
-            at = _stamp(lines[i])          # an earlier run's lines say nothing of this one
-            return at is not None and at >= since and any("] [ALPM] " in line for line in lines[i + 1:])
+    runs = [i for i, line in enumerate(lines) if _RUNNING in line]
+    if runs:
+        # From the first run of these on: a second pacman that was refused the lock writes its own "Running" line
+        # under the one that is installing. An earlier run's lines say nothing of these.
+        recent = [i for i in runs if (_stamp(lines[i]) or 0) >= since]
+        # Of those, the line that names a pacman that still runs: "since" has seconds to spare, and a short run
+        # that has just finished would otherwise pass its transaction off as this one's.
+        live = {"'" + " ".join(a for a in p.cmdline.split("\0") if a) + "'" for p in pacmen}
+        first = next(iter([i for i in recent if lines[i].split(_RUNNING, 1)[1] in live] or recent), None)
+        return first is not None and any("] [ALPM] " in line for line in lines[first + 1:])
     # No line says which run this is: a transaction written since this pacman started is taken for its own.
     return any("] [ALPM] " in line and (_stamp(line) or 0) >= since for line in lines)
 

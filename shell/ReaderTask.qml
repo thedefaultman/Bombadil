@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Layouts
 import Bombadil as Kit
 
-// The turn that runs, at the foot of the reading panel: what was asked, what it does now, and Reply and Stop.
+// A task that runs or waits, at the foot of the reading panel: what was asked, what it does now, and Reply and Stop.
 Rectangle {
     id: task
     required property var conv
@@ -23,7 +23,7 @@ Rectangle {
             Kit.Stone {
                 small: true
                 ground: Kit.Theme.raised
-                face: "working"
+                face: task.data_.waiting ? "rest" : "working"
                 reducedMotion: Kit.Theme.reducedMotion
             }
             Text {
@@ -40,12 +40,12 @@ Rectangle {
             LineButton {
                 objectName: "replyTask"
                 label: "Reply"
-                onClicked: task.conv.replyToTask(task.data_)
+                onClicked: if (!task.conv.slipped()) task.conv.replyToTask(task.data_)
             }
             LineButton {
                 objectName: "stopTask"
                 label: "Stop"
-                onClicked: task.conv.outgoing({ type: "stop", turn: task.data_.turn })
+                onClicked: if (!task.conv.slipped()) task.conv.outgoing({ type: "stop", turn: task.data_.turn })
             }
         }
         RowLayout {

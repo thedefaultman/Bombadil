@@ -127,6 +127,9 @@ NOTHING_TO_HAND = ("There is no page of yours in the browser yet. Open it with b
                    "with browser_look, then hand it over.")
 UNWATCHED = ("The hands in the browser work only while the user watches, and this turn runs by itself. Read "
              "public pages another way, and say in your closing line what needs the browser.")
+TASK_BUSY = ("Another task of the user's is using the browser just now, and there is one pair of hands. Do what "
+             "does not need it, or if nothing can be done without it, call the `later` tool and stop.")
+LIGHT = ("put_away", "hiding")      # about what is in front of the browser, not about its pages
 SLOW = "The browser did not answer in time. It may have done that, so look at the page again before going on."
 RULE_5 = ("This turn has read other people's words, so the hands go only to addresses the user typed, links "
           "on the pages you looked at, and a web search. Search for it, or ask the user for the address.")
@@ -535,6 +538,8 @@ class Hand:
     kept: bool = False        # its turn is over and the person has it, or a button waits
     limit: asyncio.TimerHandle | None = None    # ... and the button's time is up then
     watch: asyncio.Task | None = None
+    noted: str = ""           # what a task that began beside others was already told of it
+    turn: int | None = None   # the last turn whose hand it was
 
 
 @dataclass
@@ -576,12 +581,18 @@ class Broker:
         self._taken = ""                        # why the person has the browser for the rest of this turn
         self._said_waits = ""                   # the button that this turn was last told waits for them
         self.acted = False                      # the running turn has pressed or written something on a page
+        self._used = False                      # ... and has used the browser, so it is its own until it ends
+        self._takes = 0                         # how often the person has taken it
+        # What each turn that runs was told at its start: (session, typed, persons, watched, left). `left` is
+        # (hand, takes so far) of a browser the person had when a turn that began beside others was asked, which
+        # that turn may take back while they have not taken it again.
+        self._asks: dict[int, tuple] = {}
         self._hiding: set[str] = set()          # calls under way that put something of ours before the panel
         self._hid_until = 0.0                   # ... and until when the panel's going is still their doing
         self._hand: Hand | None = None
         self._talk = Talk()
-        self._notes: list[str] = []             # what the person's next turn is told
-        self._told: tuple[int, str] | None = None   # ... and the turn that was told it, for its rerun
+        self._notes: list[tuple[int | None, str]] = []   # (whose hand, what the person's next turn is told)
+        self._told: tuple[int, str] | None = None   # ... and the turn of the conversation told it, for its rerun
         self._acting = asyncio.Lock()       # one act at a time: the next looks again at who has the browser
         self._calls: set[asyncio.Task] = set()
         self._tasks: set[asyncio.Task] = set()
@@ -589,23 +600,44 @@ class Broker:
     # -- the turn --
 
     def begin(self, turn: int, session: str | None = None, typed: str = "", persons: bool = True,
-              watched: bool = True) -> None:
+              watched: bool = True, claimed: bool = False) -> None:
         """A turn starts in conversation `session` (None: a new one). `typed` is what the person typed for it,
         and `persons` whether they asked for it themselves, and since they have the browser if they have it:
         then the browser is the machine's again, and what they did with it is kept for `notes`. Any other turn
-        leaves the browser with them. `watched` is False for a turn that runs when nobody is there."""
+        leaves the browser with them. `watched` is False for a turn that runs when nobody is there, and `claimed`
+        True for a turn that takes the browser in the middle of its run, beside others."""
         self._ledger.begin(turn, session)
         if turn == self._turn:
             return
+        self._asks.setdefault(turn, (session, typed, persons, watched, None))
         self._turn, self._persons, self._watched = turn, persons, watched
-        self._taken, self._hid_until = "", 0.0
-        self._said_waits, self.acted = "", False
-        self._hiding.clear()
+        self._taken = ""
+        self._said_waits, self.acted, self._used = "", False, False
+        if not claimed:     # (a window on its way is another task's, and its going is still not the person's)
+            self._hiding.clear()
+            self._hid_until = 0.0
         if session is None or session != self._talk.session:
             self._talk = Talk(session)
         self._talk.typed(typed)
         if persons and self._hand is not None:
             self._finish(self._hand)
+
+    def join(self, turn: int, session: str | None = None, typed: str = "", persons: bool = True,
+             watched: bool = True) -> None:
+        """A turn starts beside others that run. It takes the browser only when it uses it (`call`), and only
+        while no other turn has it. A browser the person had when they asked for this one, and that no task is
+        working in, is this turn's to take back: asking says they are done there."""
+        self._ledger.begin(turn, session)
+        left = (self._hand, self._takes) if persons and self.wheel["on"] and self._hand is not None else None
+        self._asks[turn] = (session, typed, persons, watched, left)
+
+    def _claim(self, turn: int, session: str | None, typed: str) -> None:
+        self._turn = None
+        session, typed, persons, watched, left = self._asks.get(turn) or (session, typed, True, True, None)
+        # A claim in the middle of a turn never takes a browser from the person that they got after its ask: it
+        # takes a browser that nobody has, or the one they had when they asked for this turn.
+        theirs = self._hand is not None and left != (self._hand, self._takes)
+        self.begin(turn, session, typed, persons and not theirs, watched, claimed=True)
 
     def end(self, turn: int, session: str | None = None, stopped: bool = False) -> None:
         """The turn is over. A hand the person has, or whose pointer waits on a button for them, stays (a
@@ -613,6 +645,7 @@ class Broker:
         there is nothing left to go on with. What was typed and read stays with the conversation the turn
         leaves."""
         self._ledger.end(turn, session)
+        self._asks.pop(turn, None)
         if turn != self._turn:
             return
         self._call_off()
@@ -634,16 +667,19 @@ class Broker:
         """The turn is over and leaves no conversation behind (a routine's, which never has the browser): the
         person's own is what it was."""
         self._ledger.forget(turn)
+        self._asks.pop(turn, None)
         if turn != self._turn:
             return
         self._call_off()
         self._turn, self._taken = None, ""
         self._refresh()
 
-    def stop(self) -> bool:
+    def stop(self, turn: int | None = None) -> bool:
         """The person said stop. In a turn the machine lets go of the browser at once, whatever it was in the
         middle of; a browser the person already has stays theirs. With no turn running it is the row that
         goes. False when there was nothing to let go of."""
+        if turn is not None and self._turn != turn:
+            return False    # it has not used the browser: another task's goes on, and one they have stays theirs
         self._call_off()
         hand = self._hand
         if hand is None:
@@ -656,6 +692,10 @@ class Broker:
         self._drop(hand)
         self._refresh()
         return True
+
+    def has(self, turn: int | None) -> bool:
+        """Is the browser `turn`'s own, so that what was pressed or written on a page is its doing?"""
+        return turn is not None and self._turn == turn
 
     def done(self) -> bool:
         """The person is done with the browser (the row's Done; agentd has checked that it is theirs). A turn
@@ -710,20 +750,40 @@ class Broker:
             with contextlib.suppress(browserd_client.BrowserdUnavailable, browserd_client.BrowserdError):
                 await self.ask("hands_end", CLOSE_S, hand=hand.name)
 
-    def notes(self) -> str:
+    def notes(self, turn: int | None = None, conversation: bool = True,
+              about: Callable[[int], bool] = lambda hand_turn: False) -> str:
         """What the turn that is starting is told the person did with the browser, "" when there is nothing or
         it is not the person's turn. The same turn run again (after a sign-in, or a usage limit) is told
-        again, also when they have taken the browser since."""
-        turn = self._turn
+        again, also when they have taken the browser since. `turn` names one that began beside others and has
+        not used the browser yet, and `conversation` is False for one that does not hold the person's
+        conversation: it hears of a browser that is its to take back, and of what was done with the hand of a
+        task it goes on with (`about`, of that hand's turn). Neither takes anything from the conversation,
+        which hears it all with its own next turn."""
+        turn = self._turn if turn is None else turn
         if turn is None:
             return ""
-        told = [self._told[1]] if self._told is not None and self._told[0] == turn else []
-        if self._persons:
-            told, self._notes = [*told, *self._notes], []
+        asked = self._asks.get(turn)
+        persons = self._persons if turn == self._turn else asked is not None and asked[2]
+        left = asked[4] if asked is not None and turn != self._turn else None
+        again = [self._told[1]] if self._told is not None and self._told[0] == turn else []
+        told = list(again)
+        if persons and conversation:
+            told += [note for _, note in self._notes]
+            self._notes = []
+        elif persons and not again:
+            told = [note for hand_turn, note in self._notes if hand_turn is not None and about(hand_turn)]
+        # (They have it still, and the turn that may take it back hears what they did, once.)
+        if (left is not None and left == (self._hand, self._takes)
+                and not (again and _note(self._hand) == self._hand.noted)
+                and (note := _note(self._hand, bool(told)))):
+            told.append(note)
+            if conversation:
+                self._hand.noted = _note(self._hand)
         if not told:
             return ""
         told = "\n".join(told)
-        self._told = (turn, told)
+        if conversation:
+            self._told = (turn, told)
         self._ledger._seen.add(turn)      # titles and names in it are a page's words
         return told
 
@@ -731,13 +791,18 @@ class Broker:
         """The turn will not run again after all (a limit had stopped it, and its ask was taken out of the queue):
         what it was told goes to their next one."""
         if self._told is not None and self._told[0] == turn:
-            self._notes, self._told = [self._told[1], *self._notes][-NOTES_MAX:], None
+            self._notes, self._told = [(None, self._told[1]), *self._notes][-NOTES_MAX:], None
 
     def asked_for(self, url) -> None:
         """The model asked for `url` when the conversation had read nothing of anybody else's: that address, letter for
         letter, is as good as a typed one from then on."""
         with contextlib.suppress(Refused):
             self._talk.saw([str(_wanted_address(url))])
+
+    @property
+    def row_turn(self) -> int | None:
+        """The turn whose hand the row is about, None when there is no row."""
+        return self._hand.turn if self._hand is not None and self.wheel["on"] else None
 
     @property
     def taken_over(self) -> bool:
@@ -768,10 +833,18 @@ class Broker:
         `session` is the conversation the turn continues, if it does; `outside` says the turn has read
         something that is not the person's, which holds the hands to known addresses as a page they looked at
         does. Stop and the end of the turn answer it at once."""
-        if turn != self._turn:
-            self.begin(turn, session, typed)   # (agentd says it at the turn's start; this is for others)
+        if op == "hiding":      # only says that a window of ours is about to come: heard from any task, claims nothing
+            self.hiding(str(args.get("id") or ""))     # agentd says `hid` when that connection closes
+            return True, "Noted."
+        others = turn != self._turn and self._turn is not None and self._used      # another task's browser
+        if others and (op not in LIGHT or (op == "put_away" and self._hand is not None)):
+            return False, TASK_BUSY
+        if turn != self._turn and (op not in LIGHT or not self._used):
+            self._claim(turn, session, typed)   # (agentd says it at the turn's start; this is for others)
         if op not in OPS:
             return False, NO_SUCH
+        if op not in LIGHT and not self.refuses:
+            self._used = True       # (a turn that only gets a no keeps nobody else out)
         call = asyncio.ensure_future(self._answer(op, Call(args, outside, time.monotonic() + CALL_S), alive))
         self._calls.add(call)
         call.add_done_callback(self._calls.discard)
@@ -786,9 +859,6 @@ class Broker:
         if op == "put_away":
             theirs = await self.make_way()
             return (False, theirs) if theirs else (True, "The browser is free to be put away.")
-        if op == "hiding":
-            self.hiding(str(call.args.get("id") or ""))     # agentd says `hid` when that connection closes
-            return True, "Noted."
         async with self._acting:
             try:
                 if not alive():
@@ -948,6 +1018,7 @@ class Broker:
                     raise Refused(RESTARTED) from None
         got = got if isinstance(got, dict) else {}
         if self._turn is not None:
+            hand.turn = self._turn
             self._ledger._seen.add(self._turn)      # whatever comes of it, the answer can quote the page
         page = got.get("page") if isinstance(got.get("page"), dict) else {}
         self._on(hand, page)
@@ -977,6 +1048,7 @@ class Broker:
         if not fresh:
             raise Refused(LOOK_FIRST)
         hand = self._hand = Hand(secrets.token_hex(16))   # not the turn's number: agentd starts those again
+        hand.turn = self._turn
         try:
             await self.ask("hands_begin", BEGIN_S, hand=hand.name, still=bool(self.still()))
         except BaseException as e:
@@ -1124,6 +1196,7 @@ class Broker:
         """The person has the browser. A hand never comes back from that. (A page that closed, or a browser
         that died, is told of in the same way, and nobody has it then.)"""
         hand.had = hand.had or why != "closed"
+        self._takes += hand.holder != "person"
         hand.holder, hand.why = "person", why
         self._no_limit(hand)
         if not hand.kept and self._turn is not None and not self._taken:
@@ -1174,8 +1247,8 @@ class Broker:
         """What the person did, beside what they did before and nobody has told their turn yet: a helper's
         turn can have had a hand of its own in between."""
         note = _note(hand, bool(self._notes))
-        if note:
-            self._notes = [*self._notes, note][-NOTES_MAX:]
+        if note and _note(hand) != hand.noted:
+            self._notes = [*self._notes, (hand.turn, note)][-NOTES_MAX:]
 
     def _lost(self, hand: Hand) -> None:
         """The service does not know the hand any more: it started again, or the hand's time was up."""

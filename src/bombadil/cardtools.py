@@ -30,7 +30,9 @@ def deliver(card: dict, timeout: float = ACK_TIMEOUT) -> tuple[bool, str]:
         return False, "agentd is not running, so nothing could be drawn."
     with s:
         try:
-            s.sendall((json.dumps({"type": "card", "card": card}) + "\n").encode())
+            turn = os.environ.get("BOMBADIL_TURN", "")     # which task drew it, when several run
+            msg = {"type": "card", "card": card, **({"turn": int(turn)} if turn.isdigit() else {})}
+            s.sendall((json.dumps(msg) + "\n").encode())
             with s.makefile("rb") as f:
                 while line := f.readline():   # agentd greets a new client with its status first
                     try:

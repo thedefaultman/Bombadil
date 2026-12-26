@@ -3,7 +3,7 @@
 > **Status:** Shipped
 > **Code:** `src/bombadil/updates/`, `bin/bombadil-update`, `bin/bombadil-updates-check`, `packaging/bombadil/root/usr/lib/systemd/system/bombadil-updates-check.service` and `.timer`, the update's parts of `src/bombadil/agentd.py`, `providers.py` (`Update`), `narrate.py`, `launcher.py`, `procs.py`, `cards.py`, `shell/PillState.qml`, `StatusLine.qml`, `shell.qml`, `tests/test_updates.py`
 > **Design:** [Passenger brief, piece 6](../design/passenger-brief.md#6-updates-you-can-watch) and [Bombadil, installed: a life with it](../design/installed-os-brief.md#a-life-with-an-installed-bombadil); decisions [D-1126](../decisions/installed-os-and-updates.md#d-1126) to [D-1138](../decisions/installed-os-and-updates.md#d-1138) and [D-1810](../decisions/installed-os-and-updates.md#d-1810) to [D-1813](../decisions/installed-os-and-updates.md#d-1813)
-> **Verified:** 2026-12-25 against the branch that made it. `tests/test_updates.py` runs the program and `agentd` against stand-ins for `pacman`, `checkupdates` and the rest. Real runs in Arch containers, with the packages of an older day and a current mirror, updated 72 and 107 packages from the pill, pressed Esc during the download, during the keys and during the install, and picked up an install whose follower had been killed. Not run: an installed Bombadil computer updating itself from a published channel, and a restart into the updated system.
+> **Verified:** 2026-12-25 against the branch that made it. `tests/test_updates.py` runs the program and `agentd` against stand-ins for `pacman`, `checkupdates` and the rest. Real runs in Arch containers, with the packages of an older day and a current mirror, updated 72 and 107 packages from the pill, pressed Esc during the download, during the keys and during the install, and picked up an install whose follower had been killed. Not run: an installed Bombadil computer updating itself from a published channel, and a restart into the updated system. On 2026-12-25 that an update runs with nothing beside it was added from `agentd.py`, and the second `pacman` in `procs.installing` from `tests/test_procs.py`, which was run.
 
 Typing "update" updates the computer and shows it happening as one plain line: what it is downloading, what it is installing, and at the end what changed and whether to restart. The same restore point covers all of it, so one Undo takes it back. A passenger should never have to do upkeep, and upkeep should never happen behind their back.
 
@@ -12,6 +12,7 @@ Typing "update" updates the computer and shows it happening as one plain line: w
 | When | The line, or the buttons |
 |---|---|
 | "update", "update now", "update everything", "update all", or Update now on the clock's card | A turn called "Update", with "Saving a restore point" first |
+| The same while something else runs, and an ask typed after it | The update waits until what runs has ended. The ask waits behind it, and its chip says "after the update" |
 | Looking and downloading | "Looking for updates", "Downloading Chromium, 12 of 214" |
 | Installing | "Updating the kernel, 103 of 107", "Finishing up, 3 of 23" |
 | The end | "Updated 214 things: Chromium, Hyprland and 4 security fixes. Restart to finish: new kernel." with [Restart]. "Everything is up to date." when nothing waited |
@@ -32,7 +33,7 @@ Typing "update" updates the computer and shows it happening as one plain line: w
 
 ## How it works
 
-"update" is a word the launcher knows, so it needs no AI: `agentd` turns it into the command `!bombadil-update`, which runs like any command turn. It gets a restore point, its output lines become the line above the pill and Undo works as for any turn. The program says what it needs `agentd` to know (which phase it is in, what Arch posted, what is left for an agent) in records of their own: lines that start with the character `\x1e`, which are never shown.
+"update" is a word the launcher knows, so it needs no AI: `agentd` turns it into the command `!bombadil-update`, which runs like any command turn. It gets a restore point, its output lines become the line above the pill and Undo works as for any turn. It differs from other asks in one thing: nothing runs beside it. It starts when nothing else does, asks typed meanwhile do not overtake it, and the agent turns that go with it run alone too (`AgentD._may_start` and `_next`; [several tasks at once](../design/several-tasks.md#what-starts-and-what-waits)). The program says what it needs `agentd` to know (which phase it is in, what Arch posted, what is left for an agent) in records of their own: lines that start with the character `\x1e`, which are never shown.
 
 ```mermaid
 flowchart TB
@@ -71,7 +72,7 @@ So the install is not a child of the turn. It runs in its own system unit (`syst
 - The word "sleep" and the sleep key do nothing (`bombadil-sleep` says why), a press of the power button does nothing, and a laptop that is closed stays awake until the packages are in, on battery too.
 - "undo", "redo", "restart" and "shut down" say that a package is installing and do nothing, for any `pacman` that has begun to install, not only the update's.
 - Stop on a turn that is not the update (an agent that ran `bombadil-update` itself) ends the turn and says the update it started is still installing.
-- Stop of any `pacman` that has begun to install, in any turn, waits for it (`procs.installing()` reads `pacman`'s own log, however long the run). A shell waiting for that `pacman` is held still and then killed, so that the next command of its line (`&& reboot`) never starts, and a second install that a program starts is waited for too. A shell that is reading what `pacman` writes, as in `$(...)`, is left running.
+- Stop of any `pacman` that has begun to install, in any turn, waits for it (`procs.installing()` reads `pacman`'s own log, however long the run, also when a second `pacman` that was refused the lock has written its own line under it). A shell waiting for that `pacman` is held still and then killed, so that the next command of its line (`&& reboot`) never starts, and a second install that a program starts is waited for too. A shell that is reading what `pacman` writes, as in `$(...)`, is left running.
 
 Arch's signing keys are the one install that can be followed by more work, so Stop pressed during them is kept and applied before the download starts.
 
@@ -145,7 +146,7 @@ The variables `BOMBADIL_UPDATE_LOG_DIR`, `BOMBADIL_PACMAN_LOG`, `BOMBADIL_PACMAN
 ## Principles it keeps
 
 - [The person sees what the machine does](../principles.md): the line names what is being downloaded and installed, and Details has every version. No terminal or `pacman` screen shows.
-- [Full access is made safe by undo](../principles.md): one restore point covers the update and the turns beside it. The trap: a turn that installs before the point is taken, or a second point between the steps, breaks "one Undo".
+- [Full access is made safe by undo](../principles.md): one restore point covers the update and the turns that go with it, and nothing else runs on it. The trap: a turn that installs before the point is taken, or a second point between the steps, breaks "one Undo".
 - [Nothing runs on its own that the person cannot see and stop](../principles.md): the quiet look only downloads and counts, it is listed with the machine's timers, and installing takes the person's word or a schedule they gave.
 - [Other people's words are data](../principles.md): Arch's notes and AUR recipes are read, never obeyed, and an agent builds only the commit it read.
 

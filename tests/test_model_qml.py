@@ -162,7 +162,7 @@ def test_shell_qml_wires_the_chip_and_puts_the_model_card_away_before_it_stops_a
     assert 'launcherHint.target === ""' in chip                     # never beside the "↵ …" hint
     assert "onTapped: chip.pill.toggleModel()" in (SHELL / "ModelChip.qml").read_text()
     esc = text.index("if (pillState.modelCardUp) { pillState.closeAi()")
-    assert text.index("if (widgetsCard.shown)") < esc < text.index("if (pillState.stoppable) pillState.stop()")
+    assert text.index("if (widgetsCard.shown)") < esc < text.index("if (pillState.stoppable) pillState.onEsc()")
     wired = text.split("function onModelRequested()", 1)[1].split("}", 1)[0]
     assert "root.takeKeyboard()" in wired
 

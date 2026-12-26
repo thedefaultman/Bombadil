@@ -39,6 +39,24 @@ QtObject {
     property var running: null       // the turn that runs: {turn, ask, line, done, total, started}
     property var tasks: []           // the same, when agentd's status lists several of them
     readonly property var rows: tasks.length > 0 ? tasks : running ? [running] : []
+    // The cards at the panel's foot: what runs, and the first two that wait, so that a long queue does not push the
+    // conversation off the panel.
+    readonly property var cards: {
+        let waiting = 0
+        return rows.filter(t => !t.waiting || ++waiting <= 2)
+    }
+    readonly property int moreWaiting: rows.length - cards.length
+    // Cards move when a task comes or ends: a press just after that may have been meant for another one.
+    readonly property int slip: 500     // (ms, as PillState.slip)
+    property string _cardsAre: ""
+    property double _movedAt: 0
+    onCardsChanged: {
+        const are = cards.map(t => t.turn).join(" ")
+        if (are === _cardsAre) return
+        if (_cardsAre !== "") _movedAt = Date.now()
+        _cardsAre = are
+    }
+    function slipped() { return Date.now() - _movedAt < slip }
     property var replyTo: null       // {label, about: entry id} or {label, follows: turn}
     property var _ids: ({})          // turn -> entry id
 
@@ -71,12 +89,10 @@ QtObject {
     function _event(ev) {
         if (ev.kind === "turn_start") {
             running = { turn: ev.turn, ask: shortAsk(ev.prompt), line: "On it", done: 0, total: 0 }
-        } else if (running !== null && ev.turn === running.turn && ev.kind === "status") {
-            running = _with(running, "line", ev.text || running.line)
-        } else if (running !== null && ev.turn === running.turn && ev.kind === "plan") {
-            const all = Array.isArray(ev.steps) ? ev.steps : []
-            running = Object.assign({}, running, { total: all.length,
-                                                  done: all.filter(s => s.status === "completed").length })
+        } else if (ev.kind === "status" || ev.kind === "plan") {
+            // Several can run: the step is its own task's, in the list and in the one the list may not have yet.
+            if (running !== null && ev.turn === running.turn) running = _step(running, ev)
+            tasks = tasks.map(t => t.turn === ev.turn ? _step(t, ev) : t)
         } else if (running !== null && ev.turn === running.turn && ev.kind === "turn_end") {
             running = null
         } else if (ev.kind === "local" && ev.action === "hide" && ev.phase === "done" && ev.ok === true) {
@@ -85,9 +101,19 @@ QtObject {
     }
 
     function _task(t) {
-        return t && typeof t === "object" && t.turn !== undefined
-            ? { turn: t.turn, ask: shortAsk(t.prompt), line: String(t.line || t.state || ""), done: 0, total: 0 }
-            : null
+        if (!t || typeof t !== "object" || t.turn === undefined) return null
+        const was = tasks.find(x => x.turn === t.turn) || (running !== null && running.turn === t.turn ? running : null)
+        const line = t.state === "waiting" ? "waiting"
+                     : t.line || (was ? was.line : "") || (t.state === "running" ? "On it" : t.state || "")
+        return { turn: t.turn, ask: shortAsk(t.prompt), line: String(line), waiting: t.state === "waiting",
+                 done: was ? was.done : 0, total: was ? was.total : 0 }
+    }
+
+    // What a status or a plan of a task changes on its row.
+    function _step(task, ev) {
+        if (ev.kind === "status") return _with(task, "line", ev.text || task.line)
+        const all = Array.isArray(ev.steps) ? ev.steps : []
+        return Object.assign({}, task, { total: all.length, done: all.filter(s => s.status === "completed").length })
     }
 
     function _page(ev) {

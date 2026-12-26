@@ -403,6 +403,29 @@ def test_the_changes_since_the_last_good_start_are_the_menu_newest_first(machine
     assert env["bombadil_l3"] == "install nvidia-open & HOME"
 
 
+def test_a_point_tasks_shared_counts_if_any_of_them_changed_something_or_left_no_row(machine):
+    """Tasks that ran together have one restore point, named after the first, and a row each."""
+    start(machine)
+    shared = machine.add_point("turn:7: a photo tool")
+    machine.paths.turns.with_name("stretches.json").write_text(json.dumps({str(shared): [7, 8]}))
+
+    def row(n, changed):
+        with machine.paths.turns.open("a") as f:
+            f.write(json.dumps({"t": machine.now, "n": n, "prompt": f"task {n}", "snapshot": shared,
+                                "changed": changed}) + "\n")
+
+    def offered():
+        machine.recovery().note()
+        return machine.env.get("bombadil_t1") == str(shared)
+
+    row(7, False)
+    assert offered()         # the other left no row: cut off, so what it did is not known
+    row(8, False)
+    assert not offered()     # neither changed anything
+    row(8, True)
+    assert offered()         # one did, whichever row is read first
+
+
 def test_a_restore_point_that_could_not_do_a_way_back_is_not_offered(machine):
     start(machine)
     machine.add_point("turn:5: from before recovery was here", bootable=False)

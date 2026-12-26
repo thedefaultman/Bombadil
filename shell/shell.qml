@@ -911,7 +911,8 @@ ShellRoot {
                     // so the input mask lets clicks beside them through.
                     Layout.fillWidth: false
                     Layout.alignment: Qt.AlignHCenter
-                    Layout.maximumWidth: Math.max(360, win.pillMax)
+                    // (Never wider than the bar: several running tasks and waiting asks wrap instead.)
+                    Layout.maximumWidth: Math.min(Math.max(360, win.pillMax), column.width)
                 }
 
                 // While the browser is the person's: the words that say so, Continue and Done. Under the queue's
@@ -1190,7 +1191,7 @@ ShellRoot {
                                     // "to: …" goes, then the reading panel: it closes before anything is stopped.
                                     else if (conversation.replyTo !== null) conversation.clearReply()
                                     else if (conversation.open) { conversation.close(); root.release() }
-                                    else if (pillState.stoppable) pillState.stop()
+                                    else if (pillState.stoppable) pillState.onEsc()
                                     else if (pillState.aiOpen) { pillState.closeAi(); root.release() }
                                     else if (text !== "") text = ""
                                     else { pillState.dismiss(); pillState.dismissWelcome(); pillState.closeDetails(); root.release() }
