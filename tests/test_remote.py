@@ -24,6 +24,7 @@ class FakeTmux:
         self.dead, self.die_on_start = dead, die_on_start
         self.screens = list(screens)
         self.screen = ""
+        self.options: dict[str, str] = {}   # the session's own, gone with it
 
     def __call__(self, argv, **_kw):
         if argv[0] == "systemd-run":   # the scope it is started in; what is run is what the rest of the line says
@@ -35,9 +36,13 @@ class FakeTmux:
         if sub == "has-session":
             rc = 0 if self.session else 1
         elif sub == "new-session":
-            self.session, self.dead = True, self.die_on_start
+            self.session, self.dead, self.options = True, self.die_on_start, {}
         elif sub == "kill-session":
-            self.session, self.screen = False, ""
+            self.session, self.screen, self.options = False, "", {}
+        elif sub == "set-option":
+            self.options[argv[-2]] = argv[-1]
+        elif sub == "show-options":
+            out = self.options.get(argv[-1], "") + "\n"
         elif sub == "list-panes":
             out = "1\n" if self.dead else "0\n"
         elif sub == "capture-pane":
@@ -281,6 +286,67 @@ def test_status_url_and_stop():
     assert remote.url(on)[0] is False
 
 
+LOG = "[11:54:08] Reconnected after 1m 11s\n[13:10:49] Reconnected after 21m 11s\n"
+
+
+def test_the_link_is_still_known_when_the_screen_has_moved_on():
+    tmux = FakeTmux(screens=[LINK, LOG, LOG, LOG, "Waiting for work\n"], session=True)
+    assert remote.status(tmux)[0] is True
+    assert remote.status(tmux) == (True, remote.describe(remote.State(url=LINK)))
+    assert remote.url(tmux) == (True, LINK)
+    ok, text = go(tmux)
+    assert ok and LINK in text and tmux.started() == []
+    assert remote.status(tmux) == (True, remote.describe(remote.State(url=LINK)))   # whatever it shows later
+
+
+def test_a_reconnected_session_whose_link_was_never_seen_is_on_not_starting():
+    tmux = FakeTmux(screens=[LOG] * 3, session=True)
+    ok, text = remote.status(tmux)
+    assert ok and "Remote control is on" in text and "Link:" not in text
+    ok, text = go(tmux)
+    assert ok and "Remote control is on" in text and tmux.started() == []
+    ok, text = remote.url(tmux)
+    assert not ok and "Remote control is on" in text and "no longer on its screen" in text
+
+
+# (as claude 2.1.358 draws it while it is cut off)
+CUT_OFF = LOG + "\u00b7|\u00b7 Reconnecting \u00b7 retrying in 6.9s \u00b7 disconnected 5s\n"
+
+
+def test_only_the_last_thing_it_said_about_the_connection_counts():
+    after = FakeTmux(screens=[LOG + "A session was started from the phone\n"], session=True)
+    assert "Remote control is on" in remote.status(after)[1]
+
+
+@pytest.mark.parametrize("link_seen", [True, False])
+def test_a_session_that_is_cut_off_is_not_called_on(link_seen):
+    tmux = FakeTmux(screens=[LINK] if link_seen else [], session=True)
+    if link_seen:
+        assert remote.status(tmux)[0] is True
+    tmux.screens = [CUT_OFF] * 9
+    assert remote.status(tmux) == (False, remote.LOST)
+    assert remote.url(tmux) == (False, remote.LOST)
+    assert go(tmux) == (False, remote.LOST) and tmux.started() == []
+    tmux.screens = [LOG]
+    ok, text = remote.status(tmux)
+    assert ok and "Remote control is on" in text and (LINK in text) is link_seen
+
+
+def test_a_problem_on_the_screen_counts_more_than_a_link_from_before():
+    tmux = FakeTmux(screens=[LINK, "Could not reach the server\n"], session=True)
+    assert remote.status(tmux)[0] is True
+    ok, text = remote.status(tmux)
+    assert not ok and "Claude could not be reached" in text
+
+
+def test_a_new_session_does_not_get_the_old_ones_link():
+    tmux = FakeTmux(screens=[LINK], session=True)
+    assert remote.status(tmux)[0] is True and remote.stop(tmux)[0] is True
+    tmux.screens = ["Connecting..."] * 8
+    ok, text = go(tmux)
+    assert ok and "starting" in text and "Link:" not in text
+
+
 def test_the_pills_status_says_off_plainly_and_never_carries_the_link():
     """What the pill says is logged and told to the AI, so the address of the session is not in it."""
     off = FakeTmux()
@@ -313,6 +379,22 @@ def test_the_pill_says_and_stops_remote_control_by_its_words(monkeypatch):
     assert lch._remotestatus(None) == (True, "Remote control is off.")
     assert lch._remotestop(None) == (True, "Remote control was already off.")
     assert launcher.Launcher.doing(launcher.Action("remotestop")) == "Turning remote control off"
+
+def test_the_pills_status_leaves_out_a_link_it_has_kept_and_says_when_it_is_cut_off():
+    tmux = FakeTmux(screens=[LINK, LOG], session=True)
+    assert remote.status(tmux)[0] is True   # the link is now kept on the session
+    ok, text = remote.summary(tmux)
+    assert ok and text.startswith("Remote control is on.") and LINK not in text and "Link" not in text
+    tmux.screens = [CUT_OFF]
+    assert remote.summary(tmux) == (False, remote.LOST)
+
+
+def test_the_pills_status_looks_once_so_it_never_says_what_the_screen_said():
+    """A second look could find the program stopped, and `status` would then say the screen, link and all."""
+    tmux = FakeTmux(screens=[f"Continue at {LINK}\nSession: a private title"], session=True)
+    ok, text = remote.summary(tmux)
+    assert ok and LINK not in text and "private title" not in text
+    assert [c[1] for c in tmux.calls].count("capture-pane") == 1
 
 
 def test_the_link_is_cut_at_the_end_of_the_sentence_it_is_in():
