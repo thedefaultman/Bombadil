@@ -41,6 +41,7 @@ python-pip
 grim
 slurp
 wl-clipboard
+wl-clip-persist
 libnotify
 foot
 tmux

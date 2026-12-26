@@ -139,6 +139,7 @@ FocusScope {
 
     Text {
         objectName: "boxPlaceholder"
+        property string copyText: ""     // (not words anyone wrote)
         visible: area.text === "" && area.preeditText === ""
         x: Kit.Theme.gap
         y: Kit.Theme.gapSmall + 1

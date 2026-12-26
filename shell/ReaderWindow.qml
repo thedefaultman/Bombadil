@@ -27,9 +27,11 @@ PanelWindow {
     WlrLayershell.namespace: "bombadil-reader"
     WlrLayershell.keyboardFocus: over.hovered ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
     exclusiveZone: narrow ? 0 : across
+    signal menuAsked(var rows, real x, real y)     // for the bar's menu, at a place on the screen
 
     ReadingPanel {
         conv: reader.conv
+        onMenuAsked: (rows, x, y) => reader.menuAsked(rows, (reader.on ? reader.on.width : 1280) - reader.across + x, y)
         width: parent.width
         height: parent.height
         // It slides in from the edge (at once under reduced motion).

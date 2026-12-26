@@ -667,7 +667,7 @@ MCP_ENV = ["HYPRLAND_INSTANCE_SIGNATURE", "XDG_RUNTIME_DIR", "WAYLAND_DISPLAY", 
            "DBUS_SESSION_BUS_ADDRESS", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME",
            "XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP", "BOMBADIL_TURN_SNAPSHOT", "BOMBADIL_SOCKET", "BOMBADIL_APPS",
            "BOMBADIL_STATE", "BOMBADIL_SHARE", "BOMBADIL_TURN", "BOMBADIL_BUDGET_SCALE", "BOMBADIL_PROVIDER",
-           "BOMBADIL_REDUCE_MOTION", "BROWSER", "LIBVA_DRIVER_NAME", "__GLX_VENDOR_LIBRARY_NAME"]
+           "BOMBADIL_REDUCE_MOTION", "BROWSER", "LIBVA_DRIVER_NAME", "__GLX_VENDOR_LIBRARY_NAME", "XDG_CONFIG_DIRS"]
 
 # The settings of the machine's own turns, on top of the person's Codex config. Each was tried with Codex 0.180.0
 # against a scripted API (docs/architecture/agentd.md, "What differs under Codex"). Codex._settings() leaves out a key

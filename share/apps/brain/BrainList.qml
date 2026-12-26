@@ -49,6 +49,7 @@ FocusScope {
             id: row
             required property int index
             required property var modelData
+            property string copyGroup: "Copy row"     // a right-click on it (Pointed.qml)
             width: ListView.view.width
             height: Theme.rowHeight
 

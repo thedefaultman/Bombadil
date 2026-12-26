@@ -125,6 +125,7 @@ Rectangle {
                 font.family: Kit.Theme.fontFamily
                 font.pixelSize: Kit.Theme.lineSize
                 background: null
+                ContextMenu.menu: null     // the bar's own menu is the one a right-click opens
                 maximumLength: 24
                 // What agentd accepts in a name: a letter first, then letters, marks, spaces, hyphens,
                 // apostrophes and dots. It is also what reaches the system prompt, so nothing else gets in.

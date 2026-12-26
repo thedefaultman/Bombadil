@@ -35,6 +35,7 @@ Window {
     property var asked: []
     property int replies: 0
     property var reads: []
+    property var menus: []
     function feed(line) { const ev = JSON.parse(line); pillState.handle(ev); conv.handle(ev) }
     ConversationState {
         id: conv
@@ -51,7 +52,10 @@ Window {
         onReadWanted: (turn, steps) => w.reads = w.reads.concat([{ turn: turn, steps: steps }])
     }
     StatusLine { objectName: "statusLine"; pill: pillState; x: 12; width: 760; y: parent.height - height - 70 }
-    ReadingPanel { objectName: "panel"; conv: conv; x: parent.width - width; width: 486; height: parent.height }
+    ReadingPanel {
+        objectName: "panel"; conv: conv; x: parent.width - width; width: 486; height: parent.height
+        onMenuAsked: (rows, x, y) => w.menus = w.menus.concat([rows.map(r => r.text)])
+    }
 }
 """
 
@@ -201,6 +205,25 @@ def test_the_panel_draws_each_ask_and_its_whole_answer_and_no_quoted_html(reader
     assert reader.texts("meta") == ["Opus · 12 s", "Opus · 12 s"]
     assert not reader.warnings, reader.warnings
     reader.snap("reader-answer")
+
+
+def test_a_right_click_offers_to_copy_the_words_under_it(reader):
+    reader.open(entry(1))
+    [code] = reader.items("code")
+
+    def right(item, dx=8, dy=8):
+        at = item.mapToScene(QtCore.QPointF(dx, dy)).toPoint()
+        QtTest.QTest.mouseClick(reader.win, QtCore.Qt.RightButton, QtCore.Qt.NoModifier, at)
+        reader.pump()
+        value = reader.win.property("menus")
+        return list(value.toVariant() if hasattr(value, "toVariant") else value)
+
+    [menu] = right(code)
+    assert menu == ["#!/bin/sh\nrsync -a --delete ~/Pictures/ /run/media/alex/Backup/Pictures/"]
+    assert len(right(reader.items("ask")[0])) == 2
+    assert len(right(reader.items("copyAnswer")[0])) == 2          # a button's label is not words: no menu
+    reader.click(reader.items("copyAnswer")[0])                    # and the left button still presses it
+    assert reader.sent[-1] == {"type": "conversation_copy", "id": "e1"}
 
 
 def test_copy_asks_agentd_for_the_answer_the_block_or_nothing_more(reader):

@@ -48,7 +48,7 @@ Where a word hides a split, the brief's block says which pieces. At `7d17600` th
 
 ## Notes that are not briefs
 
-Six files here are not briefs: they are not named `<name>-brief.md` and have no page of their own in `pages/`. Each has a status block.
+Seven files here are not briefs: they are not named `<name>-brief.md` and have no page of their own in `pages/`. Each has a status block.
 
 | Note | Status | What it holds |
 |---|---|---|
@@ -58,6 +58,7 @@ Six files here are not briefs: they are not named `<name>-brief.md` and have no 
 | [`design-system.md`](design-system.md) | Partly shipped | The look written down so the shell, the component kit and the design pages read one set of values: content fundamentals, colour, the mark, type, shape and space, motion, depth, iconography, the pill's states and the shell literals that became tokens. The values live in `share/qml/Bombadil/Theme.qml`, and the token reference with the exact names is [the design system](../design-system/README.md). The note lists the places where it differs from the code and does not fix them. |
 | [`mail-view.md`](mail-view.md) | Partly shipped | Piece 1 of [Bombadil at work](everyday-work-brief.md#1-mail-in-bombadils-own-view), written as a design note: the line between what Bombadil shows and what a program does, why Thunderbird is the mail engine, six rules, what the person sees in the Mail window, what the agent can do and what is a rule and not yet a wall. The contract it is built to is [Mail](../MAIL.md). |
 | [`messages-and-connections.md`](messages-and-connections.md) | Shipped | Piece 2 of [Bombadil at work](everyday-work-brief.md#2-messages-and-connections), written as a design note: the line Mail drew, kept for chat and work tools, six rules, why Slack goes through a small private app and the work tools through their own MCP servers, what the person sees (one line, a message card, a task card, two list cards and the Slack setup), what the agent can do and what is a rule and not yet a wall. The contract it is built to is [Messages and connections](../CONNECT.md). Everything in it is on `main` and tested against fakes, and none of it has run against a real service. |
+| [`right-click-and-copy.md`](right-click-and-copy.md) | Shipped | What a right-click does everywhere Bombadil draws, written as a design note: seven rules, what each place offers, what the terminal does, the defaults picked and what was cut (a clipboard history among them), and the gaps. |
 
 ## The rules in one place
 

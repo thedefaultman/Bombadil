@@ -17,4 +17,7 @@ host_notification_protocol "osc99"
 scroll_buffer_size 50000
 mouse_hover_effects false
 advanced_mouse_actions false
+// zellij's own right-click menu is off: it is a thing to see and learn, and its "Close pane" ends the session.
+// Shift with a right-click pastes, which foot keeps for itself (share/xdg/foot/foot.ini).
+context_menu_enabled false
 mouse_scroll_resize false

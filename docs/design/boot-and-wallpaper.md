@@ -85,10 +85,11 @@ file differs, so a colour changed in `Theme.qml` means running the script again.
 ### How the bar shows it
 
 `shell/Wallpaper.qml` opens one window per screen on the Background layer (under every other window,
-card and the pill), with an empty input region so it takes no clicks, and an
-`ExclusionMode.Ignore` so it reaches the screen's edge under the bar's zone. The window is the
-ground colour with the picture fading in over it once, so a picture that is slow, missing or broken
-leaves the plain ground, never black or white. `shell/shell.qml` instantiates it.
+card and the pill). The only presses that do anything there are a right-click and a long press, which
+ask the bar for the [desktop menu](right-click-and-copy.md). It has an `ExclusionMode.Ignore`, so it
+reaches the screen's edge under the bar's zone. The window is the ground colour with the picture fading
+in over it once, so a picture that is slow, missing or broken leaves the plain ground, never black or
+white. `shell/shell.qml` instantiates it.
 
 It is drawn by the bar and not by `hyprpaper` or `swaybg` because the bar is already running, takes
 its colours from the same `Theme.qml` (so a theme change reaches the wallpaper's fallback with

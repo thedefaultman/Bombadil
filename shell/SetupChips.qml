@@ -31,6 +31,7 @@ RowLayout {
             required property var modelData
             readonly property bool big: modelData.style === "big"
             readonly property bool primary: modelData.style === "primary"
+            property bool copySkip: true     // (a button: its label is not words to copy)
             objectName: "setupChip"
             implicitWidth: Math.max(big ? 132 : 0, label.implicitWidth + (big ? 48 : 28))
             implicitHeight: big ? 46 : 30

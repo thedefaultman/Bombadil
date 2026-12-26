@@ -9,6 +9,7 @@ GridLayout {
     id: root
 
     property var rows: []
+    property string copyGroup: "Copy all"     // a right-click on it (Pointed.qml): labels and values
 
     columns: 2
     columnSpacing: Theme.pad
@@ -53,6 +54,7 @@ GridLayout {
                 color: Theme.fg
                 font: cell.modelData.mono ? Theme.monoFont : Theme.font
                 readOnly: true
+                property bool secretText: !!cell.modelData.secret     // left out of "Copy all", copied as a secret
                 selectByMouse: !cell.modelData.secret
                 textFormat: TextEdit.PlainText
                 wrapMode: TextEdit.WrapAtWordBoundaryOrAnywhere

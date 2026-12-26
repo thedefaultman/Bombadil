@@ -6,6 +6,7 @@ import QtQuick.Layouts
 Item {
     id: root
 
+    property string copyGroup: "Copy row"     // a right-click on it (Pointed.qml)
     property string title
     property string subtitle
     property string icon: ""

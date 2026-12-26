@@ -9,4 +9,7 @@ export QML2_IMPORT_PATH="$root/share/qml${QML2_IMPORT_PATH:+:$QML2_IMPORT_PATH}"
 # longer than that for a full-screen frame, so the wallpaper redrew itself forever and kept Hyprland drawing
 # too: more than three cores with nothing on screen. A second or two is slow enough for any frame that will ever come.
 export QT_WAYLAND_FRAME_CALLBACK_TIMEOUT="${QT_WAYLAND_FRAME_CALLBACK_TIMEOUT:-2000}"
+# The fields of the bar and the desk (the pill, a reply box) copy and paste through the compositor's data control,
+# which needs no keyboard focus: without it a paste or a copy made just before the bar takes the keys is lost.
+export QT_WAYLAND_USE_DATA_CONTROL="${QT_WAYLAND_USE_DATA_CONTROL:-1}"
 exec quickshell -p "$root/shell/shell.qml" "$@"

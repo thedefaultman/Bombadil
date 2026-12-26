@@ -23,6 +23,7 @@ Everything about how Bombadil is designed, how it is built and how to build on i
 | The session daemon, the queue, providers | Shipped | [agentd](architecture/agentd.md) |
 | The OS as tools for the agent | Shipped | [os-mcp](architecture/os-mcp.md) |
 | The pill, the line, the welcome and the name card, the stone, chips, wallpaper, the notification server | Partly shipped | [shell](architecture/shell.md) |
+| A right-click, copying words, and keeping a copy after its window closes | Shipped | [right-click and copy](architecture/copy-and-paste.md) |
 | Cards in rails and strips (Now, Watching, Needs you, Machine, Away, Tips), dragging them, jobs, and Your desk: what the person keeps, shows when needed or puts away | Partly shipped | [desk](architecture/desk.md) |
 | The panel that shows past asks and whole answers: Read, `chat`, Copy, Reply and what a turn did | Partly shipped | [the reading panel](architecture/reading-panel.md) |
 | Apps the agent writes, the kit and its skill | Partly shipped | [app kit](architecture/app-kit.md) |

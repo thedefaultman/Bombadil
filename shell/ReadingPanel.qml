@@ -11,6 +11,14 @@ Rectangle {
     focus: true
     Keys.onEscapePressed: conv.close()
 
+    // A right-click on words (a long press on a touchscreen): what can be copied, at a place on the panel. The bar
+    // draws the menu (PointerMenu.qml), as it does for the desk (docs/architecture/copy-and-paste.md).
+    signal menuAsked(var rows, real x, real y)
+    function menuAt(x, y) {
+        const rows = Kit.Pointed.rows(panel, x, y)
+        if (rows.length > 0) menuAsked(rows, x, y)
+    }
+
     function dayOf(t, now) {
         const then = new Date((t || 0) * 1000), today = new Date(now)
         const days = Math.round((new Date(today.getFullYear(), today.getMonth(), today.getDate())
@@ -246,6 +254,21 @@ Rectangle {
                     data_: modelData
                 }
             }
+        }
+    }
+
+    // Left presses go on to the panel. (A handler inside the MouseArea would make Qt give it the left presses too:
+    // it has an item of its own.)
+    MouseArea {
+        anchors.fill: parent
+        acceptedButtons: Qt.RightButton
+        onClicked: mouse => panel.menuAt(mouse.x, mouse.y)
+    }
+    Item {
+        anchors.fill: parent
+        TapHandler {
+            acceptedDevices: PointerDevice.TouchScreen
+            onLongPressed: panel.menuAt(point.position.x, point.position.y)
         }
     }
 
