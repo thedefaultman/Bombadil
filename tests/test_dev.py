@@ -896,7 +896,7 @@ def test_the_hook_program_does_not_spool_a_line_agentd_already_has(home):
 
 
 def test_bombadils_own_words_are_never_shadowed_by_a_project_of_the_same_name(projects):
-    for name in ("mail", "opus", "terminal", "brain", "tips", "help", "today", "slack", "calendar"):
+    for name in ("mail", "opus", "terminal", "brain", "tips", "help", "today", "slack", "calendar", "remote"):
         (projects / name).mkdir()
     d, _, _ = _dev()
     for text in ("mail", "open mail", "inbox"):
@@ -909,9 +909,21 @@ def test_bombadils_own_words_are_never_shadowed_by_a_project_of_the_same_name(pr
     assert launcher.match("open the brain", [], d).kind == "brain"
     for text in ("tips", "help", "open tips", "show tips"):
         assert launcher.match(text, [], d).kind == "tips", text
+    # Remote control makes ~/Projects/remote itself, so the word that starts it has to outlive that.
+    for text in ("remote", "Remote control", "open remote"):
+        assert launcher.match(text, [], d).kind == "remote", text
+    assert launcher.match("claude remote", [], d).kind == "session"
     # The project is still there, by its tool.
     a = launcher.match("claude mail", [], d)
     assert (a.kind, a.tool, a.target) == ("session", "claude", "mail")
     assert launcher.match("claude tips", [], d).kind == "session"
     # And a project that is no word of ours is named plainly, as before.
     assert launcher.match("myapp", [], d).kind == "project"
+    # The pill hints and completes what Enter will do, so those projects are not in its list by that word, and a
+    # session with such a role is not completed by it.
+    d.open("claude", "myapp", "remote")
+    shown = launcher.entries([], d)
+    projects_listed = {e["name"] for e in shown if e["kind"] == "project"}
+    assert "myapp" in projects_listed and not {"remote", "mail", "calendar", "tips"} & projects_listed
+    assert next(e for e in shown if e["name"] == "myapp/remote")["words"] == []
+    assert launcher.match("remote", [], d).kind == "remote"

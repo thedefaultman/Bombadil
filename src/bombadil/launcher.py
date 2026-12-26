@@ -578,8 +578,8 @@ def _close_action(word: str) -> Action | None:
 
 def _fixed_word(t: str) -> bool:
     """Is this text one of Bombadil's own words: a model, the brain's, Tips, Mail, Autopilot, what it holds, what it
-    knows, Noticed, messages, the day, a panel? A project or a session named like one never stands in for it ("open
-    mail" opens Mail whatever ~/Projects holds); its own form, "claude mail", still names the project."""
+    knows, Noticed, messages, the day, a panel, remote control? A project or a session named like one never stands in
+    for it ("open mail" opens Mail whatever ~/Projects holds); its own form, "claude mail", still names the project."""
     if any(_lookup(t, table) is not None for table in (MODEL_WORDS, EFFORT_WORDS, MODEL_CARD_WORDS, BRAIN_COMMANDS,
                                                        TIPS_COMMANDS, AUTOPILOT_COMMANDS, HOLDING_COMMANDS,
                                                        MEMORY_COMMANDS)) \
@@ -590,7 +590,9 @@ def _fixed_word(t: str) -> bool:
         if word is not None and (word == NOTICED or any(_lookup(word, table) is not None for table in (
                 MAIL_WORDS, PANEL_WORDS, CONNECT_VIEWS))):
             return True
-        if word is not None and _lookup(word, UTILITY_COMMANDS) == CALENDAR:     # it is the day too
+        # The calendar is the day too. Remote control works in ~/Projects/remote (remote.default_folder), which
+        # it makes itself: that folder must not take the word that started it.
+        if word is not None and _lookup(word, UTILITY_COMMANDS) in (CALENDAR, "remote"):
             return True
     return False
 
@@ -856,8 +858,14 @@ def entries(app_list: list | None = None, dev_names=None) -> list[dict]:
            for a in app_list
            if a.name != MAIL_APP and a.name not in CONNECT_CLAIMED | AUTOPILOT_CLAIMED | HOLDING_CLAIMED]
     out.append({"name": MAIL_APP, "title": "Mail", "kind": "app", "words": list(MAIL_WORDS["mail"])})
-    if dev_names is not None:
-        out += dev_names.names()
+    # Enter on one of Bombadil's own words does Bombadil's thing (_fixed_word), so the pill must not hint or complete
+    # a project or a session by that word. A project has no other name here; a session keeps its title.
+    for entry in dev_names.names() if dev_names is not None else []:
+        if entry["words"] and _fixed_word(normalize(entry["words"][0])):
+            if entry["kind"] == "project":
+                continue
+            entry = {**entry, "words": []}
+        out.append(entry)
     out += [{"name": p, "title": PANEL_TITLES[p].removeprefix("the ").capitalize() if p != "files" else "Files",
              "kind": "panel", "words": words} for p, words in PANEL_WORDS.items()]
     # `keep`: the ones "keep ..." is a launcher word of (the widgets on the Widgets card; "keep watching" is answered
