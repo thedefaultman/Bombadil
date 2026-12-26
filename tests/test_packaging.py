@@ -413,8 +413,9 @@ def test_the_enable_lists_name_units_that_exist_have_an_install_section_and_leav
 
 def test_every_unit_starts_a_command_the_package_links_or_ships():
     commands = {p.name for p in (ROOT / "bin").iterdir() if p.is_file()} | {p.name for p in (PAYLOAD / "usr/bin").iterdir()}
-    # greetd's own command, started by the drop-in, and hypridle's: other packages', which this one depends on.
-    foreign = {"greetd": "greetd", "hypridle": "hypridle"}
+    # greetd's own command, started by the drop-in, hypridle's and wl-clip-persist's: other packages', which this one
+    # depends on.
+    foreign = {"greetd": "greetd", "hypridle": "hypridle", "wl-clip-persist": "wl-clip-persist"}
     depends = set(pkgbuild_depends())
     seen = []
     for unit in [*UNITS.rglob("*.service"), *UNITS.rglob("*.conf")]:

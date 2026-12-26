@@ -70,6 +70,7 @@ FocusScope {
                     id: row
                     required property var modelData
                     objectName: "threadRow"
+                    property string copyGroup: "Copy message"
                     Layout.fillWidth: true
                     spacing: Kit.Theme.gapSmall + 2
                     Accessible.role: Accessible.StaticText

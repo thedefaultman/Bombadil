@@ -151,6 +151,10 @@ The current state is in [the roadmap](roadmap.md) and the plan is in the design 
 - Printing and scanning, piece 8: jobs on the desk that count pages, searchable scans, and tools installed the first time they are needed. See [printing](architecture/printing.md).
 - Choosing the model and effort: a word (`use opus`, `effort high`), a chip beside the clock that opens the AI card, or `bombadil model` and `bombadil effort` choose what Claude runs and how hard it thinks; the choice is kept in `config.toml`. See [model and effort](design/model-and-effort.md).
 
+### 2026-12-26
+
+- Right-click and copy, asked for by the owner: one menu at the pointer in the bar, on the desk and in the kit's apps that copies what is under it, a terminal that copies what is selected and pastes on a right-click, and a clipboard that outlives the window copied from. See [right-click and copy](architecture/copy-and-paste.md).
+
 ## In flight
 
 Work that is not on `main` is listed in the [roadmap](roadmap.md) with its status.

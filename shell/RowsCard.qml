@@ -65,6 +65,7 @@ DeskCard {
             Item {
                 id: row
                 objectName: "rowsRow"
+                property string copyGroup: "Copy row"
                 required property int index
 
                 readonly property var spec: card.rowList[index] || ({})
@@ -239,6 +240,7 @@ DeskCard {
                 // row has no button, only the x, up by the label's line because the track is under it.
                 Row {
                     id: buttons
+                    property bool copySkip: true     // (buttons, not words of the row)
                     visible: row.meterLike ? row.removable : (row.button !== "" || row.removable)
                     x: 286 - width
                     y: row.meterLike ? 6 : 12

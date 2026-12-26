@@ -379,13 +379,14 @@ def test_the_smokes_unit_lists_are_the_packages_own():
     assert timers == ["bombadil-updates-check.timer"] and f"systemctl is-enabled {timers[0]}" in smoke_function("unit_checks")
     assert system == set(enable_list("enable.system")) - set(timers)   # by their whole names: one of them is a socket
     assert user == {u.removesuffix(".service") for u in enable_list("enable.user")}
-    # The three that Hyprland starts, the one bombadil-lock does and the prober that agentd starts have no [Install]
+    # The four that Hyprland starts, the one bombadil-lock does and the prober that agentd starts have no [Install]
     # section, and are not in either list.
     units = PAYLOAD / "usr/lib/systemd/user"
     no_install = {
         p.stem for p in units.glob("*.service") if not re.search(r"^\[Install\]", p.read_text(), re.M)
     }
-    assert static == no_install == {"bombadil-agentd", "bombadil-probe", "bombadil-shell", "bombadil-idle", "bombadil-lock"}
+    assert static == no_install == {"bombadil-agentd", "bombadil-probe", "bombadil-shell", "bombadil-idle", "bombadil-lock",
+                                    "bombadil-clipboard"}
 
 
 def test_the_ledger_check_wants_exactly_the_listed_lines(tmp_path):

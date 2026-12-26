@@ -12,7 +12,7 @@ license=(MIT)
 # sudo's own directory (mode 750) before this package's file goes into it.
 depends=(sudo pacman systemd python python-cryptography python-httpx python-mcp pyside6 quickshell
          qt6-declarative qt6-5compat qt6-wayland hyprland greetd foot tmux nodejs chromium thunderbird
-         poppler grim slurp wl-clipboard libnotify snapper btrfs-progs cryptsetup gptfdisk parted
+         poppler grim slurp wl-clipboard wl-clip-persist libnotify snapper btrfs-progs cryptsetup gptfdisk parted
          dosfstools grub efibootmgr mkinitcpio arch-install-scripts networkmanager bombadil-keyring
          hyprlock hypridle brightnessctl playerctl bluez bluez-utils bluetui power-profiles-daemon
          python-gobject upower wireless-regdb udisks2 cups polkit qrencode

@@ -83,6 +83,7 @@ DeskCard {
         // The poster: the tip's payoff, still, at card density. A press plays it in the app.
         Item {
             objectName: "tipsPicture"
+            property bool copySkip: true     // (the words in the picture are made up)
             y: 8
             width: 272; height: 153
             // Drawn only while the face is on show, so a card that is away (or the face behind) costs nothing.
@@ -114,6 +115,7 @@ DeskCard {
         // The sentence you would type, as a button. Its words elide when they do not fit beside "All tips ›".
         Rectangle {
             id: button
+            property bool copySkip: true     // (a button: its label is not words to copy)
             objectName: "tipsButton"
             visible: face.words !== ""
             y: 198
@@ -208,6 +210,7 @@ DeskCard {
         Text {
             id: allTips
             objectName: "tipsAll"
+            property string copyText: ""     // (a link, not words to copy)
             x: 14 + card.row - implicitWidth
             y: 198 + (28 - implicitHeight) / 2
             font.family: T.fontFamily

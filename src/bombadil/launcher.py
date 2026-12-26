@@ -1819,7 +1819,11 @@ class Launcher:
             self.close_details()
             return "hidden"
         self.close_details()
-        proc = self._spawn([foot, f"--app-id={DETAILS_CLASS}", "--title=Details", *argv], stdin=subprocess.DEVNULL,
+        # The viewers (watch, view, history, and a job's output: jobs.why) go away at any key, so a right-click must not
+        # paste into them.
+        viewer = argv and (Path(argv[0]).name == "bombadil" or argv[:2] == ["bash", "-c"])
+        quiet = ["-o", "mouse-bindings.clipboard-paste=none"] if viewer else []
+        proc = self._spawn([foot, f"--app-id={DETAILS_CLASS}", "--title=Details", *quiet, *argv], stdin=subprocess.DEVNULL,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         self._drawer = shows
         if self.hypr.available and not self._focus_drawer(proc):
