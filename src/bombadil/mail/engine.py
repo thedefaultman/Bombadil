@@ -690,6 +690,11 @@ class ThunderbirdProcess:
             self._render(registry)
             self._scrub()
 
+    def seeded_provider(self, email: str) -> str | None:
+        """The provider this address was last set up as, from the registry in the profile, or None."""
+        email = str(email or "").strip().lower()
+        return next((a["provider"] for a in self._registry()["accounts"].values() if a["email"] == email), None)
+
     def forget_account(self, account: dict) -> None:
         """Take the account out of Thunderbird for good. user.js stops listing it at once, so the next start does
         not load it. What prefs.js, logins.json and ImapMail still hold for it, and Thunderbird's caches that

@@ -166,6 +166,7 @@ class Mail:
         self.clients: list[Client] = []
         self.task: asyncio.Task | None = None
         self.dns: list[str] = []
+        self.missing: set[str] = set()   # server names that do not exist
 
     @classmethod
     async def start(cls, *, engine=None, process=True, initial=True, up=True, in_turn=None, **kw):
@@ -177,6 +178,7 @@ class Mail:
             self.dns.append(domain)
             return []
         kw.setdefault("initial_accounts", engine.account_rows() if initial else [])
+        kw.setdefault("host_exists", lambda host: host not in self.missing)
         self.service = Service(engine=engine, process=proc, resolver=resolver,
                                in_turn=in_turn or (lambda pid: self.agent_flag), **kw)
         self.task = asyncio.ensure_future(self.service.serve())
@@ -413,7 +415,7 @@ JUNK = [None, 0, -1, 10**30, 1.5, float("inf"), True, "", " ", "x" * 5000, "a1/k
         ["a@b.example"], {}, {"a": 1}, {"email": 5}, [[]], "\x00", "a\ud800b", "\u202e", "../../etc/passwd", "a@b.example"]
 ARGS = {
     "status": [], "accounts": ["fresh"], "views": [], "ping": [], "subscribe": [], "requested": [],
-    "add_account": ["email"], "remove_account": ["id"],
+    "add_account": ["email", "provider"], "repair_account": ["id", "provider"], "remove_account": ["id"],
     "list": ["view", "limit", "cursor"], "search": ["text", "from", "account", "unread", "since", "limit"],
     "read": ["id"], "set_flags": ["id", "read", "flagged"], "archive": ["id"], "trash": ["id"],
     "mark_reply": ["id", "needs", "why"], "save_attachment": ["id", "part", "dir"],
@@ -510,7 +512,7 @@ async def test_adding_one_that_thunderbird_cannot_be_set_up_for_says_so_and_keep
     assert "jo@family.example" in [a["email"] for a in (await person.call("accounts"))["accounts"]]
 
 
-async def test_a_provider_lookup_that_hangs_does_not_hang_adding(started, monkeypatch):
+async def test_a_provider_lookup_that_hangs_does_not_hang_adding_and_guesses_nothing(started, monkeypatch):
     monkeypatch.setattr(service, "DETECT_S", 0.2)
     m = await Mail.start()
     started.append(m)
@@ -521,8 +523,279 @@ async def test_a_provider_lookup_that_hangs_does_not_hang_adding(started, monkey
     m.service.resolver = slow
     c = await m.client()
     began = time.monotonic()
-    got = await c.call("add_account", email="jo@family.example")
-    assert time.monotonic() - began < 0.55 and got["provider"] == "imap"   # the guess, not the hung answer
+    await c.fails("add_account", "no_server", email="jo@family.example")
+    assert time.monotonic() - began < 0.55
+    assert "jo@family.example" not in [a["email"] for a in (await c.call("accounts"))["accounts"]]
+
+
+async def test_no_answer_from_the_network_makes_no_account_and_says_so(mail, person):
+    mail.service.resolver = lambda domain: None
+    said = await person.fails("add_account", "no_server", email="jo@family.example")
+    assert "did not answer" in str(said) and "family.example" in str(said)
+    assert not any(c[:2] == ("seed_account", "jo@family.example") for c in mail.process.calls)
+    assert len((await person.call("accounts"))["accounts"]) == 3
+
+
+async def test_a_guess_at_a_server_that_does_not_exist_is_not_made(mail, person):
+    mail.missing.add("imap.family.example")
+    said = await person.fails("add_account", "no_server", email="jo@family.example")
+    assert "imap.family.example" in str(said)
+    assert len((await person.call("accounts"))["accounts"]) == 3
+
+
+@pytest.mark.parametrize("provider, state", [("google", "signin"), ("microsoft", "signin"), ("icloud", "syncing")])
+async def test_the_person_can_say_who_handles_the_mail_and_nobody_is_asked(mail, person, provider, state):
+    mail.service.resolver = lambda domain: None
+    got = await person.call("add_account", email="jo@family.example", provider=provider)
+    assert (got["provider"], got["state"]) == (provider, state)
+    assert ("seed_account", "jo@family.example", provider) in mail.process.calls
+
+
+async def test_a_provider_that_mail_does_not_know_is_not_added(person):
+    await person.fails("add_account", "bad_request", email="jo@family.example", provider="evilmail")
+
+
+def wrong_guess(mail, person, provider="imap"):
+    """An account as an older Mail left it when the lookup got no answer: a generic guess, in error."""
+    async def make():
+        got = await person.call("add_account", email="jo@family.example")
+        aid = got["id"]
+        await mail.service.job(lambda: mail.service.store.update_account(
+            aid, state="error", note="Thunderbird has not got any mail or folders from this account."))
+        return aid
+    return make()
+
+
+async def test_adding_an_account_that_was_guessed_wrong_again_sets_it_up_right(mail, person):
+    aid = await wrong_guess(mail, person)
+    mail.service.resolver = lambda domain: ["aspmx.l.google.com"]
+    got = await person.call("add_account", email="jo@family.example")
+    assert (got["id"], got["provider"], got["state"]) == (aid, "google", "signin")
+    assert (await person.call("accounts", fresh=True))["accounts"][-1]["provider"] == "google"   # and it is kept
+    assert ("seed_account", "jo@family.example", "google") in mail.process.calls
+
+
+async def test_an_account_still_fetching_from_a_guess_is_set_up_again_when_the_domain_now_says_google(mail, person):
+    await person.call("add_account", email="jo@family.example")
+    mail.service.resolver = lambda domain: ["aspmx.l.google.com"]
+    got = await person.call("add_account", email="jo@family.example")
+    assert (got["provider"], got["state"]) == ("google", "signin")
+
+
+async def test_repair_looks_a_guess_up_again_and_only_the_sign_in_is_left(mail, person, agent):
+    aid = await wrong_guess(mail, person)
+    mail.service.resolver = lambda domain: ["aspmx.l.google.com"]
+    got = await agent.call("repair_account", id=aid)          # an agent may: nothing is removed, nothing sent
+    assert (got["provider"], got["state"]) == ("google", "signin")
+    assert "allow Thunderbird" in got["note"]
+    assert ("seed_account", "jo@family.example", "google") in mail.process.calls
+
+
+async def test_repair_with_no_answer_leaves_the_account_and_says_why(mail, person):
+    aid = await wrong_guess(mail, person)
+    mail.service.resolver = lambda domain: None
+    await person.fails("repair_account", "no_server", id=aid)
+    assert next(a for a in (await person.call("accounts"))["accounts"] if a["id"] == aid)["provider"] == "imap"
+
+
+async def test_repair_with_the_provider_the_person_names(mail, person):
+    aid = await wrong_guess(mail, person)
+    mail.service.resolver = lambda domain: None
+    got = await person.call("repair_account", id=aid, provider="google")
+    assert (got["provider"], got["state"]) == ("google", "signin")
+
+
+async def test_adding_again_does_not_undo_a_provider_the_person_chose(mail, person):
+    got = await person.call("add_account", email="jo@family.example", provider="google")
+    await mail.service.job(lambda: mail.service.store.update_account(got["id"], state="error", note="no sign-in"))
+    mail.service.resolver = lambda domain: pytest.fail("the network was asked")
+    again = await person.call("add_account", email="jo@family.example")
+    assert (again["provider"], again["state"]) == ("google", "signin")
+
+
+async def test_repair_leaves_an_account_that_works_alone(mail, person, agent):
+    before = len(mail.process.calls)
+    got = await agent.call("repair_account", id="a1", provider="imap")
+    assert (got["provider"], got["state"]) == ("google", "ok") and len(mail.process.calls) == before
+
+
+async def test_repair_keeps_a_known_provider_without_asking_the_network(mail, person):
+    got = await person.call("add_account", email="new@gmail.com")
+    mail.service.resolver = lambda domain: pytest.fail("the network was asked")
+    again = await person.call("repair_account", id=got["id"])
+    assert (again["provider"], again["state"]) == ("google", "signin")
+    assert mail.process.calls.count(("seed_account", "new@gmail.com", "google")) == 2
+
+
+async def test_an_account_whose_server_does_not_exist_is_put_right_by_itself(mail, person):
+    await person.call("subscribe")
+    aid = await wrong_guess(mail, person)
+    mail.missing.add("imap.family.example")
+    mail.service.resolver = lambda domain: ["aspmx.l.google.com"]
+    mail.service._next_heal = 0.0
+
+    async def healed():
+        return next(a for a in (await person.call("accounts"))["accounts"] if a["id"] == aid)["provider"] == "google"
+    await until(healed, 5.0)
+    push = await person.push("healed")
+    assert (push["account"], push["email"], push["provider"]) == (aid, "jo@family.example", "Google")
+
+
+async def test_an_account_whose_server_does_not_exist_and_nothing_better_is_found_says_why(mail, person):
+    aid = await wrong_guess(mail, person)
+    mail.missing.add("imap.family.example")
+    mail.service._next_heal = 0.0
+
+    async def said():
+        a = next(a for a in (await person.call("accounts"))["accounts"] if a["id"] == aid)
+        return a["state"] == "error" and "no mail server at imap.family.example" in a["note"]
+    await until(said, 5.0)
+
+
+@pytest.mark.parametrize("why", ["exists", "cannot tell"])
+async def test_a_guess_whose_server_may_exist_is_never_touched(mail, person, why):
+    aid = await wrong_guess(mail, person)
+    mail.service.host_exists = lambda host: True if why == "exists" else None
+    mail.service.resolver = lambda domain: ["aspmx.l.google.com"]
+    mail.service._next_heal = 0.0
+    await asyncio.sleep(0.5)
+    mail.service._poke.set()
+    await asyncio.sleep(0.5)
+    assert next(a for a in (await person.call("accounts"))["accounts"] if a["id"] == aid)["provider"] == "imap"
+
+
+async def test_setting_an_account_up_waits_for_a_send_before_thunderbird_is_restarted(mail, person, monkeypatch):
+    monkeypatch.setattr(service, "SEED_WAIT_S", 0.2)
+    flight = asyncio.get_running_loop().create_future()
+    mail.service._flights["d9"] = ("fingerprint", flight)          # a message is on its way out
+    await person.call("add_account", email="jo@family.example", provider="google")
+    await asyncio.sleep(0.3)
+    assert ("seed_account", "jo@family.example", "google") in mail.process.calls
+    assert ("restart",) not in mail.process.calls
+    flight.set_result({})
+    mail.service._flights.pop("d9")
+    await until(lambda: ("restart",) in mail.process.calls)
+
+
+async def test_a_server_that_answers_the_second_time_is_left_alone(mail, person):
+    aid = await wrong_guess(mail, person)
+    looks = []
+
+    def second_time(host):                                          # once "no such host", then it is there
+        looks.append(host)
+        return len(looks) > 1
+    mail.service.host_exists = second_time
+    seeded = len(mail.process.calls)
+    mail.service._next_heal = 0.0
+    await until(lambda: len(looks) >= 2 and not mail.service._healing)
+    await asyncio.sleep(0.2)
+    a = next(a for a in (await person.call("accounts"))["accounts"] if a["id"] == aid)
+    assert (a["provider"], a["state"]) == ("imap", "error") and len(mail.process.calls) == seeded
+
+
+async def test_a_server_the_person_named_is_kept_when_it_is_repaired_added_again_or_looked_at(mail, person):
+    got = await person.call("add_account", email="jo@family.example", provider="imap")
+    aid = got["id"]
+
+    async def broken():
+        await mail.service.job(lambda: mail.service.store.update_account(aid, state="error", note="no sign-in"))
+    mail.service.resolver = lambda domain: pytest.fail("the network was asked")
+    await broken()
+    assert (await person.call("repair_account", id=aid))["provider"] == "imap"
+    await broken()
+    assert (await person.call("add_account", email="jo@family.example"))["provider"] == "imap"
+    await broken()
+    mail.missing.add("imap.family.example")
+    mail.service._next_heal = 0.0
+    await asyncio.sleep(0.4)
+    a = next(a for a in (await person.call("accounts"))["accounts"] if a["id"] == aid)
+    assert (a["provider"], a["note"]) == ("imap", "no sign-in")
+
+
+async def test_a_look_that_got_no_answer_is_made_again_soon(mail, person):
+    aid = await wrong_guess(mail, person)
+    looks = iter([None])                                            # the network is not up yet, then it is
+    mail.service.host_exists = lambda host: next(looks, False)
+    mail.service.resolver = lambda domain: ["aspmx.l.google.com"]
+    mail.service._heal_again = 0.1
+    mail.service._next_heal = 0.0
+
+    async def healed():
+        return next(a for a in (await person.call("accounts"))["accounts"] if a["id"] == aid)["provider"] == "google"
+    await until(healed, 5.0)
+    await until(lambda: not mail.service._healing)
+    assert mail.service._heal_again == service.HEAL_FIRST_S
+
+
+@pytest.mark.parametrize("op", ["repair_account", "add_account"])
+async def test_an_account_removed_while_it_is_being_looked_up_is_not_brought_back(mail, person, op):
+    aid = await wrong_guess(mail, person)
+    asked, answer = threading.Event(), threading.Event()
+
+    def slow(domain):
+        asked.set()
+        answer.wait(5)
+        return ["aspmx.l.google.com"]
+    mail.service.resolver = slow
+    args = {"id": aid} if op == "repair_account" else {"email": "jo@family.example"}
+    other = await mail.client()
+    task = asyncio.ensure_future(person.ask(op, **args))
+    await until(asked.is_set)
+    await other.call("remove_account", id=aid)
+    answer.set()
+    got = await task
+    rows = [a for a in (await other.call("accounts"))["accounts"] if a["email"] == "jo@family.example"]
+    if op == "repair_account":                                      # it was removed: that stands
+        assert got["code"] == "no_account" and not rows
+    else:                                                           # but it was asked for again: a new one
+        assert got["ok"] and got["result"]["id"] != aid
+        assert [a["provider"] for a in rows] == ["google"]
+
+
+async def test_removing_an_account_waits_for_a_send_before_thunderbird_is_restarted(mail, person):
+    flight = asyncio.get_running_loop().create_future()
+    mail.service._flights["d9"] = ("fingerprint", flight)          # a message is on its way out
+    task = asyncio.ensure_future(person.call("remove_account", id=HOME))
+    await until(lambda: ("forget_account", "maya.reyes@gmail.example") in mail.process.calls)
+    await asyncio.sleep(0.3)
+    assert ("restart",) not in mail.process.calls
+    flight.set_result({})
+    mail.service._flights.pop("d9")
+    await task
+    await until(lambda: ("restart",) in mail.process.calls)
+
+
+async def test_a_press_while_thunderbird_is_being_restarted_is_refused_and_sends_nothing(mail, person):
+    d = await ready(person)
+    mail.service._restarting = True
+    try:
+        said = await person.fails("send", "engine_error", id=d["id"], fingerprint=d["fingerprint"])
+    finally:
+        mail.service._restarting = False
+    assert "restarting, so nothing was sent" in said and not mail.engine.sent
+    assert (await press(person, d))["receipt"]                      # and it goes once it is back
+
+
+async def test_an_account_found_again_is_not_turned_into_a_guess(started):
+    engine = fake.FakeEngine()
+    proc = fake.FakeProcess(engine)
+    proc.seeded["jo@corp.example"] = "google"                      # Mail's notes were lost, the profile was not
+    m = await Mail.start(engine=engine, process=proc, initial_accounts=[{"email": "jo@corp.example"}])
+    started.append(m)
+    c = await m.client()
+    rows = (await c.call("accounts"))["accounts"]
+    assert [a["provider"] for a in rows if a["email"] == "jo@corp.example"] == ["google"]
+
+
+async def test_thunderbird_is_started_with_the_accounts_as_they_are_by_then(mail, person):
+    stale = await mail.service.job(lambda: mail.service.store.accounts())   # what the tick read
+    await mail.service.job(lambda: mail.service.store.update_account(WORK, provider="imap"))
+    await mail.service.job(lambda: mail.service.store.delete_account(HOME))
+    mail.process.calls.clear()
+    await mail.service._start(stale)
+    seeded = [c[1:] for c in mail.process.calls if c[0] == "seed_account"]
+    assert ("maya@acme.example", "imap") in seeded
+    assert "maya.reyes@gmail.example" not in [email for email, _ in seeded]
 
 
 async def test_removing_an_account_forgets_it_with_its_marks_drafts_and_files_and_the_engine_is_told(mail, person,

@@ -1151,6 +1151,7 @@ def test_the_mail_tools_have_words_and_reading_mail_is_an_outside_read():
     assert step("mail_search") == "Looking through your mail" and step("mail_read") == "Reading a mail"
     assert step("mail_mark") == "Marking the mail that needs a reply" and step("mail_draft") == "Writing a draft"
     assert step("mail_show") == "Opening Mail"
+    assert step("mail_add") == "Adding your mail account" and step("mail_fix") == "Setting your mail account up again"
     assert narrate.tool_step("mcp__bombadil-os__mail_draft", {}).risk != SYSTEM   # a draft changes nothing yet
     n = narrate.Narrator()
     n.on_event({"kind": "tool", "name": "mcp__bombadil-os__mail_read", "input": {"id": "a1/x"}, "id": "m"})

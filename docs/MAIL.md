@@ -114,7 +114,9 @@ their receipts and the copies of their files. `presses.jsonl` is cut at
 
 JSON lines, each at most 1 MiB. Request `{"id": int|str, "op": str, ...}`; answer `{"id", "ok": true,
 "result": ...}` or `{"id", "ok": false, "error": "one plain sentence", "code": str}`. After `subscribe`
-the service also sends pushes `{"push": name, ...}`. Codes: `engine_down`, `no_account`, `not_found`,
+the service also sends pushes `{"push": name, ...}`. Codes: `engine_down`, `no_account`, `no_server`
+(an account cannot be set up because who handles its mail could not be looked up, or there is no server to
+talk to; nothing was added or changed, and the sentence says which), `not_found`,
 `bad_request`, `changed` (the draft is not what the view showed), `refused`, `too_big`, `engine_error`,
 `unknown_outcome` (a send that may or may not have happened) and `internal` (a bug in the service: nothing
 is known to have happened, and the sentence says only that mail could not do that just now; the cause is
@@ -149,12 +151,28 @@ in the service's log).
   is still in the turn). Whether the process is alive is asked of a pidfd (`SO_PEERPIDFD`, Linux 6.5), which
   is not fooled by a number that was given to someone else, and of `/proc/<pid>` where the kernel has none.
   Such a process may `ping`, `status`, `accounts`, `views`, `list`,
-  `search`, `read`, `mark_reply`, `draft`, `draft_edit`, `draft_get`, `known`, `show`, `recent` and
-  `subscribe`, and is refused (`refused`) `send` (a press), `draft_shown`, `add_account`,
+  `search`, `read`, `mark_reply`, `draft`, `draft_edit`, `draft_get`, `known`, `show`, `recent`,
+  `repair_account` and `subscribe`, and is refused (`refused`) `send` (a press), `draft_shown`, `add_account`
+  (an agent adds one with its `mail_add` tool, which agentd asks from outside the turn),
   `remove_account`, `set_flags`, `archive`, `trash`, `save_attachment`, `draft_discard`, `engine_window`
   and `requested`, and its `engine_hello` is not taken: nothing it says is Thunderbird. What it makes
   is `created_by: "agent"` and `tainted` whatever it says, and its `typed` is ignored, since an agent's
   word for what the person typed would launder any address.
+
+**Who handles an address.** A known domain (gmail.com, outlook.com, icloud.com, ...) says it by itself;
+any other is asked for its MX record: Google's and Microsoft's hosts name them, any other answer (no
+record included) means a generic server at `imap.<domain>` and `smtp.<domain>`. The lookup asks the
+servers in `/etc/resolv.conf` in turn and goes round again for up to 8 s. **No answer is not an answer:** when
+nothing replied, or the guessed `imap.<domain>` does not exist, the op is refused with `no_server` and
+nothing is saved, so that an account is never made for a server that was only assumed. Caveat: a domain
+whose IMAP server has another name cannot be added yet.
+
+**What the service heals by itself.** A generic account that is not `ok` and whose `imap.<domain>` does not
+exist (one guessed by an older version) is looked up again shortly after the service starts, when an
+account newly goes to `error`, and every 10 minutes. When the domain turns out to be Google's or
+Microsoft's it is set up with that provider and the service pushes
+`{"push": "healed", "account", "email", "provider": "Google", "state"}`, which agentd says above the pill.
+Nothing else is ever changed by itself.
 
 Shapes (all fields always present unless marked optional):
 
@@ -183,7 +201,8 @@ q@acme.example"` or a list of strings and Addr objects, at most 100 after duplic
 | `ping` | | `{pong: true, t}` |
 | `status` | | `{engine: "off"\|"starting"\|"up"\|"restarting"\|"down"\|"blocked", detail, text, accounts: [Account], unread, needs_reply, drafts, fake}`: `off` has no account, `restarting` is a Thunderbird that stopped and is started again shortly, `down` one that keeps stopping (tried every minute), `blocked` one that is not available here (`detail` says why); `fake` is true on the fake engine |
 | `accounts` | `fresh?` | `{accounts: [Account]}`, unread counts believed for 10 s unless `fresh` |
-| `add_account` | `email` | Account: its provider found from the domain (known domains, else MX, else a generic IMAP guess within 8 s), `signin` for Google and Microsoft (the person finishes in a browser), else `syncing`; an account that already works is returned as it is |
+| `add_account` | `email`, `provider?` (`google`, `microsoft`, `icloud`, `imap`) | Account: `signin` for Google and Microsoft (the person finishes in a browser), else `syncing`. The provider is what was said, else found from the domain (below). An account that works is returned as it is; one that does not is set up again, with the provider saved |
+| `repair_account` | `id` (id, address or name), `provider?` | Account: set up again (its sign-in asked for once more), nothing removed; a provider that was found or chosen is kept, a generic `imap` one is looked up afresh. One in state `ok` is returned as it is |
 | `remove_account` | `id` (id, address or name) | `{}`; refused while a message from it is being sent; its marks, drafts and copies go, and Thunderbird is told |
 | `views` | | `{views: [{id, name, count, state}]}`: `all`, `acct:<id>` for each account, `needs_reply`, `drafts` |
 | `list` | `view?` (`all`, default), `limit?` (50, at most 200), `cursor?` | `drafts`: a **bare list** of Draft, newest first. Any other view: `{view, messages: [Msg], cursor: str\|null, more, skipped: [{account, state, note, web}]}`; `skipped` names the accounts that were not read (signing in, blocked, in error, not set up yet) and says why; `cursor` is opaque, and a page at the same second as the next is not lost or repeated. `engine_down` when Thunderbird is not answering |
@@ -315,7 +334,7 @@ Each is `os-mcp tool -> {"type": "mail-tool", "id", "turn", "op", ...} -> agentd
 with `{"type": "mail-result", "id", "ok", "text"}`. They work only inside a turn that is running (agentd
 compares `turn`), and only the asking client is answered. `id` names the request, so the mail's own id
 travels on this line as `mail` (the tool's `id` argument); ops are `search`, `read`, `mark`, `draft`,
-`show`, and there is no other: nothing sends, lists drafts, or discards.
+`show`, `add`, `fix`, and there is no other: nothing sends, lists drafts, discards, or removes an account.
 
 - `mail_search {text?, from?, account?, unread?, since?, limit?}`: senders, subjects, times and ids, as
   rows between the same marks as a read (the ids are copied from the mail, so they are its words too).
@@ -339,6 +358,18 @@ travels on this line as `mail` (the tool's `id` argument); ops are `search`, `re
   the thread do not contain, and that are not in the address book or Sent, are flagged on the draft
   (more strongly when the turn had read mail).
 - `mail_show {view?, id?}`: slide the Mail window in on a view.
+- `mail_add {email, provider?}`: `add_account`, then the Mail window on the sign-in. The sign-in, every
+  password and every Allow press stay the person's, which is why the agent may do the rest. A turn that
+  has read other people's words, or that nobody typed (an app's ask, a routine's), may add only an address
+  the person typed in this conversation, and give a `provider` only when they said it, so that a mail cannot
+  have an account added or changed.
+- `mail_fix {account?, provider?}`: `repair_account` for one account, or for every one in `error`, then
+  the Mail window. One in `signin` is set up again only when it is named: the restart drops a sign-in under
+  way. It removes nothing, and the server names come only from the address's own domain or the fixed
+  tables, so it cannot be used to send a password somewhere else.
+
+A `mail_search` that finds nothing also names the accounts that are in `error` or `signin`, so that a
+broken account does not read as an empty mailbox.
 
 Mail text is never written by Bombadil. The `tool_result` of `mail_read` and `mail_search` (Claude's
 `mcp__*__mail_read` and `mail_search`, Codex's the same) is replaced by `[mail text not kept]` before it
@@ -400,7 +431,8 @@ most a second) and slides the window in whatever the service says: a service tha
 no still leaves the window opened. The request is sent with `"id": null`: `client.Connection` otherwise
 numbers every request in `id`, and `show`'s `id` is a mail's, so the service refused each view-only
 `show` ("not found"); a deviation from the client's own rule above that is to go away when the client
-leaves `id` alone for `show`. `bombadil mail [status|accounts|add|remove|views|list|show]` is the same from
+leaves `id` alone for `show`. `bombadil mail [status|accounts|add|fix|remove|views|list|show]` (`add` and `fix`
+take `--provider`) is the same from
 a terminal, with no send. Everything it prints that came from mail (senders, subjects, ids, notes) is cut and
 folded to one plain line, with escape sequences and control characters gone, so a hostile subject cannot
 move a cursor or forge a row; `list` says what was not read ("Not read: <account> <state> <note>", and that
@@ -551,7 +583,7 @@ lives in `shell/`, `packaging/`, `iso/`, `scripts/` and `share/skills/`.
   it failed on about half of its runs. The reason was the bar's clock and not the rule: after slow frames the
   bar's timers jumped forward, so the pill gave the keyboard back 2 seconds after the tap instead of 20.
   That wait goes by the time now (`shell/Wait.qml`), and `tests/test_bar_clock.py` holds it.
-- `share/skills/bombadil-mail/SKILL.md` tells the agent how to use the five tools and what it may not do;
+- `share/skills/bombadil-mail/SKILL.md` tells the agent how to use the seven tools and what it may not do;
   `/etc/skel/.claude/skills/` and `/etc/skel/.agents/skills/` link it, like `bombadil-apps` (the links are in
   `packaging/bombadil/root/etc/skel`; a home that lacks one gets it from homefix at the next agentd start).
 - `scripts/dev-session.sh` starts the service beside agentd on the fake engine, with a scratch `mail.db`,
@@ -634,6 +666,8 @@ What is true of Mail today and is not a bug to be found again.
   so a mail reads at once and with no network (the last 180 days; older bodies are fetched from the server
   when opened). The headers of everything are kept. On the installed system this copy is inside the
   encrypted disk.
+- **A server that is not `imap.<domain>` cannot be set up.** There is no field for server names; Google,
+  Microsoft and iCloud have theirs in the table, and any other is the guess above.
 - **Press is a rule with a check, not yet a wall.** Said in the design page, and in "The press" above: a
   process of the person's that is outside every turn can write to `mail.sock`. Hardening is the order in
   the design page.

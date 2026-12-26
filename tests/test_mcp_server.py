@@ -463,7 +463,7 @@ def test_codex_hands_a_slow_machines_capture_scale_to_the_tool_too():
 def test_the_mail_tools_are_listed_and_there_is_no_way_to_send():
     tools = {t["name"]: t for t in rpc(make(), "tools/list")["result"]["tools"]}
     mail = {name for name in tools if name.startswith("mail_")}
-    assert mail == {"mail_search", "mail_read", "mail_mark", "mail_draft", "mail_show"}
+    assert mail == {"mail_search", "mail_read", "mail_mark", "mail_draft", "mail_show", "mail_add", "mail_fix"}
     assert not [n for n in tools if "send" in n or n in ("mail", "email")]
     assert tools["mail_draft"]["inputSchema"]["required"] == ["body"]
     assert tools["mail_read"]["inputSchema"]["required"] == ["id"]
