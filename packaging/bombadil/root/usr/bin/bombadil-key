@@ -267,7 +267,7 @@ case ${1:-} in
         ;;
 
     # logind decides whether a closed lid sleeps; this is what the screens do meanwhile, and when it stays awake (it is
-    # docked, or something is working on external power).
+    # plugged in, or docked).
     lid-close)
         take lid 15 || exit 1
         screens

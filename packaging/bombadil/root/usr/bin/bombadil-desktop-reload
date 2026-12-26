@@ -1,13 +1,18 @@
 #!/bin/bash
-# Ask every running Hyprland to read its config again. pacman runs this after it has installed or upgraded Bombadil
-# (usr/share/libalpm/hooks/00-bombadil-desktop.hook).
+# Ask every running Hyprland to read its config again, and logind its own. pacman runs this after it has installed or
+# upgraded Bombadil (usr/share/libalpm/hooks/00-bombadil-desktop.hook).
 #
 # pacman writes /usr/share/bombadil/share/hypr/bombadil.lua anew, and Hyprland, which watches that file, reads the
 # config while it is gone. The loader line in the person's hyprland.lua then finds no Bombadil and falls back, and
 # the desktop has none of its keys, window rules or lid lock until the next sign-in. With the files in place again,
 # one more read puts them back.
 #
+# logind reads its config when it starts and at a reload, and a new rule for the lid must not wait for a restart of the
+# computer. A reload keeps every session and every hold; a restart of logind would not.
+#
 # Nothing here can fail the transaction. BOMBADIL_ROOT is a prefix for the paths, for a test.
+
+[[ -d "${BOMBADIL_ROOT:-}/run/systemd/system" ]] && timeout 10 systemctl reload systemd-logind >/dev/null 2>&1
 
 for socket in "${BOMBADIL_ROOT:-}"/run/user/*/hypr/*/.socket.sock; do
   [[ -S "$socket" ]] || continue

@@ -641,12 +641,13 @@ def test_the_hook_has_every_desktop_read_its_config_again_after_an_update_of_bom
     assert git_mode(RELOAD) == "100755"
 
 
-def run_reload(tmp_path: Path, monkeypatch, desktops: list[tuple[str, str]], *, fails: str = ""):
+def run_reload(tmp_path: Path, monkeypatch, desktops: list[tuple[str, str]], *, fails: str = "",
+               systemctl: Path | None = None):
     """The script over a fake /run/user with a socket for each (uid, instance), and what it asked runuser to do.
-    fails: a hyprctl command the fake refuses."""
+    fails: a hyprctl command the fake refuses. systemctl: where the fake writes what it was asked."""
     root, tools, calls = tmp_path / "root", tmp_path / "tools", tmp_path / "calls"
-    tools.mkdir()
-    for name, body in (("id", 'echo "person$2"'),
+    tools.mkdir(exist_ok=True)
+    for name, body in (("id", 'echo "person$2"'), ("systemctl", f'echo "$*" >>"{systemctl or "/dev/null"}"'),
                        ("runuser", f'echo "$*" >>"{calls}"; case "$*" in *" {fails or "nothing"}"*) exit 1;; esac')):
         (tools / name).write_text(f"#!/bin/sh\n{body}\n")
         (tools / name).chmod(0o755)
@@ -671,6 +672,24 @@ def test_the_reload_asks_each_running_desktop_as_its_own_person_and_applies_the_
     assert calls == [f"-u person{uid} -- env XDG_RUNTIME_DIR={root}/run/user/{uid} hyprctl -i {instance} {command}"
                      for uid, instance in (("1000", "abc_1_2"), ("1001", "def_3_4"))
                      for command in ("reload", 'dispatch hl.dsp.exec_cmd("bombadil-key screens-changed")')]
+
+
+def test_the_reload_has_logind_read_its_config_again_where_systemd_runs(tmp_path, monkeypatch):
+    # A new rule for the lid has to hold from the update on, not from the next start of the computer. A reload, never a
+    # restart: that would take every session with it.
+    tools = tmp_path / "tools"
+    log = tmp_path / "logind"
+    asked = tmp_path / "root/run/systemd/system"
+    for there in (False, True):
+        r, _ = run_reload(tmp_path, monkeypatch, [], systemctl=log)
+        assert r.returncode == 0, r.stderr
+        if there:
+            asked.mkdir(parents=True, exist_ok=True)
+            r, _ = run_reload(tmp_path, monkeypatch, [], systemctl=log)
+            assert r.returncode == 0, r.stderr
+            assert log.read_text().splitlines() == ["reload systemd-logind"]
+        else:
+            assert not log.exists(), "there is no systemd to ask in a chroot or an image build"
 
 
 # A desktop that does not take the read is asked nothing more.
