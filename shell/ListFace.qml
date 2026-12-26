@@ -264,6 +264,7 @@ FocusScope {
                     readonly property bool whole: face.card.source === "holding" && face._list(modelData.actions)
                         .some(a => a.id === "keep" || a.id === "forget")
                     objectName: "listRow"
+                    property string copyGroup: "Copy row"
                     Layout.fillWidth: true
                     // (a row of a day is as tall as its words, so a free stretch takes less of the card than a meeting)
                     implicitHeight: face.day ? Math.max(Kit.Theme.controlHeight, line.implicitHeight + Kit.Theme.pad)

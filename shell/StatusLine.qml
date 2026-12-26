@@ -25,6 +25,17 @@ Rectangle {
     property Item field: null        // the pill's: the keyboard comes from it to a notice's chips, and goes back to it
     property var level: null         // a LevelState, where there is one
     property bool levelHere: true    // this is the screen that shows it
+    // What a right-click on the line can copy (Kit.Pointed): the whole answer, not only the lines that are
+    // drawn, and the exact command of a marked step.
+    readonly property var copyActions: {
+        if (!said || levelTop) return []
+        if (pill.flash !== "") return [{ label: "Copy", text: pill.flash }]
+        if (notice) return [{ label: "Copy", text: notice.line }]
+        const out = [{ label: pill.mode === "closing" || pill.mode === "local" ? "Copy answer" : "Copy",
+                       text: pill.line }]
+        if (pill.mode === "working" && pill.command !== "") out.push({ label: "Copy command", text: pill.command })
+        return out
+    }
 
     readonly property var notice: pill.noticeShown ? pill.notice : null
     // The line has something to say of its own.
@@ -271,6 +282,8 @@ Rectangle {
             Text {
                 id: lineText
                 objectName: "line"
+                // (while it works it draws only the newest end: what it says is all of it)
+                property string copyText: bar.pill.flash === "" && !bar.notice ? bar.pill.line : text
                 font.family: Kit.Theme.fontFamily
                 Layout.fillWidth: true
                 text: bar.pill.flash !== "" ? bar.pill.flash
@@ -289,6 +302,7 @@ Rectangle {
 
             Text {
                 objectName: "counter"
+                property string copyText: ""
                 font.family: Kit.Theme.fontFamily
                 visible: bar.pill.mode === "working" && bar.seconds >= 1
                 text: bar.seconds + "s"

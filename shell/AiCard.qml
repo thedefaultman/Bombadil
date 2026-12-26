@@ -63,6 +63,7 @@ Rectangle {
                 // The switch, as the kit's own (36 by 20, the knob 14): orange when on.
                 Rectangle {
                     id: toggle
+                    property bool copySkip: true     // (a button: its label is not words to copy)
                     objectName: "aiSwitch"
                     readonly property bool on: row.ai.on === true
                     readonly property bool usable: row.ai.enabled === true

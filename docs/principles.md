@@ -229,7 +229,9 @@ Decided in the [brain brief](design/brain-brief.md#the-rules), the
 **One pill, and three things to learn: Super (or Alt+Space) to talk, Esc to stop, "undo" to go
 back.** Everything else appears when the person calls it and leaves when it is done, so nobody needs a
 manual. Nothing extra to learn: every addition is a word in the pill, a hover, or a mark on something
-already on screen.
+already on screen. A right-click is not a fourth thing: it is what any computer does, and its menu only
+offers what can be done with what is under the pointer
+([right-click and copy](design/right-click-and-copy.md#extends-or-changes-the-earlier-briefs)).
 
 In practice: if a feature needs a key, a window to find or a page of settings, look for the
 version that is a word in the pill. Decided in the [UX brief](design/ux-brief.md#the-rules) and the

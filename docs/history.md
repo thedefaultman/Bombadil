@@ -151,6 +151,10 @@ The current state is in [the roadmap](roadmap.md) and the plan is in the design 
 - Printing and scanning, piece 8: jobs on the desk that count pages, searchable scans, and tools installed the first time they are needed. See [printing](architecture/printing.md).
 - Several tasks at once: up to three asks run beside each other (`tasks_at_once`), where one turn ran at a time. Tasks that ran together share one restore point and one Undo, Esc stops the one on the line and Super+Escape all of them, and "then", corrections, updates and routines wait their turn. It replaces the first brief's cut of a second agent ([D-1895](decisions/experience-and-interaction.md#d-1895)). Tested with a scripted AI; no VM was booted. See [several tasks](design/several-tasks.md).
 
+### 2026-12-26
+
+- Right-click and copy, asked for by the owner: one menu at the pointer in the bar, on the desk and in the kit's apps that copies what is under it, a terminal that copies what is selected and pastes on a right-click, and a clipboard that outlives the window copied from. See [right-click and copy](architecture/copy-and-paste.md).
+
 ## In flight
 
 Work that is not on `main` is listed in the [roadmap](roadmap.md) with its status.

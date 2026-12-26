@@ -162,12 +162,16 @@ def code(path):
     return re.sub(r"(^|\s)//[^\n]*", "", path.read_text())
 
 
-def test_the_shell_puts_the_picture_under_everything_and_takes_no_clicks():
+def test_the_shell_puts_the_picture_under_everything_and_takes_only_the_right_click():
     text = code(SHELL / "Wallpaper.qml")
     assert "WlrLayershell.layer: WlrLayer.Background" in text
     assert re.search(r'WlrLayershell\.namespace: "bombadil-wallpaper"', text)
     assert "ExclusionMode.Ignore" in text, "it reaches the screen's edge under the bar's zone"
-    assert re.search(r"mask: Region \{\}", text), "an empty input region: it takes no clicks"
+    # A right-click (a finger held still) asks for the desktop's menu; nothing else is done with a press.
+    assert re.findall(r"acceptedButtons: \S+", text) == ["acceptedButtons: Qt.RightButton"]
+    assert re.findall(r"acceptedDevices: \S+", text) == ["acceptedDevices: PointerDevice.TouchScreen"]
+    assert re.findall(r"\bon\w*(?:Clicked|Tapped|LongPressed|Pressed|Released):", text) == ["onClicked:", "onLongPressed:"]
+    assert "wallpaper.menuAsked(" in text and "Behavior on x" not in text and "Behavior on y" not in text, "it never moves"
     assert "color: Kit.Theme.bg" in text, "a picture that will not load leaves the ground, not white"
     assert "fillMode: Image.PreserveAspectCrop" in text
     assert re.search(r"^\s*Wallpaper \{", code(SHELL / "shell.qml"), re.MULTILINE)

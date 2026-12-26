@@ -87,3 +87,4 @@ ToolTip 6.0 ToolTip.qml
 internal FocusRing FocusRing.qml
 internal Shadow Shadow.qml
 internal EditMenu EditMenu.qml
+internal CopyPress CopyPress.qml

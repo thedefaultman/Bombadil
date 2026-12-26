@@ -182,7 +182,13 @@ FocusScope {
         Keys.onReturnPressed: root._activateCurrent()
         Keys.onEnterPressed: root._activateCurrent()
         Keys.onPressed: event => {
-            if (event.key === Qt.Key_Home && count > 0) {
+            if (event.matches(StandardKey.Copy) && view.currentItem) {
+                const words = Pointed.words(view.currentItem)
+                if (words !== "") {
+                    Clipboard.copy(words)
+                    event.accepted = true
+                }
+            } else if (event.key === Qt.Key_Home && count > 0) {
                 currentIndex = 0
                 event.accepted = true
             } else if (event.key === Qt.Key_End && count > 0) {

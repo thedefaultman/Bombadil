@@ -449,6 +449,11 @@ def test_codex_hands_the_turn_to_the_tool_too():
     assert "BOMBADIL_TURN" in providers.MCP_ENV and "BOMBADIL_SOCKET" in providers.MCP_ENV
 
 
+def test_codex_hands_the_terminals_settings_to_the_tool_too():
+    # A terminal that os-mcp opens reads Bombadil's foot.ini through XDG_CONFIG_DIRS (share/hypr/bombadil.lua).
+    assert "XDG_CONFIG_DIRS" in providers.MCP_ENV
+
+
 def test_codex_hands_a_slow_machines_capture_scale_to_the_tool_too():
     # system_map captures inside the os-mcp process, so a machine that sets BOMBADIL_BUDGET_SCALE for
     # agentd needs it there too, on Codex as on Claude (whose children inherit the whole environment).

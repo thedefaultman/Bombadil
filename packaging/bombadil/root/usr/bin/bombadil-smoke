@@ -193,6 +193,7 @@ idle_config_ok() { local o; o=$(journalctl -b --no-pager -o cat _SYSTEMD_USER_UN
 check laptop-idle-config-ok idle_config_ok
 as_user systemctl --user stop bombadil-idle.service
 check bar-layer wait_for 30 has_layer bombadil-bar
+check clipboard-keeper-running wait_for 60 as_user systemctl --user is-active --quiet bombadil-clipboard.service
 check virtual-display-size virtual_display_size
 check audio-output wait_for 60 audio_sink
 check pacman-mirror grep -q '^Server = ' /etc/pacman.d/mirrorlist
@@ -1139,8 +1140,8 @@ listed_units=("system bombadil-brain-watch.service" "system bombadil-connect.ser
               "user bombadil-brain.service" "user bombadil-browserd.service" "user bombadil-mail.service")
 ledger_has_the_listed() { local got want; got=$(sort "$ledger" 2>&1); want=$(printf '%s\n' "${listed_units[@]}" | sort); echo "$got"; [[ "$got" == "$want" ]]; }
 # unit_checks PREFIX [UNIT]: the package's units are as it left them. UNIT is one that was turned off by hand: it still is.
-# bombadil-agentd, bombadil-shell, bombadil-idle (Hyprland starts them), bombadil-lock (bombadil-lock does) and
-# bombadil-probe (agentd does) have no [Install] section, so they read "static".
+# bombadil-agentd, bombadil-shell, bombadil-idle, bombadil-clipboard (Hyprland starts them), bombadil-lock
+# (bombadil-lock does) and bombadil-probe (agentd does) have no [Install] section, so they read "static".
 unit_checks() {
   local p=$1 off=${2:-} u
   for u in bombadil-brain-watch.service bombadil-connect.service bombadil-smoke.service bluetooth.service \
@@ -1152,7 +1153,7 @@ unit_checks() {
     if [[ "$u.service" == "$off" ]]; then check "$p-user-unit-$u-stays-off" prints disabled as_user systemctl --user is-enabled "$u.service"
     else check "$p-user-unit-$u-enabled" prints enabled as_user systemctl --user is-enabled "$u.service"; fi
   done
-  for u in bombadil-agentd bombadil-probe bombadil-shell bombadil-idle bombadil-lock; do check "$p-user-unit-$u-static" prints static as_user systemctl --user is-enabled "$u.service"; done
+  for u in bombadil-agentd bombadil-probe bombadil-shell bombadil-idle bombadil-clipboard bombadil-lock; do check "$p-user-unit-$u-static" prints static as_user systemctl --user is-enabled "$u.service"; done
 }
 greetd_runs_the_packages_config() { local o; o=$(systemctl show -p ExecStart greetd 2>&1); echo "$o"; grep -qF /usr/share/bombadil/greetd/config.toml <<<"$o"; }
 os_release_has_the_logo() { grep -hxE 'LOGO="?bombadil"?' /usr/lib/os-release /etc/os-release 2>/dev/null | grep -q .; }

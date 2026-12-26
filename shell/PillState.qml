@@ -195,7 +195,11 @@ QtObject {
     property var _waiting: null
     property bool _drawing: false       // a word asked for a picture ("how am i connected"), and it is on its way
     property bool cardHasKeys: false    // the keyboard is on the card, on any screen
-    readonly property bool _cardFree: !card || !(writing || cardHasKeys)
+    // The right-click menu (PointerMenu.qml) was asked for on a field of the card: the person is still in it,
+    // though the menu has the keys for now.
+    property bool menuOnCard: false
+    onMenuOnCardChanged: if (!menuOnCard) Qt.callLater(_showWaiting)
+    readonly property bool _cardFree: !card || !(writing || cardHasKeys || menuOnCard)
     onCardHasKeysChanged: Qt.callLater(_showWaiting)     // (it goes from box to box in a task)
     onCardIdChanged: Qt.callLater(_showWaiting)
     // The proposal whose press is out: the Send button is dimmed from the press until agentd answers, so a second
@@ -458,6 +462,7 @@ QtObject {
         // behind the clock, which a click opens from the middle of a sentence too. A picture that was asked for by a
         // word finds it elsewhere as well: the line says that it is showing, and it takes the place where agentd keeps
         // what was written.
+        if (menuOnCard && card && c.id !== card.id) { _waiting = c; return }     // (the menu's field is on this one)
         const waits = c.type === "diagram" ? (writing || (_waiting !== null && !_cardFree))
                                              && !(worded === true && !cardHasKeys && _isKept())
                     : c.type === "list" && writing && composeText && cardHasKeys && !_asked(c.id)
@@ -512,7 +517,7 @@ QtObject {
     }
 
     // A card with a box that the person is in is kept through what would put a picture away.
-    function _keepsCard() { return composing }
+    function _keepsCard() { return composing || menuOnCard }
 
     // Esc or the card's ×. A message or task card tells agentd it was put away, and an empty box goes with it; one with
     // words in it stays as a draft that agentd keeps.

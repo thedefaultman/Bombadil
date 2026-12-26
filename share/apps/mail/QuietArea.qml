@@ -122,6 +122,7 @@ FocusScope {
     }
 
     PlainText {
+        readonly property string copyText: ""     // (a placeholder is not words to copy)
         visible: area.text === "" && area.preeditText === ""
         x: 12
         y: 8

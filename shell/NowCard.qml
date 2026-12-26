@@ -61,6 +61,7 @@ DeskCard {
                 Item {
                     id: row
                     objectName: "nowRow"
+                    property string copyGroup: "Copy row"
                     required property int index
 
                     readonly property var step: card.stepList[index] || ({})

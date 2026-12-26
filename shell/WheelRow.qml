@@ -34,6 +34,7 @@ Rectangle {
 
     // The two chips look as a notice's do. `primary` is the orange one.
     component Chip: Rectangle {
+        property bool copySkip: true     // (a button: its label is not words to copy)
         id: chip
         property string label: ""
         property bool primary: false
