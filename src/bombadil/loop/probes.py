@@ -1232,6 +1232,20 @@ def _slow_turn(obs):
     return bad or green()
 
 
+# A message type as a CLI names one. It goes into a report that is sent to a public page, so anything else in that
+# place (a sentence, a path) is not quoted at all.
+_TYPE_NAME = re.compile(r"(?:item:)?[A-Za-z][A-Za-z0-9_.-]*")
+
+
+def _known_by_now(provider: str, label: str) -> bool:
+    """Does today's adapter know a type that was unknown when the row was written? (An update taught it.)"""
+    from .. import providers  # late: a look at anything else needs none of the adapters
+    adapter = providers.PROVIDERS.get(provider)
+    if label.startswith("item:"):
+        return label[5:] in getattr(adapter, "known_items", ())
+    return label in getattr(adapter, "known_types", ())
+
+
 @probe("provider-drift", "providers", "drift", "A tool Bombadil runs sends messages it does not know",
        "no turn's stream had a message type the provider adapter does not know", needs=("ledger",))
 def _provider_drift(obs):
@@ -1241,8 +1255,11 @@ def _provider_drift(obs):
     bad = []
     for r in rows:
         drift = r.get("drift")
-        if isinstance(drift, dict) and drift:
-            names = sorted({re.sub(r"[^\w.-]", "", str(k))[:40] for k in drift})[:3]
+        # A row is left alone only when all of it is known by now: naming the rest alone would read as a new problem.
+        if isinstance(drift, dict) and drift and not all(_known_by_now(_str(r.get("provider")), str(k)) for k in drift):
+            # The strip is how a name has always been written, so a finding keeps its fingerprint.
+            names = sorted({re.sub(r"[^\w.-]", "", str(k))[:40] if _TYPE_NAME.fullmatch(str(k)) else "unreadable"
+                            for k in drift})[:3]
             who = _str(r.get("provider"))[:20] or "the provider"
             bad.append(red("every message in the stream is one the adapter knows",
                            f"{who} sent message types Bombadil does not know: {', '.join(names)}",

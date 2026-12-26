@@ -66,9 +66,29 @@ the result line (emitted just before the `result` event), `rate_limit` from a `r
 (its `rate_limit_info`). Codex: `usage` (and the configured model) from `turn.completed`.
 
 Drift: a line that is valid JSON with a `type` the adapter does not know. The known sets sit next to
-each parser (`Claude.known_types`, `Codex.known_types`). **Claude's set is what the fixtures show plus
-`rate_limit_event`**; a type the real CLI sends routinely that is not in them will show as drift on day
-one. Look at the first real counts before trusting them.
+each parser (`Claude.known_types`, `Codex.known_types`, and `Codex.known_items` for the kinds of item).
+A known type is one the parser reads, or one somebody looked at and decided to let pass, because Bombadil
+has nothing to do with it. Claude's types that are let pass:
+
+| Claude Code 2.1.358 | When it is printed |
+|---|---|
+| `tool_progress` | every 30 s while a tool of the turn runs (none for background work). For a helper agent that runs in the foreground, also each time it asks the API again, and once when that is over. The first unknown type seen on a real computer |
+| `conversation_reset` | `/clear`, `/reset` or `/new` reaches the CLI as the whole ask |
+| `tool_use_summary` | `CLAUDE_CODE_EMIT_TOOL_USE_SUMMARIES` is set |
+| `keep_alive` | `CLAUDE_CODE_SDK_READS_STARTUP_MARKS` is set |
+| `active_goal`, `autocompact_state` | `CLAUDE_CODE_REMOTE` is set |
+| `auth_status` | not seen; the Agent SDK declares it for a sign-in that is refreshed |
+
+The ones seen were printed by the real CLI against a scripted API. Still drift, because Bombadil does not
+ask for them and one arriving would mean something changed: `prompt_suggestion`, `control_request` (the CLI
+would be waiting for an answer that cannot come), `control_response`, `control_cancel_request`.
+
+Of Codex's items, `error`, `collab_tool_call`, `sub_agent_activity` and `hook_prompt` are let pass. Codex
+0.180.0 prints `hook_prompt` when the promise check ([autopilot](../architecture/autopilot.md)) keeps a turn
+going.
+
+A type that is new still shows as drift, which is what the check is for. Rows written before the adapter
+learned it keep their `drift`; the probe leaves those alone ([probes](probes.md)).
 
 ## Signals (`loop/signals.py`)
 
