@@ -5,9 +5,11 @@ What holds what off (the other half is logind's, usr/lib/systemd/logind.conf.d/5
 
 - `sleep` keeps the machine from sleeping by itself (`bombadil-sleep --idle` and any program that asks nicely). It does
   not keep a closed laptop awake, and it does not stop a person: the power button and `bombadil-sleep` sleep anyway.
-- `handle-lid-switch` keeps a closed lid from sleeping. It is held on external power only: there a closed laptop works
-  on, on battery it sleeps in its bag. Unplugging a closed laptop therefore puts it to sleep, and so does the end of the
-  work (logind looks at the lid again whenever an inhibitor goes).
+- `handle-lid-switch` keeps a closed lid from sleeping. It is held on external power only. Bombadil's own rule already
+  says a plugged-in lid does not sleep, so this counts where a person's settings say it should: then a closed laptop
+  still works to the end, and sleeps when the work does. On battery it sleeps in its bag either way, and unplugging a
+  closed laptop puts it to sleep (logind looks at the lid again whenever an inhibitor goes, and at a change of power,
+  usr/lib/udev/rules.d/80-bombadil-lid-power.rules).
 
 The inhibitor is a `systemd-inhibit` that runs for as long as a pipe from agentd is open. However agentd ends, the
 kernel closes the pipe, the child ends and the machine may sleep again: a crash never keeps a laptop awake in a bag.

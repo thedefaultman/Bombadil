@@ -740,12 +740,23 @@ def test_sleep_knows_its_options(machine):
 
 def test_the_lid_and_the_power_button():
     conf = unit("usr/lib/systemd/logind.conf.d/50-bombadil.conf")
-    assert conf["HandleLidSwitch"] == conf["HandleLidSwitchExternalPower"] == ["suspend"]
+    assert conf["HandleLidSwitch"] == ["suspend"]
+    # Plugged in, a closed laptop keeps running: whoever is connected to it keeps the connection, whatever agentd holds.
+    assert conf["HandleLidSwitchExternalPower"] == ["ignore"]
     assert conf["HandleLidSwitchDocked"] == ["ignore"]
     # Only `handle-lid-switch`, which awake.py holds on external power, keeps a closed laptop awake; `sleep` does not.
     assert conf["LidSwitchIgnoreInhibited"] == ["yes"]
     assert conf["HandlePowerKey"] == ["suspend"] and conf["HandlePowerKeyLongPress"] == ["poweroff"]
     assert conf["PowerKeyIgnoreInhibited"] == conf["SuspendKeyIgnoreInhibited"] == ["yes"]
+
+
+def test_unplugging_has_logind_look_at_a_closed_lid_again():
+    # logind does not watch the power supply, so without this a closed laptop taken off its charger stays awake.
+    lines = [line for line in (PAYLOAD / "usr/lib/udev/rules.d/80-bombadil-lid-power.rules").read_text().splitlines()
+             if line and not line.startswith("#")]
+    [rule] = lines
+    assert rule.startswith('SUBSYSTEM=="power_supply", ACTION=="change", RUN+="/usr/bin/busctl ')
+    assert rule.endswith('org.freedesktop.login1.Manager OnExternalPower"')
 
 
 @pytest.mark.parametrize("virtual", [True, False])

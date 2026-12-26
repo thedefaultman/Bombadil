@@ -548,12 +548,13 @@ Every mode runs the common checks. The catalogue, with every check name, is in
   (`bombadil-agentd`, `bombadil-shell`, `bombadil-idle`, `bombadil-lock` and `bombadil-probe`), greetd runs the config the
   package owns, os-release has `LOGO=bombadil`, `/etc/environment` points `BROWSER` at `/usr/bin`, the sudoers file is mode
   0440, and the home's `hyprland.lua` loads Bombadil's part, Hyprland has its binds and reports no config errors.
-- **What a laptop needs**, in every mode (seven `laptop-*` checks). The idle watch runs and took its configuration: the
+- **What a laptop needs**, in every mode (eight `laptop-*` checks). The idle watch runs and took its configuration: the
   smoke looks at that first and then stops it, because nobody is there and it would dim, lock and darken the screen in the
   middle of the run. After the package checks: the programs behind the keys, the lock, Bluetooth, power and disk health are
-  on `PATH`, looked for one by one; logind has the package's settings for the lid (suspend) and, because this is a virtual
-  machine, still powers off at the power button, which is how a host asks a guest to shut down; a service of the user's may
-  change the power profile; and the question the installer asks about drivers has the answer "none" here. [Hardware](../architecture/hardware.md) owns what each part does.
+  on `PATH`, looked for one by one; logind has the package's settings for the lid (suspend on battery, ignore on external
+  power) and, because this is a virtual machine, still powers off at the power button, which is how a host asks a guest to
+  shut down; a service of the user's may change the power profile; and the question the installer asks about drivers has
+  the answer "none" here. [Hardware](../architecture/hardware.md) owns what each part does.
 - **The driver sets**, in `live` and `install`, on the stick only: NVIDIA's package holds a module for the kernel that
   runs, and Broadcom's set has its source package, the kernel headers, `dkms` and the compiler. An image without the sets
   prints `SKIP drivers`.

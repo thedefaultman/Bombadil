@@ -1,0 +1,5 @@
+# A laptop that is unplugged while its lid is closed goes to sleep. logind does not watch the power supply: it looks at a
+# closed lid again only when something reaches it, so a change of power asks it one thing, which makes it look. Without this
+# a closed laptop taken off its charger could stay awake in a bag until something else happened to wake logind.
+# (Also a battery's change: the charger is often reported gone before the battery says it is discharging.)
+SUBSYSTEM=="power_supply", ACTION=="change", RUN+="/usr/bin/busctl --no-pager get-property org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager OnExternalPower"

@@ -1212,9 +1212,11 @@ laptop_tools() {
   echo "missing:${missing:- none}"; [[ -z "$missing" ]]
 }
 check laptop-tools-installed laptop_tools
-# logind took the drop-ins: the lid sleeps. The power button of a virtual machine is its host's "shut down", so it stays.
+# logind took the drop-ins: the lid sleeps on battery and not while plugged in. The power button of a virtual machine is its
+# host's "shut down", so it stays.
 logind_says() { local o; o=$(busctl get-property org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager "$1" 2>&1); echo "$1: $o"; [[ "$o" == "s \"$2\"" ]]; }
 check laptop-lid-sleeps logind_says HandleLidSwitch suspend
+check laptop-lid-stays-awake-plugged-in logind_says HandleLidSwitchExternalPower ignore
 check laptop-power-button-of-a-vm-powers-off logind_says HandlePowerKey poweroff
 # "power saver" in the pill: agentd is a user service with no session of its own, and may set it all the same.
 power_setting() {

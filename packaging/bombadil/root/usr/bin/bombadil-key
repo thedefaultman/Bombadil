@@ -7,6 +7,7 @@
 #   bombadil-key screenshot | lock
 #   bombadil-key lid-close | lid-open
 #   bombadil-key screens-changed    (a screen came or went)
+#   bombadil-key lid-check          (at a start of the desktop, and after an update: the lid may already be closed)
 #
 # The change comes first and is made right here, with wpctl or brightnessctl, so a key works while the bar is down.
 # Then the bar is told how things stand (its IPC target "level", shell/LevelState.qml has the words); a bar that is
@@ -267,7 +268,7 @@ case ${1:-} in
         ;;
 
     # logind decides whether a closed lid sleeps; this is what the screens do meanwhile, and when it stays awake (it is
-    # docked, or something is working on external power).
+    # plugged in, or docked).
     lid-close)
         take lid 15 || exit 1
         screens
@@ -276,6 +277,19 @@ case ${1:-} in
         else
             timeout 10 bombadil-lock >/dev/null 2>&1
             dark off
+        fi
+        ;;
+    # The switch does not fire for a lid that was closed already: a computer that started that way (and, plugged in,
+    # stays awake), or one that had no rules for a moment during an update. The same, but the screen is not made dark:
+    # on a laptop whose lid says closed while it is open, no lid would ever open to light it again.
+    lid-check)
+        take lid 15 || exit 1
+        closed || exit 0
+        screens
+        if ((other > 0)); then
+            inner_off
+        else
+            timeout 10 bombadil-lock >/dev/null 2>&1
         fi
         ;;
     lid-open)
