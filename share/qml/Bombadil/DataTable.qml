@@ -360,6 +360,7 @@ FocusScope {
             required property int index
             readonly property var row: root._sorted[index]
             readonly property bool selected: ListView.isCurrentItem
+            property string copyGroup: "Copy row"
             width: ListView.view.width
             height: Theme.rowHeight
 
@@ -411,6 +412,8 @@ FocusScope {
                 root._move(-page)
             else if (event.key === Qt.Key_PageDown)
                 root._move(page)
+            else if (event.matches(StandardKey.Copy) && root.current)
+                Clipboard.copy(root._cols.map(c => root._text(root.current, c)).join("\t"))
             else
                 return
             event.accepted = true

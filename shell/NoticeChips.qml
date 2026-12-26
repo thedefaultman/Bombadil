@@ -65,6 +65,7 @@ RowLayout {
             id: chip
             required property var modelData
             readonly property bool primary: modelData.style === "primary"
+            property bool copySkip: true     // (a button: its label is not words to copy)
             objectName: "noticeChip"
             implicitWidth: label.implicitWidth + 28
             implicitHeight: Kit.Theme.chipHeight

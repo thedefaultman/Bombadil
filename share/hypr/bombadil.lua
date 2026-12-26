@@ -73,6 +73,16 @@ local function graphics()
 end
 pcall(graphics)   -- whatever goes wrong here, the desktop starts as if it had not been asked
 
+-- foot (the terminal and the drawer) copies what the mouse selects and pastes on a right-click: its settings are
+-- share/xdg/foot/foot.ini, read unless there is a ~/.config/foot/foot.ini of your own.
+local function settings_of_ours()
+    local own = "/usr/share/bombadil/share/xdg"
+    local dirs = os.getenv("XDG_CONFIG_DIRS")
+    if not dirs or dirs == "" then dirs = "/etc/xdg" end
+    if not (":" .. dirs .. ":"):find(":" .. own .. ":", 1, true) then hl.env("XDG_CONFIG_DIRS", own .. ":" .. dirs) end
+end
+pcall(settings_of_ours)   -- (like the graphics above: the desktop starts whatever goes wrong here)
+
 -- The agent daemon and the bar run as user services, so systemd starts either again if it dies (Restart=always).
 -- They need the session's environment first.
 hl.on("hyprland.start", function()
@@ -88,6 +98,8 @@ hl.on("hyprland.start", function()
     hl.exec_cmd("c=; rm $XDG_RUNTIME_DIR/bombadil/after-crash 2>/dev/null && c=1; rm -f $XDG_RUNTIME_DIR/bombadil/starts; systemctl --user --no-block stop bombadil-shell; systemctl --user import-environment; timeout 9 bombadil-lock --again; if [ $c ]; then systemctl --user start bombadil-agentd; systemctl --user restart bombadil-shell; else systemctl --user restart bombadil-agentd bombadil-shell; fi")
     -- Dims, locks and turns the screen off when nobody is there. On its own, so nothing waits for it.
     hl.exec_cmd("systemctl --user import-environment && systemctl --user restart bombadil-idle.service")
+    -- What was copied stays when the window it was copied from closes (wl-clip-persist; secrets are left alone).
+    hl.exec_cmd("systemctl --user import-environment && systemctl --user restart bombadil-clipboard.service")
     -- No notification daemon is started: the bar's NotificationServer owns org.freedesktop.Notifications on the
     -- session bus, and a second owner (mako, dunst) would take web pages' notifications away from the line.
     -- One foot server for the coding sessions' windows, so a session's window rises at once.

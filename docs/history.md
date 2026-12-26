@@ -150,6 +150,10 @@ The current state is in [the roadmap](roadmap.md) and the plan is in the design 
 - Documents, piece 7: the metric twins of Calibri and Cambria and the Word, Excel and PDF libraries on the image, LibreOffice and pandoc on first need, and a skill that keeps the agent from writing over a file the person has. See [documents](architecture/documents.md).
 - Printing and scanning, piece 8: jobs on the desk that count pages, searchable scans, and tools installed the first time they are needed. See [printing](architecture/printing.md).
 
+### 2026-12-26
+
+- Right-click and copy, asked for by the owner: one menu at the pointer in the bar, on the desk and in the kit's apps that copies what is under it, a terminal that copies what is selected and pastes on a right-click, and a clipboard that outlives the window copied from. See [right-click and copy](architecture/copy-and-paste.md).
+
 ## In flight
 
 Work that is not on `main` is listed in the [roadmap](roadmap.md) with its status.

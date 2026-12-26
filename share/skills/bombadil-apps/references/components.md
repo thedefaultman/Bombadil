@@ -126,6 +126,21 @@ with `focus: true` has the keyboard when the app opens. Popups and `Dialog`s wor
 usual (they open over the whole window). When a hot reload fails, a red banner at the top
 shows the first error line; clicking it shows the whole error.
 
+Copying is built in: a right-click (a long press on a touchscreen) copies the words under the
+pointer, a `ListRow` also offers its whole row, a `DetailGrid` all of it (secrets left out), and
+`Ctrl+C` copies the selected row of an `ItemList` or `DataTable`. Fields keep their own menu. A
+long press on a button or a clickable row is left to the tap. A popup that stays open only while a
+field has the keyboard (search results) should also stay open while `copying` is true on the
+`AppWindow`. Say more only where the words under the pointer are not the useful ones, on any item:
+
+| Property | |
+|---|---|
+| `property var copyActions: [{label, text, secret}]` | rows of its own ("Copy path") |
+| `property string copyGroup: "Copy card"` | a row that copies every word under the item |
+| `property string copyText` | what to copy where the item draws a shortened version; `""` offers nothing |
+| `property bool copySkip: true` | nothing under it is offered |
+| `property bool secretText: true` | a secret: copied as one, not shown in the menu |
+
 ```qml
 AppWindow {
     title: "Notes"

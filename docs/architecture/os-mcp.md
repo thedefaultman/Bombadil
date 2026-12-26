@@ -261,6 +261,7 @@ Only the arguments the agent gave are sent. For `desk`, `job`, `promise`, `set_w
 | `XDG_SESSION_TYPE` | no tool reads it | Forwarded for the programs a tool starts. | yes |
 | `DBUS_SESSION_BUS_ADDRESS` | `notify` | The session bus. | yes |
 | `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_DATA_HOME` | everything that reads `paths.py` | Where config, state and data live. | yes |
+| `XDG_CONFIG_DIRS` | a terminal a tool opens | Where `foot` finds Bombadil's settings ([right-click and copy](copy-and-paste.md)). | yes |
 | `BOMBADIL_STATE`, `BOMBADIL_APPS`, `BOMBADIL_SHARE` | app tools, `app_guide`, `asks` (the state folder) | Overrides for the state folder, `~/Apps` and the share folder. | yes |
 | `BOMBADIL_BUDGET_SCALE` | `system_map`, and `agentd` for its own picture words | How many times longer than usual a capture may wait: a number from 1 to 20, read at each capture (`sysmap._slow`). A value below 1 counts as 1, one above 20 as 20, and one that is not a number as 1. A machine that is slow all the time sets it in the environment `agentd` starts in, and the picture waits longer instead of coming back with nothing. It scales every kind of capture, the provider check in `network` among them, and not a capture that is given a budget of its own, such as a receipt's snapshot. | yes |
 | `BOMBADIL_PROVIDER` | `system_map` | Names the provider on the network picture; else `provider` from `config.toml`, else `claude`. | yes |
