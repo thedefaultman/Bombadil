@@ -18,9 +18,23 @@ Item {
     readonly property bool shown: loop.cardOpen && loop.cardScreen === screenName
     // Above the chip; beside the pill the chip is lower than the pill's top, so above everything the
     // bar draws in the pill's column (the status line with its Undo and Details, the chips).
-    readonly property real bottomGap: chip.beside ? chip.edge + chip.columnHeight + 6 : chip.bottomGap + chip.implicitHeight + 8
+    readonly property real atGap: chip.beside ? chip.edge + chip.columnHeight + 6 : chip.bottomGap + chip.implicitHeight + 8
+    // Where it stands: there, except that it does not sink while the pointer is on it (a line that fades would
+    // take it out from under the hand). It still rises over one that comes, so it never lies on a Stop or Undo.
+    property real bottomGap: 0
+    readonly property bool over: onCard.hovered || onBridge.hovered
+    function _place() { if (!over || !shown || atGap > bottomGap) bottomGap = atGap }
+    onAtGapChanged: _place()
+    onShownChanged: _place()
+    onOverChanged: { loop.hoverCard(screenName, over); _place() }
+    Component.onCompleted: bottomGap = atGap
     // How far above the window's bottom edge the card reaches: the layer must grow to hold it.
     readonly property real reach: shown ? bottomGap + implicitHeight + 12 : 0
+    // And how far it would reach from the chip that is up. The bar keeps that room, so that a hover which opens
+    // it does not resize the window under the pointer (BarHeight.qml).
+    readonly property real room: chip.shown ? atGap + implicitHeight + 12 : 0
+    // The way from the chip up to it, for the bar's input mask.
+    readonly property Item bridge: way
 
     implicitWidth: 300
     implicitHeight: body.implicitHeight + 26
@@ -41,7 +55,17 @@ Item {
     }
 
     // The pointer may cross the gap between the chip and the card: the loop waits a moment.
-    HoverHandler { onHoveredChanged: card.loop.hoverCard(card.screenName, hovered) }
+    HoverHandler { id: onCard }
+    // Beside the pill that gap is as tall as the pill's whole column: the way up, as wide as the chip, is part of
+    // the card, so that a hand on its way does not lose it.
+    Item {
+        id: way
+        x: card.chip.x - card.x
+        y: card.implicitHeight
+        width: card.shown ? card.chip.implicitWidth : 0
+        height: card.shown ? Math.max(0, card.bottomGap - card.chip.bottomGap - card.chip.implicitHeight) : 0
+        HoverHandler { id: onBridge }
+    }
 
     ColumnLayout {
         id: body

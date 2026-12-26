@@ -424,15 +424,40 @@ ShellRoot {
             // A picture beside a window is wider than the pill (see DeskState.pictureTarget).
             readonly property real pictureMax: onDesk ? deskState.pictureWidth : Kit.Theme.pillMaxWidth
             anchors { left: true; right: true; bottom: true }
-            // The layer also grows to hold the chip (when it sits above the pill) and the open card.
-            implicitHeight: Math.max(column.implicitHeight + 24, noticedChip.reach, noticedCard.reach)
+            // The layer holds the column, the chip (when it sits above the pill), the open card, and the room a
+            // hover may take, so that showing something on hover never resizes it (BarHeight.qml): a session's
+            // details over its chip, the reason over the line of a turn that runs, the noticed chip's card. What is
+            // not drawn on is transparent and takes no clicks (the mask).
+            readonly property real sessionRoom: devState.sessions.length > 0
+                ? 12 + stacked([sessionRow, appChips, aiCard, widgetsCard, pillBox]) + sessionPeek.tallest + 8 : 0
+            readonly property real turnRoom: pillState.mode === "working"
+                ? 12 + stacked([personaCard, foundChips, setupChips, chips, wheelRow, sessionRow, appChips, aiCard,
+                                widgetsCard, pillBox]) + statusLine.tallest + 8 : 0
+            // What these rows of the column take, from the bottom up. By their own heights, not where the layout
+            // has put them: it places them a frame later.
+            function stacked(rows) {
+                let h = 0
+                for (let i = 0; i < rows.length; i++)
+                    if (rows[i].visible) h += rows[i].implicitHeight + column.spacing
+                return h
+            }
+            BarHeight {
+                id: barHeight
+                holds: barHover.hovered
+                wanted: Math.max(column.implicitHeight + 24, win.sessionRoom, win.turnRoom, noticedChip.reach,
+                                 noticedCard.reach, noticedCard.room)
+            }
+            HoverHandler { id: barHover }
+            implicitHeight: barHeight.value
             color: "transparent"
             // Where the session chips sit against the pill, for the desktop test (`quickshell ipc call dev chips`).
             function chipsGeometry() {
                 const c = sessionChips.mapToItem(null, 0, 0)
                 const p = pillBox.mapToItem(null, 0, 0)
                 return { visible: sessionChips.visible, x: c.x, y: c.y, width: sessionChips.width,
-                         height: sessionChips.height, pillX: p.x, pillY: p.y, pillWidth: pillBox.width }
+                         height: sessionChips.height, pillX: p.x, pillY: p.y, pillWidth: pillBox.width,
+                         peeked: devState.peeked, windowHeight: win.height,
+                         peek: sessionPeek.visible ? { y: sessionPeek.y, height: sessionPeek.height } : null }
             }
             WlrLayershell.layer: WlrLayer.Overlay
             WlrLayershell.namespace: "bombadil-bar"
@@ -460,6 +485,8 @@ ShellRoot {
                 Region { item: foundChips.visible ? foundChips : null }
                 Region { item: noticedChip }
                 Region { item: noticedCard }
+                Region { item: noticedCard.bridge }   // (nothing while the card is down)
+                Region { item: sessionPeek.visible ? sessionPeek : null }
                 Region { item: setupChips.visible ? setupChips : null }   // (a hidden item keeps its last place)
                 Region { item: chips }
                 Region { item: wheelRow.visible ? wheelRow : null }   // (it covers the foot of a page while it is up)
@@ -744,17 +771,6 @@ ShellRoot {
                     Layout.maximumWidth: Math.min(Math.max(360, win.pillMax), column.width)
                 }
 
-                // A hovered dot's last few lines, over its chip. It takes no clicks.
-                SessionPeek {
-                    id: sessionPeek
-                    dev: devState
-                    Layout.alignment: Qt.AlignHCenter
-                    Layout.preferredWidth: implicitWidth
-                    // Over its chip, at the pill's left end.
-                    Layout.leftMargin: Math.max(0, Math.min(sessionChips.x, column.width - implicitWidth))
-                    Layout.rightMargin: 0
-                }
-
                 // The sessions' chips, above the pill's left end (the desk's strips keep the row beside it).
                 Item {
                     id: sessionRow
@@ -1012,6 +1028,16 @@ ShellRoot {
                         }
                     }
                 }
+            }
+
+            // A session's last few lines, over its chip while the pointer rests there (SessionPeek.qml). Not in the
+            // column: showing them moves nothing.
+            SessionPeek {
+                id: sessionPeek
+                dev: devState
+                chips: sessionChips
+                row: sessionRow
+                stack: column
             }
 
             // The "noticed" chip beside the pill and the card that rises from it. Each is empty

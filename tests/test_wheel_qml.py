@@ -546,8 +546,10 @@ def test_shell_qml_places_the_row_over_the_pill_and_lets_clicks_reach_it_only_wh
     assert "wheelRow" not in zone
     # Under everything that comes and goes, so it is not moved from under the pointer.
     order = [re.search(rf"\n\s+{name} \{{\n\s+id: ", text).start()
-             for name in ("StatusLine", "SetupChips", "QueueChips", "WheelRow", "SessionPeek")]
+             for name in ("StatusLine", "SetupChips", "QueueChips", "WheelRow")]
     assert order == sorted(order) and order[-1] < text.index("// Prompt bar")
+    # A session's details come and go on a hover: they float over the column and can move nothing in it.
+    assert re.search(r"\n\s+SessionPeek \{\n\s+id: ", text).start() > text.index("// Prompt bar")
 
 
 def test_whose_the_browser_is_cannot_be_forged_through_the_bars_ipc():
