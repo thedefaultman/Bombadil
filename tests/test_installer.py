@@ -271,7 +271,7 @@ def test_grub_gets_the_mark_and_a_font_for_its_password_screen(tmp_path):
     assert terminal_after("GRUB_TERMINAL_OUTPUT=console") == "gfxterm"
     # A test install that asked for the serial line keeps it.
     assert terminal_after('GRUB_TERMINAL_OUTPUT="console serial"') == "console serial"
-    # No theme: GRUB applies one only once its menu shows, which it does not unless F4 is tapped, and this one has no
+    # No theme: GRUB applies one only once its menu shows, which it does not unless Esc is tapped, and this one has no
     # menu components, so the menu held open with Esc would be empty.
     assert "GRUB_THEME" not in dropin.read_text()
 

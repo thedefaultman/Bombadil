@@ -581,7 +581,7 @@ CFG
 
 grub_defaults() {
   local file=$1
-  # Straight into Bombadil: no menu unless F4 is tapped at the start (Esc too, but some laptops open their own menu with it).
+  # Straight into Bombadil: no menu unless a start failed or Esc is tapped. Never tell anyone F4: Samsung gives it to Recovery.
   set_grub_var "$file" GRUB_TIMEOUT_STYLE hidden
   set_grub_var "$file" GRUB_TIMEOUT 1
   set_grub_var "$file" GRUB_TERMINAL_OUTPUT console
