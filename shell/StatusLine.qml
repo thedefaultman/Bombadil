@@ -293,6 +293,10 @@ Rectangle {
                 property string copyText: bar.pill.flash === "" && !bar.notice ? bar.pill.line : text
                 font.family: Kit.Theme.fontFamily
                 Layout.fillWidth: true
+                // Nothing until the row has placed it. Unplaced, an item is as wide as its own text, and the
+                // agent's words below are cut to this width: a loop on itself. A bar (re)started while the
+                // screen is off or locked gets no frames, so nothing is placed until it is drawn.
+                width: 0
                 text: bar.pill.flash !== "" ? bar.pill.flash
                     : bar.notice ? bar.notice.line
                     : bar.pill.mode === "working" && bar.pill.source === "agent" ? bar.newest(bar.pill.line, lineText.width)

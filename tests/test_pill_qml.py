@@ -92,10 +92,12 @@ def app():
 
 
 class Bar:
-    def __init__(self, app, tmp_path):
+    def __init__(self, app, tmp_path, drawn=True):
         self.app = app
         qml = tmp_path / "harness.qml"
-        qml.write_text(HARNESS % (SHELL.as_uri(), SHELL.as_uri()))
+        harness = HARNESS % (SHELL.as_uri(), SHELL.as_uri())
+        # Not drawn: no frame is ever made, so no layout places anything (the screen off or locked).
+        qml.write_text(harness if drawn else harness.replace("visible: true", "visible: false", 1))
         self.engine = QtQml.QQmlApplicationEngine()
         self.warnings = []
         self.engine.warnings.connect(lambda ws: self.warnings.extend(w.toString() for w in ws))
@@ -1968,3 +1970,28 @@ def test_an_old_held_fact_answered_later_leaves_a_receipts_undo(bar):
     bar.send(type="memory", op="keep", id="h-1", ok=True)
     assert bar.pill.property("sticky") is True
     assert bar.warnings == []
+
+
+def test_a_bar_that_has_not_been_drawn_yet_takes_the_agents_words_without_a_binding_loop(app, tmp_path):
+    # A bar (re)started while the screen is off or locked gets no frames, so its rows are never laid out, and
+    # an item that no row has placed is as wide as its own text. The line is cut to its width.
+    said = ("I will first look at how the tunnel is set up on this computer and then read the configuration of the "
+            "router to see which addresses it hands out before writing anything to disk so that nothing breaks")
+    bar = Bar(app, tmp_path, drawn=False)
+    try:
+        bar.send(kind="turn_start", turn=1, prompt="set up the tunnel")
+        words = said.split()
+        for end in range(3, len(words) + 1):
+            bar.send(kind="status", turn=1, text=" ".join(words[:end]), source="agent")
+        assert bar.warnings == []
+        # Drawn at last, the line is cut to the room it has.
+        bar.win.setProperty("visible", True)
+        bar.pump(0.3)
+        line = bar.item("line")
+        assert bar.text().startswith("…") and said.endswith(bar.text()[1:])
+        assert line.property("contentWidth") <= line.property("width")
+        assert bar.warnings == []
+    finally:
+        bar.win.close()
+        bar.engine.deleteLater()
+        bar.pump()
