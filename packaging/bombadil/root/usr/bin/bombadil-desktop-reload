@@ -14,7 +14,11 @@ for socket in "${BOMBADIL_ROOT:-}"/run/user/*/hypr/*/.socket.sock; do
   instance="${socket%/.socket.sock}"
   runtime="${instance%/hypr/*}"
   user=$(id -nu "${runtime##*/}" 2>/dev/null) || continue
+  desktop() { timeout 5 runuser -u "$user" -- env XDG_RUNTIME_DIR="$runtime" hyprctl -i "${instance##*/}" "$@" >/dev/null 2>&1; }
   # A desktop that crashed leaves its socket behind, and hyprctl gives up on it at once; the limit is for one that hangs.
-  timeout 5 runuser -u "$user" -- env XDG_RUNTIME_DIR="$runtime" hyprctl -i "${instance##*/}" reload >/dev/null 2>&1
+  desktop reload || continue
+  # The read in the middle of the update turns a built-in screen on again that a closed, docked lid had off, and with
+  # no rule of Bombadil's to see it, nothing turns it off. So the lid's rule once more: with the lid open it does nothing.
+  desktop dispatch 'hl.dsp.exec_cmd("bombadil-key screens-changed")'
 done
 exit 0
