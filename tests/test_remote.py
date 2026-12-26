@@ -309,12 +309,27 @@ def test_a_reconnected_session_whose_link_was_never_seen_is_on_not_starting():
     assert not ok and "Remote control is on" in text and "no longer on its screen" in text
 
 
+# (as claude 2.1.358 draws it while it is cut off)
+CUT_OFF = LOG + "\u00b7|\u00b7 Reconnecting \u00b7 retrying in 6.9s \u00b7 disconnected 5s\n"
+
+
 def test_only_the_last_thing_it_said_about_the_connection_counts():
     after = FakeTmux(screens=[LOG + "A session was started from the phone\n"], session=True)
     assert "Remote control is on" in remote.status(after)[1]
-    gone = FakeTmux(screens=[LOG + "[13:30:00] Disconnected, trying again\n"], session=True)
-    ok, text = remote.status(gone)
-    assert ok and "starting" in text
+
+
+@pytest.mark.parametrize("link_seen", [True, False])
+def test_a_session_that_is_cut_off_is_not_called_on(link_seen):
+    tmux = FakeTmux(screens=[LINK] if link_seen else [], session=True)
+    if link_seen:
+        assert remote.status(tmux)[0] is True
+    tmux.screens = [CUT_OFF] * 9
+    assert remote.status(tmux) == (False, remote.LOST)
+    assert remote.url(tmux) == (False, remote.LOST)
+    assert go(tmux) == (False, remote.LOST) and tmux.started() == []
+    tmux.screens = [LOG]
+    ok, text = remote.status(tmux)
+    assert ok and "Remote control is on" in text and (LINK in text) is link_seen
 
 
 def test_a_problem_on_the_screen_counts_more_than_a_link_from_before():

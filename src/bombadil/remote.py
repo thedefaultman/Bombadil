@@ -38,9 +38,13 @@ URL = re.compile(r"https://claude\.(?:ai|com)/code(?:/|\?)\S+")
 TRUST = re.compile(r"Trust\b.*\[y/N\]", re.I)
 # The program's screen moves on: after a reconnect it shows only its log, and the link is not on it any more. So the
 # link is kept on the tmux session once it has been seen (it lives exactly as long as the session), and a log that
-# ends in a reconnect says it is connected even when the link was never seen.
+# ends in a reconnect says it is connected even when the link was never seen. While it is cut off it shows
+# "Reconnecting · retrying in …", and then neither counts.
 LINK_OPTION = "@bombadil_link"
 RECONNECTED = re.compile(r"\bReconnected after\b")
+RECONNECTING = re.compile(r"\bReconnecting\b.*\bretrying in\b")
+LOST = ("Remote control lost its connection and is trying again. Check the Wi-Fi if it does not come back. "
+        "`bombadil remote show` shows it.")
 # Never `bombadil signin claude`: with another AI chosen it switches this computer to Claude. `claude auth login`
 # signs Claude Code in and changes nothing else.
 SIGN_IN = ("Sign in to Claude first: run `claude auth login` in a terminal, then try again. Remote control is "
@@ -65,6 +69,7 @@ class State:
     alive: bool = False         # and the program is still running in it
     url: str | None = None      # the link to open, once the program has printed it
     connected: bool = False     # it says it reconnected, whether or not the link is known
+    reconnecting: bool = False  # it says it is cut off and trying again
     needs_trust: bool = False   # it is waiting for a yes about the folder
     problem: str | None = None  # why it stopped or cannot start, in plain words
     tail: str = ""              # the last lines it said, for a problem nothing above knows
@@ -153,9 +158,12 @@ def read_state(run=subprocess.run) -> State:
                 st.problem = words
                 break
     if st.alive and not st.url and not st.needs_trust and not st.problem:
-        st.url = _tmux("show-options", "-t", SESSION, "-qv", LINK_OPTION, run=run).stdout.strip() or None
         said = [ln for ln in lines if "connect" in ln.lower()]     # the last word it said about that counts
-        st.connected = bool(said and RECONNECTED.search(said[-1]))
+        last = said[-1] if said else ""
+        st.reconnecting = bool(RECONNECTING.search(last))
+        if not st.reconnecting:
+            st.url = _tmux("show-options", "-t", SESSION, "-qv", LINK_OPTION, run=run).stdout.strip() or None
+            st.connected = bool(RECONNECTED.search(last))
     return st
 
 
@@ -218,7 +226,7 @@ def start(folder: str | Path | None = None, *, run=subprocess.run, sleep=time.sl
             continue
         if st.problem or (st.running and not st.alive):
             return False, st.problem or f"It stopped. What it said:\n{st.tail}"
-    return True, STARTING.format(name=session_name())
+    return (False, LOST) if st.reconnecting else (True, STARTING.format(name=session_name()))
 
 
 def status(run=subprocess.run) -> tuple[bool, str]:
@@ -232,6 +240,8 @@ def status(run=subprocess.run) -> tuple[bool, str]:
             return False, trust_words()
         if st.problem:
             return False, st.problem
+        if st.reconnecting:
+            return False, LOST
         return True, STARTING.format(name=session_name())
     if st.running:
         return False, st.problem or f"Remote control stopped. What it said:\n{st.tail}"
@@ -248,6 +258,8 @@ def url(run=subprocess.run) -> tuple[bool, str]:
         return False, trust_words()
     if st.alive and st.connected:
         return False, f"{describe(st)} Its link is no longer on its screen."
+    if st.alive and st.reconnecting:
+        return False, LOST
     return False, "No link yet. Run `bombadil remote`."
 
 
