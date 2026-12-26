@@ -641,12 +641,13 @@ def test_the_hook_has_every_desktop_read_its_config_again_after_an_update_of_bom
     assert git_mode(RELOAD) == "100755"
 
 
-def run_reload(tmp_path: Path, monkeypatch, desktops: list[tuple[str, str]], *, fails: bool = False):
-    """The script over a fake /run/user with a socket for each (uid, instance), and what it asked runuser to do."""
+def run_reload(tmp_path: Path, monkeypatch, desktops: list[tuple[str, str]], *, fails: str = ""):
+    """The script over a fake /run/user with a socket for each (uid, instance), and what it asked runuser to do.
+    fails: a hyprctl command the fake refuses."""
     root, tools, calls = tmp_path / "root", tmp_path / "tools", tmp_path / "calls"
     tools.mkdir()
     for name, body in (("id", 'echo "person$2"'),
-                       ("runuser", f'echo "$*" >>"{calls}"; exit {1 if fails else 0}')):
+                       ("runuser", f'echo "$*" >>"{calls}"; case "$*" in *" {fails or "nothing"}"*) exit 1;; esac')):
         (tools / name).write_text(f"#!/bin/sh\n{body}\n")
         (tools / name).chmod(0o755)
     for uid, instance in desktops:
@@ -657,24 +658,27 @@ def run_reload(tmp_path: Path, monkeypatch, desktops: list[tuple[str, str]], *, 
         with socket.socket(socket.AF_UNIX) as s:
             s.bind(".socket.sock")
     # A leftover that is no socket is no desktop.
-    (root / "run/user/1000/hypr/stale").mkdir(parents=True, exist_ok=True)
-    (root / "run/user/1000/hypr/stale/.socket.sock").write_text("")
+    (root / "run/user/1000/hypr/000-stale").mkdir(parents=True, exist_ok=True)
+    (root / "run/user/1000/hypr/000-stale/.socket.sock").write_text("")
     r = bash('bash "$1"', str(RELOAD), env={"BOMBADIL_ROOT": str(root), "PATH": f"{tools}:/usr/bin:/bin"}, check=False)
     return r, calls.read_text().splitlines() if calls.exists() else []
 
 
-def test_the_reload_asks_each_running_desktop_as_its_own_person(tmp_path, monkeypatch):
+def test_the_reload_asks_each_running_desktop_as_its_own_person_and_applies_the_lids_rule(tmp_path, monkeypatch):
     r, calls = run_reload(tmp_path, monkeypatch, [("1000", "abc_1_2"), ("1001", "def_3_4")])
     root = tmp_path / "root"
     assert r.returncode == 0, r.stderr
-    assert calls == [f"-u person{uid} -- env XDG_RUNTIME_DIR={root}/run/user/{uid} hyprctl -i {instance} reload"
-                     for uid, instance in (("1000", "abc_1_2"), ("1001", "def_3_4"))]
+    assert calls == [f"-u person{uid} -- env XDG_RUNTIME_DIR={root}/run/user/{uid} hyprctl -i {instance} {command}"
+                     for uid, instance in (("1000", "abc_1_2"), ("1001", "def_3_4"))
+                     for command in ("reload", 'dispatch hl.dsp.exec_cmd("bombadil-key screens-changed")')]
 
 
-@pytest.mark.parametrize("desktops, fails", [([], False), ([("1000", "abc_1_2")], True)])
-def test_the_reload_never_fails_the_transaction(tmp_path, monkeypatch, desktops, fails):
+# A desktop that does not take the read is asked nothing more.
+@pytest.mark.parametrize("desktops, fails, asked", [([], "", 0), ([("1000", "abc_1_2")], "reload", 1),
+                                                    ([("1000", "abc_1_2")], "dispatch", 2)])
+def test_the_reload_never_fails_the_transaction(tmp_path, monkeypatch, desktops, fails, asked):
     r, calls = run_reload(tmp_path, monkeypatch, desktops, fails=fails)
-    assert (r.returncode, len(calls)) == (0, len(desktops)), r.stderr
+    assert (r.returncode, len(calls)) == (0, asked), r.stderr
 
 
 # -- the migrate steps ---------------------------------------------------------------------------------------------------
