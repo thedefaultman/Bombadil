@@ -15,6 +15,7 @@ from bombadil import offers, paths
     "Try the other server", "Restart the mail service", "Install the screen capture portal", "Set up with node.js",
     "Read config.toml again", "Add my email account", "Open Mail and add my account", "Sign in to Tailscale",
     "Delete the old installer files", "Continue", "Pair the two computers", "Set it up to start by itself",
+    "Set up mail", "Set up my email", "Show the post office address", "Check the boot order", "Open the sign-in page",
 ])
 def test_an_ordinary_next_step_is_a_button(words):
     assert offers.clean([words]) == [words]
@@ -32,7 +33,11 @@ def test_a_button_holds_no_address(words):
 @pytest.mark.parametrize("words", [
     "Send it", "yes send", "Submit the form", "Pay the invoice", "Buy the license", "Push it to GitHub",
     "Publish the page", "Accept the invite", "Sign the form", "Post it", "Merge the branch", "Share the folder",
-    "Order a new one",
+    "Order a new one", "Just send it", "Yes, send the email", "Please pay the invoice", "Go ahead and pay the bill",
+    "Commit and push it", "Reply to Sam that yes", "Email it to Sam", "Now publish the site",
+    "\"Send\" the reply to Anna", "- send the report", "Confirm the payment", "Approve the pull request",
+    "Transfer $500 to the account", "Upload it to the shared folder", "Write it up and email it", "E-mail Sam",
+    "Tweet the announcement", "Finish checkout and pay", "Then resend the invite",
 ])
 def test_a_button_is_never_the_persons_press(words):
     with pytest.raises(offers.Refused, match="their own press|user's own press"):
@@ -45,6 +50,15 @@ def test_a_button_is_never_the_persons_press(words):
 ])
 def test_a_button_never_says_a_word_the_pill_answers_itself(words):
     with pytest.raises(offers.Refused, match="pill answers itself|own press"):
+        offers.clean([words])
+
+
+@pytest.mark.parametrize("words", [
+    "Do this every night", "Back up daily", "Check the site every 5 minutes", "Put it on the desk",
+    "Use a stronger model and try again",
+])
+def test_a_button_offers_nothing_that_only_typed_words_can_do(words):
+    with pytest.raises(offers.Refused, match="press is not typing"):
         offers.clean([words])
 
 

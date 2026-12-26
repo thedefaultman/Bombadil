@@ -26,9 +26,10 @@ and the rule that only your press reaches other people.
    and the reply says which. Up to three buttons stand under the line when it is stopped, or when it could
    do something you did not ask for. A finished job with nothing to follow gets none.
 4. **A button says exactly what it sends.** Its words are your next ask, shown in full. Nothing is hidden
-   behind it, and it can never send, post, pay or run a word of the pill.
+   behind it, it is not offered where its words read as a send or a payment or are a word of the pill, and the
+   agent is told that a press covers neither.
 5. **A press is your go-ahead, not your typing.** It starts the work. Nothing that asks for your own words
-   (a memory fact, an address, a draft's text, the desk, a promise) accepts a button's.
+   (an address, a draft's text, the desk, a routine) accepts a button's, and no button offers to do one.
 6. **Long work ends in the same turn.** It is not handed back halfway. What it starts reports back before
    the turn ends, and Stop stops all of it.
 7. **Helpers are seen.** What a helper does is narrated as the turn's own, its words are not passed off
@@ -45,11 +46,12 @@ and the rule that only your press reaches other people.
 | Helpers at work | each step they take, as the turn's own |
 | A workflow at work | the part it is on, for example `Setting up: checking the settings (1 of 3 done)`; Esc stops all of it |
 | Nothing but waiting | the last step stays on the line, with its counter; it no longer says Claude is not answering |
-| Waited four hours | "I stopped waiting after 4 hours, so what was still running behind my answer did not finish." |
+| Waited four hours | "I waited as long as I can, so what was still running behind my answer was stopped and did not finish." |
 
 The buttons go with the answer they belong to: at the next ask, at Esc, or when the line fades for a waiting
-notice. A task that ended while others ran brings its buttons back with its words when you press its chip.
-The answer stays on the reading panel.
+notice. A task that ended while others ran brings its buttons back with its words when you press its chip, unless the
+line under them has buttons of its own or they were already pressed. A button too long for the line wraps onto
+more lines: what it sends is all on it. The answer stays on the reading panel.
 
 ## How it works
 
@@ -74,10 +76,15 @@ sequenceDiagram
 
 **What a button may say** (`offers.py`). One line of 70 characters at most, with nothing in it that draws as
 nothing or reorders its letters (`plaintext.strip`, after Unicode NFKC). No `!`, no web or e-mail address
-(a typed address is what the browser and the mail draft trust), no first word that reads as a send or a
-payment (`send`, `post`, `push`, `publish`, `merge`, `share`, `sign` but not `sign in`, and so on), and no
-word the pill answers itself (`restart`, `undo`, `use opus`, `connect slack`), so that a press and typing
-the same words never do different things. A refusal is said to the model, which words the button again.
+(a typed address is what the browser and the mail draft trust), and no word the pill answers itself (`restart`,
+`undo`, `use opus`, `connect slack`), so that a press and typing the same words never do different things. No
+send or payment: `send`, `pay`, `buy`, `publish`, `push`, `merge` and their like are refused wherever they
+stand, and words that also name things (`order`, `post`, `reply`, `email`, `share`, `sign` but not `sign in`)
+where they are the verb, so `Set up mail` is a button and `Email it to Sam` is not. Nothing that only typed
+words can do either: a routine (`every night`), the desk, another model. A refusal is said to the model, which
+words the button again. This is a check of words and not the gate on sending: what reaches other people still
+needs the person's own press on the real button, and the turn a button starts is told that its words were the
+agent's own.
 
 **Which turns get buttons.** Only one you started: typed, `bombadil ask`, a retry of yours, or a button. Not an
 app's, a coding session's, a background job's or the loop's ask, a routine's run, a `!` command or an update,
@@ -88,17 +95,21 @@ from the CLI's stream: a helper reaches the same tool and its call puts up nothi
 them like a typed ask, straight to the model and never through the pill's words. The turn has no typed words,
 like the loop's: `turn_prompt` is empty, so the desk, the memory's own check, mail and browser addresses and a
 promise's words see nothing you did not type, and the words are not added to what you have said. The turn is
-told which answer it is about. `turns.jsonl` records it with origin `offer`, which the finder does not show
+told which answer it is about, and that you pressed a button it wrote: a go-ahead for that step, never for
+sending, posting, pushing or paying. `turns.jsonl` records it with origin `offer`, which the finder does not show
 as one of your past asks.
 
 **Long work.** Claude Code's own helpers (`Agent`) and workflows are used. Changes to the machine are made by
 the agent or its helpers, whose steps are narrated; a workflow is for finding out and checking, and a turn
 that ran one is marked as possibly changed (Undo is offered) and as having read from outside. agentd reads the
-CLI's `task_progress` and `background_tasks_changed` lines, shows where a workflow is, and keeps the silence
-check quiet while something works in the background. The turn waits `BG_WAIT_CEILING` (four hours) for it,
-because Claude Code would stop it ten minutes after the reply and report success, and the line says so when
-the wait ran out. Helpers get Bombadil's hard rules through `--append-subagent-system-prompt`; a Claude Code
-without that flag is given no helpers and no workflow. Every turn also passes `--system-prompt-snapshot off`,
+CLI's `task_progress` and `background_tasks_changed` lines, shows where a workflow is (never over a step that
+is running), and keeps the silence check quiet while something works in the background. The turn waits
+`BG_WAIT_CEILING` (four hours) for it, because Claude Code would stop it ten minutes after the reply and report
+success. When the CLI gives up all the same, only a line on its stderr says so, and the closing line says it.
+Helpers get Bombadil's hard rules through `--append-subagent-system-prompt`; a Claude Code without that flag is
+given no helpers and no workflow. A helper starts no helpers of its own
+(`CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=1`): the steps of a second level are not in the CLI's stream, so what it
+read from outside would not be known. Every turn also passes `--system-prompt-snapshot off`,
 without which a resumed conversation keeps the rules it began with and a new Bombadil would not be heard until
 the conversation was compacted.
 

@@ -526,7 +526,8 @@ def test_the_plan_tools_are_switched_on_for_the_machines_own_turns(tmp_path, mon
     monkeypatch.delenv("CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS", raising=False)
     assert providers.Claude("x").env() == {"CLAUDE_CODE_ENABLE_TODO_TOOLS": "1",
                                            "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
-                                           "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS": str(providers.BG_WAIT_CEILING * 1000)}
+                                           "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS": str(providers.BG_WAIT_CEILING * 1000),
+                                           "CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH": "1"}
     for other in (providers.Codex("x"), providers.Shell(), providers.Fake("x")):
         assert other.env() == {}
     # Codex registers update_plan only when its config says so: on a fresh and on a resumed turn alike.

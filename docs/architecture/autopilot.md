@@ -117,7 +117,7 @@ One that `systemd-run` made is not held: stopping it is the end of it, and what 
 
 ### The check for a promise in words alone
 
-Both CLIs run `bin/bombadil-promise-check` when a turn is about to end (a Stop hook: `--settings` for Claude Code, `requirements.toml` for Codex, where it does nothing outside the machine's own agent). When the last message says "I'll let you know", "I'll remind you", "I'll keep an eye on it" and the like, outside quotes and code, and `agentd` answers that this turn has kept nothing and started no job, the agent is told so once and goes on: it keeps the promise, or says plainly that it will not. It never asks twice in a turn, and with no `agentd`, or anything else out of the ordinary, the turn just ends. Claude Code's own tools for coming back later (`Claude.LATER_TOOLS`) are switched off for the machine's agent, since they end with its process.
+Both CLIs run `bin/bombadil-promise-check` when a turn is about to end (a Stop hook: `--settings` for Claude Code, `requirements.toml` for Codex, where it does nothing outside the machine's own agent). When the last message says "I'll let you know", "I'll remind you", "I'll keep an eye on it" and the like, outside quotes and code, and `agentd` answers that this turn has kept nothing and started no job, the agent is told so once and goes on: it keeps the promise, or says plainly that it will not. It never asks twice in a turn, says nothing while a helper or a command still works in the background, and with no `agentd`, or anything else out of the ordinary, the turn just ends. Claude Code's own tools for coming back later (`Claude.LATER_TOOLS`) are switched off for the machine's agent, since they end with its process.
 
 ### Why units and files
 

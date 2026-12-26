@@ -460,7 +460,7 @@ QtObject {
         // The last of what waited for a press is answered: the line has nothing left to wait for.
         // (Only the closing line: a later receipt's own Undo stays where it is.)
         if (mode === "closing" && sticky && held.length > 0 && held.every(f => f.done) && !(changed && (!stopped || together))
-                && offers.length === 0) {
+                && offers.length === 0 && nextSteps.length === 0) {
             sticky = false
             if (!lineRead) lineAt = _now()   // (a line that had its time does not come back over a meeting's Join)
         }
@@ -1569,6 +1569,7 @@ QtObject {
         const a = nextSteps.find(x => x.id === id)
         if (!a || _offline() || _now() - nextAt < slip) return
         outgoing({ type: "offer", turn: nextTurn, id: id })
+        done = done.map(d => d.turn === nextTurn ? Object.assign({}, d, { next: [] }) : d)   // one press each
         nextSteps = []; flash = ""; sticky = false
         _dropHoldingUntil = 0
         _sent(a.label)

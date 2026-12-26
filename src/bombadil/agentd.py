@@ -428,6 +428,11 @@ LEDGER_V = 2
 # themselves ("undo", "lock").
 VERBED = {"app", "panel", "noticed", "mail", "widget", "session", "project", "end", "terminals", "window"}
 ORIGINS = {"typed", "button", "app", "session", "routine", "loop", "retry", "cli", "offer"}
+# What the agent is told of a turn that a next-step button started: the words are the model's own, so they are no
+# leave to reach other people, which its prompt keeps to the person's own words.
+PRESSED = ("The user pressed a button you offered under your earlier answer. Its words are their go-ahead for that "
+           "step, not their own typing: they never cover sending, posting, publishing, sharing, pushing, paying or "
+           "signing anything.")
 MAX_DRIFT_TYPES = 20   # kinds of unknown line counted on one row; a stream gone wild says "other"
 MAX_OUTPUT = 16_000   # characters of one command's output kept in events and the turn's log
 # A client that stops reading (a hung bar) is dropped rather than allowed to hold up the
@@ -5000,6 +5005,7 @@ class AgentD:
         turn_id = self.next_id
         self._about[turn_id] = entry
         self._origins[turn_id] = "offer"
+        self._ask_notes[turn_id] = PRESSED
         self._order(turn_id, label, None, None)
         waits = not self._runnable(label)
         if waits:
@@ -5803,7 +5809,7 @@ class AgentD:
         # ended for that.
         # "background": what the CLI says still works behind the reply (a helper, a workflow, a long command).
         state = {"session": None, "error": False, "last": time.monotonic(), "tools": set(), "quiet": False,
-                 "background": set(), "replied": None, "cut": False,
+                 "background": set(), "cut": False,
                  "busy": False, "retrying": False, "offline": None, "noticed": 0.0, "gave_up": False}
 
         def no_network():
@@ -5848,14 +5854,10 @@ class AgentD:
                         state["tools"].discard(ev.get("id"))
                     elif ev["kind"] == "result":
                         state["tools"].clear()
-                        state["replied"] = time.monotonic() if state["background"] else None
                     elif ev["kind"] == "background":
-                        # The CLI stops what it waits for after BG_WAIT_CEILING and then reports success with the
-                        # reply it had: only the time it waited says so.
-                        if (state["background"] and not ev["ids"] and state["replied"] is not None
-                                and time.monotonic() - state["replied"] >= providers.BG_WAIT_CEILING - 30):
-                            state["cut"] = True
                         state["background"] = set(ev["ids"])
+                    elif ev["kind"] == "workflow" and state["tools"]:
+                        continue    # a running step keeps the line, with its warning and its exact command
                     state["session"], state["error"] = await self._on_event(
                         ev, turn, result, state["session"], state["error"])
 
@@ -5901,6 +5903,7 @@ class AgentD:
                 if proc.stderr is not None:
                     self._background(_drain(proc.stderr))
             err = err.decode(errors="replace").strip()[-2000:]
+            state["cut"] = not shell and source.cut_off_work(err)
             if state["gave_up"] and result["ok"] is not True:
                 went_wrong = f"{self._turn_provider.title} could not reach its server; check the connection"
                 reported_error = True
@@ -5992,9 +5995,8 @@ class AgentD:
                 # Its Undo takes back all of them, so it is offered when any of them changed something.
                 ends = {**ends, "together": len(done_by_all.members)}
             if state["cut"] and not stopped and "closing" not in ends:
-                hours = providers.BG_WAIT_CEILING // 3600
-                ends = {**ends, "closing": f"I stopped waiting after {hours} hours, so what was still running behind "
-                                           "my answer did not finish."}
+                ends = {**ends, "closing": "I waited as long as I can, so what was still running behind my answer "
+                                           "was stopped and did not finish."}
             if (result["ok"] is True and not stopped and not shell and routine is None
                     and "requeued" not in ends and "closing" not in ends):
                 # The line says the answer's first words without its marks, and offers the rest on the panel.

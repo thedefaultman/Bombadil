@@ -163,7 +163,8 @@ class OsTools:
            "Offer what you can do next as buttons under your closing line: one to three short asks, written as the "
            "user would say them (\"Try the other server\"). A press sends those words as their next ask, in this "
            "conversation. Only things you can do with your tools, never a send or a payment, which are their own "
-           "press. Call it once, before your final reply, and do not list the same choices again in the reply.",
+           "press. A press is not typing, so it cannot make a routine or change the desk or the model. Call it "
+           "once, before your final reply, and do not list the same choices again in the reply.",
            {"actions": {"type": "array", "items": {"type": "string"}, "maxItems": 3}}, ["actions"])
         def offer_actions(a):
             return _offer_actions(a)

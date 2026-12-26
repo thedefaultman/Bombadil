@@ -73,6 +73,8 @@ async def test_the_buttons_come_with_the_closing_line_and_a_press_is_the_next_as
     await _events_until(r, _started(2))
     said = _prompt(2)
     assert said.endswith("Add it by hand") and "The user is replying to your earlier answer" in said
+    assert agentd.PRESSED in said          # the agent knows it wrote these words itself
+    assert agentd.PRESSED not in _prompt(1)
     _end(2)
     await _events_until(r, _ended(2))
     rows = [json.loads(line) for line in paths.turns_log().read_text().splitlines()]

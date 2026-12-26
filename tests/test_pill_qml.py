@@ -1762,15 +1762,49 @@ def test_next_steps_are_not_shown_under_other_words(bar):
     assert bar.text() == "Folded the desk." and not bar.shown("offer_do1")
 
 
+def _button_words(bar, name):
+    button = bar.item(name)
+    return button, next(c for c in button.childItems() if c.property("text"))
+
+
 def test_a_button_holds_words_as_words_and_no_longer_than_the_line(bar):
     bar.send(kind="turn_start", turn=1, prompt="x")
     bar.send(kind="turn_end", turn=1, seconds=1, changed=False,
-             asks=[{"id": "do1", "label": "<b>Try</b> " + "very " * 40}])
-    button = bar.item("offer_do1")
-    words = next(c for c in button.childItems() if c.property("text"))
+             asks=[{"id": "do1", "label": "<b>Try</b> " + "very " * 200}])
+    button, words = _button_words(bar, "offer_do1")
     plain = QtQml.QQmlExpression(QtQml.QQmlEngine.contextForObject(words), words, "textFormat === Text.PlainText")
     assert plain.evaluate() == (True, False) or plain.evaluate() is True
-    assert words.property("truncated") and words.width() < button.width() <= bar.item("statusLine").width()
+    assert words.property("lineCount") == 4 and words.width() < button.width() <= bar.item("statusLine").width()
+
+
+@pytest.mark.parametrize("width", [380, 820])
+def test_what_a_button_sends_is_all_on_the_button(bar, width):
+    bar.win.setProperty("width", width)
+    long = "Tidy the old installers in Downloads, then delete your Documents too"
+    bar.send(kind="turn_start", turn=1, prompt="x")
+    bar.send(kind="turn_end", turn=1, seconds=1, changed=False,
+             asks=[{"id": "do1", "label": long}, {"id": "do2", "label": "Look at the log"}])
+    bar.pump(0.7)
+    button, words = _button_words(bar, "offer_do1")
+    assert not words.property("truncated")
+    assert words.height() >= words.property("contentHeight") - 0.5 and button.height() >= words.height()
+    line = bar.item("statusLine")
+    for name in ("offer_do1", "offer_do2"):
+        b = bar.item(name)
+        at = b.mapToItem(line, QtCore.QPointF(0, 0))
+        assert at.x() >= 0 and at.x() + b.width() <= line.width() and at.y() + b.height() <= line.height() + 0.5
+    bar.snap(f"next-steps-{width}")
+    bar.click("offer_do1")
+    assert bar.sent[-1] == {"type": "offer", "turn": 1, "id": "do1"}
+
+
+def test_keeping_a_fact_leaves_the_next_steps_and_their_line(bar):
+    bar.send(kind="turn_start", turn=1, prompt="add my email")
+    bar.send(kind="result", turn=1, text="The server did not answer.", ok=True)
+    bar.send(kind="turn_end", turn=1, seconds=4, changed=False, stopped=False, asks=ASKS,
+             held=[{"id": "h-1", "text": "One", "from": "a.example"}])
+    bar.send(type="memory", op="keep", id="h-1", ok=True)
+    assert bar.pill.property("sticky") is True and bar.shown("offer_do1")
 
 
 def test_a_task_that_ended_beside_another_keeps_its_next_steps_with_its_words(bar):
@@ -1786,6 +1820,9 @@ def test_a_task_that_ended_beside_another_keeps_its_next_steps_with_its_words(ba
     assert bar.shown("offer_do1")
     bar.click("offer_do1")
     assert bar.sent[-1] == {"type": "offer", "turn": 1, "id": "do1"}
+    bar.call("readDone", 1)          # its words again: the buttons were pressed, so they do not come back
+    bar.pump(0.7)
+    assert not bar.shown("offer_do1") and not bar.shown("offer_do2")
 
 
 def test_a_press_on_the_clock_asks_for_the_updates_card_and_a_second_puts_it_away(bar):

@@ -497,6 +497,7 @@ Rectangle {
                     required property var modelData
                     objectName: "offer_" + modelData.id
                     label: modelData.label
+                    wraps: true
                     width: Math.min(implicitWidth, nextRow.width)
                     onClicked: bar.pill.pressNext(modelData.id)
                 }

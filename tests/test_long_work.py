@@ -11,6 +11,9 @@ from test_agentd_offers import no_machine_captures  # noqa: F401 - an autouse fi
 from bombadil import agentd, narrate, providers
 
 FLAGS = "--system-prompt-snapshot off --append-subagent-system-prompt"
+# What Claude Code writes on stderr when it stops work it waited too long for.
+GIVEN_UP = ("Background tasks still running 4h after the last turn (workflow \"look\"); stopping them. Set "
+            "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0 to wait indefinitely.")
 
 
 def _cli(tmp_path, monkeypatch, refuse=()):
@@ -72,7 +75,8 @@ def test_every_flag_the_cli_refuses_is_left_out(tmp_path, monkeypatch):
 def test_the_helpers_are_told_what_is_never_theirs():
     text = providers.HELPER_PROMPT
     for words in ("Never restart", "push, merge, publish", "never a script or the browser's debugging port",
-                  "Never write over a document", "Never work around a refusal", "offer_actions"):
+                  "Never write over a document", "Never work around a refusal", "offer_actions",
+                  "Reach mail only through the mail_* tools", "Make no timer or crontab", "no helpers of your own"):
         assert words in text, words
     assert text.isascii() and "\n" not in text
 
@@ -81,6 +85,7 @@ def test_a_turn_waits_hours_for_its_helpers_and_not_the_clis_ten_minutes(monkeyp
     monkeypatch.delenv("CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS", raising=False)
     env = providers.Claude("x").env()
     assert env["CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS"] == str(providers.BG_WAIT_CEILING * 1000)
+    assert env["CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH"] == "1"      # a helper's helper would not be seen
     monkeypatch.setenv("CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS", "5000")
     assert "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS" not in providers.Claude("x").env()
 
@@ -176,11 +181,33 @@ async def test_the_tokens_of_each_reply_add_up_and_the_cost_is_the_last(home):
 
 
 @pytest.mark.asyncio
-async def test_a_turn_stopped_for_waiting_too_long_says_so(home, monkeypatch):
-    monkeypatch.setattr(providers, "BG_WAIT_CEILING", 31)      # (its grace is 30 seconds: 1 second here)
-    _, msgs = await _run(_lines(_bg("a"), _assistant("I'll report when it is done."), _result("I'll report."), 1.5,
-                                _bg(), _result("I'll report.")))
+async def test_a_turn_stopped_for_waiting_too_long_says_so(home):
+    # As Claude Code 2.1.358 does it: the work is stopped, the reply then comes as a success, and only stderr says why.
+    script = _lines(_bg("a"), _assistant("I'll report when it is done."), _bg(), _result("I'll report when done."))
+    _, msgs = await _run(script + f"print({GIVEN_UP!r}, file=sys.stderr)\n")
     assert "did not finish" in msgs[-1]["closing"]
+
+
+def test_only_the_clis_own_line_says_that_work_was_stopped():
+    p = providers.Claude("x")
+    assert p.cut_off_work(f"a warning\n{GIVEN_UP}\n")
+    for other in ("", "Background tasks still running", "note: Background tasks still running x; stopping them"):
+        assert not p.cut_off_work(other), other
+    assert not providers.Codex("x").cut_off_work(GIVEN_UP)
+
+
+@pytest.mark.asyncio
+async def test_a_workflows_progress_leaves_a_running_step_on_the_line(home):
+    def progress(label):
+        return {"type": "system", "subtype": "task_progress",
+                "workflow_progress": [{"type": "workflow_agent", "state": "progress", "label": label}]}
+
+    step = {"type": "assistant", "message": {"content": [
+        {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "rm -rf ./old"}}]}}
+    done = {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": ""}]}}
+    _, msgs = await _run(_lines(_bg("w"), step, progress("apple"), done, progress("pear"), _bg(), _result("Done.")))
+    said = [m["text"] for m in msgs if m.get("kind") == "status"]
+    assert "pear" in said and "apple" not in said, said
 
 
 @pytest.mark.asyncio
