@@ -8,6 +8,7 @@ import configparser
 import os
 import re
 import shutil
+import socket
 import stat
 import subprocess
 from pathlib import Path
@@ -619,6 +620,61 @@ def test_the_hook_runs_the_migrate_steps_after_any_transaction_so_a_repository_t
     assert action["When"] == ["PostTransaction"] and action["Exec"] == ["/usr/share/bombadil/migrate/run"]
     assert action["Description"][0]
     assert (MIGRATE / "run").is_file() and git_mode(MIGRATE / "run") == "100755"
+
+
+# -- the desktop after an update -----------------------------------------------------------------------------------------
+
+RELOAD = PAYLOAD / "usr/bin/bombadil-desktop-reload"
+
+
+def test_the_hook_has_every_desktop_read_its_config_again_after_an_update_of_bombadil():
+    # pacman writes share/hypr/bombadil.lua anew while Hyprland watches it, so Hyprland reads the config while the file
+    # is gone and drops every key, the lid's lock among them. A read after the transaction puts them back.
+    text = (PAYLOAD / "usr/share/libalpm/hooks/00-bombadil-desktop.hook").read_text()
+    hook = configparser.ConfigParser(strict=False, comment_prefixes=("#",))
+    hook.optionxform = str
+    # (Operation is written twice; configparser keeps the last, so both are read from the text.)
+    hook.read_string(text)
+    assert re.findall(r"^Operation = (\w+)$", text, re.M) == ["Install", "Upgrade"]
+    assert dict(hook["Trigger"]) == {"Operation": "Upgrade", "Type": "Package", "Target": "bombadil"}
+    assert hook["Action"]["When"] == "PostTransaction" and hook["Action"]["Exec"] == "/usr/bin/bombadil-desktop-reload"
+    assert git_mode(RELOAD) == "100755"
+
+
+def run_reload(tmp_path: Path, monkeypatch, desktops: list[tuple[str, str]], *, fails: bool = False):
+    """The script over a fake /run/user with a socket for each (uid, instance), and what it asked runuser to do."""
+    root, tools, calls = tmp_path / "root", tmp_path / "tools", tmp_path / "calls"
+    tools.mkdir()
+    for name, body in (("id", 'echo "person$2"'),
+                       ("runuser", f'echo "$*" >>"{calls}"; exit {1 if fails else 0}')):
+        (tools / name).write_text(f"#!/bin/sh\n{body}\n")
+        (tools / name).chmod(0o755)
+    for uid, instance in desktops:
+        directory = root / "run/user" / uid / "hypr" / instance
+        directory.mkdir(parents=True)
+        # (A socket's path is short, about 100 bytes, so it is bound from its own directory.)
+        monkeypatch.chdir(directory)
+        with socket.socket(socket.AF_UNIX) as s:
+            s.bind(".socket.sock")
+    # A leftover that is no socket is no desktop.
+    (root / "run/user/1000/hypr/stale").mkdir(parents=True, exist_ok=True)
+    (root / "run/user/1000/hypr/stale/.socket.sock").write_text("")
+    r = bash('bash "$1"', str(RELOAD), env={"BOMBADIL_ROOT": str(root), "PATH": f"{tools}:/usr/bin:/bin"}, check=False)
+    return r, calls.read_text().splitlines() if calls.exists() else []
+
+
+def test_the_reload_asks_each_running_desktop_as_its_own_person(tmp_path, monkeypatch):
+    r, calls = run_reload(tmp_path, monkeypatch, [("1000", "abc_1_2"), ("1001", "def_3_4")])
+    root = tmp_path / "root"
+    assert r.returncode == 0, r.stderr
+    assert calls == [f"-u person{uid} -- env XDG_RUNTIME_DIR={root}/run/user/{uid} hyprctl -i {instance} reload"
+                     for uid, instance in (("1000", "abc_1_2"), ("1001", "def_3_4"))]
+
+
+@pytest.mark.parametrize("desktops, fails", [([], False), ([("1000", "abc_1_2")], True)])
+def test_the_reload_never_fails_the_transaction(tmp_path, monkeypatch, desktops, fails):
+    r, calls = run_reload(tmp_path, monkeypatch, desktops, fails=fails)
+    assert (r.returncode, len(calls)) == (0, len(desktops)), r.stderr
 
 
 # -- the migrate steps ---------------------------------------------------------------------------------------------------

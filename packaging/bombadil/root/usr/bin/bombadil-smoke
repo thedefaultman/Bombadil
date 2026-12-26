@@ -1620,6 +1620,9 @@ if [[ "$mode" == "update" ]]; then
     check update-migrate-log-clean migrate_log_clean "$log_lines"
     check update-hyprland-runs pgrep -x Hyprland
     check update-hypr-config-ok wait_for 30 no_config_errors
+    # pacman wrote Bombadil's part of the config anew under a running Hyprland, which reads it while it is gone: the
+    # package's hook has it read again, so the keys and the lid's lock are still there.
+    check update-hypr-keeps-the-keys wait_for 30 bombadil_binds
     check update-bar-layer wait_for 60 has_layer bombadil-bar
     check update-bar-answers wait_for 30 bar_answers
     unit_checks update "$off_unit"
