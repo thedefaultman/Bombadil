@@ -206,6 +206,15 @@ QtObject {
     // switch. aiRows is agentd's "ai" message: [{name, title, state, text, on, enabled, current}].
     property var aiRows: []
     property bool aiOpen: false
+    // The model and effort, from agentd's "model" message: {name, effort_word, chosen, provider, model, effort, models,
+    // efforts, answered}. The chip beside the clock shows the name; the AI card has the choices.
+    property var modelInfo: ({})
+    readonly property string modelName: String(modelInfo.name || "")
+    readonly property string modelEffort: String(modelInfo.effort_word || "")
+    // The card was opened for the model (the chip, or the word "model"), so a turn does not put it away.
+    property bool _forModel: false
+    readonly property bool modelCardUp: aiOpen && _forModel
+    signal modelRequested()     // the word "model": shell.qml gives the card the keyboard
     property bool _holdingComing: false      // a click asked for the holding card and it has not arrived
     property double _dropHoldingUntil: 0     // ... and the click was taken back before it did
     // Details was asked for and not put away since: the bar cannot see the drawer, so this is its
@@ -214,7 +223,7 @@ QtObject {
     // Esc and the Stop dot act while a turn runs, from the moment Enter showed "On it", and
     // while a sign-in is under way (they call it off).
     readonly property bool stoppable: busy || optimistic || setupState === "signing_in"
-    onStoppableChanged: if (stoppable) aiOpen = false   // the stone is Stop now
+    onStoppableChanged: if (stoppable && !_forModel) aiOpen = false   // the stone is Stop now
 
     // The welcome line (mode "welcome"): a greeting from agentd. It waits for the first key or
     // pointer movement, fades fadeAfter ms later, and is never on screen longer than welcomeMax.
@@ -611,6 +620,7 @@ QtObject {
         }
         if (ev.type === "wheel") { _takeWheel(ev); return }
         if (ev.type === "ai") { aiRows = ev.rows && typeof ev.rows === "object" ? Array.from(ev.rows) : []; return }
+        if (ev.type === "model") { _takeModel(ev); return }
         if (ev.type === "memory") { _memoryAnswer(ev); return }
         if (ev.type === "found") { _takeFound(ev); return }
         // A card for the bar (as the event below, from agentd itself), a draft that changed, an answer to a press.
@@ -1198,6 +1208,7 @@ QtObject {
         personaAsk = null
         recoveryKey = null   // its buttons reach nobody; agentd sends it again when we are back
         aiOpen = false   // its switches reach nobody now
+        _forModel = false
         found = null; _foundOwed = false; _gone = []   // its chips reach nobody; its turn numbers may start over
         if (card && card.partial) card = null   // a half-drawn picture will not be finished
         if (_waiting && _waiting.partial) _waiting = null
@@ -1265,6 +1276,7 @@ QtObject {
     function toggleAi() {
         if (aiOpen) { closeAi(); return }
         if (stoppable || _offline()) return   // (while a turn runs the stone is Stop)
+        _forModel = false
         aiOpen = true
         _dropHoldingUntil = 0
         // Not over a reply or a ticket the person is writing in: the AI card alone then.
@@ -1279,6 +1291,35 @@ QtObject {
         else if (aiOpen && _holdingComing) _dropHoldingUntil = _now() + askGrace
         _holdingComing = false
         aiOpen = false
+        _forModel = false
+    }
+
+    // The chip beside the clock: the AI card for the model and effort, whether or not a turn runs. Again, it goes.
+    function toggleModel() {
+        if (aiOpen) { closeAi(); return }
+        openModel()
+    }
+
+    function openModel() {
+        if (_offline()) return
+        _forModel = true
+        aiOpen = true
+        outgoing({ type: "ai", op: "get" })
+    }
+
+    // A model or an effort pressed on the card. What is chosen already has nothing to press; the card follows when
+    // agentd says what is chosen now.
+    function choose(key, id) {
+        if (_offline() || modelInfo[key] === id) return
+        const msg = { type: "model", op: "set" }
+        msg[key] = id
+        outgoing(msg)
+    }
+
+    function _takeModel(ev) {
+        modelInfo = ev
+        if (ev.reply === true && ev.ok === false && ev.text) { flash = String(ev.text); flashAt = _now(); flashFor = 3500 }
+        if (ev.open === true) { openModel(); modelRequested() }
     }
 
     // A switch on the card: on lets the AI answer (resume), off rests it by hand (pause). The row follows

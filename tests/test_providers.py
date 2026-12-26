@@ -201,6 +201,16 @@ def test_shell_turns_stream_output_and_end_with_the_exit_code():
     assert end[1] == {"kind": "result", "ok": False, "text": "one\ntwo\n(exit 2)"}
 
 
+def test_claude_says_which_model_answers_when_the_asked_one_is_not_to_be_had():
+    line = {"type": "system", "subtype": "model_fallback", "original_model": "claude-fable-5-2",
+            "fallback_model": "claude-fable-5-1", "content": "Switched to Fable 5.1 because Fable 5.2 is not available"}
+    p = providers.Claude("x")
+    assert list(p.parse(json.dumps(line))) == [
+        {"kind": "meta", "model": "claude-fable-5-1",
+         "fallback": "Switched to Fable 5.1 because Fable 5.2 is not available"}]
+    assert list(p.parse(json.dumps({"type": "system", "subtype": "model_fallback"}))) == []
+
+
 def test_claude_says_where_each_model_message_starts():
     """The sentence before a step is that message's reason: the Narrator needs its boundaries."""
     p = providers.Claude("x")
@@ -224,7 +234,8 @@ def test_every_turn_says_where_the_kit_lives_and_how_to_import_it(tmp_path, monk
     assert "import Bombadil" in prompt and f"{share}/qml/Bombadil/" in prompt
     assert f"{share}/skills/bombadil-apps/SKILL.md" in prompt and "never search the disk" in prompt
     claude = providers.Claude("/usr/bin/bombadil-os-mcp").command(providers.Turn("hi", session_id="s"), tmp_path)
-    assert claude[claude.index("--append-system-prompt") + 1] == prompt        # resumed turns get it too
+    # Resumed turns get it too, with what is true of Claude alone ahead of the voice.
+    assert claude[claude.index("--append-system-prompt") + 1] == providers.system_prompt("claude", providers.CLAUDE_PROMPT)
     codex = providers.Codex("/usr/bin/bombadil-os-mcp").command(providers.Turn("hi", session_id="s"), tmp_path)
     # The same prompt, with what is true of Codex alone ahead of the voice.
     assert f"developer_instructions={json.dumps(providers.system_prompt('codex', providers.CODEX_PROMPT))}" in codex
@@ -315,7 +326,7 @@ def test_the_agent_is_told_which_commands_lock_and_sleep():
 def test_claude_is_asked_for_sonnet_unless_the_config_says_otherwise(home):
     from bombadil import config
     cmd = providers.get("claude", "/x", model=config.load().model_for("claude")).command(providers.Turn("hi"), Path("/tmp"))
-    assert cmd[cmd.index("--model") + 1] == "claude-sonnet-5-5"
+    assert cmd[cmd.index("--model") + 1] == "sonnet" and "--effort" not in cmd
     # Codex has no default here, so it is not passed one.
     cmd = providers.get("codex", "/x", model=config.load().model_for("codex")).command(providers.Turn("hi"), Path("/tmp"))
     assert "--model" not in cmd

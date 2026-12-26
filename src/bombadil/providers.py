@@ -131,6 +131,12 @@ class Turn:
     cwd: Path = field(default_factory=Path.home)
 
 
+# Said to Claude only: Codex has no model or effort to pick here.
+CLAUDE_PROMPT = ("When the user asks in their own words for another model, or for you to think more or less, run "
+                 "`bombadil model <fable|opus|sonnet|haiku>` or `bombadil effort "
+                 "<low|medium|high|xhigh|max|default>` and say what it printed: it holds from their next message on.")
+
+
 class CannotStart(Exception):
     """A CLI's command cannot be built without giving it more than it may have. The message is for the person."""
 
@@ -160,6 +166,7 @@ class Provider:
     def __init__(self, mcp_command: str, model: str | None = None):
         self.mcp_command = mcp_command
         self.model = model
+        self.effort: str | None = None          # None: the model's own default
 
     @property
     def installed(self) -> bool:
@@ -362,13 +369,15 @@ class Claude(Provider):
                # Only Bombadil's own tools: the account's claude.ai connectors (Gmail, Drive) would
                # load too and end replies with notices to authorize them.
                "--strict-mcp-config",
-               "--append-system-prompt", system_prompt(self.name),
+               "--append-system-prompt", system_prompt(self.name, CLAUDE_PROMPT),
                # Claude Code's own ways to come back later end with the turn's process: a promise made with one is lost.
                "--disallowedTools", ",".join(self.LATER_TOOLS),
                # ... and the CLI's own hidden notes are off: what is remembered about the user is one file they see.
                "--settings", json.dumps({**PROMISE_HOOK, "autoMemoryEnabled": False, "autoDreamEnabled": False})]
         if self.model:
             cmd += ["--model", self.model]
+        if self.effort:
+            cmd += ["--effort", self.effort]
         if turn.session_id:
             cmd += ["--resume", turn.session_id]
         return cmd
@@ -380,7 +389,12 @@ class Claude(Provider):
 
     def env(self):
         # The plan on the desk is Claude Code's own task list, which some models only get when asked.
-        return {"CLAUDE_CODE_ENABLE_TODO_TOOLS": "1", "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"}
+        env = {"CLAUDE_CODE_ENABLE_TODO_TOOLS": "1", "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"}
+        # The CLI lets this variable beat --effort: an effort the person picked here wins over one left in the
+        # environment. With none picked, the environment's stands.
+        if self.effort and "CLAUDE_CODE_EFFORT_LEVEL" in os.environ:
+            env["CLAUDE_CODE_EFFORT_LEVEL"] = self.effort
+        return env
 
     # Every `type` this parser reads or knowingly lets pass; any other is drift. The last two lines of the set are
     # let pass: the turn has nothing to do with them (docs/loop/ledger.md says when each one comes).
@@ -450,6 +464,12 @@ class Claude(Provider):
         elif t == "rate_limit_event":
             if isinstance(m.get("rate_limit_info"), dict):
                 yield {"kind": "meta", "rate_limit": m["rate_limit_info"]}
+        elif t == "system" and m.get("subtype") == "model_fallback":
+            # The model asked for is not to be had on this account and the CLI went on with another: the answer
+            # is that one's, and the person is told in the CLI's words.
+            if isinstance(m.get("fallback_model"), str) and m["fallback_model"]:
+                said = m.get("content") if isinstance(m.get("content"), str) else ""
+                yield {"kind": "meta", "model": m["fallback_model"], **({"fallback": said} if said else {})}
         elif t == "system" and m.get("subtype") == "api_retry":
             # The CLI retrying a busy API by itself ("api_retry" is not progress, see is_progress).
             if m.get("error_status") in (429, 529):
