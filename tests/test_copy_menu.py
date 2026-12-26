@@ -738,10 +738,12 @@ def test_the_bar_takes_the_right_click_anywhere_it_takes_presses(home):
 
 def test_the_desk_and_the_desktop_ask_the_bar_for_their_menu():
     rails, wallpaper, bar = code(SHELL / "DeskRails.qml"), code(SHELL / "Wallpaper.qml"), code(SHELL / "shell.qml")
-    for text in (rails, wallpaper):
+    panel, window = code(SHELL / "ReadingPanel.qml"), code(SHELL / "ReaderWindow.qml")
+    for text in (rails, wallpaper, panel):
         assert "acceptedButtons: Qt.RightButton" in text and "acceptedDevices: PointerDevice.TouchScreen" in text
         assert re.search(r"signal menuAsked\(", text)
-    assert bar.count("root.menuWanted(") == 2, "the rails and the wallpaper both go to the bar"
+    assert re.search(r"signal menuAsked\(", window) and "onMenuAsked:" in window
+    assert bar.count("root.menuWanted(") == 3, "the rails, the wallpaper and the reading panel all go to the bar"
     for action in ("paste", "browser", "files", "terminal", "screenshot"):
         assert f'action: "{action}"' in bar, action
 

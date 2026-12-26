@@ -179,7 +179,7 @@ async def test_a_refused_ask_rests_the_machine_and_waits_as_a_chip(home):
     assert not [m for m in msgs if m.get("kind") in ("error", "result")]
     end = next(m for m in msgs if _ended(m))
     assert end["requeued"] is True and end["changed"] is False and end["stopped"] is False
-    assert end["line"] == _line(until)
+    assert end["line"] == _line(until) and "on_panel" not in end      # it has no row on the panel yet
     assert [m for m in msgs if m.get("kind") == "queued" and m["turn"] == 1 and m["prompt"] == "make me a habit tracker"]
     setup = msgs[-1]
     assert setup["line"] == _line(until) and setup["tone"] == "step" and setup["actions"] == []

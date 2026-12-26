@@ -23,6 +23,13 @@ function overlaps(a, b) {
     return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
 }
 
+// The reading panel lies down the right of one screen, on a narrow one over the windows: no × shows through it.
+// `panel` is {screen, left} in that screen's own pixels, or null.
+function uncovered(list, panel) {
+    if (!panel) return list
+    return list.filter(function (t) { return t.monitor !== panel.screen || t.x + SIZE <= panel.left })
+}
+
 function rectOf(o) {
     return { x: o.at[0], y: o.at[1], w: o.size[0], h: o.size[1] }
 }

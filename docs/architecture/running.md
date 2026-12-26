@@ -134,6 +134,8 @@ where, as pure JavaScript with its own tests:
 - only windows with no close of their own and nothing of theirs in that corner: terminals and coding session viewers;
 - none on a window the drawer covers, under a fullscreen window, or where a window above takes the corner (pinned over
   floating over tiled, and between floating windows the one used last; a pinned window covers a drawer's corner too);
+- none where the [reading panel](reading-panel.md) lies: on a narrow screen it covers the windows, and an × of theirs
+  would show through it;
 - on the screen the window is on, from that screen's own corner.
 
 It follows windows the way the desk's cover does (`HyprCover.qml`): on Hyprland's events, and every 400 ms while any ×

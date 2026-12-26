@@ -43,7 +43,7 @@ SECTION = {"start": ["make-an-app", "picture", "esc", "timer", "machine", "bang"
            # (each on its line: a scanner for secrets takes a word that comes right after "passwords" for one)
            "work": ["change-app", "open-app",
                     "passwords",
-                     "whyhere", "draw", "tell-me-when", "browser", "today", "note"],
+                     "whyhere", "draw", "tell-me-when", "browser", "today", "note", "chat"],
            "code": ["toolchain", "tests", "code-picture"],
            "machine": ["disk", "pause", "desk", "keep", "why", "undo", "computer", "lock", "bluetooth", "model"]}
 SEED = [i for ids in SECTION.values() for i in ids]
@@ -630,7 +630,7 @@ def _ids(facts):
 
 
 def test_a_machine_with_nothing_backs_only_the_tips_that_need_nothing():
-    assert _ids(Facts()) == ["picture", "machine", "bang", "whyhere", "today", "note", "disk", "computer"]
+    assert _ids(Facts()) == ["picture", "machine", "bang", "whyhere", "today", "note", "chat", "disk", "computer"]
 
 
 def test_each_gate_brings_its_tips_and_only_those():
@@ -1140,7 +1140,8 @@ def test_the_list_holds_only_what_the_machine_can_back_with_what_the_app_draws_f
     t.ready()
     t.tried(["picture"])
     rows = t.listing()
-    assert [r["id"] for r in rows] == ["picture", "machine", "bang", "whyhere", "today", "note", "disk", "computer"]
+    assert [r["id"] for r in rows] == ["picture", "machine", "bang", "whyhere", "today", "note", "chat", "disk",
+                                       "computer"]
     assert rows[0] == {"id": "picture", "section": "start", "order": 2, "line": "Ask for a picture, not a paragraph.",
                        "words": "How am I connected?", "marks": [], "card": True, "tried": True, "new": False,
                        "captions": ["You ask", "It works", "You have it"],

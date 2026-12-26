@@ -253,6 +253,23 @@ def test_the_system_prompt_asks_for_reasons_plans_and_pictures():
     assert "show it as a picture (system_map for this machine, show_card otherwise), then say one line" in prompt
 
 
+def test_the_system_prompt_keeps_work_reports_short_and_lets_an_asked_for_answer_be_read():
+    prompt = providers.system_prompt()
+    assert "one or two plain sentences saying what you did, no markdown, no lists" in prompt
+    assert "When they ask for something to read" in prompt and "give it in full, whatever voice is set" in prompt
+    assert "never images or HTML" in prompt          # what the panel's reader draws (bombadil/blocks.py)
+
+
+def test_a_command_says_when_its_tail_is_not_all_it_printed():
+    for lines, cut in ((200, False), (201, True)):
+        p = providers.Shell()
+        for i in range(lines):
+            list(p.parse(f"line {i}\n" if i % 2 else "\n"))       # blank lines are of what it printed too
+        p.returncode = 0
+        [result] = [e for e in p.finish() if e["kind"] == "tool_result"]
+        assert result.get("cut", False) is cut
+
+
 def test_only_the_clis_own_retry_notices_are_not_progress():
     p = providers.Claude("x")
     delta = json.dumps({"type": "stream_event", "event": {"type": "content_block_delta",
@@ -542,7 +559,7 @@ def test_the_prompt_says_how_mail_works_and_that_the_agent_cannot_send():
     assert "open the Mail window only with mail_show, not open_app" in prompt   # a window it starts cannot send
     assert "mail_send" not in prompt and "send_mail" not in prompt
     # It is one paragraph's worth: what was there before is all still there.
-    assert "never `pacman -Sy` alone" in prompt and "at most four lines above the bar" in prompt
+    assert "never `pacman -Sy` alone" in prompt and "above the bar the first lines of your final reply" in prompt
 
 
 def _metas(events):

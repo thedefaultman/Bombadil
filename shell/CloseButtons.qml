@@ -15,6 +15,7 @@ import "CloseTargets.js" as Targets
 Scope {
     id: root
     property bool connected: false       // agentd's socket is up
+    property var panel: null             // where the reading panel lies: {screen, left}, or null
     property bool live: !!Quickshell.env("HYPRLAND_INSTANCE_SIGNATURE")
     property var spots: ({})             // address -> Targets.targets' entry
     property var addresses: []           // which windows have one, in the order found (its surfaces)
@@ -42,7 +43,7 @@ Scope {
 
     // (Also the way a test hands in what Hyprland would have said.)
     function take(list) {
-        const shown = Targets.offered(list, connected)
+        const shown = Targets.uncovered(Targets.offered(list, connected), panel)
         const by = {}
         for (const t of shown) by[t.address] = t
         spots = by
@@ -51,6 +52,7 @@ Scope {
     }
 
     onConnectedChanged: refresh()
+    onPanelChanged: refresh()
 
     function press(address) {
         const spot = spots[address]

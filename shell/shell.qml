@@ -170,12 +170,22 @@ ShellRoot {
         return Quickshell.screens.length > 0 ? Quickshell.screens[0].name : ""
     }
     // The desk screen's size, in the pixels windows and cards are laid out in.
+    function fullscreenOn(name) {
+        for (const m of Hyprland.monitors.values)
+            if (m.name === name) return !!(m.activeWorkspace && m.activeWorkspace.hasFullscreen)
+        return false
+    }
     readonly property var deskScreenObject: {
         for (const s of Quickshell.screens) if (s.name === root.deskScreen) return s
         return Quickshell.screens.length > 0 ? Quickshell.screens[0] : null
     }
     Binding { target: deskState; property: "screenWidth"; value: root.deskScreenObject ? root.deskScreenObject.width : 1920 }
     Binding { target: deskState; property: "screenHeight"; value: root.deskScreenObject ? root.deskScreenObject.height : 1080 }
+    Binding {
+        target: deskState; property: "panelTaken"
+        value: conversation.open && conversation.screen === root.deskScreen && !conversation.narrow(deskState.screenWidth)
+               ? conversation.widthFor(deskState.screenWidth) : 0
+    }
     // The rails stop where the bar's zone starts, and that zone grows with the rows of chips above the pill.
     readonly property int deskZone: {
         for (const w of bars.instances) if (w.onDesk) return w.exclusiveZone
@@ -188,6 +198,8 @@ ShellRoot {
     CloseButtons {
         id: closeButtons
         connected: root.connected
+        panel: reader.item && reader.item.screen
+               ? { screen: reader.item.screen.name, left: reader.item.screen.width - reader.item.across } : null
         onOutgoing: msg => root.write(msg)
     }
     // Stand-in windows for the × in a session without Hyprland (the headless test): {"spots": [...]}, as
@@ -277,6 +289,31 @@ ShellRoot {
         }
     }
 
+    // The reading panel: past asks and whole answers, down the right of one screen (docs/architecture/reading-panel.md).
+    // It is only there while it is open, and loads on its own, so a panel that will not draw costs the panel and never
+    // the bar.
+    ConversationState {
+        id: conversation
+        onOutgoing: msg => root.write(msg)
+        onAsked: op => op === "close" ? conversation.close() : conversation.show(root.focusedScreenName(), null, false)
+        onReplyWanted: root.takeKeyboard()
+    }
+    Loader {
+        id: reader
+        active: conversation.open
+        Component.onCompleted: setSource("ReaderWindow.qml", { conv: conversation })
+    }
+    Binding { target: pillState; property: "readerHere"; value: reader.status !== Loader.Error }
+    Connections {
+        target: reader.item
+        ignoreUnknownSignals: true
+        function onMenuAsked(rows, x, y) { if (reader.item.screen) root.menuWanted(reader.item.screen.name, rows, x, y) }
+    }
+    Connections {
+        target: pillState
+        function onReadWanted(turn, steps) { conversation.show(root.focusedScreenName(), turn, steps) }
+    }
+
     // agentd may start after the shell or restart under it. A Quickshell Socket that failed
     // to connect does not retry, so each attempt is a fresh Socket.
     property var agentd: null
@@ -292,7 +329,7 @@ ShellRoot {
                 root.connected = connected
                 deskState.connected = connected
                 if (connected) pillState.connected = true
-                else { pillState.lost(); deskState.lost(); devState.lost() }
+                else { pillState.lost(); deskState.lost(); devState.lost(); conversation.lost() }
             }
         }
     }
@@ -325,6 +362,7 @@ ShellRoot {
         deskState.handle(ev)
         if (notifications.item) notifications.item.handle(ev)
         devState.handle(ev)   // only its own "dev" messages
+        conversation.handle(ev)
         closeButtons.handle(ev)   // only its own "close_window" answers
     }
 
@@ -459,9 +497,26 @@ ShellRoot {
                 loopState.closeCard()
                 if (held) root.release()
             }
+            // The width the reading panel takes from this bar. Where the compositor has already narrowed the bar for
+            // the panel's zone this is nothing; where it has not, what the bar draws keeps left of the panel.
+            // (A full-screen window covers the panel: nothing is kept clear for what cannot be seen.)
+            readonly property real panelTaken: conversation.open && conversation.screen === modelData.name
+                    && !conversation.narrow(modelData.width) && win.width >= modelData.width - 1
+                    && !root.fullscreenOn(modelData.name)
+                    ? conversation.widthFor(modelData.width) : 0
             readonly property real pillMax: onDesk ? deskState.pillWidth : Kit.Theme.pillMaxWidth
             // A picture beside a window is wider than the pill (see DeskState.pictureTarget).
             readonly property real pictureMax: onDesk ? deskState.pictureWidth : Kit.Theme.pillMaxWidth
+            // On a narrow screen the panel covers the windows, and what rises above the pill would cover its foot: the
+            // panel stops above it (never giving up more than half the screen).
+            Binding {
+                target: conversation; property: "footRoom"
+                when: conversation.open && conversation.screen === win.modelData.name
+                value: conversation.narrow(win.modelData.width)
+                       ? Math.round(Math.max(0, Math.min(column.implicitHeight + 12 - win.exclusiveZone,
+                                                         win.modelData.height / 2)))
+                       : 0
+            }
             anchors { left: true; right: true; bottom: true }
             // The layer holds the column, the chip (when it sits above the pill), the open card, and the room a
             // hover may take, so that showing something on hover never resizes it (BarHeight.qml): a session's
@@ -749,7 +804,8 @@ ShellRoot {
 
             ColumnLayout {
                 id: column
-                anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 12 }
+                anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 12
+                          rightMargin: 12 + win.panelTaken }
                 spacing: 8
 
                 // A picture the machine drew from itself, or the agent drew: above the line, over the
@@ -1020,6 +1076,36 @@ ShellRoot {
                             TapHandler { onTapped: pillState.stoppable ? pillState.stop() : pillState.toggleAi() }
                         }
 
+                        // Reply on the reading panel: what the words will answer, until Enter, a press here or Esc.
+                        Rectangle {
+                            objectName: "toTag"
+                            visible: conversation.replyTo !== null && !win.capsule
+                            Layout.maximumWidth: pillBox.width * 0.4
+                            implicitWidth: toRow.implicitWidth + 20
+                            implicitHeight: 28
+                            radius: 14
+                            color: Kit.Theme.raised
+                            border.width: 1
+                            border.color: Kit.Theme.borderActive
+                            RowLayout {
+                                id: toRow
+                                anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 10
+                                spacing: 6
+                                Text {
+                                    Layout.fillWidth: true
+                                    font.family: Kit.Theme.fontFamily
+                                    text: conversation.replyTo ? "to: " + conversation.replyTo.label : ""
+                                    color: Kit.Theme.fg
+                                    font.pixelSize: Kit.Theme.smallSize
+                                    elide: Text.ElideRight
+                                    textFormat: Text.PlainText
+                                }
+                                Text { font.family: Kit.Theme.fontFamily; text: "×"; color: Kit.Theme.muted; font.pixelSize: Kit.Theme.smallSize }
+                            }
+                            HoverHandler { cursorShape: Qt.PointingHandCursor }
+                            TapHandler { onTapped: conversation.clearReply() }
+                        }
+
                         Item {
                             visible: !win.capsule     // a full-screen window: the pill is the dot and the clock
                             Layout.fillWidth: true
@@ -1048,7 +1134,10 @@ ShellRoot {
                                 // The field takes the press itself, so the pill's own handler never sees it.
                                 TapHandler { onTapped: win.focusPill() }
                                 onAccepted: {
-                                    if (pillState.submit(text)) {
+                                    // (a launcher word and a "!command" go to no answer: "to: …" stays for the next)
+                                    const answering = pillState.exact(text) === "" && !text.trim().startsWith("!")
+                                    if (pillState.send(text, conversation.extra())) {
+                                        conversation.sent(answering)
                                         text = ""
                                         root.release()
                                     } else {
@@ -1086,7 +1175,8 @@ ShellRoot {
                                 }
                                 // Esc puts the Widgets card away first, whatever is running: it is the card on top, and
                                 // it can be open while a turn works (a launcher word does not wait for a turn), so the
-                                // first Esc closes it and a second one stops the turn. Then it stops a running turn or a
+                                // first Esc closes it and a second one stops the turn. A Reply's "to: …" and then the
+                                // reading panel go before anything is stopped. Then it stops a running turn or a
                                 // sign-in; otherwise it puts the AI card away, clears, then puts the line, the picture
                                 // and the drawer away. Closing a card gives the keyboard back.
                                 Keys.onEscapePressed: {
@@ -1097,6 +1187,9 @@ ShellRoot {
                                     // So does the card opened for the model: it can be up while a turn works, and Esc
                                     // must not stop the turn to put it away.
                                     else if (pillState.modelCardUp) { pillState.closeAi(); root.release() }
+                                    // "to: …" goes, then the reading panel: it closes before anything is stopped.
+                                    else if (conversation.replyTo !== null) conversation.clearReply()
+                                    else if (conversation.open) { conversation.close(); root.release() }
                                     else if (pillState.stoppable) pillState.stop()
                                     else if (pillState.aiOpen) { pillState.closeAi(); root.release() }
                                     else if (text !== "") text = ""
@@ -1170,7 +1263,7 @@ ShellRoot {
                 pillRight: column.x + pillBox.x + pillBox.width
                 pillHeight: pillBox.height
                 columnHeight: column.height
-                windowWidth: win.width
+                windowWidth: win.width - win.panelTaken
                 quiet: win.capsule
                 // Past the desk's strips on this side of the pill, when there are any.
                 taken: stripsRight.shown ? stripsRight.width + 12 : 0

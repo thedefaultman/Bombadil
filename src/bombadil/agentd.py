@@ -115,6 +115,12 @@ Client -> daemon:  {"type": "prompt", "text": "..."}   a turn, or a launcher wor
                    {"type": "notice_action", "id": n, "action": "open"}  a chip on a notice
                    {"type": "notice_dismiss", "id": n}  put a notice away
                    {"type": "status"}
+                   {"type": "conversation", "before"?: id}  a page of asks and whole answers for the reading panel,
+                                                        newest last; "before" is the oldest one already there
+                   {"type": "conversation_steps", "id": id}  what one of those turns ran
+                   {"type": "conversation_copy", "id": id, "block"?: n, "step"?: n}
+                                                        a Copy button on the panel, from the person only
+                   (a "prompt" may carry "about": id, the answer on the panel that it replies to)
                    {"type": "dev", "action": "next"|"open"|"end"|"why", "key": "..."}
                                                         coding sessions: Tab's walk, a dot's click
                    {"type": "dev-signal", ...}          a coding tool's hook (bombadil-signal)
@@ -199,6 +205,14 @@ Daemon -> clients: {"type": "event", "kind": "turn_start"|"snapshot"|"status"|"t
                                                         changes, to every client and to one that joins
                    {"type": "notice_end", "id": n}      it is gone (handled, dismissed, or out of time)
                    {"type": "pong", "t": seconds, "pid": n}
+                   {"type": "conversation", "before": "", "entries": [{"id", "t", "ask", "app", "blocks",
+                    "note", "failed", "model", "seconds", "fresh", "steps"}], "more": bool, "fresh_now": bool}
+                                                        conversation.py and blocks.py say what these hold
+                   {"type": "conversation_steps", "id", "steps": [{"words", "command", "risk", "why", "after",
+                    "output", "outcome"}], "read": [...], "irreversible": bool, "missing": bool}
+                   {"type": "conversation_copied", "id", "block", "step", "ok": bool}
+                   {"type": "conversation_changed", "turn": n, "id": id}   a turn's row is written
+                   {"type": "reader", "op": "open"|"close"}   the words "chat" and "close chat"
 
 "status" events are the live line above the pill: {"text": "Installing ffmpeg", "risk": null |
 "system" | "irreversible", "command": "sudo pacman -S ffmpeg" | null, "source": "step" | "agent"}.
@@ -217,7 +231,8 @@ turn_start carries "asked_by": "builder" (or another helper's name) when the tur
 session, else null.
 turn_end carries how the turn ended: {"seconds", "summary": "Installed ffmpeg.", "changed",
 "irreversible", "stopped", "line": "Stopped while installing ffmpeg.", "read": [{"label", "kind",
-"outside"}]}; the same list goes into turns.jsonl.
+"outside"}]}; the same list goes into turns.jsonl. "on_panel": true when its row will be on the reading panel (not a
+routine's run, nor a turn that will run again); "closing" and "more" are what the line says of an answer with parts.
 
 "card" events carry a picture for the bar: {"card": {"type": "diagram", "id", "shape", "title", "nodes",
 "links", "highlight", "say", "text", ...}}. One drawn from a request the user typed ("how am I connected")
@@ -359,9 +374,9 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 
-from . import (agenda, autopilot, browser, cards, config, dev, finder, greet, holding, homefix, homeundo, hypr,
-               launcher, models, narrate, notes, notifications, outbox, paths, persona, procs, providers,
-               recovery_card, rest, routines, running, signin, snapshots, sysmap, version, voice, watch)
+from . import (agenda, autopilot, browser, cards, config, conversation, dev, finder, greet, holding, homefix,
+               homeundo, hypr, launcher, models, narrate, notes, notifications, outbox, paths, persona, procs,
+               providers, recovery_card, rest, routines, running, signin, snapshots, sysmap, version, voice, watch)
 from . import updates
 from .autopilot import Autopilot
 from .awake import Awake, jobs_work, sessions_work
@@ -646,6 +661,7 @@ class AgentD:
         self._resume_notes: dict[int, list[str]] = {}   # waiting turn -> what its cut-off tries had done
         self._cut: list[str] = []
         self._ask_notes: dict[int, str] = {}        # waiting turn -> what whoever asked for it adds to its words
+        self._about: dict[int, str] = {}            # waiting turn -> the answer on the reading panel it replies to
         self._turn_asked_by: str | None = None
         self._rest_cur: rest.Rest | None = None     # why the provider rests, while access is "resting"
         self._found: dict[int, list[finder.Match]] = {}   # what the finder offered for a waiting ask, by turn
@@ -748,6 +764,7 @@ class AgentD:
         self._vitals_last: dict | None = None       # what the shell was last told
         self.desk.on_ask = self._desk_asked
         self.desk.on_widgets = self._widgets_asked
+        self.launcher.on_chat = self._chat_asked
         # Tips (docs/TIPS.md): what a new person can ask, and what this one has been taught. agentd is the
         # only writer of tips.json. The desk says whether Tips is put away and whether it is kept (a calm widget:
         # desk.py), and a change of either makes Tips look again (_desk_broadcast). BOMBADIL_TIPS=0 turns Tips off
@@ -1196,6 +1213,8 @@ class AgentD:
             self.next_id += 1
             if who:
                 self.asked_by[self.next_id] = who
+            elif isinstance(about := msg.get("about"), str) and about:
+                self._about[self.next_id] = about[:80]
             self._origins[self.next_id] = origin
             # The id lets a client (bombadil ask) follow its own turn among everyone's events.
             await self._send(writer, {"type": "queued", "turn": self.next_id})
@@ -1322,6 +1341,13 @@ class AgentD:
             self._background(self._notice_dismiss(msg.get("id"), writer))
         elif t == "status":
             await self._send(writer, self._status())
+        elif t == "conversation":
+            self._background(self._conversation(msg, writer))
+        elif t == "conversation_steps":
+            self._background(self._conversation_steps(msg, writer))
+        elif t == "conversation_copy":
+            if await self._persons(writer):
+                self._background(self._conversation_copy(msg, writer))
         elif t == "ping":
             await self._send(writer, {"type": "pong", "t": time.time(), "pid": os.getpid()})
         elif t == "hello":
@@ -1355,6 +1381,41 @@ class AgentD:
                 self._background(self.open_url(str(msg.get("url", "")), msg.get("signin")))
         else:
             self._loop_hook("message", msg, writer)   # the loop's own messages (noticed_do, ...)
+
+    # -- the reading panel (conversation.py reads the log; the bar draws it) --
+
+    async def _conversation(self, msg: dict, writer: asyncio.StreamWriter):
+        before = str(msg.get("before") or "")[:80]
+        page = await asyncio.to_thread(conversation.page, before)
+        session = page.pop("session")
+        # The last answer is in a conversation the AI is no longer in (a restart, a new login, another AI): the
+        # panel says so under it, before the person asks for "that" again.
+        page["fresh_now"] = not before and bool(session) and session != self.session_id
+        await self._send(writer, {"type": "conversation", "before": before, **page})
+
+    async def _conversation_steps(self, msg: dict, writer: asyncio.StreamWriter):
+        entry = str(msg.get("id") or "")[:80]
+        found = await asyncio.to_thread(conversation.steps, entry)
+        await self._send(writer, {"type": "conversation_steps", "id": entry, **found})
+
+    async def _conversation_copy(self, msg: dict, writer: asyncio.StreamWriter):
+        """A Copy button on the panel: the whole answer, one code block of it or one step's command, read from the log
+        so that what is copied is all of it, however long."""
+        entry = str(msg.get("id") or "")[:80]
+        block, step = msg.get("block"), msg.get("step")
+        ok = False
+        if all(v is None or (isinstance(v, int) and not isinstance(v, bool)) for v in (block, step)):
+            text = await asyncio.to_thread(conversation.copy_text, entry, block, step)
+            ok = bool(text) and await asyncio.to_thread(notifications.copy_text, text, conversation.REPLY_CHARS)
+        await self._send(writer, {"type": "conversation_copied", "id": entry, "block": block, "step": step, "ok": ok})
+
+    def _chat_asked(self, op: str):
+        """Launcher.on_chat, from a worker thread: "chat" and "close chat". The bar on the focused screen opens it."""
+        try:
+            if self._loop is not None:
+                self._loop.call_soon_threadsafe(self._enqueue_all, {"type": "reader", "op": op})
+        except RuntimeError:
+            pass   # the loop is closed: agentd is stopping
 
     async def _step_line(self, text: str):
         """A live step line about the turn itself (the CLI is up, quiet, back), with what the turn
@@ -4912,6 +4973,7 @@ class AgentD:
         self._origins = {i: who for i, who in self._origins.items() if i > self.current or i in waiting}
         self._mends = {i: name for i, name in self._mends.items() if i >= self.current or i in waiting}
         self._ask_notes = {i: note for i, note in self._ask_notes.items() if i >= self.current or i in waiting}
+        self._about = {i: entry for i, entry in self._about.items() if i >= self.current or i in waiting}
         self._facts = _Facts(log.stem, self.current, started,
                              routines.WHO if routine is not None else "session" if asked_by else origin, asked_by)
         # Something true on screen before snapper, which can take a second.
@@ -4979,11 +5041,15 @@ class AgentD:
             await self._drop_after(self.current)
             await self._home_after()
             await self.event("turn_end", seconds=round(time.time() - started, 1), summary="", changed=False,
-                             irreversible=False, stopped=True, line=line, read=narrator.read_list())
+                             irreversible=False, stopped=True, line=line, read=narrator.read_list(),
+                             **({"on_panel": True} if routine is None else {}))
             self._outcome = (None, "", str(log))
             self._log(prompt, {"text": "", "ok": None}, snap, [], True, "", narrator.read_list(), n=n,
                       started=started, files=files)
             self._poke(kind="turn_end", n=n)
+            if routine is None:
+                await self.broadcast({"type": "conversation_changed", "turn": self.current,
+                                      "id": self._facts.id if self._facts is not None else ""})
             return
         # (A switch of AI cleared the conversation, and what it had read from outside, for the new one. This turn
         # still resumes its own, so what that one had read still counts for it.)
@@ -5002,6 +5068,15 @@ class AgentD:
         else:
             if self.current in self._ask_notes:
                 turn.prompt = f"[{self._ask_notes[self.current]}]\n\n{prompt}"
+            if routine is None and self.current in self._about:
+                # A Reply on the reading panel: which answer it means, quoted when this conversation has not got it.
+                told, quoted = await asyncio.to_thread(conversation.about, self._about[self.current],
+                                                       turn.session_id)
+                if told:
+                    turn.prompt = f"[{told}]\n\n{turn.prompt}"
+                if quoted:
+                    # Words this conversation has not read, which may hold a page's or a mail's: as read from outside.
+                    self._glimpse = self._glimpse or "an earlier answer"
             if routine is not None:
                 turn.prompt = routines.told(routine, time.time(), self._is_away())
             elif self.notes:
@@ -5244,6 +5319,13 @@ class AgentD:
                     print(f"agentd: autopilot: {e}", file=sys.stderr)
             await self._clear_streams()
             ends = {**ends, **await self._memory_over(n, shell, self._alone(self.current))}
+            if (result["ok"] is True and not stopped and not shell and routine is None
+                    and "requeued" not in ends and "closing" not in ends):
+                # The line says the answer's first words without its marks, and offers the rest on the panel.
+                ends = {**ends, **conversation.line_for(result["text"])}
+            if routine is None and "requeued" not in ends and not rerun:
+                # Its row will be on the reading panel: Read and Details on the line may open it there.
+                ends = {**ends, "on_panel": True}
             await self.event("turn_end", seconds=round(time.time() - started, 1), summary=summary,
                              changed=bool(narrator.done), irreversible=narrator.irreversible,
                              stopped=stopped, line=line, read=narrator.read_list(), logged=logged, **ends)
@@ -5252,6 +5334,10 @@ class AgentD:
                       requeued="requeued" in ends or rerun)
             self._poke(kind="turn_end", n=n)   # after the row: the brain reads it from the log
             self._closed_turn = self.current
+            if routine is None:
+                # After the row, so that a panel that asks now finds it.
+                await self.broadcast({"type": "conversation_changed", "turn": self.current,
+                                      "id": self._facts.id if self._facts is not None else ""})
             if "requeued" not in ends:
                 self._background(self._receipt(self.current, narrator, before, self._befores, ai.name))
 
@@ -5413,7 +5499,10 @@ class AgentD:
         elif kind == "error":
             reported_error = True
         if kind == "tool_result" and len(ev.get("output") or "") > MAX_OUTPUT:
-            ev = {**ev, "output": ev["output"][:MAX_OUTPUT] + "\n[... cut]"}
+            if ev.get("id") == "shell":      # a command of theirs: how it ended matters most
+                ev = {**ev, "output": "[... cut]\n" + ev["output"][-MAX_OUTPUT:], "cut": True}
+            else:
+                ev = {**ev, "output": ev["output"][:MAX_OUTPUT] + "\n[... cut]"}
         if kind in ("tool", "file_change") and self.narrator is not None:
             # The step's reason and what it followed, for Details, next to the step they explain.
             ev = {**ev, **self.narrator.last_notes}

@@ -146,15 +146,25 @@ def test_without_agentd_no_terminal_has_one(targets):
         assert addresses(json.loads(value.toString())) == expected
 
 
+def test_none_shows_through_the_reading_panel(targets):
+    spots = [{"address": "0x1", "monitor": "DP-1", "x": 100}, {"address": "0x2", "monitor": "DP-1", "x": 700},
+             {"address": "0x3", "monitor": "HDMI-1", "x": 700}]
+    for panel, expected in ((None, ["0x1", "0x2", "0x3"]), ({"screen": "DP-1", "left": 480}, ["0x1", "0x3"])):
+        value = targets.engine.evaluate(f"JSON.stringify(uncovered({json.dumps(spots)}, {json.dumps(panel)}))")
+        assert not value.isError(), value.toString()
+        assert addresses(json.loads(value.toString())) == expected
+
+
 def test_the_bar_has_the_buttons_and_gives_them_the_answers():
     shell = (SHELL / "shell.qml").read_text()
     assert "CloseButtons {" in shell and "onOutgoing: msg => root.write(msg)" in shell
     assert "closeButtons.handle(ev)" in shell
+    assert "panel: reader.item" in shell
     buttons = (SHELL / "CloseButtons.qml").read_text()
     # A bare address would be ignored by Hyprland, which would then close the focused window.
     assert "hl.dsp.window.close({ window = \"address:' + address + '\" })" in buttons
     assert '"close_window"' in buttons
     # The rules tested above are the ones the bar uses.
-    assert "Targets.offered(list, connected)" in buttons and "Targets.meant(spot, now, lastTap" in buttons
+    assert "Targets.offered(list, connected)" in buttons and "Targets.uncovered(" in buttons and "Targets.meant(spot, now, lastTap" in buttons
     # A window Hyprland closed stays off the list, whatever Quickshell's still says of it.
     assert 'event.name === "closewindow"' in buttons and "!gone[c.address]" in buttons

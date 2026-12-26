@@ -62,6 +62,9 @@ Rectangle {
     readonly property int seconds: pill.mode === "working" ? Math.max(0, Math.floor((now - pill.startedAt) / 1000)) : 0
     readonly property bool hovered: hover.hovered
     readonly property bool narrow: width < 520
+    // A finished answer with more to it than these lines, not yet read on the panel.
+    readonly property bool readable: pill.readerHere && pill.onPanel && !pill.fullscreen && pill.mode === "closing"
+                                     && pill.source === "agent" && !pill.opened && (pill.more || lineText.truncated)
     // The most a running turn's line stands, the reason over it included: the bar keeps this much room while a
     // turn runs, so that the window stays one height as steps come and go.
     readonly property real tallest: 20 + Math.ceil(lineMetrics.height) + 2 * Math.ceil(smallMetrics.lineSpacing)
@@ -165,6 +168,7 @@ Rectangle {
             // the next prompt (a turn that changed something, with Undo) gives way when a notice waits:
             // that is the one place the news and the warnings can be seen, and typing "undo" still works.
             const done = bar.pill.mode === "closing" || bar.pill.mode === "local" || bar.pill.mode === "resting"
+            // (An answer with more to read, and Read beside it, stays until it is read or the next ask.)
             // A line that waits for its answer ("Looking for updates") holds nothing back for longer than 15 s.
             const waiting = bar.pill.notices.length > 0
                           || (!bar.pill.ready && !bar.pill.resting && bar.pill.setupLine !== "")
@@ -174,7 +178,7 @@ Rectangle {
             const read = away && bar._wasAway
                        && bar.now - bar.pill.lineAt > (waiting ? Math.min(bar.pill.fadeAfter, 15000) : bar.pill.fadeAfter)
             bar._wasAway = away
-            if (done && read && (!bar.pill.sticky || bar.pill.notices.length > 0)) {
+            if (done && read && ((!bar.pill.sticky && !bar.readable) || bar.pill.notices.length > 0)) {
                 if (bar.pill.pictureStays) bar.pill.lineRead = true
                 else bar.pill.fade()
             }
@@ -187,7 +191,10 @@ Rectangle {
     // "…" before it, as many words as fit.
     FontMetrics { id: lineMetrics; font: lineText.font }
     function newest(full, room) {
-        const text = String(full).replace(/\s+/g, " ").trim()
+        // (The words only: the marks an answer is written with would take the room.)
+        // (Bold only where both stars are there and neither touches a path: "src/**/*.ts" stays as it is.)
+        const text = String(full).replace(/(^|[\s(\["'])\*\*(?![\s\/.])([^*\n]*?[^\s*\/~\\])\*\*/g, "$1$2")
+                                 .replace(/`+|^#{1,6} +/gm, "").replace(/\s+/g, " ").trim()
         if (room <= 0 || lineMetrics.advanceWidth(text) <= room) return text
         const words = text.slice(-400).split(" ")
         let out = ""
@@ -211,9 +218,9 @@ Rectangle {
         if (keyed) bar.pill.noticeKeys = false
     }
     TapHandler {
-        // A finished turn opens its details; anything else just stays while you read it.
+        // A finished turn opens its details, or its answer when there is more of it; anything else stays.
         enabled: bar.pill.mode === "closing" && bar.notice === null && !bar.levelTop
-        onTapped: bar.pill.details()
+        onTapped: bar.readable ? bar.pill.read(false) : bar.pill.details()
     }
 
     // The level: its word, a bar and the percentage. The bar is grey while the sound is off.
@@ -403,7 +410,8 @@ Rectangle {
             // Over a running turn, the Undo of the note that was just taken.
             readonly property bool flashed: bar.pill.mode === "working" && bar.pill.flashUndo !== null
             visible: bar.notice === null
-                     && ((bar.pill.mode === "closing" && (buttons || keptChips.count > 0 || bar.pill.offers.length > 0))
+                     && ((bar.pill.mode === "closing"
+                          && (buttons || keptChips.count > 0 || bar.pill.offers.length > 0 || bar.readable))
                          || (bar.pill.mode === "local" && (bar.pill.undoMsg !== null || bar.pill.canRedo)) || flashed)
             columns: apart ? 1 : 2
             columnSpacing: 8
@@ -435,6 +443,13 @@ Rectangle {
                     font.pixelSize: Kit.Theme.captionSize
                 }
                 Item { Layout.fillWidth: true }
+                LineButton {
+                    objectName: "readButton"
+                    visible: bar.readable
+                    label: "Read"
+                    primary: bar.pill.offers.length === 0
+                    onClicked: bar.pill.read(false)
+                }
                 Repeater {
                     model: bar.pill.mode === "closing" ? bar.pill.offers : []
                     LineButton {
