@@ -2170,7 +2170,8 @@ class Launcher:
 
     def _install(self, _a: Action) -> tuple[bool, str]:
         """On the USB stick: the installer, in the terminal drawer, asking its own questions. One at a time: a
-        second one would work on the same disk, so the word brings back the one that runs."""
+        second one would work on the same disk, so the word brings back the one that runs. That one may have no
+        window any more (it was closed): `sudo bombadil-install` shows it again from its own session."""
         if not _live():
             return False, "Bombadil is already installed on this computer."
         table = procs.all_procs()
@@ -2182,10 +2183,12 @@ class Launcher:
                 except (OSError, RuntimeError, ValueError):
                     return False, "The installer is already running, and I could not bring it up."
             return True, "The installer is already open."
-        if procs.system_installers(table):
+        running = {p.pid for p in procs.system_installers(table)}
+        closed = procs.in_install_session(running, table)
+        if running and not closed:
             return False, "An install is already running, so I have not started another."
         self.details(list(INSTALL_ARGV))
-        return True, "Opened the installer."
+        return True, "Opened the running installer again." if closed else "Opened the installer."
 
     def _remote(self, _a: Action) -> tuple[bool, str]:
         """Remote control: a Claude Code session on this computer that claude.ai/code steers (bombadil remote)."""

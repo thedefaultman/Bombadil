@@ -438,3 +438,16 @@ def test_an_installer_that_has_not_written_yet_is_stopped_like_anything_else(tmp
     finally:
         for pid in _pids_running(str(tmp_path)):
             os.kill(pid, signal.SIGKILL)
+
+
+def test_an_installer_in_its_own_session_is_told_apart_from_one_run_elsewhere():
+    table = {
+        700: procs.Proc(700, 1, 0, 1, "tmux: server", "tmux\0-u\0-L\0installer\0new-session"),
+        701: procs.Proc(701, 700, 0, 2, "bash", "bash\0/usr/bin/bombadil-install"),
+        800: procs.Proc(800, 1, 0, 3, "bash", "bash\0/usr/bin/bombadil-install"),
+        900: procs.Proc(900, 1, 0, 4, "tmux: server", "tmux\0-L\0remote\0new-session"),
+        901: procs.Proc(901, 900, 0, 5, "bash", "bash\0/usr/bin/bombadil-install"),
+    }
+    assert procs.in_install_session({701}, table) and procs.in_install_session({800, 701}, table)
+    assert not procs.in_install_session({800}, table) and not procs.in_install_session({901}, table)
+    assert not procs.in_install_session(set(), table) and not procs.in_install_session({999}, table)

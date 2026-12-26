@@ -483,6 +483,15 @@ def test_the_word_install_brings_back_the_installer_and_never_starts_two(home, m
     assert h.calls == [("dispatch", 'hl.dsp.focus({ window = "pid:4000" })')] and spawned == [] and ran == []
 
 
+def test_the_word_install_shows_an_installer_again_after_its_window_was_closed(home, monkeypatch, tmp_path):
+    monkeypatch.setattr(launcher, "_live", lambda: True)
+    lx, spawned, ran = _drawer(monkeypatch, MappingHypr(after=0))
+    server = (700, 1, ["tmux", "-u", "-L", "installer", "new-session", "-A", "-s", "install"])
+    _drawers_running(tmp_path, monkeypatch, server, (701, 700, ["bash", "/usr/bin/bombadil-install"]))
+    assert lx.run(launcher.Action("install")) == (True, "Opened the running installer again.")
+    assert spawned[-1][-2:] == ["sudo", "bombadil-install"] and ran == []    # which attaches to it
+
+
 def test_the_word_install_starts_nothing_while_an_install_runs_elsewhere(home, monkeypatch, tmp_path):
     monkeypatch.setattr(launcher, "_live", lambda: True)
     lx, spawned, ran = _drawer(monkeypatch, DetailsUp())

@@ -42,6 +42,8 @@ PACMAN_LOG = Path("/var/log/pacman.log")
 INSTALLERS = frozenset({"pacman", "pacstrap", "bombadil-install"})
 # The reason bombadil-install gives systemd-inhibit while it writes to the disk (`stay_awake`).
 INSTALL_REASON = "Bombadil is being installed"
+# The socket of the tmux session bombadil-install moves into when a person starts it (`held_session`).
+INSTALL_SESSION = "installer"
 
 
 @dataclass
@@ -162,6 +164,21 @@ def _runs_bombadil_install(p: Proc) -> bool:
 def system_installers(table: dict[int, Proc]) -> list[Proc]:
     """The processes that are bombadil-install: the script, the sudo above it and the shells it starts of itself."""
     return [p for p in table.values() if _runs_bombadil_install(p)]
+
+
+def in_install_session(pids, table: dict[int, Proc]) -> bool:
+    """Is one of these inside bombadil-install's own tmux session? Closing its window leaves it running there, and
+    `sudo bombadil-install` brings it back."""
+    for pid in pids:
+        seen = set()
+        while pid in table and pid not in seen:
+            seen.add(pid)
+            argv = table[pid].cmdline.split("\0")
+            if os.path.basename(argv[0]) == "tmux" and any(
+                    argv[i:i + 2] == ["-L", INSTALL_SESSION] for i in range(len(argv))):
+                return True
+            pid = table[pid].ppid
+    return False
 
 
 def installer_is_writing(table: dict[int, Proc] | None = None) -> bool:

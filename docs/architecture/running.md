@@ -23,7 +23,8 @@ A terminal with work in it does not close: the × grows into `Close htop?`, and 
 that comes with the first is not an answer, and neither is a tap on a × that slid into the place of the one just tapped.
 A window with an install under it (`pacman`, `pacstrap`, the installer) is not closed by the ×, the card or the words,
 because stopping an install halfway can leave the system unable to start. Super+Q and Alt+F4 are Hyprland's own and
-still close it.
+still close it. The installer on the USB stick does not mind: it runs in a session of its own
+([below](#an-install-is-never-cut-off-halfway)).
 
 Windows that draw their own close (Files, the browser) and the apps made on this machine (`Ctrl+W`, and their header's
 buttons sit in that corner) have no ×. The card below lists them all, and its `Close` asks `Close tabs?` of a browser
@@ -165,6 +166,30 @@ rest, and `sessions` still opens that list. An app of yours with one of these na
   in its top right 40 px.
 - A program that must never be stopped: `_protected` (with `_HELPERS` and `_INSTALLERS`).
 
+## An install is never cut off halfway
+
+A computer can be left unable to start by an install that stops partway: the installer may have erased the disk, and
+pacman may have replaced half of the system's files. So each way of ending one either waits, refuses or only hides.
+"Install" here means `pacman`, `pacstrap` or `bombadil-install`.
+
+| What ends things | What happens to an install |
+| --- | --- |
+| The × on a window, the words that close, a button on the `running` card | Refused for a window or program with an install under it (above). |
+| Stop (Esc, the Stop chip, `stop`) on a turn | pacman finishes its package, and a `bombadil-install` that is writing runs to its end, before the rest of the turn is stopped ([agentd](agentd.md)). |
+| The × on a job on the desk, or Autopilot stopping a job | `<title> has an install running, so I have not stopped it: that would leave it half done.` (`Jobs.stop`) |
+| `end <name>` | The same for a coding session (`Dev.end`). |
+| Esc in the pill, or anything else that opens the details drawer, over the installer | The drawer is slid away over it and not closed: `The installer is still running. Type install to see it again.` |
+| `install` typed again | The installer's window is brought forward, or opened again when it was closed. Never a second install. |
+| Super+Q, Alt+F4, or a terminal that crashes, on the installer | Only the window goes: the run is in a `tmux` session of its own ([ISO and install](iso-and-install.md#the-run-outlives-its-window)). |
+| Ctrl+C, Ctrl+Z, Ctrl+\ in the installer | Nothing, from just after the confirmation. |
+| `restart`, `shut down`, `undo`, `redo` | While the installer writes: `Bombadil is still being installed. Try this when it has finished.` |
+| The lid, the power button, the sleep key, an idle hour, a restart another program asks for | Held off by `systemd-inhibit` while the installer writes. |
+
+The pieces: `procs.installer`, `procs.units_installing` and `procs.installer_is_writing` say what is an install and
+whether the disk is being written; `Stopper` in `procs.py` waits for one; `Launcher.close_details` and `_install` keep
+and bring back the installer's drawer; `bombadil-install` moves itself into its session (`held_session`) and turns off
+the interrupt keys (`hold_keys`). A new way of ending a program asks one of these before it acts.
+
 ## Known gaps
 
 - Not listed: programs started with `nohup` or `setsid` from a terminal that was closed, and system services the agent
@@ -173,9 +198,11 @@ rest, and `sessions` still opens that list. An app of yours with one of these na
 - While agentd is down, terminals have no × (the keys still work).
 - The × sits inside the window, so it covers its top-right 40 px for clicks.
 - A floating window that was raised without taking the focus may hide or show a × wrongly until the next event.
-- The details drawer's own close does not look for an install: Esc in the pill, or anything else that opens the drawer,
-  still ends the installer started with the word `install` on the USB stick.
-- The × on a job's desk card and `end <name>` stop a job or a session without looking for an install.
+- Super+Q and Alt+F4 still close a terminal that runs `pacman` by hand.
+- Stop does not know a `pacman` that installs into another disk (a `pacstrap` or an `arch-chroot` made by hand): it is
+  signalled like a download. `bombadil-install` is known and waited for.
+- `close <app>` and reloading an app end what the app runs, an install included. No app that ships runs one.
+- The installer does not look at the battery, so a laptop that runs out while it writes stops where it is.
 - A browser's own tab and window controls are Chromium's; the browser panel is put away with Super+B.
 
 ## How to try it
