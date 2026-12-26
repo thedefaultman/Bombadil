@@ -109,6 +109,11 @@ ShellRoot {
         }
     }
 
+    // A right-click on the desk or the wallpaper: its menu is drawn by the bar on that screen (PointerMenu.qml),
+    // so that it looks and works the same everywhere. `x` and `y` are the screen's.
+    signal menuWanted(string screen, var rows, real x, real y)
+    Copier { id: clipboard }
+
     // Super tapped, Alt+Space pressed: Hyprland tells the bar itself, with no `bombadil pill` and no
     // round trip through agentd in between (PillKeys.qml). Only on Hyprland, and only once.
     Loader {
@@ -119,8 +124,17 @@ ShellRoot {
     // "Starting" shows for the first seconds, until agentd answers; after that, no answer is "offline".
     Timer { interval: 15000; running: true; onTriggered: pillState.booting = false }
 
-    // The ground under everything: the wallpaper, on every screen.
-    Wallpaper { reducedMotion: Kit.Theme.reducedMotion }
+    // The ground under everything: the wallpaper, on every screen. A right-click on it is the desktop's menu.
+    Wallpaper {
+        reducedMotion: Kit.Theme.reducedMotion
+        onMenuAsked: (screen, x, y) => root.menuWanted(screen, [
+            { label: "Paste into the ask line", action: "paste", text: "" },
+            { label: "Browser", action: "browser", text: "" },
+            { label: "Files", action: "files", text: "" },
+            { label: "Terminal", action: "terminal", text: "" },
+            { label: "Take a screenshot", action: "screenshot", text: "" }
+        ], x, y)
+    }
 
     // The desk: cards on two rails under every window, strips beside the pill when they fold.
     DeskState {
@@ -166,6 +180,7 @@ ShellRoot {
             desk: deskState
             screen: modelData
             active: modelData.name === root.deskScreen
+            onMenuAsked: (rows, x, y) => root.menuWanted(modelData.name, rows, x, y)
         }
     }
     readonly property bool forTest: Quickshell.env("BOMBADIL_BAR_INJECT") === "1"
@@ -425,7 +440,7 @@ ShellRoot {
             readonly property real pictureMax: onDesk ? deskState.pictureWidth : Kit.Theme.pillMaxWidth
             anchors { left: true; right: true; bottom: true }
             // The layer also grows to hold the chip (when it sits above the pill) and the open card.
-            implicitHeight: Math.max(column.implicitHeight + 24, noticedChip.reach, noticedCard.reach)
+            implicitHeight: Math.max(column.implicitHeight + 24, noticedChip.reach, noticedCard.reach, pointerMenu.reach)
             color: "transparent"
             // Where the session chips sit against the pill, for the desktop test (`quickshell ipc call dev chips`).
             function chipsGeometry() {
@@ -452,6 +467,7 @@ ShellRoot {
                            + (sessionRow.visible ? sessionRow.implicitHeight + column.spacing : 0)
             // Clicks go through the transparent parts of the bar to the windows behind it.
             mask: Region {
+                Region { item: pointerMenu.visible ? pointerMenu : null }   // (a press beside the menu only puts it away)
                 Region { item: cardHost }
                 Region { item: statusLine }
                 // (a hidden item keeps its last place)
@@ -488,6 +504,7 @@ ShellRoot {
                     }
                 } else {
                     boxNext = false
+                    pointerMenu.close()
                     // The Noticed card a click kept up lasts while the pill has the keyboard.
                     if (root.hyprland) loopState.keyboardLost(modelData.name)
                 }
@@ -558,6 +575,65 @@ ShellRoot {
                     if (pillState.personaAsk !== null) return
                     input.forceActiveFocus()
                     if (win.summoned && root.cardKeys) root.release()
+                }
+            }
+
+            // ---- right-click and copy (PointerMenu.qml) ----
+            property bool menuHadKeys: false     // the pill was summoned before the menu was asked for
+            property Item menuFocus: null        // and this had the keyboard
+            function menuAt(x, y) {
+                let rows = Kit.Pointed.rows(win.contentItem, x, y)
+                // On the pill but beside its words: what its field offers (Paste).
+                if (rows.length === 0 && pillBox.contains(pillBox.mapFromItem(win.contentItem, x, y)))
+                    rows = Kit.Pointed.rows(input, 1, 1)
+                openMenu(rows, x, win.height - y)
+            }
+            // `left` from the window's left, `bottom` up from its bottom.
+            function openMenu(rows, left, bottom) {
+                if (rows.length === 0) {
+                    pointerMenu.close()
+                    return
+                }
+                if (!pointerMenu.open) {
+                    menuHadKeys = summoned
+                    menuFocus = summoned ? pointerMenu.Window.activeFocusItem : null
+                }
+                root.cardKeys = false
+                // A card with a field the menu is about stays up under it.
+                pillState.menuOnCard = inCard(menuFocus) || rows.some(r => !!r.target && inCard(r.target))
+                summonHere()     // the keys for the menu, and a press anywhere else puts it away
+                pointerMenu.show(rows, left, bottom)
+                if (idle.running) idle.restart()     // (a menu just asked for is not left alone)
+            }
+            function inCard(item) {
+                for (let i = item; i; i = i.parent) if (i === cardHost) return true
+                return false
+            }
+            // A row was run, or the menu was put away: the keyboard goes back to where it was.
+            function menuClosed(how) {
+                if (how === "edit") return
+                if (menuFocus && menuFocus.visible) menuFocus.forceActiveFocus()
+                else input.forceActiveFocus()
+                if (summoned && !menuHadKeys) root.release()
+            }
+            // A row of the desktop's menu.
+            function menuAction(action) {
+                if (action === "paste") {
+                    input.forceActiveFocus()
+                    input.paste()
+                    return
+                }
+                root.release()
+                if (action === "screenshot") shot.start()
+                else pillState.submit(action)     // the launcher's own words
+            }
+            // (a frame for the menu to be gone before the picture is taken)
+            Timer { id: shot; interval: 200; onTriggered: Quickshell.execDetached(["bombadil-key", "screenshot"]) }
+            Connections {
+                target: root
+                function onMenuWanted(name, rows, x, y) {
+                    if (name === win.modelData.name) win.openMenu(rows, x, win.modelData.height - y)
+                    else pointerMenu.close()
                 }
             }
 
@@ -798,6 +874,7 @@ ShellRoot {
                             MouseArea {
                                 anchors.fill: parent
                                 cursorShape: Qt.PointingHandCursor
+                                onPressAndHold: {}     // (a long press asks for the menu: it is not a click)
                                 onClicked: Hyprland.dispatch('hl.dsp.workspace.toggle_special("app-' + chip.modelData.name + '")')
                             }
                             RowLayout {
@@ -824,6 +901,7 @@ ShellRoot {
                                         anchors.margins: -6
                                         hoverEnabled: true
                                         cursorShape: Qt.PointingHandCursor
+                                        onPressAndHold: {}
                                         onClicked: Quickshell.execDetached(["bombadil-app", "close", chip.modelData.name])
                                     }
                                 }
@@ -874,6 +952,7 @@ ShellRoot {
                         Rectangle {
                             id: dotBox
                             readonly property bool stoppable: pillState.stoppable && dotHover.hovered && !win.capsule
+                            property bool copySkip: true     // (Stop is a button, not words to copy)
                             implicitWidth: stoppable ? stopRow.implicitWidth + 16 : 24
                             implicitHeight: 24
                             radius: 12
@@ -924,6 +1003,7 @@ ShellRoot {
                                 font.pixelSize: Kit.Theme.promptSize
                                 background: null
                                 focus: true
+                                ContextMenu.menu: null     // a right-click opens the bar's own menu (PointerMenu.qml)
                                 // The field takes the press itself, so the pill's own handler never sees it.
                                 TapHandler { onTapped: win.focusPill() }
                                 onAccepted: {
@@ -982,6 +1062,7 @@ ShellRoot {
 
                             // The rest of a name Tab would complete, drawn after what was typed.
                             Row {
+                                property bool copySkip: true    // (not words to copy: a guess, drawn after the typed ones)
                                 x: input.leftPadding
                                 anchors.verticalCenter: parent.verticalCenter
                                 visible: input.text !== "" && ghost.text !== ""
@@ -994,6 +1075,7 @@ ShellRoot {
                         Text {
                             font.family: Kit.Theme.fontFamily
                             readonly property string target: pillState.exact(input.text)
+                            property string copyText: ""
                             visible: target !== "" && !win.capsule
                             text: "↵ " + target
                             color: Kit.Theme.muted
@@ -1004,6 +1086,7 @@ ShellRoot {
                         // full-screen window: cards wait there, and this one would appear long after its click.)
                         Text {
                             id: clock
+                            property string copyText: ""     // (a right-click here is on the pill: its field's menu)
                             HoverHandler { enabled: !win.capsule; cursorShape: Qt.PointingHandCursor }
                             TapHandler { enabled: !win.capsule; onTapped: pillState.toggleUpdates() }
                             font.family: Kit.Theme.fontFamily
@@ -1042,6 +1125,38 @@ ShellRoot {
                 loop: loopState
                 chip: noticedChip
                 screenName: modelData.name
+            }
+
+            // A right-click (a long press on a touchscreen) anywhere the bar takes presses: the words there, and
+            // what to do with them. Left presses go on to what is under this.
+            // (A handler inside the MouseArea would make Qt give it the left presses too: it has an item of its own.)
+            MouseArea {
+                anchors.fill: parent
+                z: 90
+                acceptedButtons: Qt.RightButton
+                onClicked: mouse => win.menuAt(mouse.x, mouse.y)
+            }
+            Item {
+                anchors.fill: parent
+                z: 90
+                TapHandler {
+                    acceptedDevices: PointerDevice.TouchScreen
+                    onLongPressed: win.menuAt(point.position.x, point.position.y)
+                }
+            }
+            PointerMenu {
+                id: pointerMenu
+                z: 100
+                copier: clipboard
+                onClosed: how => win.menuClosed(how)
+                onPicked: row => win.menuAction(row.action)
+                onMoved: (x, y) => win.menuAt(x, y)
+                onUsed: if (idle.running) idle.restart()
+                // A finished line does not fade from under the menu that is copying it.
+                onOpenChanged: {
+                    pillState.hovers = Math.max(0, pillState.hovers + (open ? 1 : -1))
+                    if (!open) pillState.menuOnCard = false     // (the keys are back in the field by then)
+                }
             }
 
             // Where this bar's parts are, in the screen's pixels, once the layout settles and again

@@ -4,6 +4,7 @@ module Bombadil
 # the app runtime (src/bombadil/appkit), so they exist only inside bombadil-app.
 singleton Theme 1.0 Theme.qml
 singleton Fmt 1.0 Fmt.qml
+singleton Pointed 1.0 Pointed.qml
 AppWindow 1.0 AppWindow.qml
 Panel 1.0 Panel.qml
 Spacer 1.0 Spacer.qml

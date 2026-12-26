@@ -134,6 +134,7 @@ A click on the pill moves the keys to its field and leaves the card up. `Esc` in
 | Click on the pill or its field | Hyprland only | The same as tapping `Super`: this screen's pill takes the keyboard (`focusPill`), and with the name card up the keys move from the card to the pill and the card stays. Elsewhere the layer takes clicks on demand by itself | `shell/shell.qml:564-572, 865, 928` |
 | Click on the name card or on a voice row | The name card | The card takes the keyboard (`wantKeys`: this screen's pill is summoned and the focus goes to the name field). A click on a row also picks that voice | `shell/PersonaCard.qml:133, 163-169`, `shell/shell.qml:543, 691-695` |
 | Click anywhere else | While the pill is summoned | The focus grab clears and `release()` gives the keyboard back, so typing meant for another window never lands in the pill, and a Widgets card that is up goes with it | `shell/shell.qml:574-580` |
+| A right-click, or a long press on a touchscreen | Anything the bar, the desk or the wallpaper draws | Opens one menu at the pointer of what can be done there, mostly copying ([right-click and copy](../design/right-click-and-copy.md#what-you-see)). `↑`, `↓`, `Tab`, `Shift+Tab`, `Enter` and `Space` work it, `Esc` or a press beside it puts it away, and a long press that opens it does not also press what is under it | `shell/PointerMenu.qml`, `shell/shell.qml` (`menuAt`, `openMenu`) |
 | Pointer resting on the `noticed` chip | Beside the pill, while something waits | The card peeks after `250` ms and goes `300` ms after the pointer has left the chip and the card | `shell/LoopState.qml`, `shell/NoticedChip.qml` |
 | Click on the `noticed` chip | The same | Keeps the card up, gives this screen's pill the keyboard and opens the Noticed window; a second click puts the card away | `shell/LoopState.qml` (`chipClicked`), `shell/shell.qml` |
 | A row's button, `Not now`, `Never`, `Other ways` | The Noticed card and the Noticed window | The button is the ask itself: `Make the word`, `Make an app`, `Got it`, `Send to the project` or `See the report`. Nothing asks again after it. Only the person's press does these: an agent's turn is answered `That is yours to press. It cannot be done from an agent's turn.` | `shell/NoticedCard.qml`, `share/apps/noticed/`, `src/bombadil/loop/service.py` |
@@ -180,6 +181,8 @@ A click on the pill moves the keys to its field and leaves the card up. `Esc` in
 
 A coding session's window is `foot` (`footclient` while the foot server runs) on a zellij session. The repository sets no key for it. zellij starts with its default keybinds cleared (`keybinds clear-defaults=true`) and in `locked` mode, so none of zellij's own keys, the ones that switch mode included, does anything, and every key reaches Claude Code, Codex or the shell. The one key-related zellij setting is `support_kitty_keyboard_protocol true`, and the headless desktop test shows `Shift+Enter` reaching Claude Code through foot and zellij as a line break, not a send. The keys of the foot window itself (scrollback, copy, paste, font size) are foot's defaults, which nothing in the repository sets, so this page does not list them. Of the Hyprland binds above, the one that acts on the window is `Super+Q`, which closes it, and because zellij detaches when its window is force-closed (`on_force_close "detach"`) the session keeps running and its window comes back by the session's name (`share/zellij/config.kdl:5-7, 11, 14`, `src/bombadil/dev.py:436, 533-540`, `share/hypr/bombadil.lua:214-222`, `tests/desktop/driver.py:2657-2666`).
 
+A drag selects and copies, and `Shift` with a right-click pastes: zellij takes the mouse. A plain right-click does nothing, because zellij's own right-click menu, whose "Close pane" would end the session, is turned off.
+
 ### In the details drawer
 
 The drawer is a `foot` window with the app id `bombadil-details` on the special workspace `special:details` (`src/bombadil/launcher.py:312, 1792, 1829`, window rule `share/hypr/bombadil.lua:242-243`). The keyboard is moved into it when it opens (`src/bombadil/launcher.py:1800-1830`).
@@ -190,6 +193,7 @@ The drawer is a `foot` window with the app id `bombadil-details` on the special 
 | `Esc`, `q`, `Q`, `Ctrl+C` or `Ctrl+D` | A service's status, a package, a folder or a text file (`bombadil view`) | Closes the drawer. A text that fits the screen closes on any key | `src/bombadil/pager.py:27-32, 71-95`, `bin/bombadil:947-948` |
 | `Up`, `Down`, `j`, `k`, `Enter` (down) | `bombadil view` with a longer text | Scrolls one row | `src/bombadil/pager.py:27-32, 53-59` |
 | `PageUp`, `PageDown`, `b`, `f`, `Space` | `bombadil view` | Scrolls a page less one row | `src/bombadil/pager.py:27-32, 53-59` |
+| A right-click | The viewers (`watch`, `history`, `view`, `dev`) | Pastes nothing, so that it cannot close them. A program that is typed into, such as `nmtui`, takes it as a paste | `src/bombadil/launcher.py` (`details`), `share/xdg/foot/foot.ini` |
 | `Home`, `g`, `End`, `G` | `bombadil view` | Jumps to the start or the end | `src/bombadil/pager.py:27-32, 53-59` |
 | `Esc` in the pill | The pill's field, empty, nothing to stop and no AI card | Closes the drawer (`close_details`) | `shell/shell.qml:979`, `src/bombadil/launcher.py:1836-1842` |
 
@@ -209,6 +213,8 @@ These belong to the kit's components in `share/qml/Bombadil/`, so every generate
 | `Enter`, `Return` | An `ItemList` or a `DataTable` | Activates the current row | `share/qml/Bombadil/ItemList.qml:182-183`, `share/qml/Bombadil/DataTable.qml:402-403` |
 | `Home`, `End` | An `ItemList` or a `DataTable` | First or last row | `share/qml/Bombadil/ItemList.qml:184-192`, `share/qml/Bombadil/DataTable.qml:404-413` |
 | `PageUp`, `PageDown` | A `DataTable` | Moves a page of rows | `share/qml/Bombadil/DataTable.qml:410-413` |
+| `Ctrl+C` | An `ItemList` or a `DataTable` with a current row | Copies the row | `share/qml/Bombadil/ItemList.qml`, `share/qml/Bombadil/DataTable.qml` |
+| A right-click, or a long press on a touchscreen | Anywhere in an `AppWindow` that has no menu of its own there | Opens a menu that copies what is under the pointer | `share/qml/Bombadil/AppWindow.qml` |
 
 ### In the Mail and Brain windows
 
@@ -248,6 +254,7 @@ Under reduced motion (`BOMBADIL_REDUCE_MOTION=1`, read once when the shell start
 | `30000` (`aliveMs`), repeating | The bar telling agentd it is alive, one short line on the socket. The prober calls the bar silent after `75` s (`BAR_FRESH`), two of them missed | `shell/LoopState.qml`, `src/bombadil/loop/probes.py` |
 | `3000` (`focusWaitMs`), `1.5` s (`SUMMON_GRACE`) | How long after a summon the field may still say that it has the keyboard, and how soon it has to for the prober to call the summon good | `shell/LoopState.qml`, `src/bombadil/loop/probes.py` |
 | `10000` | Three presses of `Esc` this close, with a drawer or the Noticed card up, are told to agentd once as an `Esc` that does not help | `shell/LoopState.qml` (`esc`) |
+| `500` | A row of the right-click menu saying `Copied` or `Cut` before the menu goes | `shell/PointerMenu.qml` |
 | `1` s | A second `IdleMonitor`, on only while a greeting waits for its first touch. Keys typed into other windows are invisible to the bar, so it watches for a pause of a second and the activity after it | `shell/shell.qml:70-77` |
 | `150` | The border colour of an app chip. It is neither `Theme.fast` nor `Theme.normal`, so it goes through `Theme.duration` | `shell/shell.qml:797` |
 | `300` (`Theme.slow`) | The pill's border colour change | `shell/shell.qml:864`, `share/qml/Bombadil/Theme.qml:95` |

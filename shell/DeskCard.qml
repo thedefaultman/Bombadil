@@ -9,6 +9,7 @@ import "DeskTheme.js" as T
 // Plain Qt Quick, so it loads offscreen like PillState.
 Item {
     id: card
+    property string copyGroup: "Copy card"     // a right-click on it (Kit.Pointed)
     property string title: ""
     property string why: ""
     // "" none, else machine, ok, amber or red: the bar inside the left edge

@@ -6,7 +6,7 @@ import QtQuick.Window as QW
 // The root of every app. The runtime owns the native window and places this item in it,
 // so a hot reload swaps the content without re-creating the window. AppWindow draws the
 // OS frame: title row, palette and font for every control inside, toasts, the reload
-// error banner, and the standard keys (Esc hides the app, Ctrl+W closes it).
+// error banner, the standard keys (Esc hides the app, Ctrl+W closes it) and Copy on a right-click.
 // A FocusScope, so a child with `focus: true` gets the keyboard when the window opens.
 FocusScope {
     id: root
@@ -127,6 +127,70 @@ FocusScope {
                 return found
         }
         return null
+    }
+
+    // A right-click (a long press on a touchscreen) on words offers to copy them (Pointed.qml says which). The
+    // fields of Qt's controls have their own menu, and an app that opens a menu of its own for a press keeps it.
+    // The handlers are the window's own, so everything in it is asked first.
+    property var _openBefore: []      // the popups that were up when the press went down (a tooltip may be one)
+    function _openPopups() {
+        const over = root.Overlay.overlay
+        return over ? Array.from(over.children).filter(c => c.visible) : []
+    }
+    function _copyAt(x, y, under) {
+        const where = under || root
+        const before = _openBefore
+        Qt.callLater(() => {
+            const mine = copyMenu.contentItem.parent
+            if (_openPopups().some(c => c !== mine && before.indexOf(c) < 0))
+                return
+            const rows = Pointed.rows(where, x, y, false)
+            if (rows.length === 0)
+                return
+            copyMenu.rows = rows
+            copyMenu.popup(where, x, y)
+        })
+    }
+    function _run(row) {
+        if (row.edit === "paste" || row.edit === "selectAll") {
+            row.target.forceActiveFocus()
+            if (row.edit === "paste") row.target.paste()
+            else row.target.selectAll()
+            return
+        }
+        Clipboard.copy(row.text, row.secret ? 30 : 0)
+        if (row.edit === "cut") row.target.remove(row.target.selectionStart, row.target.selectionEnd)
+        toast(row.edit === "cut" ? "Cut" : "Copied", "good")
+    }
+    // (A PointHandler only watches. A TapHandler for the right button would keep Qt from opening the menu a field
+    // or an app's own item has, through ContextMenu.)
+    PointHandler {
+        property point from
+        property point at
+        acceptedButtons: Qt.RightButton
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad    // (a finger's tap has no button)
+        onActiveChanged: {
+            if (active) {
+                root._openBefore = root._openPopups()
+                from = at = point.position
+            } else if (Math.abs(at.x - from.x) < 10 && Math.abs(at.y - from.y) < 10) {
+                root._copyAt(at.x, at.y)
+            }
+        }
+        onPointChanged: if (active) at = point.position
+    }
+    TapHandler {
+        acceptedDevices: PointerDevice.TouchScreen
+        onPressedChanged: if (pressed) root._openBefore = root._openPopups()
+        onLongPressed: root._copyAt(point.position.x, point.position.y)
+    }
+
+    Connections {
+        target: Pointed
+        function onPopupPressed() { root._openBefore = root._openPopups() }
+        function onPopupAsked(under, x, y) {
+            if (under && under.Window.window === root.Window.window) root._copyAt(x, y, under)
+        }
     }
 
     Component.onCompleted: {
@@ -368,6 +432,22 @@ FocusScope {
             id: toastTimer
             interval: 2500
             onTriggered: toastBox.shown = false
+        }
+    }
+
+    Menu {
+        id: copyMenu
+        objectName: "copyMenu"
+        property var rows: []
+        Instantiator {
+            model: copyMenu.rows
+            delegate: MenuItem {
+                required property var modelData
+                text: modelData.label
+                onTriggered: root._run(modelData)
+            }
+            onObjectAdded: (index, object) => copyMenu.insertItem(index, object)
+            onObjectRemoved: (index, object) => copyMenu.removeItem(object)
         }
     }
 

@@ -597,7 +597,11 @@ def hyprland(tmp_path, monkeypatch):
         # What else it listens to, and what it runs then.
         lua.execute("for name, f in pairs(seen.on) do local n = #seen.exec; f(hl.get_monitors()[1] or {})"
                     " seen.on[name] = #seen.exec > n and table.remove(seen.exec) or '' assert(#seen.exec == n) end")
-        return {k: plain(v) for k, v in lua.globals().seen.items()}
+        seen = {k: plain(v) for k, v in lua.globals().seen.items()}
+        # Where foot finds Bombadil's settings is set on every computer. It is kept apart, so that the tests of the
+        # graphics cards go on saying that nothing else is set.
+        seen["xdg"] = seen["env"].pop("XDG_CONFIG_DIRS", None) if isinstance(seen["env"], dict) else None
+        return seen
     return run
 
 
@@ -654,6 +658,15 @@ def test_a_lua_without_files_or_env_still_gives_a_whole_desktop(hyprland, tmp_pa
     card(tmp_path, 0, "nvidia")
     seen = hyprland(before)
     assert seen["env"] == {} and len(seen["bind"]) > 20 and len(seen["monitor"]) == 2 and seen["exec"]
+
+
+def test_the_terminal_is_told_where_bombadils_settings_are_and_the_systems_folders_stay(hyprland, monkeypatch):
+    monkeypatch.delenv("XDG_CONFIG_DIRS", raising=False)
+    assert hyprland()["xdg"] == "/usr/share/bombadil/share/xdg:/etc/xdg"
+    monkeypatch.setenv("XDG_CONFIG_DIRS", "/opt/acme:/etc/xdg")
+    assert hyprland()["xdg"] == "/usr/share/bombadil/share/xdg:/opt/acme:/etc/xdg"
+    monkeypatch.setenv("XDG_CONFIG_DIRS", "/usr/share/bombadil/share/xdg:/etc/xdg")     # the config read again
+    assert hyprland()["xdg"] is None
 
 
 def test_screens_get_a_scale_that_fits_them_and_the_virtual_one_keeps_its_own(hyprland):
