@@ -316,7 +316,7 @@ Which of these are closed, checked against `main` on 2026-11-11 (the list above 
 
 Which of these have code, checked against `main` on 2026-11-11. The other items were not found in the code.
 
-- **Choosing the model for each turn: Partly shipped.** Claude turns run Sonnet unless `config.toml` names another model (`DEFAULT_MODELS` in `src/bombadil/config.py`), and "use opus" and "use sonnet" switch a session (`MODEL_WORDS` in `src/bombadil/launcher.py`). agentd does not choose a model for each turn.
+- **Choosing the model for each turn: Partly shipped.** The person picks Claude's model and how hard it thinks, in words, on the AI card or with `bombadil model` and `bombadil effort`, and the choice is kept ([model and effort](model-and-effort.md)); Claude turns run Sonnet when nothing is chosen (`DEFAULT_MODELS` in `src/bombadil/config.py`). agentd does not choose a model or an effort for each turn.
 - **One live theme: Partly shipped.** The shell, the cards and the apps read one set of tokens (`share/qml/Bombadil/Theme.qml`). It is not live, and GTK apps and Chromium do not follow it.
 - **Laptop basics: Partly shipped.** The words `battery`, `brightness`, `sound`, `volume up`, `volume down`, `mute` and `unmute` answer in the line (`src/bombadil/launcher.py`). The keys, the status card, Print Screen and suspend on lid close have no code.
 - **Lock screen and encryption: Partly shipped.** Encryption is built: `bombadil-install` takes a password, encrypts the disk with LUKS2 and makes the same password the account's, and an install given no password is not encrypted. There is no lock screen: the word `lock` runs `hyprlock`, which the image does not install, so it says so (`Launcher._lock`).

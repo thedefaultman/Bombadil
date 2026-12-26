@@ -693,6 +693,9 @@ def test_the_narrator_remembers_what_a_turn_touched_and_whether_it_drew():
     ("bombadil-lock", "Locking the screen", "Locked the screen"),
     ("bombadil-sleep", "Putting the computer to sleep", "Put the computer to sleep"),
     ("bombadil-lock --has-password", "Running bombadil-lock", None),        # it only asks
+    ("bombadil model opus", "Changing the model", "Changed the model"),
+    ("bombadil effort high", "Changing the effort", "Changed the effort"),
+    ("bombadil model", "Checking the model", None),
     ("powerprofilesctl set power-saver", "Changing the power setting", "Changed the power setting"),
     ("powerprofilesctl get", "Checking the power setting", None),
     ("bluetoothctl connect AA:BB:CC:DD:EE:FF", "Changing the Bluetooth settings", "Changed the Bluetooth settings"),

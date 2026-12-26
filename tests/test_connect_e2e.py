@@ -301,8 +301,10 @@ async def test_a_calendar_goes_from_the_link_the_person_pasted_to_the_day_and_th
     assert holding and all(name.startswith("connect.db") for name in holding), holding
     cid = next(iter(calendars.service.lives))
     await _say(w, {"type": "card_action", "card": "list:connected", "row": f"conn:{cid}", "action": "disconnect"})
-    await until(lambda: not calendars.service.lives)
-    await asyncio.sleep(0.2)
+    # The line is said once the service has answered, which is after both files are written over. `lives` empties
+    # before that, so waiting on it raced the delete.
+    await _events_until(r, lambda m: m.get("kind") == "local" and m.get("text", "").startswith("Disconnected"), 15)
+    assert not calendars.service.lives
     left = [f.name for f in home.rglob("*") if f.is_file()
             and (key.encode() in f.read_bytes() or b"Design review" in f.read_bytes())]
     assert left == []

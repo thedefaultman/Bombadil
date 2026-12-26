@@ -44,6 +44,10 @@ Client -> daemon:  {"type": "prompt", "text": "..."}   a turn, or a launcher wor
                    {"type": "found_open", "turn": n, "id": "1"}   open that found thing, drop the kept ask
                    {"type": "ai", "op": "get"}          the AI card: one row per AI, answered with "ai"
                    {"type": "ai", "op": "pause"|"resume", "provider": "claude"}
+                   {"type": "model", "op": "get"}       the model and effort, answered with "model" (reply: true)
+                   {"type": "model", "op": "set", "model"?: "fable"|"opus"|"sonnet"|"haiku",
+                    "effort"?: "default"|"low"|"medium"|"high"|"xhigh"|"max"}
+                                                        choose them for the next turns (the AI card, `bombadil model`)
                                                         the card's switch, the same as "pause claude" typed
                    {"type": "signin", "provider": "codex"?}  sign in (again), after switching provider
                    {"type": "open_url", "url": "...", "signin": id?}  a link for the browser panel
@@ -356,8 +360,8 @@ from datetime import datetime
 from pathlib import Path
 
 from . import (agenda, autopilot, browser, cards, config, dev, finder, greet, holding, homefix, homeundo, hypr,
-               launcher, narrate, notes, notifications, outbox, paths, persona, procs, providers, recovery_card, rest,
-               routines, running, signin, snapshots, sysmap, version, voice, watch)
+               launcher, models, narrate, notes, notifications, outbox, paths, persona, procs, providers,
+               recovery_card, rest, routines, running, signin, snapshots, sysmap, version, voice, watch)
 from . import updates
 from .autopilot import Autopilot
 from .awake import Awake, jobs_work, sessions_work
@@ -388,6 +392,8 @@ from .vitals import Vitals
 # Provider events that only feed the live line; clients get the "status" events made from them.
 LINE_ONLY = {"tool_start", "tool_input", "text_delta", "thinking", "message_start"}
 _WHO = re.compile(r"[a-z][a-z0-9_-]{0,23}")   # a helper's name in "asked_by"
+# What a client that may not choose the model or effort is told (AgentD._may_pick).
+MAY_NOT_PICK = "Only the person, or a turn they asked for, can change the model or effort."
 # Messages that are a person's press: something done since a note, so a typed "undo" is no longer about it.
 PRESSES = frozenset({"stop", "cancel", "unqueue", "found_open", "offer", "updates", "local", "open", "details",
                      "press", "card_action", "notice_action", "notice_dismiss", "wheel", "close_window"})
@@ -513,6 +519,7 @@ class _Facts:
     steps: int = 0
     names: list[str] = field(default_factory=list)
     meta: dict = field(default_factory=dict)       # model, cost, usage, rate_limit: the provider's meta events
+    asked: dict | None = None        # the model and effort the CLI was started with
     drift: dict[str, int] = field(default_factory=dict)
 
 
@@ -561,9 +568,10 @@ class AgentD:
         self.session_id: str | None = None
         # Turn numbers go on across restarts, past a turn a crash cut off before its row.
         self.turns = max(_last_turn(paths.turns_log()), _begun())
-        self.base_model = provider.model            # what the config says; "use opus" overrides it
         self.version = version.read()               # the Bombadil this process was started on; an update can change the file
-        self.session_model: str | None = None       # "opus" or "sonnet" once the user switched
+        self._unsaved: dict[str, str] = {}          # a chosen model or effort that no config file holds yet
+        self._config_seen = _config_mtime()         # the config file as last read, to notice a later change
+        self._answered = ""                         # the model Claude said it was, at the last turn
         self.proc: asyncio.subprocess.Process | None = None
         self.pending: list[tuple[int, str]] = []   # prompts waiting for the running turn
         self._wake = asyncio.Event()
@@ -771,7 +779,7 @@ class AgentD:
         return paths.runtime_dir() / "agentd-state.json"
 
     def _load_state(self):
-        """The conversation and the session's model survive a restart of the daemon (systemd brings
+        """The conversation and an unsaved choice of model survive a restart of the daemon (systemd brings
         it back after a crash), but not a reboot or a new login: they live under the runtime dir."""
         try:
             data = json.loads(self._state_file().read_text())
@@ -783,8 +791,11 @@ class AgentD:
             self.session_id = data["session_id"]
             if isinstance(data.get("read_outside"), str):
                 self._page = data["read_outside"]
-        if data.get("model") in config.CLAUDE_MODELS and self.provider.name == "claude":
-            self._use_model(data["model"])
+        if self.provider.name == "claude":
+            for key, known in (("model", config.CLAUDE_MODELS), ("effort", (*config.EFFORTS, config.DEFAULT_EFFORT))):
+                if data.get(key) in known:
+                    self._unsaved[key] = data[key]
+                    self._apply_choice(**{key: data[key]})
 
     def _save_state(self):
         path = self._state_file()
@@ -792,25 +803,158 @@ class AgentD:
             path.parent.mkdir(parents=True, exist_ok=True)
             tmp = path.with_suffix(".tmp")
             tmp.write_text(json.dumps({"provider": self.provider.name, "session_id": self.session_id,
-                                       "model": self.session_model, "read_outside": self._page}))
+                                       "model": self._unsaved.get("model"), "effort": self._unsaved.get("effort"),
+                                       "read_outside": self._page}))
             tmp.replace(path)
         except OSError as e:
             print(f"agentd: could not save its state: {e}", file=sys.stderr)
 
-    def _use_model(self, choice: str | None):
-        self.session_model = choice
-        self.provider.model = config.CLAUDE_MODELS[choice] if choice else self.base_model
+    # -- the model and the effort (docs/architecture/agentd.md#models) --
 
-    def _switch_model(self, choice: str) -> tuple[bool, str]:
-        """"use opus" / "use sonnet": the next turns of this session run that model. The running
-        turn, if any, finishes on the one it started with."""
-        title = launcher.MODEL_TITLES[choice]
+    def _apply_choice(self, model: str | None = None, effort: str | None = None):
+        if model is not None:
+            self.provider.model = model
+        if effort is not None:
+            self.provider.effort = None if effort == config.DEFAULT_EFFORT else effort
+
+    async def pick(self, model: str | None = None, effort: str | None = None) -> tuple[bool, str]:
+        """A model or an effort was chosen, in words, on the AI card or in a terminal. The next turns run it
+        (a running one keeps what it started with), and it is kept in the config file."""
         if self.provider.name != "claude":
-            return False, f"{title} is a Claude model; this machine is set to use {self._title()}."
-        self._use_model(choice)
+            what = f"{models.TITLES[model]} is a Claude model" if model else "Effort is a Claude setting"
+            return False, f"{what}; this machine is set to use {self._title()}."
+        await self._reread_choice()     # an edit by hand since the last turn is not lost to this write
+        self._apply_choice(model, effort)
+        saved = await asyncio.to_thread(config.save_choice, "claude", model=model, effort=effort)
+        for key, value in (("model", model), ("effort", effort)):
+            if value is None:
+                continue
+            if saved:
+                self._unsaved.pop(key, None)
+            else:
+                self._unsaved[key] = value
+        self._config_seen = _config_mtime()
         self._save_state()
-        back = ' Say "use sonnet" to go back.' if choice == "opus" else ""
-        return True, f"Using {title} from the next message.{back}"
+        said = []
+        if model is not None:
+            # A weekly limit of one model holds only while that model is chosen.
+            await self._rest_changed(back=rest.switched(models.TITLES[model], self._waiting()))
+            r = self._rest_cur
+            held = (self.access == "resting" and r is not None and r.why != "hand"
+                    and rest.KIND_MODEL.get(r.kind or "") == model)
+            # Chosen, and at its own limit: the resting line says so, and which word goes on.
+            said.append(self._describe()[0] if held else models.picked_model(model))
+        if effort is not None:
+            said.append(models.picked_effort(effort))
+        if not saved and config.user_config_path().exists():
+            said.append("I couldn't write it to config.toml, so it holds only until the computer restarts.")
+        await self._model_changed()
+        return True, " ".join(said)
+
+    def _model_msg(self) -> dict:
+        """What the pill's chip and the AI card show. A Codex machine has a name and nothing to choose."""
+        claude = self.provider.name == "claude"
+        told = self.provider.model if claude else None
+        if told in models.TITLES and models.family(self._answered) == told:
+            told = self._answered      # the family was asked for; an answer has since named its version
+        name = (models.pretty(told) if claude else "") or self._title()
+        effort = self.provider.effort if claude else None
+        choices, efforts = models.options() if claude else ([], [])
+        return {"type": "model", "provider": self.provider.name, "chosen": self.chosen,
+                "name": name if self.chosen else "",
+                "effort_word": models.effort_word(effort) if effort else "",
+                "model": models.family(self.provider.model) if claude else "",
+                "effort": (effort or config.DEFAULT_EFFORT) if claude else "",
+                "models": choices, "efforts": efforts,
+                "answered": models.pretty(self._answered) if claude else ""}
+
+    def _way_back(self, result: dict, text: str) -> str:
+        """After a turn that failed because the chosen model cannot be had (no access, or it needs paid
+        credits): the words that go back to the everyday one. Nothing rests for that, so it says how."""
+        if self._turn_provider is None or self._turn_provider.name != "claude":
+            return ""
+        if models.family(self._asked_model()) in ("", "sonnet"):
+            return ""
+        refused = (result.get("api_error") in self._turn_provider.ENTITLEMENT_CODES
+                   or "issue with the selected model" in text.lower())
+        return ' Say "use sonnet" to go back.' if refused else ""
+
+    def _model_line(self) -> str:
+        if not self.chosen:
+            return "Pick which AI runs this computer first."
+        if self.provider.name != "claude":
+            return f"This machine uses {self._title()}. The choice of model and effort is for Claude."
+        msg = self._model_msg()
+        return f"Claude uses {msg['name']}, with {msg['effort_word'] or 'default'} effort."
+
+    async def _model_changed(self):
+        if self.clients:
+            await self.broadcast(self._model_msg())
+
+    async def _model_op(self, msg: dict, writer: asyncio.StreamWriter):
+        """The AI card and `bombadil model` or `bombadil effort` ask what is chosen, or choose."""
+        await self._reread_choice()
+        ok, text = True, ""
+        if msg.get("op") == "set":
+            model, effort = msg.get("model"), msg.get("effort")
+            if model not in (None, *config.CLAUDE_MODELS) or effort not in (None, config.DEFAULT_EFFORT,
+                                                                             *config.EFFORTS):
+                ok, text = False, "I don't know that model or effort."
+            elif model is None and effort is None:
+                ok, text = False, "Say which model or effort."
+            elif not await self._may_pick(writer):
+                ok, text = False, MAY_NOT_PICK
+            else:
+                ok, text = await self.pick(model, effort)
+                if ok and await self._persons(writer):
+                    picked = " ".join(v for v in (model, effort) if v)
+                    self._log_line({"t": time.time(), "kind": "local", "prompt": f"choose {picked}",
+                                    "action": "model" if model else "effort", "target": model or effort,
+                                    "result": text, "ok": True})
+        await self._send(writer, {**self._model_msg(), "reply": True, "ok": ok, "text": text or self._model_line()})
+
+    async def _may_pick(self, writer: asyncio.StreamWriter) -> bool:
+        """The person, at any time. The agent's own process only from inside the running turn, and only when the
+        person asked for that turn: not from a routine, an app's or a coding session's ask, or something an earlier
+        turn left running."""
+        if await self._persons(writer):
+            return True
+        f, pid = self._facts, _peer_pid(writer)
+        if (pid is None or self.current is None or self.current in self._routines or f is None
+                or f.n != self.current or f.asked_by is not None
+                or f.origin not in ("typed", "button", "cli", "retry")):
+            return False
+        return await asyncio.to_thread(self._of_turn, pid)
+
+    def _of_turn(self, pid: int) -> bool:
+        """Is this process one of the running turn's: in its systemd scope, or without one in its CLI's process
+        tree. Blocking."""
+        if self._unit is None:
+            return self._in_turn(pid)
+        scope = procs.cgroup_of(pid)
+        return scope is not None and scope.name == f"{self._unit}.scope"
+
+    async def _reread_choice(self):
+        """The config file changed since it was read (an edit by hand, or undo putting it back): take its
+        model and effort."""
+        seen = _config_mtime()
+        if seen == self._config_seen:
+            return
+        self._config_seen = seen
+        if seen is None or self.provider.name != "claude":
+            return
+        try:
+            cfg = await asyncio.to_thread(config.load)
+        except (OSError, ValueError):
+            return
+        was = self.provider.model
+        self.provider.model = self._unsaved.get("model") or cfg.model_for("claude")
+        self.provider.effort = cfg.effort_for("claude") if "effort" not in self._unsaved else self.provider.effort
+        if self.provider.model != was and self.access == "resting":
+            # The rest may have been the old model's own limit, which the new one is not under.
+            title = models.TITLES.get(models.family(self.provider.model), self._title())
+            await self._rest_changed(back=rest.switched(title, self._waiting()))
+        await self._model_changed()
 
     def _say_recovered(self):
         """A reply or task that was being sent when agentd stopped may or may not have gone: it is said, once, to
@@ -1001,6 +1145,12 @@ class AgentD:
                                           "text": "Closing windows is yours to do. It cannot be asked for from an "
                                                   "agent's turn."})
                 return
+            if (action is not None and action.kind in ("model", "effort") and writer is not None
+                    and (msg.get("asked_by") or not await self._may_pick(writer))):
+                # What the next turns run and spend is the person's choice, or that of a turn they asked for: the
+                # words are held to it as the "model" message is.
+                await self._send(writer, {"type": "event", "kind": "error", "text": MAY_NOT_PICK})
+                return
             if action is not None and action.kind == "noticed" and not await self._persons(writer):
                 # Hiding what Bombadil noticed is the person's to say, as every press on the card is. A turn may
                 # open the window, as it may open any app; what the person hid stays hidden.
@@ -1115,6 +1265,8 @@ class AgentD:
             await self.voice.handle(t, msg, writer)
             if t in ("bar", "presence"):
                 self._presence()
+            if t == "bar":
+                await self._send(writer, self._model_msg())   # the chip beside its clock
             if t == "bar" and await self._persons(writer):
                 await self.keycard.on_bar(writer)
         elif t == "desk":
@@ -1192,6 +1344,8 @@ class AgentD:
             self._background(self.setup_action(str(msg.get("id", ""))))
         elif t == "ai":
             self._background(self._ai_op(msg, writer))
+        elif t == "model":
+            await self._model_op(msg, writer)
         elif t == "signin":
             name = msg.get("provider")
             self._background(self.choose(str(name)) if name and (name != self.provider.name or not self.chosen)
@@ -3038,15 +3192,20 @@ class AgentD:
     async def local(self, action: launcher.Action, typed: str, via: str = "typed", row: bool = False,
                     mark: tuple[int, int, float] | None = None):
         """Do a launcher action. `mark` is the moment the person typed it (_mark), and None when it was not them."""
-        if action.kind == "model":
-            ok, text = self._switch_model(action.target)
-            await self.event("local", turn=None, action="model", target=action.target, phase="done", ok=ok,
+        if action.kind in ("model", "effort"):
+            ok, text = await self.pick(**{action.kind: action.target})
+            await self.event("local", turn=None, action=action.kind, target=action.target, phase="done", ok=ok,
                              text=text)
             if ok:
                 self.notes.append(f"{typed!r}: {text}")
                 self.notes = self.notes[-10:]
-            self._log_line({"t": time.time(), "kind": "local", "prompt": typed, "action": "model",
+            self._log_line({"t": time.time(), "kind": "local", "prompt": typed, "action": action.kind,
                             "target": action.target, "result": text, "ok": ok, **_local_keys(action, action.kind, via)})
+            return
+        if action.kind == "modelcard":
+            await self._reread_choice()
+            await self.event("local", turn=None, action="modelcard", phase="done", ok=True, text=self._model_line())
+            await self.broadcast({**self._model_msg(), "open": True})
             return
         if action.kind == "why":
             # The reason the agent gave before this step, from what was recorded: no model, no turn.
@@ -3856,11 +4015,16 @@ class AgentD:
         await asyncio.to_thread(config.save_user, name, written)
         if not same:
             self.provider = providers.get(name, model=await asyncio.to_thread(_model_for, name))
-            self.base_model = self.provider.model
-            self.session_model = None
+            self.provider.effort = await asyncio.to_thread(_effort_for, name)
+            self._unsaved = {}
+            self._answered = ""
             self.session_id = None   # the other provider's conversation means nothing to this one
             self._new_talk()
+        elif self._unsaved and await asyncio.to_thread(config.save_choice, name, **self._unsaved):
+            self._unsaved = {}       # chosen before there was a config file to hold it
+        self._config_seen = _config_mtime()
         self.chosen = True
+        await self._model_changed()
         await self.check_access(start=True, announce=True)
 
     async def setup_action(self, action: str):
@@ -3996,9 +4160,20 @@ class AgentD:
         """Asks that wait for the AI (a "!" command never does)."""
         return sum(1 for _, p in self.pending if not p.startswith("!"))
 
+    async def _held(self, name: str) -> rest.Rest | None:
+        """`name`'s rest, unless it is a weekly limit of one Claude model and another one is chosen. The limit
+        stays on file, so choosing that model again rests again without asking the account."""
+        r = await asyncio.to_thread(rest.current, name)
+        if r is not None and r.why != "hand" and name == self.provider.name:
+            limited = rest.KIND_MODEL.get(r.kind or "")
+            chosen = models.family(self.provider.model)
+            if limited and chosen and chosen != limited:
+                return None
+        return r
+
     async def _settle(self, line: str = "", tone: str = "step"):
         """The provider can be asked, or it rests (out of its limit, or paused by hand)."""
-        r = await asyncio.to_thread(rest.current, self.provider.name)
+        r = await self._held(self.provider.name)
         if r is None:
             self._rest_cur = None
             await self._set_access("ready", line, tone)
@@ -4018,7 +4193,7 @@ class AgentD:
         """The provider's rest is not what it was (a pause, a resume, a limit that lapsed or was lifted):
         rest again, or come back saying `back` (by default that it is back, and what runs now)."""
         if self.access in ("ready", "resting"):
-            r = await asyncio.to_thread(rest.current, self.provider.name)
+            r = await self._held(self.provider.name)
             if r is not None:
                 if r != self._rest_cur or self.access != "resting":
                     await self._enter(r)
@@ -4217,7 +4392,7 @@ class AgentD:
         had = await asyncio.to_thread(rest.clear_hand, name)
         waiting = self._waiting() if name == self.provider.name else 0
         await self._rest_changed(rest.back(title, waiting))
-        left = await asyncio.to_thread(rest.limit, name)
+        left = await self._held(name)
         if left is not None:   # its limit is still on: pressing the switch shows what is left
             return rest.words(left, title)["line"]
         return rest.back(title, waiting) if had else f"{title} was not paused."
@@ -4274,7 +4449,7 @@ class AgentD:
         for name in names:
             title = providers.PROVIDERS[name].title or name
             current = name == self.provider.name
-            held = await asyncio.to_thread(rest.current, name)
+            held = await self._held(name)
             installed = self.provider.installed if current else providers.get(name).installed
             if held is not None:
                 w = rest.words(held, title)
@@ -4581,6 +4756,7 @@ class AgentD:
             self.current = turn_id
             self.awake.look()
             self._signed_out = False
+            await self._reread_choice()
             self._turn_provider = self.provider
             self._turn_notes = []
             self._tips_calls = {}
@@ -4848,6 +5024,7 @@ class AgentD:
                                + ". Check what is done before redoing it.]\n\n" + turn.prompt)
             cmd = ai.command(turn, self.workdir)
             source = ai
+            self._facts.asked = {"model": ai.model, "effort": ai.effort}
         env = {**os.environ, **source.env()}
         env["BROWSER"] = _bombadil_browser()   # a link the agent opens slides the browser panel in
         # The machine's own agent: the coding tools' managed hooks fire in its turns too, and
@@ -5141,6 +5318,8 @@ class AgentD:
                 if ev.get("rate_limit") is not None:
                     self._seen["rate_limit"] = ev["rate_limit"]
                 self._note_meta(ev)
+                if ev.get("fallback"):     # the asked model was not to be had: the CLI's words for what it did
+                    await self._step_line(str(ev["fallback"])[:140])
             elif kind == "limit":
                 self._seen["notice"] = {k: v for k, v in ev.items() if k != "kind"}
             elif (found := self._limit_wait(turn, ev)) is not None and self._limit is None:
@@ -5222,7 +5401,7 @@ class AgentD:
                 reason = ev.get("terminal_reason") or ""
                 text = "cancelled" if reason.startswith("aborted") else (ev.get("text") or "the turn failed")
                 if not turn.prompt.startswith("!"):   # a typed command's failure is its own, not the account's
-                    text = _limit_text(text)
+                    text = _limit_text(text) + self._way_back(ev, text)
                 if turn.session_id and (ev.get("num_turns") == 0 or (self._turn_provider or self.provider).session_gone(text)):
                     text = self._forget_session(text)
                 if not turn.prompt.startswith("!") and (self._signed_out or self._turn_provider.signed_out(text)):
@@ -5306,7 +5485,7 @@ class AgentD:
                         "ok": result["ok"], **extra,
                         "snapshot": snap.number if snap else None,
                         "provider": "shell" if prompt.startswith("!") else self._turn_provider.name,
-                        "model": None if prompt.startswith("!") else self._turn_provider.model,
+                        "model": None if prompt.startswith("!") else self._asked_model(),
                         "session": None if routine else self.session_id, "stopped": stopped, "summary": summary,
                         "changed": bool(summary), "made": list(getattr(self.narrator, "made", ())),
                         # What the turn read, yours or outside.
@@ -5398,6 +5577,15 @@ class AgentD:
         for key in ("model", "cost", "usage", "rate_limit"):
             if ev.get(key) is not None:
                 f.meta[key] = ev[key]
+        model = ev.get("model")
+        if model and model != self._answered and self._turn_provider is self.provider:
+            self._answered = model
+            self._background(self._model_changed())
+
+    def _asked_model(self) -> str | None:
+        """What the running turn's CLI was asked for, whatever was chosen since."""
+        f = self._facts
+        return f.asked["model"] if f is not None and f.asked is not None else self._turn_provider.model
 
     def _turn_keys(self) -> dict:
         """The ledger v2 keys of a model turn's row."""
@@ -5409,6 +5597,8 @@ class AgentD:
                 **{k: f.meta.get(k) for k in ("cost", "usage", "rate_limit")}}
         if f.meta.get("model"):
             keys["model"] = f.meta["model"]   # what answered, in place of what was asked for
+        if f.asked and f.asked.get("effort"):
+            keys["effort"] = f.asked["effort"]
         if f.drift:
             keys["drift"] = dict(f.drift)
         return {**keys, "v": LEDGER_V}
@@ -5547,6 +5737,20 @@ def _limit_text(text: str) -> str:
 def _written_model() -> str | None:
     try:
         return config.load().model
+    except (OSError, ValueError):
+        return None
+
+
+def _config_mtime() -> int | None:
+    try:
+        return config.user_config_path().stat().st_mtime_ns
+    except OSError:
+        return None
+
+
+def _effort_for(name: str) -> str | None:
+    try:
+        return config.load().effort_for(name)
     except (OSError, ValueError):
         return None
 
@@ -5782,6 +5986,7 @@ def main(argv: list[str] | None = None) -> int:
     notes = _fix_home()
     name = os.environ.get("BOMBADIL_PROVIDER", cfg.provider)
     provider = providers.get(name, model=cfg.model_for(name))
+    provider.effort = cfg.effort_for(name)
     if not provider.installed:
         # Keep serving so the bar connects and can say what is missing; turns report it.
         print(f"provider {name!r} ({provider.binary}) is not installed; run bombadil-setup", file=sys.stderr)

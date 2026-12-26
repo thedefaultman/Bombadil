@@ -32,6 +32,7 @@ from bombadil import (
     homeundo,
     jobs,
     launcher,
+    models,
     narrate,
     paths,
     providers,
@@ -255,6 +256,12 @@ def rested(said):
     said.add("wait", words["wait"], "rest.words")
     said.add("line", rest.kept(gone, "Claude", False), "rest.kept")
     said.add("line", rest.back("Claude", 1), "rest.back")
+
+
+def picked(said):
+    """The line after a model or an effort was chosen (agentd's `pick` says these)."""
+    said.add("line", models.picked_model("opus"), "models.picked_model")
+    said.add("line", models.picked_effort("high"), "models.picked_effort")
 
 
 def vital(said):
