@@ -1,0 +1,20 @@
+#!/bin/bash
+# Ask every running Hyprland to read its config again. pacman runs this after it has installed or upgraded Bombadil
+# (usr/share/libalpm/hooks/00-bombadil-desktop.hook).
+#
+# pacman writes /usr/share/bombadil/share/hypr/bombadil.lua anew, and Hyprland, which watches that file, reads the
+# config while it is gone. The loader line in the person's hyprland.lua then finds no Bombadil and falls back, and
+# the desktop has none of its keys, window rules or lid lock until the next sign-in. With the files in place again,
+# one more read puts them back.
+#
+# Nothing here can fail the transaction. BOMBADIL_ROOT is a prefix for the paths, for a test.
+
+for socket in "${BOMBADIL_ROOT:-}"/run/user/*/hypr/*/.socket.sock; do
+  [[ -S "$socket" ]] || continue
+  instance="${socket%/.socket.sock}"
+  runtime="${instance%/hypr/*}"
+  user=$(id -nu "${runtime##*/}" 2>/dev/null) || continue
+  # A desktop that crashed leaves its socket behind, and hyprctl gives up on it at once; the limit is for one that hangs.
+  timeout 5 runuser -u "$user" -- env XDG_RUNTIME_DIR="$runtime" hyprctl -i "${instance##*/}" reload >/dev/null 2>&1
+done
+exit 0
