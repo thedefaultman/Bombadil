@@ -4,6 +4,7 @@ real against made-up wpctl, brightnessctl, hyprctl and the rest, and Bombadil's 
 
 import fcntl
 import re
+import shutil
 import stat
 import subprocess
 import time
@@ -752,7 +753,13 @@ def test_the_session_locks_before_the_bar_and_no_failure_keeps_the_bar_away(hypr
     bin_.mkdir()
     (bin_ / "systemctl").write_text('#!/bin/bash\necho "systemctl $*" >>"$LOG"\n[[ $* == *import* || $* == *stop* ]] && exit 1\nexit 0\n')
     (bin_ / "systemctl").chmod(0o755)
-    env = {"PATH": f"{bin_}:/usr/bin:/bin", "LOG": str(tmp_path / "log")}
+    # Only what the hook calls, and a runtime folder of its own: on a computer with Bombadil the real bombadil-lock is
+    # in /usr/bin, and run from here it wrote into the running desktop's state.
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    for name in ("sh", "rm", "timeout", "sleep"):
+        (tools / name).symlink_to(shutil.which(name))
+    env = {"PATH": f"{bin_}:{tools}", "LOG": str(tmp_path / "log"), "XDG_RUNTIME_DIR": str(tmp_path / "run")}
     for lock in (None, "exit 4", "exec sleep 60"):
         if lock:
             (bin_ / "bombadil-lock").write_text(f'#!/bin/bash\necho "lock $*" >>"$LOG"\n{lock}\n')

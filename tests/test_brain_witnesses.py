@@ -534,7 +534,14 @@ def test_pacman_times_and_parsing():
     assert witnesses.parse_pacman("[2026-09-27T10:00:04+0200] [ALPM-SCRIPTLET] installed x (1)") is None
 
 
-def test_pacman_log_attributes_to_the_turn_that_was_running(home, ing):
+def _whatever_the_date(monkeypatch):
+    """PACMAN's lines have a fixed date, and a first read folds what is older than FIRST_PACMAN_DAYS into one line per
+    package: from 90 days after that date a removed package was no longer there and these tests failed."""
+    monkeypatch.setattr(witnesses, "FIRST_PACMAN_DAYS", 36500)
+
+
+def test_pacman_log_attributes_to_the_turn_that_was_running(home, ing, monkeypatch):
+    _whatever_the_date(monkeypatch)
     log = home / "pacman.log"
     log.write_text(PACMAN)
     t0 = witnesses.pacman_time("2026-09-27T10:00:00+0200")
@@ -555,7 +562,8 @@ def test_pacman_log_attributes_to_the_turn_that_was_running(home, ing):
     assert _pk(ing, "30-systemd-update.hook") is None
 
 
-def test_pacman_log_reads_only_what_was_added_and_uses_the_writer_seen(home, ing):
+def test_pacman_log_reads_only_what_was_added_and_uses_the_writer_seen(home, ing, monkeypatch):
+    _whatever_the_date(monkeypatch)
     log = home / "pacman.log"
     log.write_text(PACMAN)
     pl = PacmanLog(ing, log)
