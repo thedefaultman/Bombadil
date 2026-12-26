@@ -687,7 +687,9 @@ def test_the_reload_has_logind_read_its_config_again_where_systemd_runs(tmp_path
             asked.mkdir(parents=True, exist_ok=True)
             r, _ = run_reload(tmp_path, monkeypatch, [], systemctl=log)
             assert r.returncode == 0, r.stderr
-            assert log.read_text().splitlines() == ["reload systemd-logind"]
+            assert log.read_text().splitlines() == [
+                "reload systemd-logind", "daemon-reload", "is-enabled --quiet bombadil-lid-grace.service",
+                "restart --no-block bombadil-lid-grace.service"]
         else:
             assert not log.exists(), "there is no systemd to ask in a chroot or an image build"
 

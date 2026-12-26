@@ -152,7 +152,8 @@ def _app_things(app_list: list) -> list[Thing]:
 
 # Commands that only show something: a chip may open these. The others (undo, hide, sign in, ...) change
 # something, so a sentence that nearly names one is not offered it.
-SHOWS = frozenset({"history", "desk", "brain", "wifi", "bluetooth", "sound", "brightness", "battery"})
+SHOWS = frozenset({"history", "desk", "brain", "wifi", "bluetooth", "sound", "brightness", "battery", "settings",
+                   "display", "power_settings"})
 
 
 def _opener(words: list, kinds) -> str:

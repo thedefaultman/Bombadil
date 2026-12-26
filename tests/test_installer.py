@@ -531,7 +531,7 @@ def test_a_refresh_adds_the_sticks_notes_to_this_computers_and_replaces_none(tmp
 
 # -- a refresh keeps what is this computer's -------------------------------------------------------------------
 
-def test_a_refresh_keeps_the_name_the_clock_the_networks_and_the_keys_of_the_old_system(tmp_path):
+def test_a_refresh_keeps_the_name_the_clock_the_networks_the_keys_and_the_lid_of_the_old_system(tmp_path):
     old = tmp_path / "top/@.before-refresh-20260930-120000"
     target = tmp_path / "target"
     for rel, text in {
@@ -544,6 +544,8 @@ def test_a_refresh_keeps_the_name_the_clock_the_networks_and_the_keys_of_the_old
         "etc/ssh/ssh_config": "not a host key",
         "etc/cryptsetup-keys.d/root.key": "k",
         "var/lib/bombadil/recovery-key": "a-b-c",
+        "etc/systemd/logind.conf.d/70-bombadil-lid.conf": "[Login]\nHandleLidSwitch=ignore\n",
+        "etc/systemd/logind.conf.d/80-other.conf": "not kept",
         "etc/shadow": "root:!:1::::::\nuser:$6$salt$hash:1::::::\n",
         "etc/passwd": "not kept",
     }.items():
@@ -562,6 +564,9 @@ def test_a_refresh_keeps_the_name_the_clock_the_networks_and_the_keys_of_the_old
     assert (target / "etc/ssh/ssh_host_ed25519_key").exists() and (target / "etc/ssh/ssh_host_ed25519_key.pub").exists()
     assert not (target / "etc/ssh/ssh_config").exists() and not (target / "etc/passwd").exists()
     assert (target / "etc/cryptsetup-keys.d/root.key").read_text() == "k"
+    lid = target / "etc/systemd/logind.conf.d"
+    assert [f.name for f in lid.iterdir()] == ["70-bombadil-lid.conf"]      # what was chosen for a closed lid
+    assert (lid / "70-bombadil-lid.conf").read_text() == "[Login]\nHandleLidSwitch=ignore\n"
     assert (target / "etc/localtime").is_symlink() and os.readlink(target / "etc/localtime").endswith("Europe/Lisbon")
     assert (tmp_path / "hash").read_text().strip() == "$6$salt$hash"
 

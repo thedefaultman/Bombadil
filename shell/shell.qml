@@ -43,7 +43,7 @@ ShellRoot {
 
     // The Widgets card is open only while the pill holds the keyboard: whatever lets go of it (Esc, a click
     // elsewhere, Super, Enter, the drawer taking it) closes the card with it.
-    onSummonedOnChanged: if (summonedOn === "") deskState.closeWidgets()
+    onSummonedOnChanged: if (summonedOn === "") { deskState.closeWidgets(); settingsState.close() }
 
     // Not "pill": inside StatusLine { pill: ... } that name is the line's own property.
     PillState {
@@ -51,7 +51,7 @@ ShellRoot {
         onOutgoing: msg => root.write(msg)
         onSummoned: (text, tip) => root.summon(text, tip)
         onHandOff: root.release()
-        onAiOpenChanged: if (aiOpen) { deskState.closeWidgets(); loopState.closeCard() }   // one card over the pill at a time
+        onAiOpenChanged: if (aiOpen) { deskState.closeWidgets(); loopState.closeCard(); settingsState.close() }   // one card over the pill at a time
         onAsked: root.summonKeep()
         onWelcomeShown: root.welcomeOn = root.focusedScreen()
         // The recovery key card comes up on the focused screen; it takes no keyboard.
@@ -61,10 +61,14 @@ ShellRoot {
     }
 
     // Away and back: agentd times a welcome-back from this. respectInhibitors stays on, so a
-    // video being watched counts as present.
+    // video being watched counts as present. A quick settings card left up is put away with nobody there: it asks
+    // for its parts every few seconds, and a computer that never locks would go on asking.
     IdleMonitor {
         timeout: Number(Quickshell.env("BOMBADIL_IDLE_SECONDS")) || 300
-        onIsIdleChanged: pillState.presence(isIdle)
+        onIsIdleChanged: {
+            pillState.presence(isIdle)
+            if (isIdle && settingsState.open) { settingsState.close(); root.release() }
+        }
     }
 
     // The first key or pointer movement after a welcome starts its fade. Keys typed into other
@@ -148,6 +152,7 @@ ShellRoot {
         onWidgetsRequested: {
             pillState.closeAi()
             loopState.closeCard()
+            settingsState.close()
             root.takeKeyboard()
             if (root.summonedOn === "") deskState.closeWidgets()   // no screen to hold it: it has no card
         }
@@ -158,6 +163,7 @@ ShellRoot {
         target: pillState
         function onModelRequested() {
             deskState.closeWidgets()
+            settingsState.close()
             loopState.closeCard()
             root.takeKeyboard()
         }
@@ -328,8 +334,9 @@ ShellRoot {
             onConnectionStateChanged: {
                 root.connected = connected
                 deskState.connected = connected
-                if (connected) pillState.connected = true
-                else { pillState.lost(); deskState.lost(); devState.lost(); conversation.lost() }
+                // (the quick settings on both edges: what was sent while it was down went nowhere)
+                if (connected) { pillState.connected = true; settingsState.lost() }
+                else { pillState.lost(); deskState.lost(); devState.lost(); conversation.lost(); settingsState.lost() }
             }
         }
     }
@@ -360,6 +367,7 @@ ShellRoot {
         loopState.handle(ev)
         pillState.handle(ev)
         deskState.handle(ev)
+        settingsState.handle(ev)   // only its own "settings" messages
         if (notifications.item) notifications.item.handle(ev)
         devState.handle(ev)   // only its own "dev" messages
         conversation.handle(ev)
@@ -420,6 +428,33 @@ ShellRoot {
     // for what asks for it (the Widgets card), not for a tap on Super. The keys are the pill's, as after a tap on Super.
     function takeKeyboard() { root.cardKeys = false; root.summonedOn = root.focusedScreenName() }
 
+    // The quick settings (SettingsCard.qml): a word, or a click on the clock, which puts them away again. One card
+    // over the pill at a time, and the pill takes the keyboard so Esc puts it away.
+    function raiseSettings() {
+        pillState.closeAi()
+        loopState.closeCard()
+        deskState.closeWidgets()
+        root.takeKeyboard()
+        if (root.summonedOn === "") { settingsState.close(); return }   // no screen to hold it: it has no card
+        pillState.focusPill()   // (from a box on another card too: that card is put away, and it had the keys)
+    }
+    function clockPressed() {
+        if (settingsState.open && root.summonedOn === root.focusedScreenName()) {
+            settingsState.close()
+            root.release()
+            return
+        }
+        settingsState.show("quick")
+        raiseSettings()
+    }
+
+    SettingsState {
+        id: settingsState
+        onOutgoing: msg => root.write(msg)
+        onRequested: root.raiseSettings()
+        onDone: root.release()      // a drawer opened, or the screen is locked: the keys go with it
+    }
+
     // They said "noticed": the card stays up on the focused screen, and its pill takes the keyboard
     // so Esc puts the card away. One card over the pill at a time. Under a full-screen window the pill
     // is only the dot and the clock, so there is no card, only the window that the word opens as well.
@@ -428,6 +463,7 @@ ShellRoot {
         if (deskState.capsule && screen === root.deskScreen) { loopState.closeCard(); return }
         pillState.closeAi()
         deskState.closeWidgets()
+        settingsState.close()
         loopState.cardScreen = screen
         if (root.hyprland) root.takeKeyboard()
         pillState.focusPill()   // (from a box on another card too: that card is put away, and it had the keys)
@@ -523,10 +559,10 @@ ShellRoot {
             // details over its chip, the reason over the line of a turn that runs, the noticed chip's card. What is
             // not drawn on is transparent and takes no clicks (the mask).
             readonly property real sessionRoom: devState.sessions.length > 0
-                ? 12 + stacked([sessionRow, appChips, aiCard, widgetsCard, pillBox]) + sessionPeek.tallest + 8 : 0
+                ? 12 + stacked([sessionRow, appChips, aiCard, widgetsCard, settingsCard, pillBox]) + sessionPeek.tallest + 8 : 0
             readonly property real turnRoom: pillState.mode === "working"
                 ? 12 + stacked([personaCard, foundChips, setupChips, chips, wheelRow, sessionRow, appChips, aiCard,
-                                widgetsCard, pillBox]) + statusLine.tallest + 8 : 0
+                                widgetsCard, settingsCard, pillBox]) + statusLine.tallest + 8 : 0
             // What these rows of the column take, from the bottom up. By their own heights, not where the layout
             // has put them: it places them a frame later.
             function stacked(rows) {
@@ -589,6 +625,7 @@ ShellRoot {
                 Region { item: appChips }
                 Region { item: aiCard.visible ? aiCard : null }
                 Region { item: widgetsCard.visible ? widgetsCard : null }
+                Region { item: settingsCard.visible ? settingsCard : null }
                 Region { item: pillBox }
                 Region { item: stripsLeft }
                 Region { item: stripsRight }
@@ -641,7 +678,7 @@ ShellRoot {
                 // The pill held the keyboard for the card. With words in the field, or another card up, it still has a use.
                 function onWentAway(screen) {
                     if (screen === win.modelData.name && win.summoned && input.text === ""
-                            && !widgetsCard.shown && !personaCard.shown) root.release()
+                            && !widgetsCard.shown && !personaCard.shown && !settingsCard.shown) root.release()
                 }
             }
             // What a tip's button put in this pill, to tell those words from the person's own when the next one comes.
@@ -771,7 +808,7 @@ ShellRoot {
                 wait: pillState.composing ? 120000 : (input.text === "" ? 20000 : 60000)
                 // Not while a card is up: the Widgets card and the Noticed card are read at the person's pace, and
                 // the persona card is waiting for an answer that is slow to type; the keyboard stays.
-                running: win.summoned && !widgetsCard.shown && !personaCard.shown && !noticedCard.shown
+                running: win.summoned && !widgetsCard.shown && !personaCard.shown && !noticedCard.shown && !settingsCard.shown
                 onOver: root.release()
             }
 
@@ -830,7 +867,7 @@ ShellRoot {
                     // picture away (it is still there after): the picture may take 60% of the screen, and the two together
                     // would push the top off a small one. (Not a Noticed card that only peeks: the chip may sit on top of
                     // the picture, and would slip out from under the pointer.)
-                    Binding { target: cardHost.item; property: "suppressed"; value: win.capsule || widgetsCard.shown || (noticedCard.shown && loopState.kept); when: cardHost.item !== null }
+                    Binding { target: cardHost.item; property: "suppressed"; value: win.capsule || widgetsCard.shown || (noticedCard.shown && loopState.kept) || settingsCard.shown; when: cardHost.item !== null }
                     // A card with a box is drawn on one screen (a picture, on every one: the host knows which is which).
                     Binding {
                         target: cardHost.item; property: "onThisScreen"; when: cardHost.item !== null
@@ -844,7 +881,7 @@ ShellRoot {
                     id: recoveryCard
                     pill: pillState
                     here: win.keyHere
-                    suppressed: win.capsule || widgetsCard.shown || (noticedCard.shown && loopState.kept)
+                    suppressed: win.capsule || widgetsCard.shown || (noticedCard.shown && loopState.kept) || settingsCard.shown
                     crowded: cardRoom.crowded
                     Layout.fillWidth: true
                     Layout.maximumWidth: 560
@@ -1026,6 +1063,26 @@ ShellRoot {
                     Layout.alignment: Qt.AlignHCenter
                 }
 
+                // The quick settings: sound, Wi-Fi, Bluetooth, the screens and power, set with no model. Open only while
+                // this pill holds the keyboard.
+                SettingsCard {
+                    id: settingsCard
+                    settings: settingsState
+                    active: win.summoned
+                    maxHeight: Math.max(260, modelData.height - 150)
+                    onClosed: { settingsState.close(); root.release() }
+                    onTypingDone: input.forceActiveFocus()
+                    onShowUpdates: {
+                        settingsState.close()
+                        root.release()
+                        // "Show" shows: toggleUpdates would put away an updates card that is already up.
+                        const up = pillState.card
+                        if (!(up && up.type === "list" && up.id === "updates")) pillState.toggleUpdates()
+                    }
+                    Layout.fillWidth: false
+                    Layout.alignment: Qt.AlignHCenter
+                }
+
                 // Prompt bar
                 Rectangle {
                     id: pillBox
@@ -1150,6 +1207,7 @@ ShellRoot {
                                     if (text !== "") pillState.dismissWelcome()
                                     if (text !== "") pillState.closeAi()
                                     if (text !== "") deskState.closeWidgets()
+                                    if (text !== "") settingsState.close()
                                 }
                                 // A summon counts as worked once the input really has the keyboard.
                                 onActiveFocusChanged: if (activeFocus && win.summoned) loopState.inputFocused()
@@ -1182,6 +1240,7 @@ ShellRoot {
                                 // and the drawer away. Closing a card gives the keyboard back.
                                 Keys.onEscapePressed: {
                                     if (widgetsCard.shown) { deskState.closeWidgets(); root.release() }
+                                    else if (settingsCard.shown) { settingsState.close(); root.release() }
                                     // A Noticed card a click kept up goes next; what was typed stays. (The loop also counts
                                     // the presses of Esc that put nothing away.)
                                     else if (loopState.esc()) { if (text === "") root.release() }
@@ -1230,13 +1289,15 @@ ShellRoot {
                             visible: !win.capsule && root.connected && pillState.modelName !== "" && launcherHint.target === ""
                         }
 
-                        // A click: what is waiting to be updated, on a card. Nothing pops up by itself. (Not beside a
-                        // full-screen window: cards wait there, and this one would appear long after its click.)
+                        // A click: the quick settings, with what is waiting to be updated. Nothing pops up by itself. (Not
+                        // beside a full-screen window: cards wait there, and this one would appear long after its click.)
                         Text {
                             id: clock
                             property string copyText: ""     // (a right-click here is on the pill: its field's menu)
                             HoverHandler { enabled: !win.capsule; cursorShape: Qt.PointingHandCursor }
-                            TapHandler { enabled: !win.capsule; onTapped: pillState.toggleUpdates() }
+                            // (The press is the clock's alone: the pill's own handler would take the keyboard again
+                            // as this puts the card away.)
+                            TapHandler { enabled: !win.capsule; gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: root.clockPressed() }
                             font.family: Kit.Theme.fontFamily
                             text: Qt.formatTime(new Date(), "HH:mm"); color: Kit.Theme.muted; font.pixelSize: Kit.Theme.smallSize
                             Timer { interval: 30000; running: true; repeat: true; onTriggered: clock.text = Qt.formatTime(new Date(), "HH:mm") }
@@ -1274,6 +1335,7 @@ ShellRoot {
                     if (loopState.kept) {
                         pillState.closeAi()
                         deskState.closeWidgets()
+                        settingsState.close()
                         win.focusPill()    // (the keys may be in a card's box, which goes with its card)
                     } else if (win.summoned) root.release()
                 }

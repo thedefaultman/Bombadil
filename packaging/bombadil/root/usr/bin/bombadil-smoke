@@ -1134,6 +1134,7 @@ unsigned_is_refused() { local rc; refusals; rc=$?; rm -rf "$scratch"; return $rc
 # The units the package turns on once (usr/share/bombadil/enable.system and enable.user), and the ledger that says it did.
 ledger=/var/lib/bombadil/enabled-units
 listed_units=("system bombadil-brain-watch.service" "system bombadil-connect.service" "system bombadil-smoke.service"
+              "system bombadil-lid-grace.service"
               "system bombadil-boot-snapshot.service" "system bombadil-boot-ok.service"
               "system bluetooth.service" "system power-profiles-daemon.service" "system cups.socket"
               "system bombadil-updates-check.timer" "system linux-modules-cleanup.service"
@@ -1144,8 +1145,9 @@ ledger_has_the_listed() { local got want; got=$(sort "$ledger" 2>&1); want=$(pri
 # (bombadil-lock does) and bombadil-probe (agentd does) have no [Install] section, so they read "static".
 unit_checks() {
   local p=$1 off=${2:-} u
-  for u in bombadil-brain-watch.service bombadil-connect.service bombadil-smoke.service bluetooth.service \
-           power-profiles-daemon.service cups.socket bombadil-boot-snapshot.service bombadil-boot-ok.service linux-modules-cleanup.service; do
+  for u in bombadil-brain-watch.service bombadil-connect.service bombadil-lid-grace.service bombadil-smoke.service \
+           bluetooth.service power-profiles-daemon.service cups.socket bombadil-boot-snapshot.service bombadil-boot-ok.service \
+           linux-modules-cleanup.service; do
     check "$p-system-unit-${u%.*}-enabled" prints enabled systemctl is-enabled "$u"
   done
   check "$p-system-timer-updates-check-enabled" prints enabled systemctl is-enabled bombadil-updates-check.timer

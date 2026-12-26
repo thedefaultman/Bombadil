@@ -184,6 +184,11 @@ UTILITY_COMMANDS = {
                         "turn down the brightness"],
     # "battery" reads; these three change something (power-profiles-daemon's own three).
     "battery": ["battery"],
+    # The quick settings card above the pill (shell/SettingsCard.qml): wifi, sound, brightness and battery open it too,
+    # at their own part.
+    "settings": ["settings", "quick settings"],
+    "display": ["display", "display settings", "screen settings"],
+    "power_settings": ["power", "power settings", "sleep settings"],
     "power_saver": ["power saver", "power saver on", "turn on power saver", "save battery", "save power"],
     "power_balanced": ["balanced", "balanced power", "power saver off", "turn off power saver"],
     "power_full": ["full power", "performance", "high performance"],
@@ -1163,6 +1168,8 @@ class Launcher:
                 "brightness_up": "Turning the brightness up", "brightness_down": "Turning the brightness down",
                 "power_saver": "Saving power", "power_balanced": "Balancing the power",
                 "power_full": "Going to full power", "battery": "Checking the battery",
+                "settings": "Opening settings", "display": "Opening display settings",
+                "power_settings": "Checking the power",
                 "stop": "Stopping", "signin": "Signing in",
                 "remote": "Starting remote control", "install": "Opening the installer",
                 "provider": f"Switching to {action.title or action.target}",
@@ -1215,6 +1222,8 @@ class Launcher:
                 "brightness_down": "Could not change the brightness",
                 "power_saver": "Could not change the power", "power_balanced": "Could not change the power",
                 "power_full": "Could not change the power", "battery": "Could not check the battery",
+                "settings": "Could not open settings", "display": "Could not open display settings",
+                "power_settings": "Could not check the power",
                 "remote": "Could not start remote control", "install": "Could not open the installer",
                 "volume_up": "Could not change the volume", "volume_down": "Could not change the volume",
                 "mute": "Could not mute the sound", "unmute": "Could not unmute the sound",
@@ -2114,15 +2123,34 @@ class Launcher:
         return True, "Opened the history."
 
     def _wifi(self, _a: Action) -> tuple[bool, str]:
-        """nmtui, unless no Wi-Fi here works: its list would be empty and say nothing of why, and this is where
-        somebody with no network looks first. A computer without Wi-Fi still has its cable in that list."""
+        """The quick settings at Wi-Fi (agentd opens the card), unless no Wi-Fi here works: its list would be empty and
+        say nothing of why, and this is where somebody with no network looks first."""
         state, why = self._part("wifi")
         if state not in ("", hardware.WORKS):
             return False, why
+        if shutil.which("nmcli") is None:
+            return False, "Wi-Fi settings need NetworkManager, which is not installed."
+        return True, "Opened Wi-Fi."
+
+    def wifi_terminal(self) -> tuple[bool, str]:
+        """nmtui in the drawer, from the card's "Wi-Fi settings": a hidden network, a name and a password, a fixed
+        address."""
         if shutil.which("nmtui") is None:
             return False, "Wi-Fi settings need NetworkManager, which is not installed."
-        self.details(["nmtui", "connect"])
-        return True, "Opened Wi-Fi."
+        if self.details(["nmtui"]) == "failed":
+            return False, "Wi-Fi settings did not open."
+        return True, "Opened the Wi-Fi settings."
+
+    # -- the quick settings: the words that only bring the card up --
+
+    def _settings(self, _a: Action) -> tuple[bool, str]:
+        return True, "Opened settings."
+
+    def _display(self, _a: Action) -> tuple[bool, str]:
+        return True, "Opened display settings."
+
+    def _power_settings(self, a: Action) -> tuple[bool, str]:
+        return self._battery(a)
 
     def _bluetooth(self, _a: Action) -> tuple[bool, str]:
         """The adapter first: bluetui with nothing to work with closes again with a message nobody gets to read."""

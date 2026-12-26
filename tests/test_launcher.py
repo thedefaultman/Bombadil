@@ -1793,7 +1793,8 @@ def test_a_radio_that_is_off_names_the_words_that_switch_it_on_and_they_do(home,
 
     monkeypatch.setattr(lx, "_run", run)
     assert _say(lx, why.partition("“")[2].partition("”")[0]) == opened      # the very words, with nobody online to ask
-    assert ran[0] == argv and len(spawned) == 1
+    # Bluetooth opens bluetui in the drawer; Wi-Fi is the card above the pill (agentd), with no program of its own.
+    assert ran[0] == argv and len(spawned) == (1 if word == "bluetooth" else 0)
 
 
 def test_an_adapter_that_is_switched_off_comes_on_though_the_chip_inside_waits_for_its_driver(home, monkeypatch, tmp_path):
@@ -1862,8 +1863,24 @@ def test_wifi_that_cannot_work_says_why_and_not_an_empty_list(home, monkeypatch,
     s.wlan(s.usb("1-3", 0x0BDA, 0xC811, "802.11ac NIC", ((0xFF, 0xFF, 0xFF, "rtw_8821cu"),)) / "1-3:1.0", "wlan1")
     assert _say(lx, "wifi") == (True, "Opened Wi-Fi.")      # an adapter in the USB port
     monkeypatch.setenv("BOMBADIL_SYS", str(fake_sys.vm(tmp_path / "vm").root))
-    assert _say(lx, "network") == (True, "Opened Wi-Fi.")   # no Wi-Fi at all: the list has the cable
-    assert [argv[-2:] for argv in spawned] == [["nmtui", "connect"]] * 2
+    assert _say(lx, "network") == (True, "Opened Wi-Fi.")   # no Wi-Fi at all: the card says a cable is there
+    assert spawned == []                                    # the card is the panel; nmtui only from its own button
+
+
+def test_the_cards_wifi_settings_button_opens_nmtui_in_the_drawer(home, monkeypatch):
+    lx, spawned, _ = _drawer(monkeypatch, MappingHypr(after=0))
+    assert lx.wifi_terminal() == (True, "Opened the Wi-Fi settings.")
+    assert spawned[-1][-1:] == ["nmtui"]
+    monkeypatch.setattr(launcher.shutil, "which", lambda b: None if b == "nmtui" else f"/usr/bin/{b}")
+    assert lx.wifi_terminal() == (False, "Wi-Fi settings need NetworkManager, which is not installed.")
+
+
+@pytest.mark.parametrize("word, kind", [("settings", "settings"), ("quick settings", "settings"),
+                                        ("display", "display"), ("screen settings", "display"), ("power", "power_settings"),
+                                        ("sleep settings", "power_settings")])
+def test_the_words_for_the_quick_settings_card(home, word, kind):
+    assert launcher.match(word, []).kind == kind
+    assert launcher.Launcher.doing(launcher.match(word, [])) != "On it"
 
 
 # The screen's light.

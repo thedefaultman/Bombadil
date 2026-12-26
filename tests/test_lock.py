@@ -508,7 +508,7 @@ def test_a_lock_screen_that_crashes_comes_back_and_one_that_was_opened_does_not(
 def test_hypridle_runs_bombadils_config_and_gives_the_light_back():
     path = "usr/lib/systemd/user/bombadil-idle.service"
     u = unit(path)
-    assert u["ExecStart"] == ["/usr/bin/hypridle --config /usr/share/bombadil/share/lock/hypridle.conf"]
+    assert u["ExecStart"] == ["/usr/bin/bombadil-idle"]
     assert u["ExecStartPre"] == ["-/usr/bin/bombadil-lock --came-back"]
     assert u["ExecStopPost"] == ["-/usr/bin/bash /usr/share/bombadil/share/lock/screen undim"]
     assert u["Restart"] == ["on-failure"] and u["StartLimitIntervalSec"] == ["0"]
@@ -516,7 +516,7 @@ def test_hypridle_runs_bombadils_config_and_gives_the_light_back():
 
 
 def test_the_scripts_are_executable_and_pass_shellcheck():
-    scripts = [LOCK, SLEEP, SHARE / "screen"]
+    scripts = [LOCK, SLEEP, SHARE / "screen", PAYLOAD / "usr/bin/bombadil-idle"]
     for script in scripts:
         assert script.stat().st_mode & stat.S_IXUSR, script.name
         subprocess.run(["bash", "-n", str(script)], check=True)
@@ -540,6 +540,46 @@ def test_the_times_and_what_happens_at_them():
     assert found[1200]["on-timeout"] == "bombadil-sleep --idle"
     # Asked again while it is not time: a laptop whose work ends at night must still sleep then.
     assert found[1200]["condition_cmd"] == "bombadil-sleep --due" and int(found[1200]["condition_retry"]) == 60
+
+
+def idle_config(tmp_path, chosen=None, runtime=True):
+    """bombadil-idle run for real with a hypridle that only says what config it got: that config's listeners."""
+    bin_, config, run = tmp_path / "bin", tmp_path / "config", tmp_path / "run"
+    bin_.mkdir(parents=True, exist_ok=True)
+    config.mkdir(parents=True, exist_ok=True)
+    (bin_ / "hypridle").write_text('#!/bin/bash\ncat "$2"\n')
+    (bin_ / "hypridle").chmod(0o755)
+    if chosen is not None:
+        (config / "idle.conf").write_text(chosen)
+    script = tmp_path / "bombadil-idle"
+    script.write_text((PAYLOAD / "usr/bin/bombadil-idle").read_text().replace("/usr/bin/hypridle", str(bin_ / "hypridle")))
+    script.chmod(0o755)
+    env = {"PATH": os.environ["PATH"], "BOMBADIL_SHARE": str(ROOT), "BOMBADIL_CONFIG": str(config),
+           **({"XDG_RUNTIME_DIR": str(run)} if runtime else {})}
+    said = subprocess.run([str(script)], env=env, capture_output=True, text=True, check=True).stdout
+    return {int(b["timeout"]): b for name, b in blocks(said) if name == "listener"}, blocks(said)
+
+
+def test_the_time_before_sleep_is_the_persons_and_the_rest_stays(tmp_path):
+    own = listeners()
+    assert idle_config(tmp_path / "a")[0] == own                        # nothing chosen: the config as it is
+    assert idle_config(tmp_path / "b", "sleep_after_minutes=20\n")[0] == own
+    found, everything = idle_config(tmp_path / "c", "# mine\nsleep_after_minutes=10\n")
+    assert sorted(found) == [60, 300, 600, 630]    # 10 minutes is when it locks: one block each, two at 600
+    sleeps = [b for name, b in everything if name == "listener" and b["on-timeout"] == "bombadil-sleep --idle"]
+    assert [b["timeout"] for b in sleeps] == ["600"] and sleeps[0]["condition_cmd"] == "bombadil-sleep --due"
+    assert idle_config(tmp_path / "d", "sleep_after_minutes=60\n")[0][3600]["on-timeout"] == "bombadil-sleep --idle"
+    never, everything = idle_config(tmp_path / "e", "sleep_after_minutes=0\n")
+    assert sorted(never) == [60, 300, 600, 630]
+    assert not any(b.get("on-timeout") == "bombadil-sleep --idle" for _, b in everything)
+    assert dict(everything)["general"] == dict(blocks((SHARE / "hypridle.conf").read_text()))["general"]
+
+
+def test_a_choice_that_cannot_be_read_leaves_the_config_as_it_is(tmp_path):
+    own = listeners()
+    for n, text in enumerate(("sleep_after_minutes=soon\n", "sleep_after_minutes=99999\n", "")):
+        assert idle_config(tmp_path / str(n), text)[0] == own
+    assert idle_config(tmp_path / "no-runtime", "sleep_after_minutes=10\n", runtime=False)[0] == own
 
 
 def test_a_video_holds_everything_off_except_the_dark_behind_a_lock():

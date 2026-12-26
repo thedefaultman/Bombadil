@@ -747,7 +747,8 @@ The drawer is where text goes when a picture is not the right answer. This piece
 log (`bombadil watch`, started by `agentd.details`, listing each step with its command, output, `why:` and `after`, then
 what was read, and each picture shown in words as a `picture` block, labelled "what changed" for a receipt) and
 whatever a box opened (`bombadil view`). `launcher.details` runs other programs in the same drawer, which belong to
-other pages: `bombadil history` (the `history` word) and `nmtui connect` (the `wifi` word), see [agentd](agentd.md), and
+other pages: `bombadil history` (the `history` word) and `nmtui` (**Wi-Fi settings…** on the
+[quick settings](quick-settings.md) card), see [agentd](agentd.md), and
 a background job's output (`Jobs.why`), see [the desk](desk.md).
 
 A step that Stop ended reads `stopped` in that log, not `failed (exit N)`. `watch.py` prints `│ stopped` for a tool

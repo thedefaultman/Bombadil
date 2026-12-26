@@ -12,7 +12,14 @@
 #
 # Nothing here can fail the transaction. BOMBADIL_ROOT is a prefix for the paths, for a test.
 
-[[ -d "${BOMBADIL_ROOT:-}/run/systemd/system" ]] && timeout 10 systemctl reload systemd-logind >/dev/null 2>&1
+# A service the update adds (bombadil.install has turned it on) starts now and not at the next start of the computer. This
+# hook runs before systemd's own, so systemd is told of the new unit file first.
+if [[ -d "${BOMBADIL_ROOT:-}/run/systemd/system" ]]; then
+  timeout 10 systemctl reload systemd-logind >/dev/null 2>&1
+  timeout 20 systemctl daemon-reload >/dev/null 2>&1
+  timeout 10 systemctl is-enabled --quiet bombadil-lid-grace.service 2>/dev/null \
+    && timeout 10 systemctl restart --no-block bombadil-lid-grace.service >/dev/null 2>&1
+fi
 
 for socket in "${BOMBADIL_ROOT:-}"/run/user/*/hypr/*/.socket.sock; do
   [[ -S "$socket" ]] || continue
