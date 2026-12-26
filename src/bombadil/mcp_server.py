@@ -32,7 +32,7 @@ from .desk import RAILS, STATES, WIDGETS
 PROTOCOL_VERSION = "2025-06-18"
 # What the tool set is, for a CLI that shows its model the server's own words (Codex names the set with them).
 INSTRUCTIONS = ("Bombadil's own tools for this computer: panels, native apps, pictures on screen, screenshots, restore "
-                "points and undo, the desk, jobs, promises and routines, mail and work tools.")
+                "points and undo, the desk, jobs, promises and routines, buttons for next steps, mail and work tools.")
 Tool = tuple[dict, Callable[[dict], Any]]
 DESK_TIMEOUT = 10.0   # seconds agentd has to answer a desk request
 JOB_TIMEOUT = 25.0    # and a job request: starting one waits for systemd
@@ -158,6 +158,15 @@ class OsTools:
            "itself.", {"reason": {"type": "string"}})
         def later(a):
             return _later(a)
+
+        @t("offer_actions",
+           "Offer what you can do next as buttons under your closing line: one to three short asks, written as the "
+           "user would say them (\"Try the other server\"). A press sends those words as their next ask, in this "
+           "conversation. Only things you can do with your tools, never a send or a payment, which are their own "
+           "press. Call it once, before your final reply, and do not list the same choices again in the reply.",
+           {"actions": {"type": "array", "items": {"type": "string"}, "maxItems": 3}}, ["actions"])
+        def offer_actions(a):
+            return _offer_actions(a)
 
         @t("notify", "Show a desktop notification.", {"title": {"type": "string"}, "body": {"type": "string"}}, ["title"])
         def notify(a):
@@ -439,6 +448,18 @@ def _later(a: dict) -> str:
     reply = _ask_agentd(msg, "later-result", DESK_TIMEOUT, "the task", "it is not put off.")
     if not reply.get("ok"):
         raise ToolError(str(reply.get("text") or "It was not put off."))
+    return str(reply.get("text") or "Done.")
+
+
+def _offer_actions(a: dict) -> str:
+    """Ask agentd to put buttons under this turn's closing line (docs/design/acting-and-offering.md)."""
+    turn = os.environ.get("BOMBADIL_TURN", "")
+    if not turn.isdigit():
+        raise ToolError("Buttons can only be offered from inside a turn, and this process was not told which it is.")
+    msg = {"type": "offer-tool", "id": uuid.uuid4().hex, "turn": int(turn), "actions": a.get("actions")}
+    reply = _ask_agentd(msg, "offer-result", DESK_TIMEOUT, "the line", "no button may show.")
+    if not reply.get("ok"):
+        raise ToolError(str(reply.get("text") or "No button is shown."))
     return str(reply.get("text") or "Done.")
 
 

@@ -25,6 +25,10 @@ Rectangle {
         id: text
         font.family: Kit.Theme.fontFamily
         anchors.centerIn: parent
+        // (A button narrower than its words cuts them: its words may be the model's, and are never markup.)
+        width: Math.min(implicitWidth, Math.max(0, button.width - (button.quiet ? 12 : 20)))
+        elide: Text.ElideRight
+        textFormat: Text.PlainText
         text: button.label
         color: button.primary ? Kit.Theme.accentFg : button.quiet ? (hover.hovered ? Kit.Theme.fg : Kit.Theme.muted) : Kit.Theme.fg
         font.pixelSize: Kit.Theme.captionSize
