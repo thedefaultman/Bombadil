@@ -15,6 +15,10 @@ import Bombadil as Kit
 // a bright bar, a bright time and "now, until 10:50", a clash an amber triangle and "Clash: ...". What is over, and a
 // stretch that is free, is only quieter. Orange is the one Join to press and nothing else.
 //
+// With `layout: "words"` the rows are what can be typed (commands.py): no mark, the words in a column of their own and
+// what they do beside them, on one line. A row that cannot be pressed is what only a terminal does, in the terminal's
+// type, or a word that something of the person's has taken, which is dim.
+//
 // Rows may be in groups (Autopilot's are): a row's `section` is said in small words above the first row of each.
 //
 // Tab in the pill's empty field comes in here (`focusFrom`). The row that has the keyboard is always in view, and a
@@ -28,6 +32,7 @@ FocusScope {
     property var card: null
     property int maxHeight: 440
     readonly property bool day: !!card && card.layout === "day"
+    readonly property bool words: !!card && card.layout === "words"
     readonly property string foot: card && card.foot ? String(card.foot) : ""
 
     // A list from JSON, or one a model handed on (a row's own `actions` arrive as a sequence, not an Array).
@@ -217,7 +222,7 @@ FocusScope {
         id: scroll
         anchors { left: parent.left; right: parent.right; top: parent.top; topMargin: face.day ? 1 : 0 }
         maxHeight: face.maxHeight
-        spacing: face.day ? 0 : 2
+        spacing: face.day || face.words ? 0 : 2
 
         Repeater {
             id: rows
@@ -259,6 +264,7 @@ FocusScope {
                     readonly property var modelData: group.modelData
                     readonly property bool openable: !!modelData.opens
                     readonly property string rowState: modelData.state || "ok"
+                    readonly property bool terminal: face.words && !openable && rowState !== "gone"
                     readonly property bool clash: face.day && rowState === "warn"
                     // A row about what is remembered is read whole: Keep and Forget are pressed on all of its words.
                     readonly property bool whole: face.card.source === "holding" && face._list(modelData.actions)
@@ -268,12 +274,13 @@ FocusScope {
                     Layout.fillWidth: true
                     // (a row of a day is as tall as its words, so a free stretch takes less of the card than a meeting)
                     implicitHeight: face.day ? Math.max(Kit.Theme.controlHeight, line.implicitHeight + Kit.Theme.pad)
+                                  : face.words ? Math.max(Kit.Theme.chipHeight, line.implicitHeight + Kit.Theme.gapSmall)
                                   : Math.max(Kit.Theme.rowHeight, line.implicitHeight + 2 * Kit.Theme.gapSmall)
                     radius: Kit.Theme.radiusSmall
                     color: area.hovered && openable ? Kit.Theme.raised : "transparent"
                     border.width: activeFocus ? Kit.Theme.focusRing : 0
                     border.color: Kit.Theme.borderActive
-                    activeFocusOnTab: openable
+                    activeFocusOnTab: openable || face.words
                     onActiveFocusChanged: if (activeFocus) face._took(row, modelData.id, "", group.index, -1)
                     Accessible.role: openable ? Accessible.Button : Accessible.StaticText
                     Accessible.name: (face.day && modelData.when ? modelData.when + ", " : "")
@@ -332,7 +339,7 @@ FocusScope {
                         }
                         // The mark: a shape and a colour.
                         Item {
-                            visible: !face.day
+                            visible: !face.day && !face.words
                             Layout.preferredWidth: Kit.Theme.textSize + 2
                             Layout.preferredHeight: Kit.Theme.textSize + 2
                             Layout.alignment: Qt.AlignVCenter
@@ -354,7 +361,9 @@ FocusScope {
                         }
                         ColumnLayout {
                             id: words
-                            Layout.fillWidth: true
+                            Layout.fillWidth: !face.words
+                            Layout.preferredWidth: face.words ? Math.round(row.width * 0.4) : -1
+                            Layout.maximumWidth: face.words ? Math.round(row.width * 0.4) : Number.POSITIVE_INFINITY
                             spacing: 1
                             Text {
                                 id: title
@@ -362,8 +371,8 @@ FocusScope {
                                 Layout.fillWidth: true
                                 text: row.modelData.title
                                 color: row.rowState === "gone" ? Kit.Theme.muted : Kit.Theme.fg
-                                font.family: Kit.Theme.fontFamily
-                                font.pixelSize: Kit.Theme.textSize
+                                font.family: row.terminal ? Kit.Theme.monoFamily : Kit.Theme.fontFamily
+                                font.pixelSize: row.terminal ? Kit.Theme.smallSize : Kit.Theme.textSize
                                 font.weight: row.rowState === "new" ? Font.DemiBold
                                            : row.rowState === "gone" && face.day ? Font.Normal : Font.Medium
                                 textFormat: Text.PlainText
@@ -373,7 +382,7 @@ FocusScope {
                             }
                             Text {
                                 objectName: "rowSub"
-                                visible: text !== "" || row.clash
+                                visible: !face.words && (text !== "" || row.clash)
                                 Layout.fillWidth: true
                                 leftPadding: row.clash ? clashMark.size + Kit.Theme.gapSmall : 0
                                 text: row.modelData.sub || ""
@@ -400,6 +409,20 @@ FocusScope {
                                     }
                                 }
                             }
+                        }
+                        Text {
+                            objectName: "rowDoes"
+                            visible: face.words
+                            Layout.fillWidth: true
+                            Layout.alignment: Qt.AlignVCenter
+                            text: row.modelData.sub || ""
+                            color: Kit.Theme.muted
+                            font.family: Kit.Theme.fontFamily
+                            font.pixelSize: Kit.Theme.smallSize
+                            textFormat: Text.PlainText
+                            wrapMode: Text.Wrap
+                            maximumLineCount: 2
+                            elide: Text.ElideRight
                         }
                         Text {
                             objectName: "rowWhen"

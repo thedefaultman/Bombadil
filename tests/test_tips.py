@@ -45,7 +45,8 @@ SECTION = {"start": ["make-an-app", "picture", "esc", "timer", "machine", "bang"
                     "passwords",
                      "whyhere", "draw", "tell-me-when", "browser", "today", "note", "chat"],
            "code": ["toolchain", "tests", "code-picture"],
-           "machine": ["disk", "pause", "desk", "keep", "why", "undo", "computer", "lock", "bluetooth", "model"]}
+           "machine": ["disk", "pause", "desk", "keep", "why", "undo", "computer", "lock", "bluetooth", "model",
+                       "commands"]}
 SEED = [i for ids in SECTION.values() for i in ids]
 APP_ONLY = {"draw", "tell-me-when", "tests", "code-picture"}
 MARKED = {"esc": ["Esc"], "whyhere": ["where did this come from?"], "why": ["why"], "undo": ["undo"]}
@@ -535,7 +536,8 @@ def test_the_esc_tip_is_counted_by_a_turn_that_is_stopped():
 
 
 def test_every_local_evidence_names_an_action_the_launcher_has():
-    kinds = {k for table in (launcher.CORE_COMMANDS, launcher.BRAIN_COMMANDS, launcher.UTILITY_COMMANDS) for k in table}
+    tables = (launcher.CORE_COMMANDS, launcher.BRAIN_COMMANDS, launcher.UTILITY_COMMANDS, launcher.COMMANDS_WORDS)
+    kinds = {k for table in tables for k in table}
     kinds |= {"picture", "widget", "app", "panel", "mail", "rest", "provider", "signin", "model", "effort", "why",
               "messages", "note"}
     for row in ROWS:
@@ -630,7 +632,8 @@ def _ids(facts):
 
 
 def test_a_machine_with_nothing_backs_only_the_tips_that_need_nothing():
-    assert _ids(Facts()) == ["picture", "machine", "bang", "whyhere", "today", "note", "chat", "disk", "computer"]
+    assert _ids(Facts()) == ["picture", "machine", "bang", "whyhere", "today", "note", "chat", "disk", "computer",
+                             "commands"]
 
 
 def test_each_gate_brings_its_tips_and_only_those():
@@ -1141,7 +1144,7 @@ def test_the_list_holds_only_what_the_machine_can_back_with_what_the_app_draws_f
     t.tried(["picture"])
     rows = t.listing()
     assert [r["id"] for r in rows] == ["picture", "machine", "bang", "whyhere", "today", "note", "chat", "disk",
-                                       "computer"]
+                                       "computer", "commands"]
     assert rows[0] == {"id": "picture", "section": "start", "order": 2, "line": "Ask for a picture, not a paragraph.",
                        "words": "How am I connected?", "marks": [], "card": True, "tried": True, "new": False,
                        "captions": ["You ask", "It works", "You have it"],
@@ -1163,9 +1166,9 @@ def test_a_tip_that_arrives_with_an_update_is_new_until_the_app_has_listed_it(tm
     assert first.state.known == [r.id for r in old] and not any(r["new"] for r in first.listing())
     after = Tips(rows=ROWS, path=tmp_path / "tips.json", clock=lambda: NOW)       # agentd restarts on the new table
     after.facts = Facts(ai="Claude", installed=True, bluetooth=True)
-    assert [r["id"] for r in after.listing() if r["new"]] == ["model"]
+    assert [r["id"] for r in after.listing() if r["new"]] == ["commands"]
     assert not any(r["new"] for r in after.listing())                              # it has been in front of them
-    assert after.state.known == SEED[:-1] + ["model"]
+    assert after.state.known == SEED[:-1] + ["commands"]
     assert machine(tmp_path / "fresh").listing()[0]["new"] is False                # before setup: nothing is new
 
 

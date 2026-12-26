@@ -48,7 +48,7 @@ Where a word hides a split, the brief's block says which pieces. At `7d17600` th
 
 ## Notes that are not briefs
 
-Nine files here are not briefs: they are not named `<name>-brief.md` and have no page of their own in `pages/`. Each has a status block.
+Ten files here are not briefs: they are not named `<name>-brief.md` and have no page of their own in `pages/`. Each has a status block.
 
 | Note | Status | What it holds |
 |---|---|---|
@@ -61,6 +61,7 @@ Nine files here are not briefs: they are not named `<name>-brief.md` and have no
 | [`model-and-effort.md`](model-and-effort.md) | Shipped | How the person picks Claude's model and how hard it thinks: a word beside the clock, two rows on the AI card, the words (`use opus`, `effort high`, `model`), `bombadil model` and `bombadil effort`, kept in the config file, holding from the next message. It changes part of what the passenger brief decided about one model per session, and builds part of what the poor man switch says about a limit of one model. |
 | [`right-click-and-copy.md`](right-click-and-copy.md) | Shipped | What a right-click does everywhere Bombadil draws, written as a design note: seven rules, what each place offers, what the terminal does, the defaults picked and what was cut (a clipboard history among them), and the gaps. |
 | [`several-tasks.md`](several-tasks.md) | Shipped | Asks that run beside each other instead of one turn at a time: what starts and what waits, one restore point and one Undo for the tasks that ran together, the copy of the conversation a second task works from, how each is stopped, what the screen shows and what was cut. It has eight rules of its own and replaces the first brief's refusal of a second agent. |
+| [`what-you-can-type.md`](what-you-can-type.md) | Shipped | How a person finds every word Bombadil answers by itself: a `?` on the pill and the words `commands` and `?` open a card of them in groups, a press puts the words in the pill and runs nothing, a word taken by an app or folder of yours says so, and `bombadil commands` prints the same list. |
 
 ## The rules in one place
 

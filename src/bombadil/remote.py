@@ -12,7 +12,8 @@ runs inside a detached tmux session. That makes it survive a closed terminal, ke
     bombadil remote show               look at it; Ctrl-b then d leaves it running
     bombadil remote stop               turn it off
 
-The pill answers the words "remote" and "remote control" by starting it.
+The pill answers the words "remote" and "remote control" by starting it, "remote status" by saying whether it is on
+(without the link) and "remote stop" by turning it off.
 """
 from __future__ import annotations
 
@@ -147,9 +148,9 @@ def read_state(run=subprocess.run) -> State:
     return st
 
 
-def describe(st: State) -> str:
+def describe(st: State, *, link: bool = True) -> str:
     line = f"Remote control is on. Open claude.ai/code or the Claude app and pick “{session_name()}”."
-    return f"{line} Link: {st.url}" if st.url else line
+    return f"{line} Link: {st.url}" if st.url and link else line
 
 
 def trust_words(where: Path | str | None = None) -> str:
@@ -209,12 +210,13 @@ def start(folder: str | Path | None = None, *, run=subprocess.run, sleep=time.sl
     return True, STARTING.format(name=session_name())
 
 
-def status(run=subprocess.run) -> tuple[bool, str]:
+def status(run=subprocess.run, *, link: bool = True) -> tuple[bool, str]:
+    """`link=False` leaves the address out: what the pill says is logged and told to the AI."""
     if shutil.which("tmux") is None:
         return False, NO_TMUX
     st = read_state(run)
     if st.alive and st.url:
-        return True, describe(st)
+        return True, describe(st, link=link)
     if st.alive:   # up, but not connected: not "on" until there is a link to open
         if st.needs_trust:
             return False, trust_words()
@@ -224,6 +226,17 @@ def status(run=subprocess.run) -> tuple[bool, str]:
     if st.running:
         return False, st.problem or f"Remote control stopped. What it said:\n{st.tail}"
     return False, "Remote control is off. Start it with `bombadil remote`, or say “remote” in the pill."
+
+
+def summary(run=subprocess.run) -> tuple[bool, str]:
+    """The answer to the pill's "remote status". Off is an answer, not a failure. Neither the link nor anything the
+    session's screen says is in it: a screen can hold the link and words of the person's."""
+    st = None if shutil.which("tmux") is None else read_state(run)
+    if st is None or not st.running:
+        return True, "Remote control is off. Say “remote” to turn it on."
+    if not st.alive:
+        return False, st.problem or "Remote control stopped. Run `bombadil remote show` to see what it said."
+    return status(run, link=False)
 
 
 def url(run=subprocess.run) -> tuple[bool, str]:
