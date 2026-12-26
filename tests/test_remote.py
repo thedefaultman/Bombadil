@@ -347,6 +347,56 @@ def test_a_new_session_does_not_get_the_old_ones_link():
     assert ok and "starting" in text and "Link:" not in text
 
 
+def test_the_pills_status_says_off_plainly_and_never_carries_the_link():
+    """What the pill says is logged and told to the AI, so the address of the session is not in it."""
+    off = FakeTmux()
+    assert remote.summary(off) == (True, "Remote control is off. Say “remote” to turn it on.")
+    on = FakeTmux(screens=[LINK], session=True)
+    ok, text = remote.summary(on)
+    assert ok and text.startswith("Remote control is on.") and "Bombadil on thinkpad" in text
+    assert LINK not in text and "Link" not in text
+    # A session that is up and not working is not called on or off: what it says is passed on.
+    ok, text = remote.summary(FakeTmux(screens=["You are not signed in. Run /login"], session=True))
+    assert not ok and "sign" in text.lower()
+    # One that stopped says where to look, never what its screen showed: the link and the person's words are on it.
+    stopped = FakeTmux(screens=[f"Continue at {LINK}\nSession: a private title"], session=True, dead=True)
+    ok, text = remote.summary(stopped)
+    assert not ok and "bombadil remote show" in text
+    assert LINK not in text and "private title" not in text
+
+
+def test_the_pill_says_and_stops_remote_control_by_its_words(monkeypatch):
+    for words, kind in (("remote status", "remotestatus"), ("remote control status", "remotestatus"),
+                        ("remote stop", "remotestop"), ("stop remote control", "remotestop"),
+                        ("Stop remote", "remotestop")):
+        assert launcher.match(words, []).kind == kind
+    # With a question mark "stop" asks, so the agent answers; "status?" is the same question as "status".
+    assert launcher.match("remote stop?", []) is None
+    assert launcher.match("remote status?", []).kind == "remotestatus"
+    monkeypatch.setattr(remote, "summary", lambda *a, **k: (True, "Remote control is off."))
+    monkeypatch.setattr(remote, "stop", lambda *a, **k: (True, "Remote control was already off."))
+    lch = launcher.Launcher.__new__(launcher.Launcher)
+    assert lch._remotestatus(None) == (True, "Remote control is off.")
+    assert lch._remotestop(None) == (True, "Remote control was already off.")
+    assert launcher.Launcher.doing(launcher.Action("remotestop")) == "Turning remote control off"
+
+def test_the_pills_status_leaves_out_a_link_it_has_kept_and_says_when_it_is_cut_off():
+    tmux = FakeTmux(screens=[LINK, LOG], session=True)
+    assert remote.status(tmux)[0] is True   # the link is now kept on the session
+    ok, text = remote.summary(tmux)
+    assert ok and text.startswith("Remote control is on.") and LINK not in text and "Link" not in text
+    tmux.screens = [CUT_OFF]
+    assert remote.summary(tmux) == (False, remote.LOST)
+
+
+def test_the_pills_status_looks_once_so_it_never_says_what_the_screen_said():
+    """A second look could find the program stopped, and `status` would then say the screen, link and all."""
+    tmux = FakeTmux(screens=[f"Continue at {LINK}\nSession: a private title"], session=True)
+    ok, text = remote.summary(tmux)
+    assert ok and LINK not in text and "private title" not in text
+    assert [c[1] for c in tmux.calls].count("capture-pane") == 1
+
+
 def test_the_link_is_cut_at_the_end_of_the_sentence_it_is_in():
     st = remote.read_state(FakeTmux(screens=[f"Open {LINK}."], session=True))
     assert st.url == LINK

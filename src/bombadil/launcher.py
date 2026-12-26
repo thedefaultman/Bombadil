@@ -164,6 +164,23 @@ PROVIDER_VERBS = ("use", "switch to", "change to", "sign in to", "log in to", "s
 REST_VERBS = ("pause", "resume")
 REST_TARGETS = {**PROVIDER_WORDS, "ai": ["the ai", "ai"]}
 REST_TITLES = {"claude": "Claude", "codex": "Codex", "ai": "the AI"}
+# The card of everything that can be typed (commands.py). Checked before the coding sessions' words, so a project
+# called "commands" does not stand in for it; an app of yours of that name wins. "?" alone opens it too (`match`).
+COMMANDS_WORDS = {"commands": ["commands", "all commands", "what can i type", "what can i say", "bombadil help"]}
+COMMANDS_TITLE = "All commands"
+# `bombadil <this>` typed in the pill does what the word does. Only these exact spellings: any other line that starts
+# with "bombadil" is for the agent ("bombadil restart" may well mean Bombadil, not the computer). So is a question
+# ("bombadil undo?" asks about undo), unless what it names only answers (TERMINAL_ASKED).
+TERMINAL_SPELLINGS = {
+    "remote": "remote", "remote status": "remote status", "remote stop": "remote stop", "undo": "undo",
+    "redo": "redo", "stop": "stop", "history": "history", "signin": "sign in",
+    "provider claude": "use claude", "provider codex": "use codex", "model": "model", "autopilot": "autopilot",
+    "autopilot list": "autopilot", "autopilot hold": "hold everything", "autopilot release": "resume everything",
+    "dev list": "sessions", "commands": "commands",
+    **{f"model {name}": f"use {name}" for name in config.CLAUDE_MODELS},
+    **{f"effort {level}": f"effort {level}" for level in (config.DEFAULT_EFFORT, *config.EFFORTS)},
+}
+TERMINAL_ASKED = ("commands", "remote status")
 # Checked after app and panel names, so an app you made called "Sound" wins.
 UTILITY_COMMANDS = {
     "wifi": ["wifi", "wi-fi", "wi fi", "network", "networks"],
@@ -191,6 +208,8 @@ UTILITY_COMMANDS = {
     "password": ["set a password", "set my password", "set password", "change my password", "change password",
                  "change the password"],
     "remote": ["remote", "remote control", "start remote control", "remote session", "start a remote session"],
+    "remotestatus": ["remote status", "remote control status"],
+    "remotestop": ["remote stop", "stop remote", "stop remote control", "remote off"],
     "install": ["install", "install bombadil", "install on this computer", "install to disk", "install this"],
     "voice": ["voice"],   # agentd opens the name and voice card itself
     CALENDAR: ["calendar"],   # the day's card, as "today" is
@@ -300,10 +319,10 @@ NO_COMPLETE = {"restart", "shutdown", "lock", "sleep", "stop", "closechat", "wif
                "volume_down",
                "mute", "unmute", "newkey",
                "brightness_up", "brightness_down", "power_saver", "power_balanced", "power_full", "password",
-               "why", "whyhere", "version", CALENDAR}
+               "why", "whyhere", "version", "remotestop", CALENDAR}
 # Words that change something about the computer, or put it away: with a question mark they ask, and the agent answers.
 NOT_ASKED = {"restart", "shutdown", "sleep", "lock", "desk", "widgets", "chat", "closechat", "wifi_on",
-             "bluetooth_on", "brightness_up",
+             "bluetooth_on", "brightness_up", "remotestop",
              "brightness_down", "power_saver", "power_balanced", "power_full", "password", "newkey"}
 # What switches a radio on: the part (hardware.KEYS), its name in rfkill, and the command, which whoever sits at the
 # computer may run without a password. (NetworkManager remembers that the Wi-Fi was off, so it is the one to ask.)
@@ -580,7 +599,8 @@ def _fixed_word(t: str) -> bool:
     """Is this text one of Bombadil's own words: a model, the brain's, Tips, Mail, Autopilot, what it holds, what it
     knows, Noticed, messages, the day, a panel, remote control? A project or a session named like one never stands in
     for it ("open mail" opens Mail whatever ~/Projects holds); its own form, "claude mail", still names the project."""
-    if any(_lookup(t, table) is not None for table in (MODEL_WORDS, EFFORT_WORDS, MODEL_CARD_WORDS, BRAIN_COMMANDS,
+    if any(_lookup(t, table) is not None for table in (COMMANDS_WORDS,
+                                                       MODEL_WORDS, EFFORT_WORDS, MODEL_CARD_WORDS, BRAIN_COMMANDS,
                                                        TIPS_COMMANDS, AUTOPILOT_COMMANDS, HOLDING_COMMANDS,
                                                        MEMORY_COMMANDS)) \
             or _lookup(t.replace("'", ""), RUNNING_WORDS) is not None:
@@ -592,7 +612,7 @@ def _fixed_word(t: str) -> bool:
             return True
         # The calendar is the day too. Remote control works in ~/Projects/remote (remote.default_folder), which
         # it makes itself: that folder must not take the word that started it.
-        if word is not None and _lookup(word, UTILITY_COMMANDS) in (CALENDAR, "remote"):
+        if word is not None and _lookup(word, UTILITY_COMMANDS) in (CALENDAR, "remote", "remotestatus", "remotestop"):
             return True
     return False
 
@@ -635,10 +655,15 @@ def match(text: str, app_list: list | None = None, dev_names=None, busy: bool = 
     noted = notes.body(raw)
     if noted:
         return Action("note", noted, "add", "your notes")     # written to ~/Notes (notes.py), with no model
+    if raw == "?":
+        return Action("commands", title=COMMANDS_TITLE)
     t = normalize(raw)
     if not t:
         return None
     app_list = known_apps() if app_list is None else app_list
+    if t.startswith("bombadil ") and (spelled := TERMINAL_SPELLINGS.get(t.removeprefix("bombadil "))) is not None \
+            and (spelled in TERMINAL_ASKED or not raw.endswith("?")):
+        return match(spelled, app_list, dev_names, busy, kept, use_words=use_words)
     # A sentence in another script or with signs in it is for the agent, even when one
     # launcher word is in it; only an app's own title (Café, Recipes 🍲) opens here.
     plain = t.isascii()
@@ -678,6 +703,8 @@ def match(text: str, app_list: list | None = None, dev_names=None, busy: bool = 
     bare = apostrophe.replace("'", "")
     if bare.isascii() and _lookup(bare, RUNNING_WORDS) and _find_app(t, app_list) is None:
         return Action("running", title="what is running")
+    if plain and _lookup(t, COMMANDS_WORDS) and _find_app(t, app_list) is None:
+        return Action("commands", title=COMMANDS_TITLE)
     if dev_names is not None and plain and not _fixed_word(t):
         found = _dev_match(t, dev_names)
         if found is not None:
@@ -894,8 +921,17 @@ def entries(app_list: list | None = None, dev_names=None) -> list[dict]:
         out.append({"name": "modelcard", "title": "Model and effort", "kind": "command", "words": ["model"]})
     out += [{"name": name, "title": title, "kind": "command", "words": [name]}
             for name, title in CONNECT_ENTRIES.items()]
+    if _find_app("commands", app_list) is None:
+        out.append({"name": "commands", "title": COMMANDS_TITLE, "kind": "command", "words": ["commands"],
+                    "also": COMMANDS_WORDS["commands"][1:]})
     if _find_app(NOTICED, app_list) is None:   # an app called Noticed is listed above already
         out.append({"name": NOTICED, "title": "Noticed", "kind": "command", "words": [NOTICED]})
+    # "bombadil remote" runs as "remote" does, so the hint beside the field says so; Tab never completes to it.
+    for typed, word in TERMINAL_SPELLINGS.items():
+        for e in out:
+            if word in e["words"] or (e["kind"] == "command" and word in UTILITY_COMMANDS.get(e["name"], ())):
+                e["also"] = [*e.get("also", []), f"bombadil {typed}"]
+                break
     return out
 
 
@@ -1165,6 +1201,8 @@ class Launcher:
                 "power_full": "Going to full power", "battery": "Checking the battery",
                 "stop": "Stopping", "signin": "Signing in",
                 "remote": "Starting remote control", "install": "Opening the installer",
+                "remotestatus": "Looking at remote control", "remotestop": "Turning remote control off",
+                "commands": "Listing the commands",
                 "provider": f"Switching to {action.title or action.target}",
                 "volume_up": "Turning the volume up", "volume_down": "Turning the volume down",
                 "mute": "Muting the sound", "unmute": "Unmuting the sound",
@@ -1216,6 +1254,8 @@ class Launcher:
                 "power_saver": "Could not change the power", "power_balanced": "Could not change the power",
                 "power_full": "Could not change the power", "battery": "Could not check the battery",
                 "remote": "Could not start remote control", "install": "Could not open the installer",
+                "remotestatus": "Could not check remote control", "remotestop": "Could not turn remote control off",
+                "commands": "Could not list the commands",
                 "volume_up": "Could not change the volume", "volume_down": "Could not change the volume",
                 "mute": "Could not mute the sound", "unmute": "Could not unmute the sound",
                 "brain": "Could not open the Brain", "whyhere": "Could not look it up",
@@ -2201,6 +2241,12 @@ class Launcher:
     def _remote(self, _a: Action) -> tuple[bool, str]:
         """Remote control: a Claude Code session on this computer that claude.ai/code steers (bombadil remote)."""
         return remote.start()
+
+    def _remotestatus(self, _a: Action) -> tuple[bool, str]:
+        return remote.summary()
+
+    def _remotestop(self, _a: Action) -> tuple[bool, str]:
+        return remote.stop()
 
     # -- one-line readouts (cards with controls come later) --
 

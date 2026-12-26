@@ -62,6 +62,7 @@ Ten files here are not briefs: they are not named `<name>-brief.md` and have no 
 | [`right-click-and-copy.md`](right-click-and-copy.md) | Shipped | What a right-click does everywhere Bombadil draws, written as a design note: seven rules, what each place offers, what the terminal does, the defaults picked and what was cut (a clipboard history among them), and the gaps. |
 | [`several-tasks.md`](several-tasks.md) | Shipped | Asks that run beside each other instead of one turn at a time: what starts and what waits, one restore point and one Undo for the tasks that ran together, the copy of the conversation a second task works from, how each is stopped, what the screen shows and what was cut. It has eight rules of its own and replaces the first brief's refusal of a second agent. |
 | [`acting-and-offering.md`](acting-and-offering.md) | Shipped | How a turn ends and what it does on the way: Bombadil does the work itself, offers what is left as up to three buttons under the answer, carries long work through with Claude's helpers and workflows, and counts a press as a go-ahead and not as the person's typing. It changes D-219 for one case and D-296 for Claude. |
+| [`what-you-can-type.md`](what-you-can-type.md) | Shipped | How a person finds every word Bombadil answers by itself: a `?` on the pill and the words `commands` and `?` open a card of them in groups, a press puts the words in the pill and runs nothing, a word taken by an app or folder of yours says so, and `bombadil commands` prints the same list. |
 
 ## The rules in one place
 

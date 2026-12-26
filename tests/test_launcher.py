@@ -2255,6 +2255,56 @@ def test_an_app_called_model_still_opens(home):
 def test_the_pill_completes_the_model_and_effort_words():
     entries = {e["name"]: e for e in launcher.entries([])}
     assert entries["model:opus"] == {"name": "model:opus", "title": "Use Opus", "kind": "command",
-                                     "words": ["use opus"]}
+                                     "words": ["use opus"], "also": ["bombadil model opus"]}
     assert entries["effort:high"]["words"] == ["effort high"] and entries["effort:high"]["title"] == "High effort"
     assert entries["modelcard"]["words"] == ["model"]
+
+
+# -- the words for the card of commands, and what a terminal calls them --
+
+@pytest.mark.parametrize("text", ["?", " ? ", "commands", "Commands", "all commands", "what can I type?",
+                                  "What can I say", "bombadil help", "bombadil commands", "bombadil commands?"])
+def test_the_words_that_list_every_command(home, text):
+    assert launcher.match(text, []).kind == "commands"
+
+
+@pytest.mark.parametrize("text", ["??", "? why", "what commands does git have", "commands for ffmpeg",
+                                  "bombadil", "bombadil restart", "bombadil shut down", "bombadil make me an app",
+                                  "bombadil remote stop?", "bombadil is great", "bombadil ask hello",
+                                  "bombadil remote?", "bombadil undo?", "bombadil redo?", "bombadil stop?",
+                                  "bombadil signin?", "bombadil provider codex?", "bombadil model opus?"])
+def test_only_those_spellings_are_the_launchers(home, text):
+    assert launcher.match(text, []) is None
+
+
+def test_bombadil_before_a_terminal_command_does_what_the_word_does(home):
+    assert launcher.match("bombadil remote", []).kind == "remote"
+    assert launcher.match("Bombadil remote status", []).kind == "remotestatus"
+    assert launcher.match("bombadil undo", []).kind == "undo"
+    from bombadil import dev
+    assert launcher.match("bombadil dev list", [], dev.Dev()).kind == "sessions"
+
+
+def test_an_app_of_yours_called_commands_opens_and_a_project_does_not(home):
+    (home / "Projects" / "commands").mkdir(parents=True)
+    from bombadil import dev
+    assert launcher.match("commands", [], dev.Dev()).kind == "commands"
+    apps.create("Commands", "import QtQuick\nItem {}\n")
+    assert launcher.match("commands").kind == "app"
+    assert launcher.match("?").kind == "commands"            # the "?" is never anyone's app
+
+
+def test_tab_completes_commands_and_the_hint_knows_the_terminals_spellings(home):
+    entries = launcher.entries([])
+    mine = {e["name"]: e for e in entries}
+    assert mine["commands"]["words"] == ["commands"]
+    assert "bombadil commands" in mine["commands"]["also"] and "what can i type" in mine["commands"]["also"]
+    spellings = [(a, e) for e in entries for a in e.get("also", [])]
+    for spelled, entry in spellings:
+        assert launcher.match(spelled, []) == launcher.match(entry["words"][0], []), spelled
+    assert not any(w.startswith("bombadil") for e in entries for w in e["words"])   # Tab never completes to one
+
+
+def test_the_line_says_what_the_command_words_do():
+    for kind, doing in (("commands", "Listing the commands"), ("remotestatus", "Looking at remote control")):
+        assert launcher.Launcher.doing(launcher.Action(kind)) == doing

@@ -28,6 +28,7 @@ from bombadil import (
     apps,
     autopilot,
     cards,
+    commands,
     desk,
     homeundo,
     jobs,
@@ -146,7 +147,7 @@ def launched(said, home, monkeypatch):
     routes = {}
     for words in ("How am I connected?", "Where did my disk go?", "How's the machine?", "pause Claude",
                   "resume Claude", "undo", "desk", "widgets", "brain", "where did this come from?", "today",
-                  "this computer", "lock", "set a password", "bluetooth", "chat"):
+                  "this computer", "lock", "set a password", "bluetooth", "chat", "What can I type?"):
         routes[words] = launcher.match(words, [SimpleNamespace(name="tickets", title="Tickets")], busy=True)
     said.routes = routes
     for action in (routes["How am I connected?"], routes["Where did my disk go?"], routes["undo"], routes["today"],
@@ -681,6 +682,18 @@ def entries_complete(bar, app_list):
     """The rest of a word Tab would fill in, with the apps the launcher lists."""
     bar.send(type="entries", entries=launcher.entries(app_list, None))
     return lambda typed: bar.call("completion", typed)
+
+
+def commands_says(said):
+    """What "what can I type" says and draws: the line agentd says, and the card by commands.card, checked as agentd
+    checks it. A row is its words and what they do, side by side."""
+    card, errors = cards.accept(commands.card([], None, live=False)[0])
+    assert errors == [], errors
+    said.add("line", commands.SAID, "agentd.AgentD.local")
+    said.add("window", card["title"], "commands.card")
+    for row in card["rows"]:
+        said.add("label", row["title"], "commands.card")
+        said.add("value", row["sub"], "commands.card")
 
 
 def buttons(said):
