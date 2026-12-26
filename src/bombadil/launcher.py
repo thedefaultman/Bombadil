@@ -578,8 +578,8 @@ def _close_action(word: str) -> Action | None:
 
 def _fixed_word(t: str) -> bool:
     """Is this text one of Bombadil's own words: a model, the brain's, Tips, Mail, Autopilot, what it holds, what it
-    knows, Noticed, messages, the day, a panel? A project or a session named like one never stands in for it ("open
-    mail" opens Mail whatever ~/Projects holds); its own form, "claude mail", still names the project."""
+    knows, Noticed, messages, the day, a panel, remote control? A project or a session named like one never stands in
+    for it ("open mail" opens Mail whatever ~/Projects holds); its own form, "claude mail", still names the project."""
     if any(_lookup(t, table) is not None for table in (MODEL_WORDS, EFFORT_WORDS, MODEL_CARD_WORDS, BRAIN_COMMANDS,
                                                        TIPS_COMMANDS, AUTOPILOT_COMMANDS, HOLDING_COMMANDS,
                                                        MEMORY_COMMANDS)) \
@@ -590,7 +590,9 @@ def _fixed_word(t: str) -> bool:
         if word is not None and (word == NOTICED or any(_lookup(word, table) is not None for table in (
                 MAIL_WORDS, PANEL_WORDS, CONNECT_VIEWS))):
             return True
-        if word is not None and _lookup(word, UTILITY_COMMANDS) == CALENDAR:     # it is the day too
+        # The calendar is the day too. Remote control works in ~/Projects/remote (remote.default_folder), which
+        # it makes itself: that folder must not take the word that started it.
+        if word is not None and _lookup(word, UTILITY_COMMANDS) in (CALENDAR, "remote"):
             return True
     return False
 
