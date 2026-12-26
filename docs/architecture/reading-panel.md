@@ -65,6 +65,8 @@ flowchart LR
 
 **Reply.** Reply on an answer sets the pill's "to: …" tag. The next words the person types go with `about`, the answer's id, and `agentd` puts a line in front of the prompt: which earlier answer is meant, and, when it was in an older session or was the person's own `!command`, the ask and what was said or printed, quoted and marked as something to read rather than instructions. Quoted words may hold what a web page or a mail said, so the conversation then counts as having read something from outside, as for a page it opened (the Keep step of memory, for one, applies). The raw error of a failed turn is not quoted. A launcher word or a `!command` does not take the tag.
 
+**The × on windows.** The × that [closing windows](running.md) draws is left out where the panel lies (`CloseButtons.panel`), so on a narrow screen no covered window's × shows over it.
+
 **Right-click.** A right-click, or a long press on a touchscreen, on any words of the panel offers to copy them: the panel finds them with `Kit.Pointed`, `ReaderWindow` puts the place in screen coordinates, and the bar draws its one menu there ([copy and paste](copy-and-paste.md)).
 
 **Copy.** A Copy button sends `conversation_copy` with the answer's id and, for a code block or a command, its number. `agentd` reads the text from the log and puts it on the clipboard with `wl-copy`, so that the whole of it goes, however long. It takes this message only from the person's own shell, as it does for a press that sends something.

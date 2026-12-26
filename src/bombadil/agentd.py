@@ -375,8 +375,8 @@ from datetime import datetime
 from pathlib import Path
 
 from . import (agenda, autopilot, browser, cards, config, conversation, dev, finder, greet, holding, homefix,
-               homeundo, hypr, launcher, models, narrate, notes, notifications, outbox, paths, persona, procs, providers,
-               recovery_card, rest, routines, signin, snapshots, sysmap, version, voice, watch)
+               homeundo, hypr, launcher, models, narrate, notes, notifications, outbox, paths, persona, procs,
+               providers, recovery_card, rest, routines, running, signin, snapshots, sysmap, version, voice, watch)
 from . import updates
 from .autopilot import Autopilot
 from .awake import Awake, jobs_work, sessions_work
@@ -411,11 +411,11 @@ _WHO = re.compile(r"[a-z][a-z0-9_-]{0,23}")   # a helper's name in "asked_by"
 MAY_NOT_PICK = "Only the person, or a turn they asked for, can change the model or effort."
 # Messages that are a person's press: something done since a note, so a typed "undo" is no longer about it.
 PRESSES = frozenset({"stop", "cancel", "unqueue", "found_open", "offer", "updates", "local", "open", "details",
-                     "press", "card_action", "notice_action", "notice_dismiss", "wheel"})
+                     "press", "card_action", "notice_action", "notice_dismiss", "wheel", "close_window"})
 LEDGER_V = 2
 # The launcher actions whose row says which way they went ("open", "close", "hide", "keep", "start"); the rest name
 # themselves ("undo", "lock").
-VERBED = {"app", "panel", "noticed", "mail", "widget", "session", "project", "end"}
+VERBED = {"app", "panel", "noticed", "mail", "widget", "session", "project", "end", "terminals", "window"}
 ORIGINS = {"typed", "button", "app", "session", "routine", "loop", "retry", "cli"}
 MAX_DRIFT_TYPES = 20   # kinds of unknown line counted on one row; a stream gone wild says "other"
 MAX_OUTPUT = 16_000   # characters of one command's output kept in events and the turn's log
@@ -426,6 +426,10 @@ SEND_TIMEOUT = 5.0
 # After a turn's process exits, how long its output may take to drain. Longer means a job it
 # left in the background (`!server &`) still holds the pipe; the turn ends without it.
 OUTPUT_GRACE = 1.0
+# A second press on the "running" card counts from this long after the card that asked for it was sent (a double
+# click is not an answer), and for this long.
+RUNNING_READ = 0.6
+RUNNING_ARMED = 30.0
 # Paths kept per turn row for each of wrote and read; a turn that touched more is a build or
 # a bulk edit, and the brain's watcher sees those writes anyway.
 MAX_TURN_FILES = 200
@@ -674,6 +678,14 @@ class AgentD:
         self._desk_last = self.desk.snapshot()      # what the shell was last told
         self.desk.on_change = self._desk_changed
         self.jobs = jobs if jobs is not None else Jobs()
+        # What runs, and closing it: the "running" card, the close words and the x on a window (running.py).
+        self.running = running.Running(getattr(self.launcher, "hypr", None), dev=self.dev, jobs=self.jobs,
+                                       turn_unit=lambda: self._unit if self.current is not None else None)
+        self.launcher.running = self.running
+        # The row of its card that waits for a second press, the words on its button, and when the card saying so was
+        # sent (0 until it is): a press sooner than a person can read it is not the second press.
+        self._running_armed = ("", "", 0.0)
+        self._running_stale = False                  # a window came or went and the card has not been drawn since
         self._jobs_task: asyncio.Task | None = None  # looks at the jobs while the table has anything
         self._jobs_again = False                    # a job started while that task was deciding to stop
         self._jobs_dirty = False
@@ -1143,6 +1155,13 @@ class AgentD:
                                           "text": "The recovery key is yours to see. It cannot be asked for from an "
                                                   "agent's turn."})
                 return
+            if action is not None and not mine and (action.kind in launcher.CLOSING
+                    or (action.kind, action.target, action.verb) == ("panel", "terminal", "close")):
+                # Closing has no undo, so the words that close windows are the person's alone.
+                await self._send(writer, {"type": "event", "kind": "error",
+                                          "text": "Closing windows is yours to do. It cannot be asked for from an "
+                                                  "agent's turn."})
+                return
             if (action is not None and action.kind in ("model", "effort") and writer is not None
                     and (msg.get("asked_by") or not await self._may_pick(writer))):
                 # What the next turns run and spend is the person's choice, or that of a turn they asked for: the
@@ -1178,7 +1197,7 @@ class AgentD:
                 return
             if action is not None:
                 row = action.kind == "stop" and await self._ends_row(writer)
-                if mark is not None and action.kind in ("app", "panel", "mail"):
+                if mark is not None and action.kind in ("app", "panel", "mail", "terminals", "window"):
                     self.hands.theirs()
                 await self._send(writer, {"type": "local", "action": action.kind})
                 self._background(self.local(action, text, row=row, mark=mark))
@@ -1221,6 +1240,9 @@ class AgentD:
             await self._unqueue(msg.get("turn"))
         elif t == "found_open":
             self._background(self._open_found(msg.get("turn"), msg.get("id")))
+        elif t == "close_window":
+            if await self._persons(writer):
+                self._background(self._close_window(msg, writer))
         elif t == "offer":
             if await self._persons(writer):
                 self._background(self._offer(msg.get("turn"), str(msg.get("id"))))
@@ -1599,6 +1621,8 @@ class AgentD:
                     while line := await reader.readline():
                         ev, _, data = line.decode(errors="replace").rstrip("\n").partition(">>")
                         cls = data.split(",", 1)[0]
+                        if ev in ("openwindow", "closewindow") and self._card_is_open(running.CARD_ID):
+                            self._background(self._running_changed())
                         # The pill taking the keyboard is no window: the session stays in front.
                         if ev == "activewindow" and cls:
                             await asyncio.to_thread(self.dev.focused, cls)
@@ -2664,6 +2688,88 @@ class AgentD:
         self.connect_says.proposal_changed(p)
         self._enqueue_all({"type": "proposal", "proposal": p})
 
+    # -- what runs, and closing it (running.py) --
+
+    async def _running_card(self, refresh: bool = False):
+        """Make the "running" card and show it. `refresh`: it is up and only its rows are new."""
+        if refresh and not self._card_is_open(running.CARD_ID):
+            return
+        card = await asyncio.to_thread(self.running.card, self._running_armed[0])
+        if refresh and not self._card_is_open(running.CARD_ID):
+            return
+        await self._connect_card(card, refresh)
+
+    async def _running_changed(self):
+        """A window came or went: draw the card again, once, after the burst has settled."""
+        if self._running_stale:
+            return
+        self._running_stale = True
+        await asyncio.sleep(0.3)
+        self._running_stale = False
+        await self._running_card(refresh=True)
+
+    async def _running_done(self, outcome: running.Outcome, what: str):
+        """Say what a press did. `what` is what the history and the next turn hear, in words of ours (a window's title
+        is its page's, so it is never there), or "" for a press that ended nothing."""
+        # A question to press again is no failure: the line says it plainly, not as an error.
+        await self.event("local", turn=None, action="running", phase="done", ok=outcome.ok or bool(outcome.confirm),
+                         text=outcome.text)
+        if what and outcome.ok:
+            self.notes = (self.notes + [f"the user {what}"])[-10:]
+            self._log_line({"t": time.time(), "kind": "local", "prompt": what, "action": "running", "target": "",
+                            "result": outcome.text, "ok": True, "v": LEDGER_V, "verb": "close", "via": "button",
+                            "word": None, "of": None, "of_snapshot": None})
+
+    async def _running_action(self, row, action: str):
+        """A button on the "running" card: Show, Close, Stop, or "Close them" for the idle terminals."""
+        if not isinstance(row, str):
+            return
+        armed, saw, at = self._running_armed
+        again = armed == row and at > 0 and RUNNING_READ <= time.monotonic() - at < RUNNING_ARMED
+        self._running_armed = ("", "", 0.0)
+        target = self.running.row(row)
+        what = ""
+        if row == "idle" and action == "close":
+            outcome = await asyncio.to_thread(self.running.close_terminals)
+            what = "closed the idle terminals"
+        elif isinstance(target, running.Window) and action == "open":
+            outcome = await asyncio.to_thread(self.running.show, target.address)
+        elif isinstance(target, running.Window) and action == "close":
+            outcome = await asyncio.to_thread(self.running.close_window, target.address, saw if again else "")
+            what = f"closed {target.plain}"
+        elif isinstance(target, running.Item) and action == "stop":
+            if again:
+                outcome = await asyncio.to_thread(self.running.stop, target)
+                what = f"stopped a {running.KINDS[target.kind]}"
+            else:     # nothing that runs stops on one press: the rows move as things come and go
+                outcome = running.Outcome(False, f"Press again to stop {target.title}.", confirm="Stop it?")
+        else:
+            outcome = running.Outcome(False, "That is not running any more.")
+        if outcome.confirm:
+            self._running_armed = (row, outcome.confirm, 0.0)
+        await self._running_done(outcome, "" if outcome.confirm else what)
+        await self._running_card(refresh=True)
+        if outcome.confirm and self._running_armed[0] == row:
+            self._running_armed = (row, outcome.confirm, time.monotonic())
+
+    async def _close_window(self, msg: dict, writer: asyncio.StreamWriter):
+        """The x on a window. `confirm` is what the x said when it asked a second time."""
+        address, saw = msg.get("address"), msg.get("confirm")
+        if not isinstance(address, str):
+            return
+        outcome = await asyncio.to_thread(self.running.close_window, address, saw if isinstance(saw, str) else "")
+        await self._send(writer, {"type": "close_window", "address": address, "ok": outcome.ok,
+                                  "confirm": outcome.confirm})
+        if outcome.confirm:
+            return
+        if outcome.ok:
+            self._log_line({"t": time.time(), "kind": "local", "prompt": "close window", "action": "running",
+                            "target": "", "result": outcome.text, "ok": True, "v": LEDGER_V, "verb": "close",
+                            "via": "button", "word": None, "of": None, "of_snapshot": None})
+        else:
+            await self.event("local", turn=None, action="running", phase="done", ok=False, text=outcome.text)
+        await self._running_card(refresh=True)
+
     async def _card_action(self, msg: dict, writer: asyncio.StreamWriter):
         """A button on a card, or on one of its rows. It never reaches the model, and it is the person's: Disconnect
         and Connect change what is read, so a process of an agent's turn has neither."""
@@ -2687,6 +2793,8 @@ class AgentD:
         elif card == update_card.CARD_ID:
             if action == update_card.UPDATE:
                 await self._queue_update()
+        elif card == running.CARD_ID:
+            await self._running_action(row, action)
         else:
             row = row if isinstance(row, str) and row else None
             if not await self.agenda.card_action(card, row, action):
@@ -3196,6 +3304,14 @@ class AgentD:
         if action.kind == "undo":
             self._note_taken = None     # a "redo" from here on is about this undo
         if action.kind == "redo" and mark is not None and await self._note_redo(typed, mark):
+            return
+        if action.kind == "running":
+            await self._running_card()
+            text = self.running.summary()
+            await self.event("local", turn=None, action="running", phase="done", ok=True, text=text)
+            self._log_line({"t": time.time(), "kind": "local", "prompt": typed, "action": action.kind,
+                            "target": action.target, "result": text, "ok": True,
+                            **_local_keys(action, action.kind, via)})
             return
         if action.kind in ("update", "updates"):
             if action.kind == "update":
