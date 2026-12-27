@@ -15,6 +15,7 @@ import socket
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -302,6 +303,16 @@ def test_revert_takes_the_fix_out_with_the_later_ones_built_on_it(box):
     assert "built on one" in fixes.fixer().load("two")["why"]
 
 
+def test_undo_reads_the_records_of_the_fixes_that_are_in(box):
+    """What the system Undo says it would also take back comes from the same records the fixer writes."""
+    from bombadil import changes
+    install(box, "one", {MAIL: FIXED}, "Mail signs in again")
+    assert changes.fixes(time.time() - 60) == ["Mail signs in again"]
+    assert changes.fixes(time.time() + 60) == []
+    fixer_run("revert", "one")
+    assert changes.fixes(time.time() - 60) == []
+
+
 def test_revert_is_all_or_nothing(box):
     install(box, "one", {MAIL: FIXED, "shell/Line.qml": "Item { width: 1 }\n"})
     write(box.tree, "shell/Line.qml", "Item { width: 2 }\n")      # changed by something else since
@@ -335,7 +346,8 @@ def test_only_what_imports_a_changed_file_restarts():
 
 
 def test_what_runs_as_root_holds_keys_or_is_a_way_back_is_never_changed_locally():
-    for path in ("bin/bombadil-fixes", "src/bombadil/fixes.py", "src/bombadil/snapshots.py", "src/bombadil/outbox.py",
+    for path in ("bin/bombadil-fixes", "src/bombadil/fixes.py", "src/bombadil/snapshots.py", "src/bombadil/changes.py",
+                 "src/bombadil/outbox.py",
                  "src/bombadil/updates/run.py", "share/bombadil/leaving.toml", "share/hypr/bombadil.lua",
                  "src/bombadil/connect/store.py", "bin/bombadil-boot", "src/bombadil/paths.py",
                  "src/bombadil/brain/watch.py", "share/connect/recipes/linear.toml",

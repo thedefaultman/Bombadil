@@ -51,6 +51,7 @@ NEVER = (
     "bin/bombadil-lid-grace",
     "src/bombadil/fixes.py", "src/bombadil/snapshots.py", "src/bombadil/recovery.py", "src/bombadil/recovery_key.py",
     "src/bombadil/recovery_card.py", "src/bombadil/homeundo.py", "src/bombadil/homefiles.py", "src/bombadil/updates/",
+    "src/bombadil/changes.py",
     "src/bombadil/outbox.py", "src/bombadil/procs.py", "src/bombadil/installplan.py", "src/bombadil/hardware.py",
     "src/bombadil/connect/", "src/bombadil/browserd/leaving.py", "share/bombadil/", "share/connect/", "share/hypr/",
     "share/lock/",
