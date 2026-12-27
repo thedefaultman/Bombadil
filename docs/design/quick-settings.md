@@ -30,7 +30,8 @@ Typing `power` in the pill opens the same card at that tab.
 6. **A choice is kept where the thing that acts on it reads it**, by the service that owns it or in a
    file you can read and delete.
 7. **A password goes one way.** It is typed into the card and handed to NetworkManager. Bombadil keeps no
-   copy, logs none and sends none back.
+   copy, logs none and sends none back. It is typed and never spoken: push to talk does not start while the
+   box is open.
 
 ## What you see
 

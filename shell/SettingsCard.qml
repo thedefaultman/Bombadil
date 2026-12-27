@@ -19,6 +19,7 @@ Rectangle {
     objectName: "settingsCard"
     required property var settings        // a SettingsState
     property bool active: true            // the bar of the screen that holds the keyboard; the others draw nothing
+    property bool talking: false          // a take is on: a password box waits, so that the keys stay the take's
     property int maxHeight: 520           // what the screen can give it
 
     readonly property bool shown: active && settings.open
@@ -557,6 +558,7 @@ Rectangle {
                         required property int index
                         readonly property var n: (wifiPart.w.networks || [])[index] || ({})
                         readonly property bool asking: card.settings.askFor === n.ssid && n.ssid !== undefined
+                                                       && !card.talking
                         readonly property bool joining: card.settings.joining === n.ssid
                         property bool open: false       // the choices of one that is kept or in use
                         Layout.fillWidth: true
@@ -672,6 +674,7 @@ Rectangle {
                                 TextField {
                                     id: password
                                     objectName: "passwordField"
+                                    onActiveFocusChanged: if (activeFocus) card.settings.box = password
                                     anchors.fill: parent
                                     leftPadding: 10
                                     rightPadding: 10

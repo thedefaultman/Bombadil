@@ -30,6 +30,8 @@ QtObject {
     property string note: ""             // why the last change did not take
     property string joining: ""          // the network being joined
     property string askFor: ""           // the network whose password is wanted
+    property Item box: null              // the password box that last had the keys
+    readonly property bool typing: box !== null && box.activeFocus       // ... and whether it has them now
     property bool scanning: false
     property string armed: ""            // "restart" or "shutdown" after a first press
     property bool asked: false           // a get is on its way: the next tick waits for it

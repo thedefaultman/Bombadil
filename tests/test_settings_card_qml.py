@@ -36,6 +36,7 @@ Window {
     color: "#3b4a5a"
     property var sent: []
     property bool active: true
+    property bool talking: false
     property int closed: 0
     property int done: 0
     property int typed: 0
@@ -69,6 +70,7 @@ Window {
             id: card
             settings: settingsState
             active: w.active
+            talking: w.talking
             maxHeight: 560
             onClosed: w.closed += 1
             onTypingDone: { w.typed += 1; pill.forceActiveFocus() }     // as shell.qml: the pill has the keys again
@@ -404,6 +406,21 @@ def ask_for_the_password(card):
     card.click("network-<b>Cafe</b>")
     card.pump(0.1)
     assert card.item("passwordField").property("activeFocus")
+
+
+def test_a_password_box_waits_for_a_take_to_end(card):
+    card.open("wifi")
+    card.win.setProperty("talking", True)
+    card.click("network-<b>Cafe</b>")                    # or the answer that says a password is wanted
+    card.pump(0.1)
+    assert card.items("passwordField", visible_only=True) == []
+    assert card.prop("typing") is False and card.items("input")[0].property("activeFocus")
+    card.win.setProperty("talking", False)
+    card.pump(0.1)
+    assert card.item("passwordField").property("activeFocus") and card.prop("typing") is True
+    card.call("close")
+    card.pump(0.1)
+    assert card.prop("typing") is False
 
 
 def assert_the_next_line_is_the_pills(card):

@@ -22,6 +22,7 @@ QtObject {
     property var _screens: ({})       // ... and where each was: its words go back there
     property var aimAt: null          // the task the take being started is about (PillState.aim), set as it starts
     property var _aims: ({})          // ... and what each was: its words are about that one
+    property string barred: ""        // why no take can start just now, said when one is asked for
 
     readonly property bool listening: state === "listening"
     readonly property bool busy: state !== "off"
@@ -68,6 +69,7 @@ QtObject {
         if (!ready || _down > 0) return
         if (state === "listening") { finish(); return }
         if (state === "getting") { said(note + "."); return }     // (where it has got to, over whatever the line says)
+        if (barred !== "") { said(barred); return }
         state = "listening"           // something true at once; agentd confirms
         words = ""; level = 0; latched = false; note = ""
         _n += 1

@@ -51,6 +51,9 @@ ShellRoot {
         onOutgoing: msg => root.write(msg)
         onStarting: root.talkStarts()
         onSaid: line => pillState.say(line)
+        // Nothing is said into a password box: heard words go to the pill, and from there to the agent.
+        barred: settingsState.open && settingsState.askFor !== ""
+                ? "Not listening while a password box is open." : ""
     }
     property string talkScreen: ""
     // The pill takes the keyboard, so that Esc and Enter reach the take (not under a full-screen window, where there
@@ -667,6 +670,8 @@ ShellRoot {
                 function onHeard(words, send, line, screen, on) {
                     // (the pill the take was said to; one that has been unplugged since hands them on)
                     if ((root.hasScreen(screen) ? screen : root.talkScreen) !== win.modelData.name) return
+                    // Words of an earlier take do not take the keys out of a password box, or its half-typed words.
+                    if (settingsState.typing) { pillState.say("Not sent: a password box is open. Say it again."); return }
                     const to = talkState.place(input.text, words, send, line, win.capsule, win.summoned)
                     input.text = to.text
                     input.cursorPosition = input.text.length
@@ -1121,6 +1126,7 @@ ShellRoot {
                     id: settingsCard
                     settings: settingsState
                     active: win.summoned
+                    talking: talkState.taking
                     maxHeight: Math.max(260, modelData.height - 150)
                     onClosed: { settingsState.close(); root.release() }
                     onTypingDone: input.forceActiveFocus()

@@ -53,6 +53,13 @@ away. The card also goes, and the keyboard with it, when nobody has been there f
 first idle monitor (`BOMBADIL_IDLE_SECONDS`, 300) closes it, and a video that is playing counts as somebody
 there.
 
+A password box and [push to talk](talk.md) never share the keys, so that a password is neither spoken into
+the pill nor typed there by mistake. While the box is open no take starts, and the line says so
+(`TalkState.barred`). A box asked for during a take, by a press on a network or by an answer that says a
+password is wanted, waits for the take to end (`SettingsCard.talking`), so that Esc stays the take's. Words of
+an earlier take that arrive while the box has the keys are not put anywhere (`SettingsState.typing`), and the
+line says to say them again.
+
 The tabs and the **×** are at the foot of the card, by the pill, and the body hangs from its foot, so they
 stay under the pointer while the card grows or shrinks. The sentence that says why a change did not take is
 at the top of the body. **Show** beside the updates count puts the card of updates up, and leaves it alone if
