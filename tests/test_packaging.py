@@ -647,7 +647,7 @@ def test_the_hook_notes_who_asked_pacman_for_each_change():
     hook = configparser.ConfigParser(strict=False, allow_no_value=True, comment_prefixes=("#",))
     hook.optionxform = str
     hook.read_string(text)
-    assert re.findall(r"^Operation = (\w+)$", text, re.M) == ["Install", "Upgrade", "Remove"]
+    assert re.findall(r"^Operation = (\w+)$", text, re.MULTILINE) == ["Install", "Upgrade", "Remove"]
     assert hook["Trigger"]["Type"] == "Package" and hook["Trigger"]["Target"] == "*"
     assert hook["Action"]["When"] == "PostTransaction" and hook["Action"]["Exec"] == "/usr/bin/bombadil-note-transaction"
     assert "NeedsTargets" in hook["Action"] and git_mode(NOTE) == "100755"

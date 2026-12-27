@@ -6,7 +6,6 @@ import json
 import os
 import time
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 from browserd_stub import browserd_paths, browserd_service  # noqa: F401 - they are fixtures
