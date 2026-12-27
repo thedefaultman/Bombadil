@@ -4,7 +4,7 @@ Three modules in `src/bombadil/loop/`. The runner looks at the machine and keeps
 
 ## What they do
 
-- **`runner.py`** collects what the probes look at (hyprctl, coredumps, agentd, the bar's files, the turn ledger and logs, the apps' status files, failed units), runs the probes, looks again 500 ms later at every invariant that is red (5 s later when `agentd-ping` is among them: one wait serves them all), and hands the result to the findings store. Hyprland's events decide when to look; while they are away it looks once a minute, and once a day it runs the doctor.
+- **`runner.py`** collects what the probes look at (hyprctl, coredumps, agentd, the bar's files, the turn ledger and logs, the apps' status files, failed units), runs the probes, looks again 500 ms later at every invariant that is red (5 s later when `agentd-ping` is among them: one wait serves them all), and hands the result to the findings store. Hyprland's events decide when to look; while they are away it looks once a minute (from 30 s after it starts, so that a bar and an agentd restarted with it are there), and once a day it runs the doctor.
 - **`versions.py`** asks for the build, Hyprland, Quickshell, Claude Code, Codex and the kit, once each per process, with a 4 s timeout. Anything missing is `"unknown"`.
 - **`report.py`** builds the report from typed fields, shows what goes and what stays, and makes the new-issue link. They press Submit themselves: no token is stored and `gh` is not used. Opening the page puts the report in the page's address, so GitHub receives the text when the page loads; nothing is posted until Submit.
 

@@ -12,7 +12,8 @@ Files: `src/bombadil/loop/probes.py`, `findings.py`. Fixtures: `tests/fixtures/l
 
 ```python
 Observation(clients, monitors, layers, activewindow, configerrors, bar, events, agentd, coredumps,
-            ledger, tool_results, turn_errors, groups, medians, apps, now, details_at, agentd_started, woke_at)
+            ledger, tool_results, turn_errors, groups, medians, apps, now, details_at, agentd_started, woke_at,
+            screens_at)
                                       # every field optional; None is "could not get it"
 Result(ok, id, component, rule, expected="", observed="", evidence={}, retry_after=None,
        kind="invariant", title="", at=None)   # ok True / False / None (not checked)
@@ -55,7 +56,7 @@ attach_words(finding, prompts, fired=None) -> list[str]   # the one function tha
 | `window-under-bar` | invariant | no floating app on a visible workspace overlaps a bar rect by 4 px or more; screen-local coordinates; the Noticed card (`noticedCard`) is left out, because they raised it over whatever is there; not checked when the bar is older than 75 s or sent no rects | clients, monitors, bar |
 | `monitor-narrow` | invariant | every enabled monitor is 1024 logical pixels wide or more (scale and rotation handled) | monitors |
 | `hypr-config` | invariant | `configerrors` is empty (paths scrubbed) | configerrors |
-| `bar-layer` | invariant | the `bombadil-bar` namespace is on some layer; `{}` is not checked | layers |
+| `bar-layer` | invariant | the `bombadil-bar` namespace is on some layer; `{}` is not checked. A bar that is on no screen is not judged for 30 s after `woke_at`, `screens_at`, `agentd_started`, or the bar's `connected_at` or `gone_at`: it takes a moment to be there, and a look in that moment with a second one half a second later is a [flip](#rules-as-coded) | layers |
 | `summon-focus` | event | every `summon` has a `focus_ack` within 1.5 s (late ack and no ack are both red); `focus_timeout` with `bar: false` is nothing; a summon with a `focus_cancel` row (the bar gave the keyboard back with a second tap) is nothing; not judged for 4.5 s | events |
 | `agentd-ping` | invariant | a real connection to agentd's socket got a pong (looked at again after 5 s, not 0.5) | agentd |
 | `bar-alive` | invariant | `bar.json`'s `alive_at` is under 75 s old (it comes every 30 s); not for 30 s after `agentd_started`, and not while agentd itself does not answer (only agentd writes `bar.json`, so a stale `alive_at` then says nothing about the bar, and `agentd-ping` is the finding), and not for 75 s after `woke_at` (the machine slept, and the bar with it) | bar, now, agentd |
@@ -117,7 +118,7 @@ friction not often enough). `n` and `days` count episodes and days, not runs.
 ### The runner's loop
 
 ```python
-results = run_all(obs, skip=store.quarantined(now))
+results = run_all(obs, skip=store.quarantined(now))      # (none in the prober's first 30 s, START_GRACE)
 for r in results:
     if r.ok is not False:
         continue
@@ -128,6 +129,12 @@ for r in results:
     else:
         store.record(r, now, obs=obs, log=tail, turn=row, versions=v)
 ```
+
+The second look has its own time (`now` and the retry's wait, or later), so that a start that happened in
+between excuses it. The prober's runs while the person is away, and the doctor, wait until it has itself run for
+30 s (`Runner.settle`, counted by the time the machine has run, so a sleep does not use it up): it is restarted
+with the bar and agentd after an update, and one that looked at once found no bar yet and no answer yet, three
+times in a week, and set both checks aside.
 
 ### Rules, as coded
 
@@ -193,6 +200,8 @@ and only from prompts within 5 minutes of a probe firing.
   moment (the retry catches that).
 - **`agentd_started`** is `agentd.json`'s start time. Without it `bar-alive` has no grace after agentd
   restarts: a bar that has not said hello yet is red once its `alive_at` is 75 s old.
+- **`screens_at`** is when a screen last came or went (Hyprland's `monitoradded` and `monitorremoved`
+  events, as the prober hears them). Without it a bar on its way to a new screen can be judged.
 - **`woke_at`** is when the runner last saw the wall clock jump more than 5 s past the time programs ran: a
   sleep, or a clock put right. What was last said by the wall clock then looks older than it is. Any new probe
   that judges by age has to look at it.

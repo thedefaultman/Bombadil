@@ -68,6 +68,7 @@ def test_a_different_pid_and_a_hello_after_the_bar_went_are_restarts(loop, clock
     assert rows(loop, "restart") == [{"t": T0 + 60, "kind": "restart", "pid": 200, "was": 100}]
     clock.advance(60)
     s.bar_gone()
+    assert signals.read_bar(loop / "bar.json")["gone_at"] == T0 + 120     # the loop's checks give it a moment
     clock.advance(1)
     s.hello(hello(pid=200))          # the same pid, but the connection went in between
     restarts = rows(loop, "restart")
