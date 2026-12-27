@@ -52,6 +52,9 @@ chromium
 poppler
 pipewire
 pipewire-audio
+# talking instead of typing: the words are recognised on the computer (src/bombadil/talk.py); the speech
+# model is fetched once, at the first take
+whisper-cpp
 pipewire-alsa
 pipewire-pulse
 wireplumber

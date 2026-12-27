@@ -46,7 +46,7 @@ Window {
     QtObject { id: loopStandIn; function summonedHere() { w.order = w.order.concat(["told"]) } }
     Loader { id: keys; active: w.hyprland; sourceComponent: PillKeys { pill: pillState; loop: loopStandIn; clock: () => w.now } }
     // The shortcuts the bar registered, as [appid:name].
-    function shortcuts() { return keys.item ? [keys.item.tap, keys.item.key] : [] }
+    function shortcuts() { return keys.item ? [keys.item.tap, keys.item.key, keys.item.talkKey] : [] }
     function registered() { return shortcuts().map(s => s.appid + ":" + s.name) }
     // What Hyprland does when a bind that names one fires: the edge it sends is the bind's.
     function fire(shortcut, edge) {
@@ -105,8 +105,8 @@ def keys(app, tmp_path):
     k.engine.deleteLater()
 
 
-def test_the_bar_registers_the_two_shortcuts_the_binds_name(keys):
-    assert sorted(keys.registered) == ["bombadil:pill-press", "bombadil:pill-release"]
+def test_the_bar_registers_the_shortcuts_the_binds_name(keys):
+    assert sorted(keys.registered) == ["bombadil:pill-press", "bombadil:pill-release", "bombadil:talk"]
 
 
 def test_a_tap_summons_the_pill_when_super_is_let_go_and_not_before(keys):

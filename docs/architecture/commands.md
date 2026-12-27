@@ -53,6 +53,10 @@ flowchart LR
    not know what its rows put in the pill. Opening it closes the Widgets card and a kept Noticed card, which would
    hide it, and gives the pill the keyboard.
 
+The words can be said as well as typed: [talk](talk.md) puts what was heard in the pill's field and sends it
+through the same path, so the card stays up while the person talks and goes when the words arrive. The card's foot
+says so.
+
 `bombadil <word>` typed in the pill is a second way in: `launcher.TERMINAL_SPELLINGS` maps the terminal forms to the
 words, so `bombadil remote status` does what `remote status` does. Any other line that starts with `bombadil` goes to
 the AI, except `bombadil help`, which is one of the words for this card. A spelling with a `?` goes to the AI too,
