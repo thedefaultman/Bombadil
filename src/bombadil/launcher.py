@@ -2246,7 +2246,8 @@ class Launcher:
         return remote.summary()
 
     def _remotestop(self, _a: Action) -> tuple[bool, str]:
-        return remote.stop()
+        dev_ = getattr(self, "dev", None)
+        return remote.stop(ended=len(remote.own(dev_.served())) if dev_ is not None else 0)
 
     # -- one-line readouts (cards with controls come later) --
 

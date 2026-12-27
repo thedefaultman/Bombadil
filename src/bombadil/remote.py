@@ -28,6 +28,8 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import procs
+
 SESSION = "bombadil-remote"
 NO_TMUX = "tmux is not installed, and remote control needs it."
 # Claude Code ignores a key that arrives within 250 ms of drawing a question, and asks again (a few times at most).
@@ -139,6 +141,27 @@ def session_name() -> str:
 
 def _tmux(*args: str, run=subprocess.run) -> subprocess.CompletedProcess:
     return run(["tmux", *args], capture_output=True, text=True)
+
+
+def processes(run=subprocess.run) -> set[int]:
+    """Bombadil's remote control and everything it started: what stopping it ends."""
+    panes = run(["tmux", "list-panes", "-s", "-t", SESSION, "-F", "#{pane_pid}"], capture_output=True, text=True,
+                timeout=5, check=False)
+    pids = [int(x) for x in (panes.stdout or "").split() if x.isdigit()]
+    table = procs.all_procs() if pids else {}
+    return set(pids).union(*(procs.descendants(pid, table) for pid in pids))
+
+
+def own(sessions: list, run=subprocess.run) -> list:
+    """Of the sessions that a remote control serves (dev.py), those that Bombadil's own serves: `stop` ends those.
+    A `claude remote-control` that somebody runs themselves keeps its sessions."""
+    if not sessions or shutil.which("tmux") is None:
+        return []
+    try:
+        under = processes(run)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return [s for s in sessions if s.pid in under]
 
 
 def read_state(run=subprocess.run) -> State:
@@ -280,13 +303,16 @@ def url(run=subprocess.run) -> tuple[bool, str]:
     return False, "No link yet. Run `bombadil remote`."
 
 
-def stop(run=subprocess.run) -> tuple[bool, str]:
+def stop(run=subprocess.run, ended: int = 0) -> tuple[bool, str]:
+    """Turn it off. `ended` is how many sessions it was serving, where the caller knows (dev.py sees them through
+    their hooks): they end with it, and the answer says so."""
     if shutil.which("tmux") is None:
         return True, "Remote control was already off."   # without tmux there is no session to stop
     if not read_state(run).running:
         return True, "Remote control was already off."
     _tmux("kill-session", "-t", SESSION, run=run)
-    return True, "Remote control is off."
+    gone = f" {ended} remote session{'s' if ended > 1 else ''} ended with it." if ended else ""
+    return True, "Remote control is off." + gone
 
 
 def show(run=subprocess.run) -> int:

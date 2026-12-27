@@ -3013,7 +3013,8 @@ class AgentD:
                 outcome = await asyncio.to_thread(self.programs.stop, target)
                 what = f"stopped a {running.KINDS[target.kind]}"
             else:     # nothing that runs stops on one press: the rows move as things come and go
-                outcome = running.Outcome(False, f"Press again to stop {target.title}.", confirm="Stop it?")
+                ask = " ".join(filter(None, (f"Press again to stop {target.title}.", target.warn)))
+                outcome = running.Outcome(False, ask, confirm=target.ask)
         else:
             outcome = running.Outcome(False, "That is not running any more.")
         if outcome.confirm:
@@ -3502,7 +3503,7 @@ class AgentD:
         held, facts, loose, running, connectivity = await asyncio.to_thread(read)
         sessions = [{"key": x["key"], "title": x["title"], "sub": "Waiting for you to answer"}
                     for x in (await asyncio.to_thread(self.dev.snapshot))["sessions"]
-                    if x["state"] == "asked" and x["alive"]]
+                    if x["state"] == "asked" and x["alive"] and not x.get("remote")]
         proposals = sum(1 for p in self.outbox.proposals.all()
                         if p.get("state") == "open" and not is_empty(p.get("content"))) + await self._open_drafts()
         asks = [{"turn": q["turn"], "prompt": q["prompt"], "wait": q.get("wait", "")}
@@ -6910,6 +6911,8 @@ def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     cfg = config.load()
     notes = _fix_home()
+    # An agentd started by hand from a session of remote control must not hand that session's mark to its turns.
+    os.environ.pop("CLAUDE_CODE_ENVIRONMENT_KIND", None)
     name = os.environ.get("BOMBADIL_PROVIDER", cfg.provider)
     provider = providers.get(name, model=cfg.model_for(name))
     provider.effort = cfg.effort_for(name)

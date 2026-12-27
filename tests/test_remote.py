@@ -5,6 +5,7 @@ tmux and claude are replaced by a script of answers, so nothing here starts anyt
 import json
 import subprocess
 import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -281,6 +282,10 @@ def test_status_url_and_stop():
     assert remote.url(on) == (True, LINK)
     assert remote.stop(on) == (True, "Remote control is off.")
     assert remote.stop(on) == (True, "Remote control was already off.")
+    for ended, words in ((1, "1 remote session ended with it."), (3, "3 remote sessions ended with it.")):
+        served = FakeTmux(screens=[LINK], session=True)
+        assert remote.stop(served, ended=ended) == (True, f"Remote control is off. {words}")
+        assert remote.stop(served, ended=ended) == (True, "Remote control was already off.")   # nothing ended now
     ok, text = remote.status(on)
     assert not ok and "Remote control is off" in text
     assert remote.url(on)[0] is False
@@ -378,6 +383,12 @@ def test_the_pill_says_and_stops_remote_control_by_its_words(monkeypatch):
     lch = launcher.Launcher.__new__(launcher.Launcher)
     assert lch._remotestatus(None) == (True, "Remote control is off.")
     assert lch._remotestop(None) == (True, "Remote control was already off.")
+    # With sessions being served, the word tells remote control how many end with it.
+    asked = []
+    monkeypatch.setattr(remote, "stop", lambda *a, ended=0, **k: (asked.append(ended), (True, "off"))[1])
+    monkeypatch.setattr(remote, "own", lambda sessions, *a: sessions[:1])   # the other is served by another's
+    lch.dev = types.SimpleNamespace(served=lambda: ["one", "two"])
+    assert lch._remotestop(None) == (True, "off") and asked == [1]
     assert launcher.Launcher.doing(launcher.Action("remotestop")) == "Turning remote control off"
 
 def test_the_pills_status_leaves_out_a_link_it_has_kept_and_says_when_it_is_cut_off():
@@ -481,3 +492,16 @@ def test_tmux_starts_in_a_scope_of_its_own_when_there_is_a_user_session(monkeypa
     tmux = FakeTmux(screens=[LINK])
     go(tmux)
     assert tmux.scopes and tmux.scopes[0][:3] == ["systemd-run", "--user", "--scope"]
+
+
+def test_only_the_sessions_under_bombadils_own_remote_control_are_its_own(monkeypatch):
+    monkeypatch.setattr(remote.shutil, "which", lambda name: "/usr/bin/tmux")
+    table = {pid: types.SimpleNamespace(pid=pid, ppid=ppid) for pid, ppid in ((90, 1), (91, 90), (92, 91), (81, 80))}
+    monkeypatch.setattr(remote.procs, "all_procs", lambda: table)
+
+    def tmux(cmd, **_):
+        return subprocess.CompletedProcess(cmd, 0, "90\n" if "list-panes" in cmd else "", "")
+
+    sessions = [types.SimpleNamespace(pid=pid) for pid in (91, 92, 81, 0)]
+    assert remote.own(sessions, tmux) == sessions[:2]
+    assert remote.own(sessions, lambda cmd, **_: subprocess.CompletedProcess(cmd, 1, "", "no session")) == []
