@@ -17,7 +17,10 @@ hooks (bombadil-signal) and the wrapper that runs each tool in its pane (`bombad
 report to agentd, which turns them into the dots beside the pill: moving while a session works,
 lit when it is your turn (it asked something, or finished and you have not looked), red when it
 failed, dim when it is asleep. Sessions started by hand in a plain terminal are seen through the
-same hooks and listed as "yours"; Bombadil never wraps or restarts them.
+same hooks and listed as "yours"; Bombadil never wraps or restarts them. So are the sessions that
+`claude remote-control` serves (remote.py): those are listed as "Remote session" under their own chip,
+told apart by number and by what they were first asked. They are steered from claude.ai or the Claude
+app, so they have no window here and never call for attention at the computer.
 """
 
 import json
@@ -43,6 +46,8 @@ VIEWER = "bombadil-session-"
 BARS = ("tab-bar", "status-bar", "compact-bar")   # zellij's own bars, closed in each session       # the viewer windows' app id prefix
 PENDING_SECONDS = 20               # a session may take this long to show up in zellij
 LINES_KEPT = 6
+ABOUT_CHARS = 48                   # how much of a remote session's first ask names it
+REMOTE_GROUP = "remote control"    # the chip the remote sessions share (no folder is called this by Bombadil)
 ENDED_KEPT = 30 * 86400            # an ended session is forgotten after this long
 
 # How the hooks' events move a session between states.
@@ -66,6 +71,13 @@ def slug(s: str) -> str:
 def project_title(name: str) -> str:
     """'myapp' -> 'Myapp'; a name with capitals already stays as it is ('iOS-app')."""
     return name if name != name.lower() else name[:1].upper() + name[1:]
+
+
+def remote_title(number: int, project: str) -> str:
+    """What a session that remote control serves is called."""
+    name = f"Remote session {number}" if number > 1 else "Remote session"
+    # The folder Bombadil makes for remote control says nothing; any other one does.
+    return name if key(project) == "remote" else f"{name} on {project_title(project)}"
 
 
 def boot_id() -> str:
@@ -127,6 +139,9 @@ class Session:
     last: str = ""                # the question it asked, or the line it finished with
     lines: list = field(default_factory=list)   # a few plain lines, for the hover peek
     yours: bool = False           # started by hand in a plain terminal: seen, never managed
+    remote: bool = False          # `claude remote-control` serves it: no window here, steered from claude.ai
+    number: int = 0               # which remote session this is, to tell them apart
+    about: str = ""               # a remote session's first ask: what it is for
     pid: int = 0                  # the tool's process, from its hooks
     pid_start: int = 0
     code: int | None = None       # how its tool exited
@@ -141,6 +156,8 @@ class Session:
 
     @property
     def title(self) -> str:
+        if self.remote:
+            return remote_title(self.number, self.project)
         return f"{self.role} on {project_title(self.project)}"
 
     @property
@@ -149,11 +166,15 @@ class Session:
 
     def view(self) -> dict:
         """What the bar gets: enough for the dots and the hover peek, nothing raw."""
-        return {"key": self.key, "project": self.project, "projectTitle": project_title(self.project),
+        # Remote sessions share one chip, "Remote control", whatever folder they work in.
+        project = REMOTE_GROUP if self.remote else self.project
+        return {"key": self.key, "project": project,
+                "projectTitle": "Remote control" if self.remote else project_title(self.project),
                 "role": self.role, "tool": self.tool, "toolTitle": TOOL_TITLES.get(self.tool, self.tool),
-                "title": self.title, "state": self.state, "alive": self.alive, "unseen": self.unseen,
-                "yours": self.yours, "copy": self.copy, "since": self.since, "last": self.last,
-                "lines": list(self.lines[-4:])}
+                "title": self.title, "state": self.state, "alive": self.alive,
+                "unseen": self.unseen and not self.remote,   # nothing here can be looked at to see it
+                "yours": self.yours, "remote": self.remote, "about": self.about, "copy": self.copy,
+                "since": self.since, "last": self.last, "lines": list(self.lines[-4:])}
 
     @classmethod
     def from_dict(cls, d: dict) -> "Session":
@@ -308,6 +329,8 @@ class Dev:
     def bring(self, s: Session) -> tuple[bool, str]:
         """A session by its name: its window to the front, a new viewer, or a resume."""
         with self.launching:
+            if s.remote:
+                return False, f"{s.title} is steered from claude.ai/code or the Claude app, so it has no window here."
             if s.yours:
                 return False, f"{s.title} runs in a terminal of yours; Bombadil cannot bring it back."
             if not s.alive:
@@ -328,7 +351,8 @@ class Dev:
 
     def open_project(self, folder: Path) -> tuple[bool, str]:
         """A project's name alone: its most recent session, or how to start one."""
-        found = self.on_project(folder)
+        on = self.on_project(folder)
+        found = [s for s in on if not s.yours] or on   # Bombadil's own first: a hand-started one has no window
         if not found:
             name = folder.name.lower()
             return True, (f"Nothing runs on {project_title(folder.name)} yet. "
@@ -338,6 +362,9 @@ class Dev:
     def end(self, s: Session) -> tuple[bool, str]:
         with self.launching:   # never in the middle of the session's own launch
             with self.lock:
+                if s.remote:
+                    return False, (f"{s.title} is steered from claude.ai/code or the Claude app: end it there. "
+                                   "Turning Remote control off ends all the sessions it serves.")
                 if s.yours:
                     return False, f"{s.title} runs in a terminal of yours: end it there."
                 if not s.alive:
@@ -592,6 +619,8 @@ class Dev:
             text = str(m.get("text") or "")
             if m.get("pid"):
                 s.pid, s.pid_start = int(m["pid"]), int(m.get("pid_start") or 0)
+            if s.yours and m.get("remote") and not s.remote:   # (a row kept from before it said so)
+                s.remote, s.number = True, self._next_remote()
             if event == "SessionStart":
                 if m.get("session_id"):
                     s.conversation = str(m["session_id"])   # /clear and /resume switch conversations
@@ -618,6 +647,8 @@ class Dev:
                 if event == "UserPromptSubmit":
                     s.turn, s.transcript, s.question = turn, str(m.get("transcript_path") or ""), ""
                     self._line(s, "› " + _first_line(text, 100))
+                    if s.remote and not s.about:
+                        s.about = _first_line(text, ABOUT_CHARS)
                     s.last = ""
                 s.state, s.unseen = "working", False
             elif event == "Notification":
@@ -711,8 +742,19 @@ class Dev:
         tool = str(m.get("tool") or "claude")
         s = Session(project=project, role=tool, tool=tool, folder=str(cwd), conversation=sid, yours=True,
                     started=now, since=now, boot=self.boot)
+        if m.get("remote"):
+            s.remote, s.number = True, self._next_remote()
         self.sessions[s.key] = s
         return s
+
+    def served(self) -> list[Session]:
+        """The live sessions that remote control serves: they end when it is stopped."""
+        return [s for s in list(self.sessions.values()) if s.alive and s.remote]
+
+    def _next_remote(self) -> int:
+        """The lowest number no live remote session holds, so "Remote session 2" stays 2 while it runs."""
+        used = {x.number for x in self.sessions.values() if x.remote and x.state != "ended"}
+        return next(n for n in range(1, len(used) + 2) if n not in used)
 
     def _replaced(self, s: Session) -> None:
         """One codex process holds one conversation at a time. `/clear`, `/new`, `/resume` and `/fork`
@@ -786,7 +828,8 @@ class Dev:
         looked at keeps its lit dot but leaves the line."""
         rank = {"asked": 0, "done": 1, "failed": 2}
         with self.lock:
-            out = [s for s in self.sessions.values() if s.key != self.front and s.unseen
+            # A remote session is watched from claude.ai, where its questions are answered: it never calls here.
+            out = [s for s in self.sessions.values() if s.key != self.front and s.unseen and not s.remote
                    and ((s.state == "asked" and s.alive) or s.state in ("done", "failed"))]
         return sorted(out, key=lambda s: (rank[s.state], s.since))
 
@@ -845,7 +888,9 @@ class Dev:
                 since = "just now" if mins < 1 else (f"{mins} min" if mins < 120 else f"{mins // 60} h")
                 what = {"working": "working", "idle": "ready", "asked": "waiting for you", "done": "finished",
                         "failed": "stopped", "asleep": "asleep"}.get(s.state, s.state)
-                where = " · own copy" if s.copy else (" · yours" if s.yours else "")
+                where = " · own copy" if s.copy else (" · yours" if s.yours and not s.remote else "")
+                if s.remote:
+                    where = " · remote control" + (f" · “{s.about}”" if s.about else "")
                 out.append(f"{s.title:<32} {TOOL_TITLES.get(s.tool, s.tool):<7} {what} for {since}{where}")
                 if s.last:
                     out.append(f"    {s.last}")
@@ -916,9 +961,10 @@ def foot_server() -> bool:
 
 def _clean_env() -> dict:
     env = dict(os.environ)
-    # agentd's own turn marks (a session started from a turn is still not the machine's agent),
-    # and a zellij we may be running inside.
-    for k in ("BOMBADIL_OS", "BOMBADIL_TURN_SNAPSHOT", "ZELLIJ", "ZELLIJ_SESSION_NAME", "ZELLIJ_PANE_ID"):
+    # agentd's own turn marks (a session started from a turn is still not the machine's agent), a zellij we may
+    # be running inside, and the mark of a remote session, which only remote control may give one.
+    for k in ("BOMBADIL_OS", "BOMBADIL_TURN_SNAPSHOT", "ZELLIJ", "ZELLIJ_SESSION_NAME", "ZELLIJ_PANE_ID",
+              "CLAUDE_CODE_ENVIRONMENT_KIND"):
         env.pop(k, None)
     return env
 

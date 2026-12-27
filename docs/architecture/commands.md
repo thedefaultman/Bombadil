@@ -64,7 +64,7 @@ unless what it names only answers (`launcher.TERMINAL_ASKED`), and the pill's hi
 (`PillState.exact`).
 
 `remote status` answers with `remote.summary()`: whether remote control is on, never the link or what the session's
-screen says, because the line is logged and can be told to the AI. `remote stop` runs `remote.stop()`.
+screen says, because the line is logged and can be told to the AI. `remote stop` runs `remote.stop()` with the number of live sessions that Bombadil's remote control serves (`remote.own`), which its answer then says.
 
 ## Interfaces other pieces depend on
 

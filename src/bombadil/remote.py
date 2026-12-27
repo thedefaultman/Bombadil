@@ -28,8 +28,16 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import procs
+
 SESSION = "bombadil-remote"
+# A tmux server of its own, so that Claude starts inside the scope that start() makes. Under a server that was already
+# running it would be that server's child, in its scope or none, and agentd would take it for the person.
+TMUX = ["tmux", "-L", SESSION]
+OLD_TMUX = ["tmux"]     # where one that was started before it had a server of its own still runs
 NO_TMUX = "tmux is not installed, and remote control needs it."
+NO_SCOPE = ("Remote control can only be started from your desktop, so that Bombadil can tell its sessions from you. "
+            "Say “remote” in the pill.")
 # Claude Code ignores a key that arrives within 250 ms of drawing a question, and asks again (a few times at most).
 ANSWER_AFTER = 0.4        # seconds to wait after the question is first seen, before answering it
 ANSWER_TRIES = 5          # answers sent to one question before it is left to the person
@@ -76,11 +84,15 @@ class State:
     tail: str = ""              # the last lines it said, for a problem nothing above knows
 
 
-def _own_scope() -> list[str]:
-    """Start tmux in a scope of its own, so that restarting whatever started it (the pill's daemon, a login
-    session) does not take the remote session down with it."""
+def _own_scope(part: str = "") -> list[str]:
+    """What starts a command in a scope of its own: tmux, so that restarting whatever started it (the pill's daemon, a
+    login session) does not take the remote session down with it, and Claude in its pane (`part`), because tmux moves
+    each pane into a scope of its own. Both are agent scopes by name (procs.AGENT_SCOPES), so agentd knows what runs
+    in them for an agent's and not the person's. [] where no scope can be made."""
     if shutil.which("systemd-run") and os.environ.get("XDG_RUNTIME_DIR"):
-        return ["systemd-run", "--user", "--scope", "--quiet", "--collect", "--description=Bombadil remote control"]
+        unit = f"{SESSION}{part}-{os.getpid()}-{time.time_ns() // 1_000_000}"
+        return ["systemd-run", "--user", "--scope", "--quiet", "--collect", f"--unit={unit}",
+                "--description=Bombadil remote control"]
     return []
 
 
@@ -137,22 +149,52 @@ def session_name() -> str:
     return f"Bombadil on {socket.gethostname() or 'this computer'}"
 
 
-def _tmux(*args: str, run=subprocess.run) -> subprocess.CompletedProcess:
-    return run(["tmux", *args], capture_output=True, text=True)
+def _tmux(*args: str, run=subprocess.run, server: list[str] = TMUX) -> subprocess.CompletedProcess:
+    return run([*server, *args], capture_output=True, text=True)
+
+
+def _servers(run=subprocess.run) -> list[list[str]]:
+    """The tmux servers that have the session, its own first."""
+    return [s for s in (TMUX, OLD_TMUX) if _tmux("has-session", "-t", SESSION, run=run, server=s).returncode == 0]
+
+
+def processes(run=subprocess.run) -> set[int]:
+    """Bombadil's remote control and everything it started: what stopping it ends."""
+    pids = []
+    for server in (TMUX, OLD_TMUX):   # a server without the session lists nothing
+        panes = run([*server, "list-panes", "-s", "-t", SESSION, "-F", "#{pane_pid}"], capture_output=True,
+                    text=True, timeout=5, check=False)
+        pids += [int(x) for x in (panes.stdout or "").split() if x.isdigit()]
+    table = procs.all_procs() if pids else {}
+    return set(pids).union(*(procs.descendants(pid, table) for pid in pids))
+
+
+def own(sessions: list, run=subprocess.run) -> list:
+    """Of the sessions that a remote control serves (dev.py), those that Bombadil's own serves: `stop` ends those.
+    A `claude remote-control` that somebody runs themselves keeps its sessions."""
+    if not sessions or shutil.which("tmux") is None:
+        return []
+    try:
+        under = processes(run)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return [s for s in sessions if s.pid in under]
 
 
 def read_state(run=subprocess.run) -> State:
-    if _tmux("has-session", "-t", SESSION, run=run).returncode != 0:
+    found = _servers(run)
+    if not found:
         return State()
-    dead = _tmux("list-panes", "-t", SESSION, "-F", "#{pane_dead}", run=run).stdout.split()
-    text = _tmux("capture-pane", "-p", "-J", "-t", SESSION, "-S", "-200", run=run).stdout
+    server = found[0]
+    dead = _tmux("list-panes", "-t", SESSION, "-F", "#{pane_dead}", run=run, server=server).stdout.split()
+    text = _tmux("capture-pane", "-p", "-J", "-t", SESSION, "-S", "-200", run=run, server=server).stdout
     lines = [ln.rstrip() for ln in text.splitlines() if ln.strip()]
     st = State(running=True, alive=not (dead and dead[0] == "1"), tail="\n".join(lines[-6:]))
     m = URL.search(text)
     st.url = m.group(0).rstrip(".,;)") if m else None
     st.needs_trust = bool(TRUST.search("\n".join(lines[-8:]))) and st.url is None
     if st.url:
-        _tmux("set-option", "-t", SESSION, LINK_OPTION, st.url, run=run)
+        _tmux("set-option", "-t", SESSION, LINK_OPTION, st.url, run=run, server=server)
     if not st.alive or not st.url:
         for pattern, words in PROBLEMS:
             if pattern.search(text):
@@ -163,7 +205,8 @@ def read_state(run=subprocess.run) -> State:
         last = said[-1] if said else ""
         st.reconnecting = bool(RECONNECTING.search(last))
         if not st.reconnecting:
-            st.url = _tmux("show-options", "-t", SESSION, "-qv", LINK_OPTION, run=run).stdout.strip() or None
+            st.url = _tmux("show-options", "-t", SESSION, "-qv", LINK_OPTION, run=run,
+                           server=server).stdout.strip() or None
             st.connected = bool(RECONNECTED.search(last))
     return st
 
@@ -201,10 +244,13 @@ def start(folder: str | Path | None = None, *, run=subprocess.run, sleep=time.sl
     if st.alive and (st.url or st.connected):
         return True, describe(st)
     if not st.alive:   # nothing is running, or it stopped (what it said is in `st`); a fresh start replaces it
-        if st.running:
-            _tmux("kill-session", "-t", SESSION, run=run)
-        command = f"claude remote-control --name {shlex.quote(session_name())}"
-        started = run([*_own_scope(), "tmux", "new-session", "-d", "-s", SESSION, "-c", str(where), "-x", "110", "-y", "30",
+        scope = _own_scope()
+        if not scope:
+            return False, NO_SCOPE
+        for server in _servers(run) if st.running else []:
+            _tmux("kill-session", "-t", SESSION, run=run, server=server)
+        command = shlex.join([*_own_scope("-claude"), "claude", "remote-control", "--name", session_name()])
+        started = run([*scope, *TMUX, "new-session", "-d", "-s", SESSION, "-c", str(where), "-x", "110", "-y", "30",
                        command, ";", "set-option", "-t", SESSION, "remain-on-exit", "on"], capture_output=True, text=True)
         if started.returncode != 0:
             return False, f"Could not start it: {(started.stderr or started.stdout).strip() or 'tmux failed'}"
@@ -222,7 +268,8 @@ def start(folder: str | Path | None = None, *, run=subprocess.run, sleep=time.sl
                 waited += 1
                 continue
             sleep(ANSWER_AFTER)   # a key sent as the question is drawn is thrown away
-            _tmux("send-keys", "-t", SESSION, "y", "Enter", run=run)   # the folder is the one Bombadil made
+            for server in _servers(run)[:1]:     # the folder is the one Bombadil made
+                _tmux("send-keys", "-t", SESSION, "y", "Enter", run=run, server=server)
             answers, waited = answers + 1, 0
             continue
         if st.problem or (st.running and not st.alive):
@@ -280,13 +327,18 @@ def url(run=subprocess.run) -> tuple[bool, str]:
     return False, "No link yet. Run `bombadil remote`."
 
 
-def stop(run=subprocess.run) -> tuple[bool, str]:
+def stop(run=subprocess.run, ended: int = 0) -> tuple[bool, str]:
+    """Turn it off. `ended` is how many sessions it was serving, where the caller knows (dev.py sees them through
+    their hooks): they end with it, and the answer says so."""
     if shutil.which("tmux") is None:
         return True, "Remote control was already off."   # without tmux there is no session to stop
-    if not read_state(run).running:
+    found = _servers(run)
+    if not found:
         return True, "Remote control was already off."
-    _tmux("kill-session", "-t", SESSION, run=run)
-    return True, "Remote control is off."
+    for server in found:
+        _tmux("kill-session", "-t", SESSION, run=run, server=server)
+    gone = f" {ended} remote session{'s' if ended > 1 else ''} ended with it." if ended else ""
+    return True, "Remote control is off." + gone
 
 
 def show(run=subprocess.run) -> int:
@@ -294,10 +346,11 @@ def show(run=subprocess.run) -> int:
     if shutil.which("tmux") is None:
         print(NO_TMUX)
         return 1
-    if not read_state(run).running:
+    found = _servers(run)
+    if not found:
         print("Remote control is off. Start it with `bombadil remote`.")
         return 1
-    return subprocess.call(["tmux", "attach-session", "-t", SESSION])
+    return subprocess.call([*found[0], "attach-session", "-t", SESSION])
 
 
 def main(args: list[str]) -> int:

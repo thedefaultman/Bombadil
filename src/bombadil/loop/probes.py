@@ -18,8 +18,8 @@ half-filled Observation is never read as a bug. Garbage (a failed hyprctl that p
 list of the wrong things) is "not checked" too.
 
 Kinds say when a finding counts (see findings.py): an `invariant` is a state of the machine that is
-checked again 500 ms later; `event`, `crash` and `drift` are facts that already happened and count
-at once; `friction` is what they had to work around and counts when it repeats.
+checked again 500 ms later (`agentd-ping` asks for longer, AGENTD_AGAIN); `event`, `crash` and `drift`
+are facts that already happened and count at once; `friction` is what they had to work around and counts when it repeats.
 """
 
 import functools
@@ -37,6 +37,7 @@ from itertools import pairwise
 from pathlib import Path
 
 RETRY_AFTER = 0.5         # seconds: an invariant must be red twice this far apart before it counts
+AGENTD_AGAIN = 5.0        # agentd-ping: a restart (RestartSec=1 and a start), or a socket made again, takes longer
 DRAWER_GRACE = 2.0        # bombadil-details must be the active window this soon after Details
 SUMMON_GRACE = 1.5        # every summon gets its focus_ack within this
 SUMMON_TICK = 3.0         # agentd writes a timeout this long after the grace at most: wait it out
@@ -146,10 +147,11 @@ def unchecked(why: str, **evidence) -> Result:
     return Result(None, "", "", "", observed=f"not checked: {why}", evidence=evidence)
 
 
-def probe(id: str, component: str, kind: str, title: str, what: str, needs: tuple = ()):
+def probe(id: str, component: str, kind: str, title: str, what: str, needs: tuple = (),
+          again: float = RETRY_AFTER):
     """Register a probe. The function returns red()/green()/unchecked() (or a list of reds); the
     registry stamps its id, component, kind and title on them, and asks an invariant's red to be
-    looked at again in RETRY_AFTER seconds."""
+    looked at again in `again` seconds."""
     assert kind in KINDS, kind
 
     def register(fn):
@@ -164,7 +166,7 @@ def probe(id: str, component: str, kind: str, title: str, what: str, needs: tupl
                 r.kind = kind
                 r.title = r.title or title
                 if r.ok is False and kind == "invariant":
-                    r.retry_after = RETRY_AFTER
+                    r.retry_after = again
             return out
 
         PROBES[id] = Probe(id, component, kind, title, what, tuple(needs), run)
@@ -785,7 +787,7 @@ def _summon_focus(obs):
 
 
 @probe("agentd-ping", "agentd", "invariant", "Bombadil's agent does not answer",
-       "a real connection to agentd's socket gets a pong", needs=("agentd",))
+       "a real connection to agentd's socket gets a pong", needs=("agentd",), again=AGENTD_AGAIN)
 def _agentd_ping(obs):
     live = obs.agentd
     if not isinstance(live, dict):

@@ -451,6 +451,22 @@ def test_a_notes_undo_stays_under_its_own_words_while_a_step_cannot_be_undone(ba
     bar.snap("talk-7-a-note-under-a-warning")
 
 
+def test_what_an_undo_would_take_is_read_whole_under_a_step_that_cannot_be_undone(bar):
+    said = ("Going back to before “install ffmpeg” also takes back what a remote session was asked (“tidy the photos "
+            "of last summer and sort them into one folder for every month”, then “write down which ones were left out "
+            "and why”), the packages installed since (ffmpeg, git, python-requests, qalculate-qt and two more) and the "
+            "settings changed since (NetworkManager, fstab and systemd). Say undo again to do it. That also stops what "
+            "runs now.")
+    bar.send(kind="turn_start", turn=1, prompt="wipe it")
+    bar.send(kind="status", turn=1, text="Erasing the disk", risk="irreversible", command="wipefs -a /dev/sdz",
+             source="step")
+    bar.send(kind="local", action="undo", phase="done", ok=False, text=said,
+             undo_msg={"type": "local", "action": "undo"})
+    bar.pump(0.4)
+    assert bar.shown("undoButton") and bar.text("passing") == said and bar.text("line") == "Erasing the disk"
+    assert not bar.item("passing").property("truncated")      # (the button must not ask for what cannot be read)
+
+
 def test_what_a_take_says_keeps_a_finished_tasks_words_and_what_the_next_ask_is_about(bar):
     bar.send(kind="turn_start", turn=1, prompt="how much space is free")
     bar.send(kind="turn_start", turn=2, prompt="download the photos")

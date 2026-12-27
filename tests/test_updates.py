@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 from test_agentd import RecordingSnaps, _ask, _events_until, _start
 
-from bombadil import agentd, launcher, narrate, procs, providers, updates
+from bombadil import agentd, launcher, narrate, procs, providers, snapshots, updates
 from bombadil.updates import card, news, pacman, run, turn, waiting
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1114,6 +1114,28 @@ async def test_what_is_left_after_the_update_goes_to_a_turn_on_the_same_point(ho
     result = next(m for m in msgs if m.get("kind") == "result")["text"]
     assert result.startswith("Updated 3 things, including Chromium.")
     assert [s.description for s in d.snaps.made] == ["turn:1: Update"]
+    w.close()
+    server.cancel()
+
+
+@pytest.mark.asyncio
+async def test_the_turn_after_an_update_takes_its_point_up_again(home, world, monkeypatch):
+    world.write("foreign", "foo 1.0-1\n")
+    world.write("aur.json", json.dumps({"results": [{"Name": "foo", "Version": "1.1-1"}]}))
+    monkeypatch.setenv("BOMBADIL_AUR_RPC", (world.root / "aur.json").as_uri() + "#")
+    taken_up, real = [], snapshots.reopen
+
+    def reopen(number):
+        before = snapshots.ended(number)
+        real(number)
+        taken_up.append((number, before is not None, snapshots.ended(number)))
+    monkeypatch.setattr(snapshots, "reopen", reopen)
+    _d, server, r, w = await _daemon()
+    await _ask(w, "update")
+    await _end_of(r, 1)
+    await _end_of(r, 2)
+    assert taken_up == [(1, True, None)]        # an undo asked meanwhile does not count its work as somebody else's
+    assert snapshots.ended(1) is not None and snapshots.warned() == set()
     w.close()
     server.cancel()
 

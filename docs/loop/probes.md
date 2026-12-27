@@ -33,7 +33,7 @@ attach_words(finding, prompts, fired=None) -> list[str]   # the one function tha
   as a bug because something was missing.
 - A probe that raises is a red `Result` with component `loop` and rule `probe-raised`. A probe may return a
   list of Results (one per crash, one per unanswered summon).
-- `kind` is the probe's own. An `invariant` that is red carries `retry_after=0.5`; everything else
+- `kind` is the probe's own. An `invariant` that is red carries `retry_after=0.5` (`agentd-ping` 5.0, longer than a restart of agentd or than the 3 s it takes to notice a deleted socket); everything else
   counts on sight (`friction` when it repeats). `retried=True` is the second look and asks for no more.
 - `Result.at` is when the thing happened, for facts already past (a crash, a turn, a summon), so the same
   fact read on every run is one sighting. `None` is the state of the machine now.
@@ -57,7 +57,7 @@ attach_words(finding, prompts, fired=None) -> list[str]   # the one function tha
 | `hypr-config` | invariant | `configerrors` is empty (paths scrubbed) | configerrors |
 | `bar-layer` | invariant | the `bombadil-bar` namespace is on some layer; `{}` is not checked | layers |
 | `summon-focus` | event | every `summon` has a `focus_ack` within 1.5 s (late ack and no ack are both red); `focus_timeout` with `bar: false` is nothing; a summon with a `focus_cancel` row (the bar gave the keyboard back with a second tap) is nothing; not judged for 4.5 s | events |
-| `agentd-ping` | invariant | a real connection to agentd's socket got a pong | agentd |
+| `agentd-ping` | invariant | a real connection to agentd's socket got a pong (looked at again after 5 s, not 0.5) | agentd |
 | `bar-alive` | invariant | `bar.json`'s `alive_at` is under 75 s old (it comes every 30 s); not for 30 s after `agentd_started`, and not while agentd itself does not answer (only agentd writes `bar.json`, so a stale `alive_at` then says nothing about the bar, and `agentd-ping` is the finding), and not for 75 s after `woke_at` (the machine slept, and the bar with it) | bar, now, agentd |
 | `bar-restarts` | event | fewer than 3 `restart` rows in 600 s (one result per burst) | events |
 | `coredump` | crash | no dump of agentd, the bar, Hyprland, an app, os-mcp or the browser panel in 7 days (each dump is one sighting at its own time; microseconds or seconds both read) | coredumps |

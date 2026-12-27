@@ -37,10 +37,19 @@ def no_timers_of_this_machine(monkeypatch):
 @pytest.fixture(autouse=True)
 def not_this_desktops_bombadil(monkeypatch):
     """A terminal or a turn that Bombadil started carries the running desktop's own settings. A test that starts agentd
-    with BOMBADIL_SOCKET still set takes the socket away from the running agent, and removes it on the way out."""
+    with BOMBADIL_SOCKET still set aims at the running agent's socket: it is refused while that agent holds the lock,
+    and where nothing holds it, it deletes what is at the path."""
     for name in ("BOMBADIL_SOCKET", "BOMBADIL_BRAIN_SOCKET", "BOMBADIL_MAIL_SOCKET", "BOMBADIL_BROWSERD_SOCKET",
                  "BOMBADIL_CONNECT_SOCKET", "BOMBADIL_TURN", "BOMBADIL_TURN_SNAPSHOT", "BOMBADIL_OS"):
         monkeypatch.delenv(name, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def not_under_remote_control(monkeypatch):
+    """The suite may be run from a remote control session (a phone, claude.ai/code), whose processes agentd takes for
+    the agent's. Which client is the person is decided by the cgroup a test fakes, not by where the suite runs."""
+    from bombadil import procs
+    monkeypatch.setattr(procs, "under_remote_control", lambda pid: False)
 
 
 @pytest.fixture
@@ -51,6 +60,10 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setenv("BOMBADIL_STATE", str(tmp_path / "state"))
     monkeypatch.setenv("BOMBADIL_CONFIG", str(tmp_path / "config"))
     monkeypatch.setenv("BOMBADIL_APPS", str(tmp_path / "Apps"))
+    # What undo would take back with it is read from the system's own files: a test has its own, not this machine's.
+    from bombadil import changes
+    monkeypatch.setattr(changes, "ETC", tmp_path / "etc")
+    monkeypatch.setenv("BOMBADIL_PACMAN_LOG", str(tmp_path / "pacman.log"))
     # On an installed Bombadil, a test must not read the real disk's recovery key or the last way back.
     monkeypatch.setenv("BOMBADIL_RECOVERY_CARD", "0")
     monkeypatch.setenv("BOMBADIL_RECOVERY_ROOT", str(tmp_path / "recovery-root"))

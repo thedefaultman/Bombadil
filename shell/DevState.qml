@@ -94,7 +94,7 @@ QtObject {
             working: "working", idle: "ready", asked: "waiting for you", done: s.unseen ? "finished" : "ready",
             failed: "stopped", asleep: "asleep", ended: "ended"
         }[s.state] || s.state
-        const where = s.yours ? " · yours" : (s.copy ? " · own copy" : "")
+        const where = s.remote ? " · remote control" : (s.yours ? " · yours" : (s.copy ? " · own copy" : ""))
         return s.toolTitle + " · " + what + where
     }
 

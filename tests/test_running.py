@@ -471,7 +471,7 @@ def test_stop_never_takes_an_install_with_it(machine, monkeypatch):
     machine.process(91, 90, "pacman -S git")
     monkeypatch.setattr(running.shutil, "which", lambda name: "/usr/bin/tmux")
     monkeypatch.setattr(running.remote, "read_state", lambda run: types.SimpleNamespace(running=True))
-    monkeypatch.setattr(running.remote, "stop", lambda run: pytest.fail("turned off"))
+    monkeypatch.setattr(running.remote, "stop", lambda run, ended=0: pytest.fail("turned off"))
     ran = []
 
     def run(cmd, **_):
@@ -497,6 +497,63 @@ def test_stop_never_takes_an_install_with_it(machine, monkeypatch):
         machine.end(pid)                       # the install is over: now the job stops
     r.jobs.stop = lambda job_id: {"id": job_id}
     assert r.stop(next(i for i in items if i.kind == "job")).ok
+
+
+def _stopped(run, ended=0):
+    """remote.stop on a session that is up, without tmux (its own words are pinned in test_remote)."""
+    gone = f" {ended} remote session{'s' if ended > 1 else ''} ended with it." if ended else ""
+    return True, "Remote control is off." + gone
+
+
+def _panes(cmd, **_):
+    """Bombadil's remote control is process 90 in its tmux pane."""
+    return subprocess.CompletedProcess(cmd, 0, "90\n" if "list-panes" in cmd else "", "")
+
+
+def test_remote_sessions_say_what_they_are_and_that_stopping_remote_control_ends_them(machine, monkeypatch):
+    def session(key, title, *, remote=False, about="", alive=True, pid=91):
+        return types.SimpleNamespace(key=key, title=title, alive=alive, yours=True, remote=remote, about=about,
+                                     state="working", unit="", app_id="", pid=pid)
+
+    machine.process(90, 1, "claude remote-control")
+    machine.process(91, 90, "claude")
+    machine.process(80, 1, "claude remote-control")     # one somebody runs themselves: not stopped with Bombadil's
+    machine.process(81, 80, "claude")
+
+    mine = session("yours/a", "claude on Scratch")
+    one = session("yours/b", "Remote session", remote=True, about="set up the build")
+    two = session("yours/c", "Remote session 2", remote=True)
+    gone = session("yours/d", "Remote session 3", remote=True, alive=False)
+    theirs = session("yours/e", "Remote session 4", remote=True, pid=81)
+    dev = types.SimpleNamespace(sessions={s.key: s for s in (mine, one, two, gone, theirs)})
+    monkeypatch.setattr(running.shutil, "which", lambda name: "/usr/bin/tmux")
+    monkeypatch.setattr(running.remote, "read_state", lambda run: types.SimpleNamespace(running=True))
+    monkeypatch.setattr(running.remote, "stop", _stopped)
+    items = make(machine, dev=dev, runner=_panes).items([])
+    assert {i.title: i.sub for i in items if i.kind == "session"} == {
+        "claude on Scratch": "working, in a terminal of yours",
+        "Remote session": "remote control, working · “set up the build”",
+        "Remote session 2": "remote control, working", "Remote session 4": "remote control, working"}
+    assert not any(i.stoppable for i in items if i.kind == "session")
+    (control,) = [i for i in items if i.kind == "remote"]
+    assert control.sub == "stopping it also ends 2 remote sessions"
+    assert (control.ask, control.warn) == ("End 2 sessions?", "2 remote sessions end with it.")
+    r = make(machine, dev=dev, runner=_panes)
+    armed = next(x for x in r.card(armed="remote")["rows"] if x["id"] == "remote")
+    assert armed["actions"][0]["label"] == "End 2 sessions?"
+    done = make(machine, dev=dev, runner=_panes).stop(control)
+    assert done.ok and done.text == "Remote control is off. 2 remote sessions ended with it."
+
+
+def test_remote_control_with_no_sessions_says_only_who_can_reach_it(machine, monkeypatch):
+    monkeypatch.setattr(running.shutil, "which", lambda name: "/usr/bin/tmux")
+    monkeypatch.setattr(running.remote, "read_state", lambda run: types.SimpleNamespace(running=True))
+    monkeypatch.setattr(running.remote, "stop", _stopped)
+    r = make(machine, dev=types.SimpleNamespace(sessions={}))
+    (control,) = r.items([])
+    assert control.sub == "claude.ai/code and the Claude app can reach this computer"
+    assert (control.ask, control.warn) == ("Stop it?", "")
+    assert r.stop(control).text == "Remote control is off."
 
 
 def test_an_install_in_a_footclient_window_holds_it(machine):
@@ -636,6 +693,48 @@ async def test_show_ends_nothing_and_a_stop_takes_two_presses(home, machine, mon
     await _say(w, type="card_action", card="running", row=row["id"], action="stop")
     await _until(r, lambda m: m["type"] == "card")
     assert stopped == [50] and d.notes[-1] == "the user stopped a program an ask had left running"
+    server.cancel()
+
+
+@pytest.mark.asyncio
+async def test_a_remote_sessions_question_is_not_held_for_the_person(home, machine, monkeypatch):
+    d, server, _, writer = await _agentd(machine, monkeypatch)
+    asked = {"state": "asked", "alive": True}
+    monkeypatch.setattr(d.dev, "snapshot", lambda: {"sessions": [
+        {"key": "yours/a", "title": "Remote session", "remote": True, **asked},
+        {"key": "yours/b", "title": "claude on Scratch", "remote": False, **asked}]})
+    titles = [row["title"] for row in await d._holding_rows()]
+    assert "claude on Scratch" in titles and "Remote session" not in titles
+    writer.close()
+    server.cancel()
+
+
+@pytest.mark.asyncio
+async def test_stopping_remote_control_asks_with_what_else_ends(home, machine, monkeypatch):
+    d, server, r, w = await _agentd(machine, monkeypatch)
+    machine.process(90, 1, "claude remote-control")
+    machine.process(91, 90, "claude")
+    d.programs._run = _panes
+    served = types.SimpleNamespace(key="yours/a", title="Remote session", alive=True, yours=True, remote=True,
+                                   about="", state="working", unit="", app_id="", pid=91)
+    d.programs.dev = types.SimpleNamespace(sessions={served.key: served})
+    stopped = []
+    monkeypatch.setattr(running.shutil, "which", lambda name: "/usr/bin/tmux")
+    monkeypatch.setattr(running.remote, "read_state", lambda run: types.SimpleNamespace(running=True))
+    monkeypatch.setattr(running.remote, "stop",
+                        lambda run, ended=0: (stopped.append(ended), _stopped(run, ended))[1])
+    await _say(w, type="prompt", text="running")
+    await _until(r, lambda m: m.get("action") == "running" and m.get("phase") == "done")   # what the word says itself
+    await _say(w, type="card_action", card="running", row="remote", action="stop")
+    line = await _until(r, lambda m: m.get("action") == "running" and m.get("phase") == "done")
+    assert line["text"] == "Press again to stop Remote control. 1 remote session ends with it."
+    armed = await _until(r, lambda m: m["type"] == "card")
+    assert next(x for x in armed["card"]["rows"] if x["id"] == "remote")["actions"][0]["label"] == "End 1 session?"
+    assert not stopped
+    await asyncio.sleep(agentd_mod.RUNNING_READ + 0.1)
+    await _say(w, type="card_action", card="running", row="remote", action="stop")
+    line = await _until(r, lambda m: m.get("action") == "running" and m.get("phase") == "done")
+    assert line["text"] == "Remote control is off. 1 remote session ended with it." and stopped == [1]
     server.cancel()
 
 

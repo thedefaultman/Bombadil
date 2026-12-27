@@ -151,6 +151,12 @@ def test_the_waiting_are_newest_first_by_when_they_began_to_wait_and_a_time_that
         assert i["t"] == NOW, odd
 
 
+def test_a_remote_session_is_not_a_row_because_there_is_nothing_to_open_here():
+    got = items([], [session("a", remote=True), session("b", "done", unseen=True, remote=True), session("c")],
+                since=LEFT, now=NOW)
+    assert keys(got) == ["dev:c"]
+
+
 def test_a_session_that_finished_or_failed_unseen_is_a_row_and_a_seen_one_is_not():
     got = items([], [session("a", "done", unseen=True), session("b", "failed", unseen=True),
                      session("c", "done"), session("d", "failed"), session("e", "working", unseen=True),

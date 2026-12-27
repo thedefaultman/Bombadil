@@ -8,7 +8,8 @@
 It passes a small, trimmed message to agentd and returns at once; when agentd is not there the
 message waits in ~/.local/state/bombadil/dev/signals.jsonl. It never prints and never fails,
 so it can never block or change the tool it runs in. The machine's own agent (BOMBADIL_OS=1)
-is not a coding session and is skipped: managed hooks fire inside its turns too. So are the
+is not a coding session and is skipped: managed hooks fire inside its turns too. (A session that
+`claude remote-control` serves is one, even when a turn started the remote control.) So are the
 threads Codex runs for itself inside a session (the one that writes the title, the one that
 reviews an approval).
 
@@ -105,6 +106,29 @@ def _tool_pid(tool):
     return 0, 0
 
 
+def _argv(pid):
+    with open(f"/proc/{pid}/cmdline", "rb") as f:
+        return f.read().split(b"\0")
+
+
+def _remote_control(tool):
+    """True for a Claude Code session that `claude remote-control` serves: somebody steers it from claude.ai or the
+    Claude app, and it has no window on this computer. Claude says so in the environment of each session it serves,
+    and that alone is not enough: whatever such a session starts (an agentd, a tmux server) inherits it. So the
+    program must be above the session too."""
+    if tool != "claude" or os.environ.get("CLAUDE_CODE_ENVIRONMENT_KIND") != "bridge":
+        return False
+    pid = os.getppid()
+    for _ in range(8):
+        try:
+            args, pid = _argv(pid), _stat(pid)[1]
+        except (OSError, ValueError, IndexError):
+            break
+        if b"remote-control" in args[1:3]:   # `claude remote-control`, not a flag or a prompt that names it
+            return True
+    return False
+
+
 def _text(ev, p):
     if ev == "UserPromptSubmit":
         return p.get("prompt", "")
@@ -130,14 +154,16 @@ def message(tool, p):
         ev = str(p.get("hook_event_name", ""))
         text = _text(ev, p)
     pid, start = _tool_pid(tool)
+    remote = _remote_control(tool)
     name, inp = _as_edit(str(p.get("tool_name") or ""), p.get("tool_input"))
     return {"type": "dev-signal", "tool": tool, "event": ev, "session_id": str(p.get("session_id") or ""),
             "cwd": str(p.get("cwd") or ""), "tool_name": name,
             "tool_input": _trim(inp), "notification_type": str(p.get("notification_type") or ""),
-            "text": str(text or "")[:600], "dev_id": os.environ.get("BOMBADIL_DEV_ID", ""),
+            "text": str(text or "")[:600], "dev_id": "" if remote else os.environ.get("BOMBADIL_DEV_ID", ""),
             "turn_id": str(p.get("turn_id") or ""), "transcript_path": str(p.get("transcript_path") or ""),
-            "agent_id": str(p.get("agent_id") or ""),
-            "run": os.environ.get("BOMBADIL_DEV_RUN", ""), "pid": pid, "pid_start": start, "t": time.time()}
+            "agent_id": str(p.get("agent_id") or ""), "remote": remote,
+            "run": "" if remote else os.environ.get("BOMBADIL_DEV_RUN", ""), "pid": pid, "pid_start": start,
+            "t": time.time()}
 
 
 def _socket():
@@ -179,9 +205,11 @@ def send(msg):
 
 
 def main(argv):
-    if os.environ.get("BOMBADIL_OS") == "1" or len(argv) < 2:
+    if len(argv) < 2:
         return 0
     tool = argv[1]
+    if os.environ.get("BOMBADIL_OS") == "1" and not _remote_control(tool):
+        return 0
     try:
         raw = argv[-1] if tool == "codex-notify" and len(argv) > 2 else sys.stdin.read()
         payload = json.loads(raw) if raw.strip() else {}

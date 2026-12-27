@@ -697,7 +697,8 @@ def commands_says(said):
 
 
 def buttons(said):
-    """The labels on the line's buttons (shell/StatusLine.qml)."""
+    """The labels on the line's buttons (shell/StatusLine.qml). One that an answer can name itself is read by the
+    word it has otherwise: `label: ... || "Undo"`."""
     qml = (ROOT / "shell" / "StatusLine.qml").read_text()
-    for label in re.findall(r'label: "([^"]+)"', qml):
+    for label in re.findall(r'label: (?:[^"\n]*\|\| )?"([^"]+)"', qml):
         said.add("button", label, "shell/StatusLine.qml")

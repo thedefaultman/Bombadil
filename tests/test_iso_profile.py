@@ -1,8 +1,11 @@
 """What the ISO profile ships. The VM smoke proves a booted machine; these catch a dropped line sooner."""
 import os
 import re
+import shutil
+import socket
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -724,6 +727,36 @@ def test_a_dev_session_runs_connections_on_the_fake_engine_in_its_scratch_folder
     assert script.index('"$root/bin/bombadil-connect" &') < script.index('"$root/bin/agentd" &')
     import subprocess
     subprocess.run(["bash", "-n", str(ROOT / "scripts/dev-session.sh")], check=True)
+
+
+@pytest.mark.parametrize("running,set_,kept", [(False, "", "runtime"), (True, "", "scratch"), (True, "runtime", "scratch"),
+                                                (True, "mine", "mine")])
+def test_a_dev_session_takes_a_socket_of_its_own_only_where_an_agentd_already_answers(tmp_path, running, set_, kept):
+    # The installed Bombadil's agentd holds the runtime directory's socket, and a second one on it is refused.
+    script = (ROOT / "scripts/dev-session.sh").read_text()
+    assert script.index("BOMBADIL_SOCKET") < script.index('"$root/bin/agentd" &')
+    block = script[script.index('socket="${BOMBADIL_RUNTIME'):script.index("# Mail runs on its fake engine")]
+    run = Path(tempfile.mkdtemp(dir="/tmp"))   # short: a Unix socket's path holds about 108 bytes
+    listener = socket.socket(socket.AF_UNIX)
+    try:
+        if running:
+            listener.bind(str(run / "agentd.sock"))
+            listener.listen(1)
+        env = {"PATH": os.environ["PATH"], "BOMBADIL_RUNTIME": str(run), "TMPDIR": str(tmp_path)}
+        if set_:
+            env["BOMBADIL_SOCKET"] = str(run / "agentd.sock" if set_ == "runtime" else tmp_path / "mine.sock")
+        out = subprocess.run(["bash", "-c", "set -euo pipefail\n" + block + 'echo "=${BOMBADIL_SOCKET:-}"'], env=env,
+                             capture_output=True, text=True, check=True).stdout.splitlines()
+    finally:
+        listener.close()
+        shutil.rmtree(run)
+    got = out[-1][1:]
+    if kept == "runtime":
+        assert got == "" and len(out) == 1          # as always: the Python side and the bar find the default
+    elif kept == "mine":
+        assert got == str(tmp_path / "mine.sock") and len(out) == 1
+    else:
+        assert got.startswith(str(tmp_path)) and got.endswith("/agentd.sock") and got in out[0]
 
 
 def test_the_desktop_test_starts_connections_on_the_fake_engine_before_agentd_with_the_shell_on_a_session_bus():

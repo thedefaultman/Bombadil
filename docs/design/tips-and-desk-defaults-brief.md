@@ -142,7 +142,7 @@ In this order, each step tested before the next:
 
 ## The Tips app
 
-A built-in kit app, `share/apps/tips`: title "Tips", icon "sparkles", description "What to ask, shown in action". An opaque window of 960 × 516, which fits a 1280 × 720 screen even with an app chip in the bar. It slides in from its drawer; Esc hides it.
+A built-in kit app, `share/apps/tips`: title "Tips", icon "sparkles", description "What to ask, shown in action". An opaque window of 960 × 516. On a 1280 × 720 screen it opens 499 high, which still shows everything, so that the line above the pill stays off it ([where an app window goes](../architecture/app-kit.md#where-an-app-window-goes)). It slides in from its drawer; Esc hides it.
 
 **It opens from** the words "tips", "open tips", "show tips", "what can you do", "what can I ask" and "help"; from the card's title, picture and "All tips ›", each on that tip; and from the "tips" strip.
 

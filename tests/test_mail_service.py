@@ -3147,6 +3147,9 @@ async def test_turn_scope_asks_procs_which_cgroup_and_what_it_cannot_tell_is_not
     monkeypatch.setattr(procs, "cgroup_of", lambda pid: None)
     assert service.turn_scope(1234) is False
     assert capsys.readouterr().err == ""
+    monkeypatch.setattr(procs, "under_remote_control", lambda pid: True)     # in no scope, under a remote control
+    assert service.turn_scope(1234) is True
+    monkeypatch.setattr(procs, "under_remote_control", lambda pid: False)
 
     def boom(pid):
         raise RuntimeError("no cgroups")
