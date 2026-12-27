@@ -391,6 +391,7 @@ thread, never waited for, and a brain that is slow, down or broken costs the tur
 
 import asyncio
 import contextvars
+import fcntl
 import functools
 import json
 import os
@@ -610,6 +611,7 @@ class _Stretch:
     members: list[int] = field(default_factory=list)     # their turn numbers, as turns.jsonl has them
     open: set[int] = field(default_factory=set)          # the ids of those that have not ended
     changed: bool = False                                # one of them changed something
+    updated: bool = False                                # ... or an update did, on the point this one goes on using
     irreversible: bool = False                           # ... and something undo cannot take back
     skip: bool = True                                    # ... and, if not, each of them asked for it to be passed by
     undo_before: dict | None = None                      # the undo marker the first one cleared
@@ -705,6 +707,14 @@ def _per_turn(name: str) -> property:
                     lambda self, value: setattr(self._mine(), name, value))
 
 
+# How long a start waits for an agentd that is on its way out to let go of the socket, before it refuses to serve.
+LOCK_WAIT = 3.0
+
+
+class AlreadyRunning(RuntimeError):
+    """Another agentd holds this socket."""
+
+
 class AgentD:
     current = _per_turn("current")
     proc = _per_turn("proc")
@@ -785,6 +795,9 @@ class AgentD:
         self.explain = explain                      # brief | normal | teach: at brief no receipts
         self.snaps = snaps or snapshots.Snapshots()
         self.socket_path = socket_path or paths.socket_path()
+        self._lock_fd: int | None = None             # agentd.sock.lock, held for as long as this one serves
+        self._first = self._server = None            # the server serve() waits on, and the one on the path now
+        self._sock_id: tuple[int, int] | None = None  # the socket file that one made
         # One desk: the launcher's words, the shell and the agent's tool all change this one.
         self.desk = desk or getattr(launch, "desk_state", None) or Desk().load()
         # Coding sessions (dev.py): their dots, and the words that bring them back.
@@ -1247,8 +1260,71 @@ class AgentD:
 
     # -- socket --
 
+    def _take_lock(self) -> bool:
+        """Hold `agentd.sock.lock` for as long as this one serves (the kernel lets go when the process dies, however
+        it dies), taking it again when the file under it was deleted. False when another agentd holds it."""
+        path = Path(f"{self.socket_path}.lock")
+        if self._lock_fd is not None:
+            try:
+                if os.stat(path).st_ino == os.fstat(self._lock_fd).st_ino:
+                    return True
+            except FileNotFoundError:
+                pass
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)   # apps it starts must not hold it on
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            os.close(fd)
+            return False
+        self._unlock()
+        self._lock_fd = fd
+        return True
+
+    def _unlock(self):
+        if self._lock_fd is not None:
+            os.close(self._lock_fd)
+            self._lock_fd = None
+
+    async def _claim_socket(self):
+        """The lock, before the socket is touched. A second agentd would otherwise take the path from the first,
+        which would run on with the bar's old connection and nobody new able to reach it."""
+        deadline = time.monotonic() + LOCK_WAIT
+        while not self._take_lock():
+            if time.monotonic() >= deadline:
+                raise AlreadyRunning(f"another agentd is already running on {self.socket_path}")
+            await asyncio.sleep(0.05)
+
+    async def _listen(self):
+        server = await asyncio.start_unix_server(self._client, path=str(self.socket_path), limit=LINE_LIMIT)
+        made = os.stat(self.socket_path)
+        self._sock_id = (made.st_dev, made.st_ino)
+        return server
+
+    async def _keep_socket(self):
+        """The socket file is how anybody new finds agentd, and anything may delete it (a test, an rm). The bar's
+        open connection outlives that, so nothing else would notice: listen on the path again."""
+        if self._first is None or not self._first.is_serving() or not self._take_lock():
+            return      # stopping, or another agentd holds the lock now
+        try:
+            found = os.stat(self.socket_path)
+        except FileNotFoundError:
+            found = None
+        if found is not None and (found.st_dev, found.st_ino) == self._sock_id:
+            return
+        self.socket_path.parent.mkdir(parents=True, exist_ok=True)
+        self.socket_path.unlink(missing_ok=True)      # a plain file in the way would stop the bind
+        old, self._server = self._server, await self._listen()
+        # serve() waits on the first server: closing that one would end it and hang up on the bar. It stays open,
+        # unreachable, which also keeps its inode from being taken for the next socket file's.
+        if old is not self._first:
+            old.close()
+        print(f"agentd: {self.socket_path} was {'gone' if found is None else 'replaced'}; listening on it again",
+              file=sys.stderr, flush=True)
+
     async def serve(self):
         self.socket_path.parent.mkdir(parents=True, exist_ok=True)
+        await self._claim_socket()
         if self.socket_path.exists():
             self.socket_path.unlink()
         self._load_state()
@@ -1264,7 +1340,7 @@ class AgentD:
         # anybody is here to hear it and before any routine's time is looked at.
         await self.recovered.hold_back()
         self.recovered.say()
-        server = await asyncio.start_unix_server(self._client, path=str(self.socket_path), limit=LINE_LIMIT)
+        server = self._first = self._server = await self._listen()
         tasks = [asyncio.create_task(t) for t in (self._worker(), self._watch_apps(), self._mail_watch.run(),
                                                   self._connect_watch.run(), self._dev_signals(), self._dev_watch(),
                                                   self._follow_focus())]
@@ -1279,6 +1355,12 @@ class AgentD:
             try:
                 await server.serve_forever()
             finally:
+                if self._server is not server:    # a socket made again: its server goes too
+                    self._server.close()
+                    for w in list(self.clients):
+                        w.close()
+                self._first = self._server = None
+                self._unlock()
                 self.awake.close()
                 self.talk.close()
                 self.connect_says.close()
@@ -1387,7 +1469,7 @@ class AgentD:
         scope = procs.cgroup_of(pid)
         if scope is None:
             # One that is gone has no scope to read, so being there is looked at last (Outbox.from_agent).
-            return not outbox._gone(pid)
+            return not procs.under_remote_control(pid) and not outbox._gone(pid)
         found = re.match(r"bombadil-turn-(\d+)-(\d+)-", scope.name)
         if found is None:
             return not scope.name.startswith(procs.AGENT_SCOPES)
@@ -1823,7 +1905,8 @@ class AgentD:
 
     async def _watch_apps(self):
         """Tell the bar when an app, a project or a session name appears or goes, so it can
-        complete the new name. The clock is looked at as often: what was planned by a wrong one is planned anew."""
+        complete the new name. The clock is looked at as often: what was planned by a wrong one is planned anew.
+        So is the socket, which something may have deleted."""
         while True:
             await asyncio.sleep(APPS_POLL)
             try:
@@ -1839,6 +1922,10 @@ class AgentD:
             except Exception as e:  # noqa: BLE001 - keep watching whatever one look found
                 print(f"agentd: watching apps: {type(e).__name__}: {e}", file=sys.stderr)
             self.signals.tick()   # never raises, and writes a few bytes at most
+            try:
+                await self._keep_socket()     # three stats when all is well
+            except Exception as e:  # noqa: BLE001 - tried again at the next look
+                print(f"agentd: listening again: {type(e).__name__}: {e}", file=sys.stderr)
 
     def _clock_moved(self) -> bool:
         """Was the clock set, or did the machine sleep, since this was last so? The machine's own clock does neither."""
@@ -2171,13 +2258,14 @@ class AgentD:
     async def _away_undo(self, key: str):
         """Undo on a row of the card. It takes back that turn or nothing: "undo" always means the last one, and
         something may have run since the card was drawn."""
-        last = await asyncio.to_thread(self.launcher.undoes)
-        if last is None or key != f"turn:{last}":
+        target = await asyncio.to_thread(self.launcher.undo_target)
+        if target is None or key != f"turn:{launcher._snapshot_turn(target.description)}":
             await self.event("local", turn=None, action="undo", phase="done", ok=False, teaches=False,
                              text="That is undone already, once you restart." if self.launcher.undo_waits() else
                              "Something else ran after it. “undo” takes back the last thing first.")
             return
-        await self.local(launcher.Action("undo"), "undo", via="button")     # a press: that turn, never a note
+        # A press: that turn, never a note.
+        await self.local(launcher.Action("undo", point=target.number), "undo", via="button")
 
     def _vitals_asked(self, widget: str):
         """Desk.on_ask, from a worker thread: "show machine" raises the card even when nothing is wrong."""
@@ -3130,7 +3218,8 @@ class AgentD:
                 outcome = await asyncio.to_thread(self.programs.stop, target)
                 what = f"stopped a {running.KINDS[target.kind]}"
             else:     # nothing that runs stops on one press: the rows move as things come and go
-                outcome = running.Outcome(False, f"Press again to stop {target.title}.", confirm="Stop it?")
+                ask = " ".join(filter(None, (f"Press again to stop {target.title}.", target.warn)))
+                outcome = running.Outcome(False, ask, confirm=target.ask)
         else:
             outcome = running.Outcome(False, "That is not running any more.")
         if outcome.confirm:
@@ -3619,7 +3708,7 @@ class AgentD:
         held, facts, loose, running, connectivity = await asyncio.to_thread(read)
         sessions = [{"key": x["key"], "title": x["title"], "sub": "Waiting for you to answer"}
                     for x in (await asyncio.to_thread(self.dev.snapshot))["sessions"]
-                    if x["state"] == "asked" and x["alive"]]
+                    if x["state"] == "asked" and x["alive"] and not x.get("remote")]
         proposals = sum(1 for p in self.outbox.proposals.all()
                         if p.get("state") == "open" and not is_empty(p.get("content"))) + await self._open_drafts()
         asks = [{"turn": q["turn"], "prompt": q["prompt"], "wait": q.get("wait", "")}
@@ -3852,6 +3941,13 @@ class AgentD:
                 if await asyncio.to_thread(self.launcher.can_redo) else "Nothing to redo."
             await self.event("local", turn=None, action="redo", phase="done", ok=False, text=text)
             return
+        if action.kind == "undo" and action.point and self._anything_runs() \
+                and (self._stretch is None or self._stretch.snap is None or self._stretch.snap.number != action.point):
+            # The button was about an earlier turn: it does not end the one that runs to take that back.
+            await self.event("local", turn=None, action="undo", phase="done", ok=False, teaches=False,
+                             text="Something else is working now, so nothing was undone. Say stop, or undo to take back "
+                                  "what is running.")
+            return
         if action.kind == "undo" and (stretch := self._stretch) is not None and self._undo_asked is not stretch \
                 and len(stretch.members) > 1 and self._anything_runs():
             # A task that is stopped does not come back, and undo takes back more here than the last thing: said
@@ -3870,6 +3966,24 @@ class AgentD:
             self._hold += 1
             try:
                 async with self._exclusive:
+                    # What else going back would take is said before anything stops: a stopped task does not
+                    # come back. The button confirms as the word does, with no restore point of its own.
+                    said, again = None, {}
+                    if action.kind == "undo" and (self._anything_runs() or self.running):
+                        try:
+                            said = await asyncio.to_thread(self.launcher.undo_would_ask, action)
+                            if said is not None:
+                                said += " That also stops what runs now."
+                                again = {"undo_msg": {"type": "local", "action": "undo"}}
+                        except Exception as e:  # noqa: BLE001 - nothing is stopped for an undo that cannot be done
+                            said = f"{self.launcher.failed(action)}: {launcher._reason(e)}"
+                    if said is not None:
+                        await self.event("local", turn=None, action="undo", phase="done", ok=False, teaches=False,
+                                         text=said, **again)
+                        self._log_line({"t": time.time(), "kind": "local", "prompt": typed, "action": "undo",
+                                        "target": "", "result": said, "ok": False,
+                                        **_local_keys(action, action.kind, via)})
+                        return
                     if self._anything_runs() or self.running:
                         self._undoing = True
                         try:
@@ -3918,6 +4032,8 @@ class AgentD:
             text += await self._memory_undone(turns)
         if ok and action.kind == "redo":
             text += await self._memory_redone(self.launcher.redone_turns())
+        if not ok and action.kind == "undo" and self.launcher.confirm_point is not None:
+            extra["undo_msg"] = {"type": "local", "action": "undo", "point": self.launcher.confirm_point}
         if (action.kind in ("undo", "redo") and self.launcher.offer_redo
                 and await asyncio.to_thread(self.launcher.can_redo)):
             extra["redo"] = True      # the pill puts a Redo button on the line (also after one that went wrong)
@@ -5319,35 +5435,47 @@ class AgentD:
         elif offer == "restart":
             await self.local(launcher.Action("restart"), "restart", via="button")
         elif offer == "back" and kept["snapshot"] is not None:
-            await self._go_back(kept["snapshot"])
+            again = {"type": "offer", "turn": turn, "id": offer, "label": "Restart and go back"}
+            if await self._go_back(kept["snapshot"], again):
+                self._offers[turn] = kept     # it only warned: the same press again goes back
         elif offer == "finish":
             await self._queue_update()
         elif offer == "anyway":
             await self._drop_steps()
             await self._queue_update(updates.news_args(["all"]))
 
-    async def _go_back(self, snapshot: int):
-        """"Restart and go back": the files as they were before the update, whatever has run since, then a restart."""
+    async def _go_back(self, snapshot: int, again: dict) -> bool:
+        """"Restart and go back": the files as they were before the update, whatever has run since, then a restart.
+        What has run since is said first, with a button that sends `again`; True when it only said it."""
         if self._installing():
             await self.event("local", turn=None, action="undo", phase="done", ok=False, teaches=False,
                              text=update_turn.INSTALLING)
-            return
-        ok = False
+            return False
+        ok = warned = False
+        ask = "Press Restart and go back again. The computer restarts then."
         self._hold += 1
         try:
             async with self._exclusive:
-                if self._anything_runs() or self.running:
-                    await self.stop()
-                    while self.running:
-                        await asyncio.sleep(0.05)
+                said = None
                 try:
-                    if await asyncio.to_thread(_pacman_installing):
+                    if self._anything_runs() or self.running:
+                        # Said before anything stops: a stopped task does not come back.
+                        said = await asyncio.to_thread(self.launcher.go_back_would_ask, snapshot, "Update", ask)
+                        if said is None:
+                            await self.stop()
+                            while self.running:
+                                await asyncio.sleep(0.05)
+                    if said is not None:
+                        text, warned = said + " That also stops what runs now.", True
+                    elif await asyncio.to_thread(_pacman_installing):
                         text = update_turn.BUSY
                     else:
-                        ok, text = await asyncio.to_thread(self.launcher.go_back, snapshot, "Update")
+                        ok, text = await asyncio.to_thread(self.launcher.go_back, snapshot, "Update", ask)
+                        warned = not ok and self.launcher.confirm_point is not None
                 except (OSError, subprocess.CalledProcessError) as e:
                     ok, text = False, f"Could not go back: {e}"
-                await self.event("local", turn=None, action="undo", phase="done", ok=ok, text=text, teaches=False)
+                await self.event("local", turn=None, action="undo", phase="done", ok=ok, text=text, teaches=False,
+                                 **({"undo_msg": again} if warned else {}))
                 self._log_line({"t": time.time(), "kind": "local", "prompt": "restart and go back", "action": "undo",
                                 "result": text, "ok": ok})
         finally:
@@ -5356,6 +5484,7 @@ class AgentD:
             self._routines_soon()
         if ok:
             await self.local(launcher.Action("restart"), "restart", via="button")
+        return warned
 
     async def _updates_card(self, said: bool = False):
         """The card behind the clock: what is waiting, from the last quiet look (no model)."""
@@ -6152,6 +6281,8 @@ class AgentD:
             # Before the line says it is over: "undo" may come at once.
             await self._leave_stretch()
             ends = {**ends, **await self._memory_over(n, shell, self._alone(self.current))}
+            if snap is not None:
+                ends = {**ends, "point": snap.number}     # what its Undo goes back to
             done_by_all = self._done_by_all(mine)
             if done_by_all is not None:
                 # Its Undo takes back all of them, so it is offered when any of them changed something.
@@ -6219,6 +6350,7 @@ class AgentD:
                 await asyncio.to_thread(self.launcher.clear_undo)
                 if chain is not None and chain.snapshot is not None:
                     stretch.snap = chain.snapshot      # one restore point for the update and what goes with it
+                    await asyncio.to_thread(snapshots.reopen, stretch.snap.number)
                     await self.event("snapshot", number=stretch.snap.number)
                 elif self.snaps.available:
                     await self.event("status", text="Saving a restore point", risk=None, command=None,
@@ -6264,6 +6396,9 @@ class AgentD:
         mine.left = True
         async with self._opening:
             stretch.changed = stretch.changed or bool(mine.narrator and mine.narrator.done)
+            chain = self._chain.get(mine.id)
+            stretch.updated = stretch.updated or bool(chain and chain.snapshot is stretch.snap
+                                                      and (chain.changed or chain.done))
             stretch.irreversible = stretch.irreversible or bool(mine.narrator and mine.narrator.irreversible)
             stretch.skip = stretch.skip and mine.skip_point
             if mine._stop_task is not None:
@@ -6272,8 +6407,16 @@ class AgentD:
             if stretch.open:
                 return
             self._stretch = None
+            if stretch.stops:   # what Stop is still ending would write after this, and look like somebody else's change
+                await asyncio.wait(set(stretch.stops), timeout=60)
+            if stretch.snap is not None:     # what changes from here on is not theirs (undo says so first)
+                await asyncio.to_thread(snapshots.note_end, stretch.snap.number, time.time())
             await self._home_after(stretch)
-            if stretch.skip and not stretch.changed and stretch.snap is not None:
+            # A point shared with an update stands for what the update changed, not only for what ran on it just now.
+            stands = stretch.changed or stretch.updated
+            if stretch.snap is not None:
+                await asyncio.to_thread(self.launcher.turn_over, stretch.snap.number, stands)
+            if stretch.skip and not stands and stretch.snap is not None:
                 await asyncio.to_thread(self.launcher.skip_restore_point, stretch.snap.number, stretch.undo_before)
 
     async def _home_before(self, n: int, shown: str, stretch: _Stretch):
@@ -6988,10 +7131,12 @@ def _app_of(prompt: str) -> str | None:
 
 
 def _action(msg: dict) -> launcher.Action | None:
-    """A launcher action named by a button (Undo, Stop) rather than typed."""
+    """A launcher action named by a button (Undo, Stop) rather than typed. An Undo names the restore point its line
+    was about, so it takes back that and not whatever has happened since."""
     kind = str(msg.get("action", ""))
     if kind in launcher.CORE_COMMANDS or kind in launcher.BRAIN_COMMANDS or kind in launcher.UTILITY_COMMANDS:
-        return launcher.Action(kind)
+        point = msg.get("point")
+        return launcher.Action(kind, point=point if kind == "undo" and _is_int(point) and point > 0 else 0)
     return None
 
 
@@ -7152,6 +7297,8 @@ def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     cfg = config.load()
     notes = _fix_home()
+    # An agentd started by hand from a session of remote control must not hand that session's mark to its turns.
+    os.environ.pop("CLAUDE_CODE_ENVIRONMENT_KIND", None)
     name = os.environ.get("BOMBADIL_PROVIDER", cfg.provider)
     provider = providers.get(name, model=cfg.model_for(name))
     provider.effort = cfg.effort_for(name)
@@ -7191,6 +7338,9 @@ def main(argv: list[str] | None = None) -> int:
         asyncio.run(run())
     except KeyboardInterrupt:
         daemon.end_signin_now()
+    except AlreadyRunning as e:
+        print(f"agentd: {e}", file=sys.stderr)
+        return 1
     return 0
 
 

@@ -4,7 +4,7 @@ down with evidence that holds nothing of theirs.
 A finding is one problem as it always reads (its fingerprint), however often it is seen. The store
 (`FindingsStore`, tables in loop.db) decides WHEN A SIGHTING COUNTS:
 
-  invariant  a state of the machine: counts when one retry 500 ms later is red too (a probe asks for
+  invariant  a state of the machine: counts when one retry, 500 ms or a probe's own wait later, is red too (a probe asks for
              it with Result.retry_after; `record_retry` is the whole protocol; `record` refuses a
              first look). A probe that turns green on retry three times in a week is quarantined and
              becomes a finding about itself.

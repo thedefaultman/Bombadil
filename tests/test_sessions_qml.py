@@ -211,6 +211,16 @@ def test_hovering_a_dot_peeks_and_clicking_brings_it_back(bar):
     assert not bar.items("sessionPeek")
 
 
+def test_a_remote_sessions_peek_says_remote_control_and_not_yours(bar):
+    bar.send([_s("yours/abc", "working", projectTitle="Remote control", title="Remote session", yours=True,
+                 remote=True, lines=["› set up the build"])])
+    bar.hover(bar.items("sessionDot")[0])
+    assert bar.items("peekTitle")[0].property("text") == "Remote session"
+    assert bar.items("peekState")[0].property("text") == "Claude · working · remote control"
+    bar.leave()
+    bar.pump(0.4)
+
+
 def test_a_red_dot_that_stopped_shows_why_first(bar):
     bar.send([_s("bombadil/kit", "failed", alive=False, unseen=True, last="Claude stopped unexpectedly (exit 1)")])
     bar.click(bar.items("sessionDot")[0])

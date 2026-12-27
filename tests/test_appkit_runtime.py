@@ -591,9 +591,13 @@ def test_status_merges_the_status_file_and_the_log(home, monkeypatch):
 
 # Placement: the Lua it sends and what it does without Hyprland.
 
+APP = {"class": "bombadil-app-brain", "workspace": {"name": "special:app-brain"}}
+
+
 class FakeHypr(hypr.Hyprland):
-    def __init__(self, monitors=None, replies=None, available=True):
+    def __init__(self, monitors=None, replies=None, available=True, clients=()):
         self.sent = []
+        self.windows = list(clients)
         self.monitors = monitors or [{"name": "DP-1", "focused": True, "specialWorkspace": {"name": ""}}]
         self.replies = list(replies or [])
         self._available = available
@@ -609,7 +613,7 @@ class FakeHypr(hypr.Hyprland):
         return self.replies.pop(0) if self.replies else "ok"
 
     def clients(self):
-        return []
+        return [dict(c) for c in self.windows]
 
 
 def test_lua_strings_are_exact_and_escaped():
@@ -748,13 +752,18 @@ def test_a_hyprland_request_waits_out_a_busy_compositor_but_not_a_hung_one(home,
 
 def test_usable_area_is_the_focused_monitor_without_the_bar():
     laptop = {"name": "eDP-1", "focused": True, "width": 1280, "height": 800, "scale": 1.0,
-              "transform": 0, "reserved": [0, 36, 0, 0]}
+              "transform": 0, "reserved": [0, 0, 0, 36]}   # the bar, at the bottom
     other = {**laptop, "name": "DP-1", "focused": False, "width": 3840, "height": 2160}
-    room = 48 + placement.LINE_ROOM   # the margin, and the finished line above the prompt
+    room = placement.TOP + placement.BELOW + placement.CHIP_ROW   # its border, the line, the app chips' row to come
     assert placement.usable_area(FakeHypr([other, laptop])) == (1280 - 48, 800 - 36 - room)
     hidpi = {**laptop, "width": 2560, "height": 1600, "scale": 2.0}
     assert placement.usable_area(FakeHypr([hidpi])) == (1232, 800 - 36 - room)
     assert placement.usable_area(FakeHypr([{**laptop, "transform": 1}])) == (800 - 48, 1280 - 36 - room)
+    # An app has a window already: the bar has its chips' row and counts it in what it reserves.
+    assert placement.usable_area(FakeHypr([laptop], clients=[APP])) == (1280 - 48, 800 - 36 - room + 36)
+    # Nothing reserved at the bottom (no Bombadil bar), so no row of chips is to come.
+    topped = {**laptop, "reserved": [0, 36, 0, 0]}
+    assert placement.usable_area(FakeHypr([topped])) == (1280 - 48, 800 - 36 - placement.TOP - placement.BELOW)
     assert placement.usable_area(FakeHypr([{"name": "?"}])) is None
     assert placement.usable_area(FakeHypr(available=False)) is None
     assert placement.fit(1120, 880, (1232, 716)) == (1120, 716)
@@ -763,14 +772,57 @@ def test_usable_area_is_the_focused_monitor_without_the_bar():
     assert placement.fit(900, 900, (100, 100)) == placement.MIN_SIZE
 
 
+def _line_top(screen_h, reserved_bottom, line_h):
+    """Where the line above the pill begins (shell/shell.qml: the pill's column sits 8 px over what is reserved)."""
+    return screen_h - reserved_bottom - 8 - line_h
+
+
+def test_an_app_opens_clear_of_the_line_above_the_pill():
+    # The laptop it was seen on: 1920x1080 at 1.5, the bar's 64 px reserved. The chips' row comes with the app.
+    screen = {"name": "eDP-1", "focused": True, "width": 1920, "height": 1080, "scale": 1.5,
+              "transform": 0, "reserved": [0, 0, 0, 64]}
+    for apps_open, reserved in (([], 64), ([APP], 100)):
+        h = FakeHypr([{**screen, "reserved": [0, 0, 0, reserved]}], clients=apps_open)
+        w, ht = placement.fit(620, 700, placement.usable_area(h))   # Noticed, as it declares itself
+        x, y = placement.spot(w, ht, h)
+        assert (w, ht, x, y) == (620, 499, 330, 13)
+        # The chips' row is there by the time the line is: a closing line with Undo and Details is 67 px, and
+        # one twice the text is 96.
+        assert y + ht <= _line_top(720, 100, 67) - 4 and y + ht <= _line_top(720, 100, placement.LINE_ROOM)
+
+
+def test_an_app_that_has_room_stays_in_the_middle():
+    screen = {"name": "DP-1", "focused": True, "width": 1920, "height": 1080, "scale": 1.0,
+              "transform": 0, "reserved": [0, 0, 0, 64]}
+    h = FakeHypr([screen])
+    assert placement.spot(560, 400, h) == (680, (1080 - 100 - 400) // 2)
+    # And one that does not goes up only as far as it takes: its foot is where the line's room begins.
+    w, ht = placement.fit(1180, 860, placement.usable_area(h))
+    x, y = placement.spot(w, ht, h)
+    assert (x, y + ht) == (370, 1080 - 100 - placement.BELOW)
+    assert placement.spot(560, 400, FakeHypr(available=False)) is None
+    assert placement.spot(560, 400, FakeHypr([{"name": "?"}])) is None
+
+
+def test_a_rule_with_a_spot_moves_the_window_and_does_not_center_it():
+    assert placement.rule_lua("notes", 620, 499, (330, 13)) == (
+        'hl.window_rule({ name = "bombadil-app-notes", match = { class = "^(bombadil-app-notes)$" }, '
+        'float = true, move = { 330, 13 }, size = { 620, 499 }, workspace = "special:app-notes" })')
+    h = FakeHypr()
+    placement.prepare("notes", 620, 499, h, at=(330, 13))
+    assert h.sent == ["eval " + placement.rule_lua("notes", 620, 499, (330, 13))]
+
+
 def test_the_runtime_logs_where_its_window_goes(home, monkeypatch, capsys):
     ctx = AppContext("demo", "Demo", home / "Apps" / "demo", home / "Apps" / "demo" / "main.qml")
     host = runtime.Host.__new__(runtime.Host)
     host.ctx, host._room, host._fitted = ctx, None, None
     monkeypatch.setattr(placement, "usable_area", lambda h=None: (1232, 716))
-    monkeypatch.setattr(placement, "prepare", lambda name, w, h: f"could not add the window rule for {name}: no")
+    monkeypatch.setattr(placement, "spot", lambda w, h: (80, 13))
+    monkeypatch.setattr(placement, "prepare",
+                        lambda name, w, h, at=None: f"could not add the window rule for {name}: no, at {at}")
     assert host._place((1120, 880)) == (1120, 716) and host._fitted == (1120, 716)
-    assert "window: could not add the window rule for demo: no" in capsys.readouterr().err
+    assert "window: could not add the window rule for demo: no, at (80, 13)" in capsys.readouterr().err
 
 
 def test_close_kills_an_app_that_does_not_quit(monkeypatch):

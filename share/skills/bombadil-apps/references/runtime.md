@@ -80,15 +80,17 @@ your own with the same name takes its place, except Mail and Tips, which nothing
 - The first size is `AppWindow.width` × `height` (bindings count: `width: Theme.pad * 30`;
   560 × 680 when not set). After that the size the user leaves the window at is kept
   between runs. An edit that changes `width`/`height` resizes the window to the new values.
-- Design for about 1200×760 at most; bigger windows are shrunk to fit the screen (the
-  focused monitor without the bar, less a 24 px margin and room for the finished line above
-  the prompt), so lay out with `Layout`s that
-  can shrink rather than fixed sizes.
+- Design for about 1200×760 at most; bigger windows are shrunk to fit the screen: the
+  focused monitor without the bar, less 24 px at each side, 13 px at the top and about
+  110 px below for the line above the prompt (the row of app chips too). On a 1280×720
+  screen that leaves about 500 px of height, so lay out with `Layout`s that can shrink
+  and let long content scroll.
 
 ## Where it shows up
 
 - Each app lives in its own slide-in drawer (a Hyprland special workspace named
-  `app-<name>`), floating and centered at its own size. Opening the app, or updating it
+  `app-<name>`), floating at its own size, centered or a little higher so that the line above the
+  prompt does not cover it. Opening the app, or updating it
   with `create_app`, slides it in; `Esc` inside the app, or clicking its chip in the bar,
   slides it out. Only one drawer (an app or the browser) is shown at a time.
 - The bar shows a chip for every running app, labelled with its `AppWindow.title`; the

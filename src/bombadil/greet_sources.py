@@ -10,7 +10,7 @@ from datetime import datetime
 from pathlib import Path
 
 from . import greet, paths
-from .dev import project_title
+from .dev import project_title, remote_title
 from .greet import Fact
 
 MANY = 2  # more finished requests than this are said as one count
@@ -131,6 +131,9 @@ def updates(path: Path | None = None) -> list[Fact]:
 
 
 def _title(s: dict) -> str:
+    if s.get("remote") is True:
+        number, project = s.get("number"), s.get("project")
+        return remote_title(number if isinstance(number, int) else 1, project if isinstance(project, str) else "remote")
     title = s.get("title")
     if isinstance(title, str) and title.strip():
         return title.strip()
@@ -177,7 +180,7 @@ def dev(path: Path | None, now, since_ts: float, boot: str | None = None) -> lis
             else:
                 text = greet.phrase("stopped", title=title)
             facts.append(Fact(f"{ident}:stopped", "stopped", text, value))
-        elif state in ("done", "failed") and since is not None and since_ts < since <= end:
+        elif state in ("done", "failed") and not s.get("remote") and since is not None and since_ts < since <= end:
             kind = "finished" if state == "done" else "failed"
             facts.append(Fact(f"{ident}:{state}", kind, greet.phrase(kind, title=title), value))
     return [f for f in facts if f.text]

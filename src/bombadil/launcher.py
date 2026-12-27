@@ -42,6 +42,7 @@ from pathlib import Path, PurePosixPath
 from . import (
     apps,
     browser,
+    changes,
     config,
     dev,
     hardware,
@@ -377,6 +378,7 @@ class Action:
     tool: str = ""     # coding sessions: claude, codex or shell
     role: str = ""
     word: str = ""     # the words.toml phrase that matched, when one did
+    point: int = 0     # "undo" from a button: the restore point its line was about, 0 for the word
 
 
 # Coding sessions: `claude|codex|shell <project> [role]`, a project's or a session's name,
@@ -940,6 +942,46 @@ def entries(app_list: list | None = None, dev_names=None) -> list[dict]:
     return out
 
 
+# Seconds that a warning's "say undo again" holds.
+ASK_STAYS = 600
+
+
+def _remote_point(desc: str) -> bool:
+    """Is this the restore point that a remote session's prompt took (`bombadil snapshot --hook`)? It is not about
+    anything asked on this computer."""
+    return desc == "turn: remote" or desc.startswith("turn: remote:")
+
+
+def _remote_ask(desc: str) -> str:
+    """'turn: remote: fix the printer' -> 'fix the printer', '' when the prompt could not be read."""
+    return desc.removeprefix("turn: remote").removeprefix(":").strip()
+
+
+def _listed(names: list[str], most: int = 3) -> str:
+    """"a, b and c", "a, b, c and 4 more"."""
+    if len(names) > most:
+        return f"{', '.join(names[:most])} and {len(names) - most} more"
+    return " and ".join([", ".join(names[:-1]), names[-1]] if len(names) > 1 else names)
+
+
+def _goes_too(lost: dict) -> str:
+    """What going back takes with it, in words: "what a remote session was asked (“…”), the packages vim and htop and
+    changed settings (NetworkManager)". "" when nothing does."""
+    parts = []
+    if lost["ran"]:
+        parts.append("what ran since (" + _listed([f"“{r}”" for r in lost["ran"]], 2) + ")")
+    if lost["remote"]:
+        asks = [f"“{a}”" for a in lost["asks"] if a]
+        parts.append("what a remote session was asked (" + _listed(asks, 2) + ")" if asks else "what a remote session did")
+    if lost["packages"]:
+        many = len(lost["packages"]) > 1
+        parts.append(f"the package{'s' if many else ''} {_listed(lost['packages'])} {'that were' if many else 'that was'} "
+                     "installed, updated or removed since")
+    if lost["settings"]:
+        parts.append(f"settings changed since ({_listed(lost['settings'])})")
+    return _listed(parts, len(parts)) if parts else ""
+
+
 def _snapshot_turn(desc: str) -> int | None:
     """'turn:12: install docker' -> 12."""
     m = re.match(r"turn:(\d+):", desc)
@@ -971,6 +1013,13 @@ def _and_the_rest(target, goes: str = "went") -> str:
     one = others == 1
     verb = goes if goes == "went" or not one else "goes"
     return f" The {'task' if one else f'{others} tasks'} that ran with it {verb} back too."
+
+
+def _one_thing(lost: dict) -> bool:
+    """Is what _goes_too names one thing, for "goes" rather than "go"?"""
+    kinds = [k for k in ("ran", "remote", "packages", "settings") if lost[k]]
+    return len(kinds) == 1 and (kinds[0] in ("ran", "remote")
+                                or kinds[0] == "packages" and len(lost["packages"]) == 1)
 
 
 def _snapshot_prompt(desc: str) -> str:
@@ -1149,6 +1198,7 @@ class Launcher:
         self.files = files      # undo for the user's own files; None leaves them as they are
         self._redone: list[tuple[int, float | None]] = []
         self.offer_redo = True      # whether the last "undo" or "redo" changed anything a Redo button could answer
+        self.confirm_point: int | None = None    # the last "undo" only warned: a press on this point does it
         self.desk_state = desk if desk is not None else Desk().load()
         self.on_chat = None          # agentd: tell the bar to open or close the reading panel
         self.dev = sessions
@@ -1638,21 +1688,150 @@ class Launcher:
     def undoes(self) -> int | None:
         """The number of the turn that "undo" takes back now, None when there is none (or one waits for its restart).
         Blocking."""
+        target = self.undo_target()
+        return None if target is None else _snapshot_turn(target.description)
+
+    def undo_target(self):
+        """The restore point of the newest turn asked here that "undo" would take back now, None when there is none. A
+        remote session's points are not this computer's turns: a press on one of those rows warns of them. Blocking."""
         if not self.snaps.available:
             return None
         m = self._marker()
         if self._pending(m):
             return None
-        snaps = self.snaps.list(limit=200)
+        warned = snapshots.warned()
+        snaps = [s for s in self.snaps.list(limit=200)
+                 if not _remote_point(s.description) and s.number not in warned]
         if m is not None and any(s.number not in set(m.get("filed") or []) for s in self._since(m, snaps)):
             return None     # "undo" would take those up first: no one turn to name
         for snap in reversed(snaps):
             if snap.description.startswith("turn:") and (m is None or snap.number < int(m["snapshot"])):
-                return _snapshot_turn(snap.description)
+                return snap
         return None
 
-    def _undo(self, _a: Action) -> tuple[bool, str]:
+    # What "undo" takes back is the action it was offered for: going back to a restore point also takes everything that
+    # changed after it, so when something else has, it is named first and "undo" is asked again.
+
+    def _ask_path(self) -> Path:
+        return paths.state_dir() / "undo_ask.json"
+
+    def _ask(self) -> dict | None:
+        """The warning "undo" last gave, while it still holds: since this start of the computer, and not long ago."""
+        try:
+            ask = json.loads(self._ask_path().read_text())
+            int(ask["target"])
+            old = time.time() - float(ask["t"])
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+        return ask if ask.get("boot") == _boot_id() and old < ASK_STAYS else None
+
+    def _lost(self, target, snaps: list, m: dict | None) -> dict:
+        """What going back to `target` takes with it besides what was done right after it: a remote session's later
+        asks, and the packages and settings changed since that was over. What an earlier undo went back over, from its
+        restore point to when it was asked, was that undo's own, or was said then."""
+        below = int(m["snapshot"]) if m else None
+        later = [s for s in snaps if s.number > target.number and _remote_point(s.description)
+                 and (below is None or s.number < below)]
+        at = target.at if _remote_point(target.description) else snapshots.ended(target.number)
+        taken = None
+        if m is not None and m.get("what") and m.get("t"):   # a marker with no words went back over nothing
+            back = next((s.at for s in self.snaps.list(limit=200) if s.number == below), None)
+            taken = (back, float(m["t"])) if back else None
+        return {"ran": [], "ran_ids": [], "remote": [s.number for s in later],
+                "asks": [_remote_ask(s.description) for s in later],
+                "packages": changes.packages(at, taken) if at else [],
+                "settings": changes.settings(at, taken) if at else []}
+
+    @staticmethod
+    def _told(ask: dict | None, target, lost: dict, current: int | None) -> bool:
+        """Has whoever asks now been told all of this already? What an agent was told in a turn has not been said
+        to the person."""
+        if not ask or ask["target"] != target.number or current is None and ask.get("by_turn"):
+            return False
+        return all(set(lost[k]) <= set(ask.get(k) or []) for k in ("ran_ids", "remote", "packages", "settings"))
+
+    def _warn(self, ask: dict | None, target, lost: dict, text: str, current: int | None) -> tuple[bool, str]:
+        """Say what "undo" would take with it, and keep it: asked again, it does it. `current` is the turn that was
+        told, which changed nothing: a later "undo" is not about it (turn_over keeps that once the turn is done)."""
+        asked_in = set((ask or {}).get("asked_in") or []) | ({current} if current else set())
+        _write_whole(self._ask_path(), {"target": target.number, "asked_in": sorted(asked_in), "boot": _boot_id(),
+                                        "t": time.time(), "by_turn": current is not None,
+                                        **{k: lost[k] for k in ("ran_ids", "remote", "packages", "settings")}})
+        self.confirm_point = target.number
+        return False, text
+
+    def turn_over(self, number: int, changed: bool) -> None:
+        """The turns on restore point `number` are over. One that heard what an undo would take and changed nothing is
+        never what "undo" is about; one that did something else as well is a turn like any other."""
+        try:
+            ask = json.loads(self._ask_path().read_text())
+            told = [int(n) for n in ask.get("asked_in") or []]
+        except (OSError, ValueError, TypeError, AttributeError):
+            return
+        if number not in told:
+            return
+        if not changed and not self._files_changed(number):
+            snapshots.note_warned(number)
+        _write_whole(self._ask_path(), {**ask, "asked_in": [n for n in told if n != number]})
+
+    def _files_changed(self, number: int) -> bool:
+        """A script the narrator saw no step of can still have changed files in the home folder."""
+        if self.files is None or not self.files.available:
+            return False
+        try:
+            point = next((s for s in self.snaps.list(limit=200) if s.number == number), None)
+            return point is not None and bool(self.files.changed(point))
+        except Exception as e:  # noqa: BLE001 - it ends a turn, whatever snapper says
+            print(f"undo: {type(e).__name__}: {e}", file=sys.stderr)
+            return True
+
+    def _warning(self, target, lost: dict) -> str:
+        goes = _goes_too(lost)
+        if _remote_point(target.description):
+            ask = _remote_ask(target.description)
+            asked = f"a remote session was asked “{ask}”" if ask else "a remote session's ask"
+            also = f" That also takes back {goes}." if goes else ""
+            return (f"Undo would go back to before {asked}, not before something you asked here.{also} "
+                    "Say undo again to do it.")
+        return (f"Going back to before “{_snapshot_prompt(target.description)}” also takes back {goes}. "
+                "Say undo again to do it.")
+
+    def _ran_after(self, snaps: list, point: int, m: dict | None):
+        """The newest turn asked here after restore point `point` that "undo" has not taken back, None when there is
+        none."""
+        taken: set = set()
+        if m is not None:
+            filed, asked = set(m.get("filed") or []), set(m.get("asked") or [])
+            at, covered = int(m["snapshot"]), int(m.get("covered") or 0)
+            taken = {s.number for s in snaps
+                     if s.number == at or s.number in filed or at < s.number <= covered and s.number not in asked}
+        return next((s for s in reversed(snaps) if s.number > point and s.number not in taken
+                     and _snapshot_turn(s.description) is not None), None)
+
+    def _aimed(self, point: int, snaps: list, m: dict | None):
+        """The restore point that a press or a warning named: (target, "") to go back to it, (None, why) when going
+        back to it is no longer what "undo" would do, and (None, "") for a turn that ran since the last undo, which is
+        taken back as any "undo" takes it."""
+        if m is not None and (point in set(m.get("filed") or [])
+                              or point == int(m["snapshot"]) and int(m.get("owed") or 0) != point):
+            return None, "That is undone already" + (", once you restart." if self._pending(m) else ".")
+        newer = self._ran_after(snaps, point, m)
+        if newer is not None:
+            return None, f"“{_snapshot_prompt(newer.description)}” ran after that, so it goes first: say undo."
+        if m is not None and point >= int(m["snapshot"]):
+            return None, ""
+        target = next((s for s in snaps if s.number == point), None)
+        return target, "" if target is not None else "That restore point is gone, so there is nothing to go back to."
+
+    def undo_would_ask(self, a: Action) -> str | None:
+        """What "undo" would say first, changing nothing, else None. agentd asks before it stops what runs: a task
+        that is stopped does not come back."""
+        _, text = self._undo(a, ask_only=True)
+        return text if self.confirm_point is not None else None
+
+    def _undo(self, a: Action, ask_only: bool = False) -> tuple[bool, str]:
         self.offer_redo = False     # until something is changed
+        self.confirm_point = None
         if not self.snaps.available:
             if Path("/run/archiso").exists():
                 return False, "Undo starts once Bombadil is installed. The live system keeps no restore points."
@@ -1667,34 +1846,55 @@ class Launcher:
             return False, SHARED
         if current is not None:
             snaps = [s for s in snaps if s.number < current]
+        ask = self._ask()
+        # A turn that only heard the warning changed nothing: "undo" is not about it.
+        skip = snapshots.warned() | set((ask or {}).get("asked_in") or [])
+        snaps = [s for s in snaps if s.number not in skip]
+        # A button names the restore point its line was about, and "undo" said again means the one warned about.
+        point = a.point
+        if not point and ask and self._ran_after(snaps, int(ask["target"]), m) is None:
+            point = int(ask["target"])
+        target = None
+        if point:
+            target, why = self._aimed(point, snaps, m)
+            if why:
+                return False, why
         # Turns whose files are put back already (filed), and turns that only undid something (asked), whose
         # other changes are still to be taken back.
         filed = set(m.get("filed") or []) if m else set()
         asked = set(m.get("asked") or []) if m else set()
         covered = int(m.get("covered") or 0) if m else 0
         notes: list = []
-        if m is not None:
-            # Turns since that undo. While it waits for a restart they run on the old root, which the restart
-            # replaces: the system part of them is covered already. Their files are not, so those are put back
-            # now, a turn at a time.
-            since = self._since(m, snaps)
-            if since:
-                said = self._undo_since(m, since, filed, asked, current, notes)
-                if said is not None:
-                    return said
-        # Each undo goes one turn further back until a new turn runs.
-        target = None
-        for snap in reversed(snaps):
-            if before is not None and snap.number >= before:
-                continue
-            if snap.description.startswith("turn:"):
-                target = snap
-                break
         if target is None:
-            if m is not None and filed != set(m.get("filed") or []):
+            if m is not None:
+                # Turns since that undo. While it waits for a restart they run on the old root, which the restart
+                # replaces: the system part of them is covered already. Their files are not, so those are put back
+                # now, a turn at a time.
+                since = self._since(m, snaps)
+                if since and ask_only:
+                    return True, ""     # their files go back first, one turn at a time: nothing of the system
+                if since:
+                    said = self._undo_since(m, since, filed, asked, current, notes)
+                    if said is not None:
+                        return said
+            # Each undo goes one turn further back until a new turn runs.
+            for snap in reversed(snaps):
+                if before is not None and snap.number >= before:
+                    continue
+                if snap.description.startswith("turn:"):
+                    target = snap
+                    break
+        if target is None:
+            if m is not None and filed != set(m.get("filed") or []) and not ask_only:
                 m.update(filed=sorted(filed))
                 self._write_marker(m)
             return False, "Nothing to undo yet." + _not_put_back(*notes)
+        lost = self._lost(target, snaps, m)
+        goes = _goes_too(lost)
+        if (goes or _remote_point(target.description)) and not self._told(ask, target, lost, current):
+            return self._warn(ask, target, lost, self._warning(target, lost) + _not_put_back(*notes), current)
+        if ask_only:
+            return True, ""
         self.snaps.rollback(target.number)
         aside = getattr(self.snaps, "kept", "")
         what = _snapshot_prompt(target.description)
@@ -1703,8 +1903,10 @@ class Launcher:
         marker = {"snapshot": target.number, "what": what, "turns": _turns_of([target]), "boot": _boot_id(),
                   "t": time.time(), "owed": target.number}
         filed.discard(target.number)
-        # Turns whose files are back already are not turns "since" this undo.
-        covered = max([covered, before or 0, current or 0, *filed])
+        # Turns whose files are back already are not turns "since" this undo, and neither are the remote asks and the
+        # turns that only heard a warning, which go with it.
+        covered = max([covered, before or 0, current or 0, *filed, *lost["remote"],
+                       *((ask or {}).get("asked_in") or [])])
         if covered:
             marker["covered"] = covered
         if filed:
@@ -1725,8 +1927,10 @@ class Launcher:
             self._write_marker(marker)
         unsure = self._note_asked(marker, current)
         self._remember_redo(target, m, marker, out, system=True, aside=aside, prior=prior)
+        self._ask_path().unlink(missing_ok=True)
         self.offer_redo = True
-        return True, _undone(what, out) + _and_the_rest(target) + _again(out) + _not_put_back(*notes) + unsure
+        went = f" {goes[0].upper()}{goes[1:]} {'goes' if _one_thing(lost) else 'go'} back too." if goes else ""
+        return True, _undone(what, out) + _and_the_rest(target) + went + _again(out) + _not_put_back(*notes) + unsure
 
     @staticmethod
     def _since(m: dict, snaps: list) -> list:
@@ -1989,10 +2193,18 @@ class Launcher:
         again = " Say redo to try the rest again." if broke else ""
         return True, text + system + (_not_put_back(out) if out else "") + again
 
-    def go_back(self, snapshot: int, what: str = "") -> tuple[bool, str]:
+    def go_back_would_ask(self, snapshot: int, what: str, again: str) -> str | None:
+        """What go_back would say first, changing nothing, else None."""
+        _, text = self.go_back(snapshot, what, again, ask_only=True)
+        return text if self.confirm_point is not None else None
+
+    def go_back(self, snapshot: int, what: str = "", again: str = "Ask again to do it.",
+                ask_only: bool = False) -> tuple[bool, str]:
         """Roll back to the restore point taken before one turn (the update's "Restart and go back", or the agent
         naming one), whatever has run since. The system changes at the next restart, as with undo;
-        the files of the home folder are left (a later "undo" puts them back). Blocking."""
+        the files of the home folder are left (a later "undo" puts them back). What else that takes is said first,
+        ending in `again`. Blocking."""
+        self.confirm_point = None
         if not self.snaps.available:
             return False, "Undo is off here: this system keeps no restore points."
         if _ran_beside(_turn_snapshot()):
@@ -2001,7 +2213,22 @@ class Launcher:
         if target is None:
             return False, "That restore point is gone, so there is nothing to go back to."
         what = what or _snapshot_prompt(target.description)
-        done = recovery.put_back_already(self._marker(), target.number)
+        current = _turn_snapshot()
+        snaps = self.snaps.list(limit=200)
+        ask, m = self._ask(), self._marker()
+        lost = self._lost(target, snaps, m)
+        mine = snapshots.warned() | set((ask or {}).get("asked_in") or []) | ({current} if current else set())
+        ran = [s for s in snaps
+               if s.number > target.number and _snapshot_turn(s.description) is not None and s.number not in mine
+               and (m is None or s.number < int(m["snapshot"]))]
+        lost["ran"] = [_snapshot_prompt(s.description) for s in ran]
+        lost["ran_ids"] = [s.number for s in ran]
+        if _goes_too(lost) and not self._told(ask, target, lost, current):
+            return self._warn(ask, target, lost,
+                              f"Going back to before “{what}” also takes back {_goes_too(lost)}. {again}", current)
+        if ask_only:
+            return True, ""
+        done = recovery.put_back_already(m, target.number)
         self.snaps.rollback(target.number)
         # "owed": this goes back the system only, and a later "undo" still reaches that turn's files.
         marker = {"snapshot": target.number, "what": what, "turns": _turns_of([target]), "boot": _boot_id(),
@@ -2009,6 +2236,7 @@ class Launcher:
         if done:
             marker["filed"] = done
         self._write_marker(marker)
+        self._ask_path().unlink(missing_ok=True)
         self._forget_redo()     # it would put back the root before this, not the one before the last undo
         return True, f"Going back to before “{what}” when this computer restarts." + _and_the_rest(target, "go")
 
@@ -2274,7 +2502,8 @@ class Launcher:
         return remote.summary()
 
     def _remotestop(self, _a: Action) -> tuple[bool, str]:
-        return remote.stop()
+        dev_ = getattr(self, "dev", None)
+        return remote.stop(ended=len(remote.own(dev_.served())) if dev_ is not None else 0)
 
     # -- one-line readouts (cards with controls come later) --
 

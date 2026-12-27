@@ -765,7 +765,9 @@ def test_while_the_ai_rests_the_list_is_the_same_and_the_button_still_fills_the_
 
 # ---- the window fits ------------------------------------------------------------------------------------------------
 
-def test_every_tip_fits_960_by_516_and_a_very_long_one_does_not_push_anything_out(home):
+# 516 is what it asks for; 499 is what a 1280 x 720 screen gives it, clear of the line above the pill (placement.py).
+@pytest.mark.parametrize("height", [516, 499])
+def test_every_tip_fits_the_window_and_a_very_long_one_does_not_push_anything_out(home, height):
     out = drive(home, """
         # Both have a scene: a tip with one has Replay beside its button (or its marks), which is what the long
         # words must leave room for (a row with no beats has no Replay and would not show that).
@@ -775,6 +777,8 @@ def test_every_tip_fits_960_by_516_and_a_very_long_one_does_not_push_anything_ou
         long_mark = dict(long_one, id="long-marks", order=10, words="", marks=["a mark that goes on " * 3, "Esc", "x"])
         boot(tips=lab.listing(home, tried=("esc",), new=("undo",)) + [long_one, long_mark])
         listed(EVERY + 2)
+        win.setHeight(HEIGHT)
+        spin(200)
         W, H = win.width(), win.height()
         out["size"] = [W, H]
         bad, lefts = [], []
@@ -824,13 +828,13 @@ def test_every_tip_fits_960_by_516_and_a_very_long_one_does_not_push_anything_ou
         ry0, ry1 = scene_rect(last)[1], scene_rect(last)[3]
         out["last_row_whole"] = [ry0 >= vy0 - 0.5, ry1 <= vy1 + 0.5]
         out["list_bottom"] = vy1
-        # a short window cannot be asked for: the window is 960 x 516, and the kit gives it no scroll of its own
+        # no shorter than 499: the kit gives the window no scroll of its own
         out["lines_elided"] = find("tipLine").property("truncated")
-    """, timeout=170)
-    assert out["size"] == [960, 516] and out["count"] == EVERY + 2
+    """.replace("HEIGHT", str(height)), timeout=170)
+    assert out["size"] == [960, height] and out["count"] == EVERY + 2
     assert out["bad"] == [], out["bad"]
     assert out["lefts"] == [], "nothing on the left passes the stage's 576 px"
-    assert out["last_row_whole"] == [True, True] and out["list_bottom"] <= 500.5
+    assert out["last_row_whole"] == [True, True] and out["list_bottom"] <= min(500.5, height)
     assert out["lines_elided"] is True, "a line that does not fit says so with its end, it does not run on"
 
 

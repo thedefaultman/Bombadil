@@ -86,9 +86,10 @@ say() { echo "BOMBADIL-SMOKE: $*"; }
 diag() { :; }
 shot() { say "SHOT $1"; }
 as_user() { "$@"; }
-hyprctl() { local n; n="$RANDOM$RANDOM$RANDOM"; printf '%s\n' "$*" >"$DESK/new.$n"; mv "$DESK/new.$n" "$DESK/ask.$n"
+hyprctl() { local n t=$SECONDS; n="$BASHPID.$RANDOM"      # (a name no earlier answer has: each call is a subshell)
+  printf '%s\n' "$*" >"$DESK/new.$n"; mv "$DESK/new.$n" "$DESK/ask.$n"
   for _ in $(seq 400); do [[ -e "$DESK/answer.$n" ]] && { cat "$DESK/answer.$n"; return 0; }; sleep 0.02; done
-  return 1; }
+  echo "stand-in hyprctl $*: no answer after $((SECONDS - t))s" >&2; return 1; }
 hypr_json() { hyprctl -j "$1"; }
 special_shown() { [[ -e "$DESK/shown" ]]; }
 mcp_call() { [[ "$1 $2" == 'hide_panel {"name":"browser"}' ]] && rm -f "$DESK/shown"; }
@@ -150,7 +151,7 @@ def test_the_smoke_tests_lines_for_the_hands_pass_against_the_real_service_and_a
     assert e.value.code == "no_hand"
 
 
-def test_the_checks_that_matter_most_can_fail(smoke):
+def test_the_checks_that_matter_most_can_fail(smoke, home):
     # Hyprland says "ok" and moves no mouse, and the button that sends is called Next, which the guard lets pass: the
     # page's "it went out" and the browser that is still the machine's are what the two checks are there to see.
     page = "  hands_page\n"
@@ -160,7 +161,8 @@ def test_the_checks_that_matter_most_can_fail(smoke):
     failed = re.findall(r"FAIL ([\w-]+)", out)
     assert failed == ["hands-stop-at-send", "hands-mouse-takes-over", "hands-stay-off"], out + err
     assert "it went out" in next(line for line in out.splitlines() if "FAIL hands-stop-at-send" in line)
-    assert len(desktop.went) == 5       # each of the four places, and back
+    took = (home / "smoke.hands-mouse-takes-over.log").read_text()      # all of it: the FAIL line keeps the end only
+    assert len(desktop.went) == 5, out + err + took       # each of the four places, and back
 
 
 def test_every_check_of_the_hands_is_in_the_script_once_and_only_where_there_is_a_browser_to_spare():

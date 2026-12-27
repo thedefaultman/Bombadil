@@ -107,6 +107,8 @@ class Item:
     sub: str
     stoppable: bool = True
     ref: object = None
+    ask: str = "Stop it?"        # what its button says before the second press
+    warn: str = ""               # what else a stop would end, said with that question
 
 
 @dataclass
@@ -325,7 +327,10 @@ class Running:
                 continue
             state = {"working": "working", "asked": "waiting for you", "done": "finished", "failed": "failed",
                      "idle": "idle", "asleep": "asleep"}.get(s.state, s.state)
-            if s.yours:
+            if getattr(s, "remote", False):
+                sub = f"remote control, {state}" + (f" · “{s.about}”" if s.about else "")
+                out.append(Item(f"s:{_digest(s.key)}", "session", s.title, sub, stoppable=False, ref=s.key))
+            elif s.yours:
                 out.append(Item(f"s:{_digest(s.key)}", "session", s.title, f"{state}, in a terminal of yours",
                                 stoppable=False, ref=s.key))
             else:
@@ -356,7 +361,21 @@ class Running:
             return []
         if not on:
             return []
-        return [Item("remote", "remote", "Remote control", "claude.ai/code and the Claude app can reach this computer")]
+        n = len(self._remote_sessions())
+        item = Item("remote", "remote", "Remote control", "claude.ai/code and the Claude app can reach this computer")
+        if n:   # said before the press: everything it serves ends with it
+            s = "s" if n > 1 else ""
+            item.sub = f"stopping it also ends {n} remote session{s}"
+            item.ask = f"End {n} session{s}?"
+            item.warn = f"{n} remote session{s} end{'' if n > 1 else 's'} with it."
+        return [item]
+
+    def _remote_sessions(self) -> list:
+        """The live coding sessions that Bombadil's remote control serves (dev.py): stopping it ends them."""
+        if self.dev is None:
+            return []
+        served = [s for s in list(self.dev.sessions.values()) if s.alive and getattr(s, "remote", False)]
+        return remote.own(served, self._run)
 
     def _apps(self, windows: list[Window]) -> list[Item]:
         if self._blind:
@@ -595,9 +614,7 @@ class Running:
         if item.kind == "app":
             return _with_children(self._apps_running().get(item.ref, []), table)
         if item.kind == "remote":
-            panes = self._run(["tmux", "list-panes", "-s", "-t", remote.SESSION, "-F", "#{pane_pid}"],
-                              capture_output=True, text=True, timeout=5, check=False)
-            return _with_children([int(x) for x in (panes.stdout or "").split() if x.isdigit()], table)
+            return remote.processes(self._run)
         return set()
 
     def _stop_session(self, item: Item) -> Outcome:
@@ -613,7 +630,7 @@ class Running:
         return Outcome(True, f"Stopped {item.title}.")
 
     def _stop_remote(self, item: Item) -> Outcome:
-        ok, text = remote.stop(self._run)
+        ok, text = remote.stop(self._run, ended=len(self._remote_sessions()))
         return Outcome(ok, text)
 
     def _stop_app(self, item: Item) -> Outcome:
@@ -695,7 +712,7 @@ class Running:
                    "actions": []}
             if i.stoppable:
                 waiting = armed == i.key
-                row["actions"].append({"id": "stop", "label": "Stop it?" if waiting else "Stop",
+                row["actions"].append({"id": "stop", "label": i.ask if waiting else "Stop",
                                        "style": "primary" if waiting else "quiet"})
             rows.append(row)
         if len(rows) > MAX_ROWS:

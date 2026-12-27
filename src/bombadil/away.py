@@ -139,8 +139,8 @@ def _session_title(s: dict) -> str:
 
 def _session_item(s: dict, now: float) -> dict | None:
     key = s.get("key")
-    if key is None or key == "":
-        return None
+    if key is None or key == "" or s.get("remote"):
+        return None   # (a remote session is followed from claude.ai: there is nothing to open here)
     state = s.get("state")
     if state == "asked":
         kind = "waiting"

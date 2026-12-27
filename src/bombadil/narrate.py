@@ -51,6 +51,10 @@ class Step:
 
 # -- words --
 
+# What the step of an agent's undo says once it has gone back (the rollback tool, or `bombadil undo`).
+UNDID_STEP = "Undid the last change"
+
+
 PANEL_WORDS = {"browser": "the browser", "terminal": "the terminal", "files": "Files"}
 
 # Verbs Claude and Codex start step descriptions with ("Install ffmpeg package").
@@ -888,7 +892,7 @@ def _command_step(argv: list[str], segment: str, description: str | None) -> Ste
         if verb and name:
             return Step(f"{verb} {name}")
     if prog in ("bombadil",) and a0 == "undo":
-        return Step("Undoing the last change", "Undid the last change")
+        return Step("Undoing the last change", UNDID_STEP)
     if prog in ("bombadil",) and a0 == "redo":
         return Step("Putting it back", "Took the undo back")
     if prog in ("bombadil",) and a0 == "fix" and len(args) > 1:
@@ -1222,7 +1226,7 @@ def _os_tool(tool: str, a: dict) -> Step | None:
     if tool == "list_snapshots":
         return Step("Checking restore points")
     if tool == "rollback":
-        return Step("Undoing the last change", "Undid the last change", SYSTEM)
+        return Step("Undoing the last change", UNDID_STEP, SYSTEM)
     if tool == "notify":
         return Step("Sending a notification")
     if tool == "desk":
@@ -2210,6 +2214,8 @@ class Narrator:
         self.irreversible = False
         self.system = False
         self.files_undone = False   # this turn has restore points of /home, so undo can put your files back
+        self._rollbacks: set[str] = set()   # calls of an undo not answered yet
+        self._rolled_back = False           # one of them did go back
         self.shell = Cwd()          # where the agent's shell is: a `cd` in one command holds for the next
         # A CLI that starts each command in a folder its stream does not name (Codex's `workdir`): a relative
         # path is then anywhere, so deleting one is not known to come back.
@@ -2471,6 +2477,14 @@ class Narrator:
                               status))
         self._plan = rows[:MAX_PLAN]
 
+    def _rollback_answered(self, call: str, failed: bool):
+        """The step was counted when the tool was called. One that only said what an undo would take (or could not
+        undo) changed nothing: the turn did not undo anything, and offers no Undo for having tried."""
+        self._rollbacks.discard(call)
+        self._rolled_back = self._rolled_back or not failed
+        if not self._rolled_back and not self._rollbacks and UNDID_STEP in self.done:
+            self.done.remove(UNDID_STEP)
+
     def _line(self, ev: dict) -> dict | None:
         kind = ev.get("kind")
         if kind in ("message_start", "tool_result"):
@@ -2479,6 +2493,8 @@ class Narrator:
             # A new model message: what it said before its steps is its own reason, not the last one's.
             self._said_msg = self._block = self.because = ""
             return None
+        if kind == "tool_result" and isinstance(ev.get("id"), str) and ev["id"] in self._rollbacks:
+            self._rollback_answered(ev["id"], bool(ev.get("error")))
         if kind == "tool":
             a = ev.get("input") if isinstance(ev.get("input"), dict) else {}
             for r in tool_reads(ev.get("name", ""), a):
@@ -2504,6 +2520,8 @@ class Narrator:
                     or tool_step(ev.get("name", ""), ev.get("input"), self.files_undone, shell))
             if step is None:
                 return None
+            if step.done == UNDID_STEP and isinstance(ev.get("id"), str):
+                self._rollbacks.add(ev["id"])
             self.said = ""
             return self._set(step)
         if kind == "file_change":

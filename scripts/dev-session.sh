@@ -6,6 +6,17 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 export PATH="$root/bin:$PATH"
 export BOMBADIL_PROVIDER="${BOMBADIL_PROVIDER:-fake}"
 export BOMBADIL_SHARE="$root/share"
+# A second agentd on one socket is refused. Where one already answers on the runtime directory's (a Bombadil you also
+# use), this session's agentd and bar get a socket of their own; where none does, they use that one as always, so
+# `bombadil` in another terminal reaches them. A BOMBADIL_SOCKET you set yourself is kept.
+socket="${BOMBADIL_RUNTIME:-${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/bombadil}/agentd.sock"
+scratch=""
+if [[ -z "${BOMBADIL_SOCKET:-}" || "${BOMBADIL_SOCKET:-}" == "$socket" ]] &&
+  python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).connect(sys.argv[1])' "$socket" 2>/dev/null; then
+  scratch="$(mktemp -d)"
+  export BOMBADIL_SOCKET="$scratch/agentd.sock"
+  echo "An agentd already runs here. To reach this session's from another terminal: BOMBADIL_SOCKET=$BOMBADIL_SOCKET"
+fi
 # Mail runs on its fake engine here (sample mailboxes, no Thunderbird, no account), kept in a scratch
 # folder so nothing lands in the mail of a Bombadil you also use: its notes, its files, its press log and
 # its socket. The socket matters as much as the notes: left at the runtime directory's mail.sock, agentd,
@@ -28,7 +39,7 @@ if [[ "${BOMBADIL_CONNECT_ENGINE:-fake}" == fake ]]; then
     BOMBADIL_CONNECT_STATE="$connect/state" BOMBADIL_CONNECT_UIDS="${BOMBADIL_CONNECT_UIDS:-$(id -u)-$(id -u)}"
 fi
 trap 'kill $(jobs -p) 2>/dev/null || true
-      [[ -z "${mail:-}" ]] || rm -rf "$mail"; [[ -z "${connect:-}" ]] || rm -rf "$connect"' EXIT
+      [[ -z "$scratch" ]] || rm -rf "$scratch"; [[ -z "${mail:-}" ]] || rm -rf "$mail"; [[ -z "${connect:-}" ]] || rm -rf "$connect"' EXIT
 if [[ -n "${connect:-}" ]]; then "$root/bin/bombadil-connect" & fi
 "$root/bin/agentd" &
 "$root/bin/bombadil-mail" &

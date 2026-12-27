@@ -1,5 +1,7 @@
 """Coding sessions: names, the registry, the hooks' states and the one line in the pill."""
 
+import importlib.machinery
+import importlib.util
 import json
 import os
 import shutil
@@ -392,6 +394,60 @@ def test_sessions_started_by_hand_are_listed_as_yours(projects):
     assert "yours/gone" not in d.sessions
 
 
+def test_sessions_remote_control_serves_are_listed_apart_and_never_call_here(projects):
+    d, _, _ = _dev()
+    me = os.getpid()
+    who = {"remote": True, "pid": me, "pid_start": dev._pid_start(me)}
+    for sid in ("one", "two"):
+        d.signal({"event": "SessionStart", "tool": "claude", "session_id": sid, "cwd": str(projects / "remote"), **who})
+    d.signal({"event": "SessionStart", "tool": "claude", "session_id": "three", "cwd": str(projects / "myapp"), **who})
+    first, second, third = (d.sessions[f"yours/{sid}"] for sid in ("one", "two", "three"))
+    assert [first.title, second.title, third.title] == ["Remote session", "Remote session 2",
+                                                        "Remote session 3 on Myapp"]
+    view = first.view()
+    assert (view["project"], view["projectTitle"], view["remote"], view["yours"]) == (
+        "remote control", "Remote control", True, True)
+    d.signal({"event": "UserPromptSubmit", "session_id": "two",
+              "text": "fix the lid lock on the laptop please, and then the sound, and the wifi"})
+    d.signal({"event": "UserPromptSubmit", "session_id": "two", "text": "now the sound"})
+    assert second.about.startswith("fix the lid lock") and len(second.about) <= dev.ABOUT_CHARS
+    # Its questions are answered on claude.ai: nothing at the computer waits for it.
+    d.signal({"event": "PermissionRequest", "session_id": "two", "tool_name": "Bash", "tool_input": {"command": "x"}})
+    d.signal({"event": "Stop", "session_id": "one", "text": "Done."})
+    assert d.attention() == [] and d.line() == "" and first.view()["unseen"] is False
+    nowhere = "Remote session is steered from claude.ai/code or the Claude app, so it has no window here."
+    assert d.bring(first) == (False, nowhere)
+    ok, text = d.end(second)
+    assert not ok and text.startswith("Remote session 2 is steered from claude.ai/code") and second.alive
+    listed = "\n".join(d.listing())
+    assert "remote control · “fix the lid lock" in listed and "yours" not in listed
+    # A number that is free again is used again; one that runs keeps its own.
+    d.signal({"event": "SessionEnd", "session_id": "one"})
+    d.signal({"event": "SessionStart", "tool": "claude", "session_id": "four", "cwd": str(projects / "remote"), **who})
+    assert d.sessions["yours/four"].title == "Remote session" and second.title == "Remote session 2"
+
+
+def test_a_row_kept_before_it_said_so_becomes_a_remote_session(projects):
+    d, _, _ = _dev()
+    me = os.getpid()
+    d.signal({"event": "SessionStart", "tool": "claude", "session_id": "old", "cwd": str(projects / "remote"),
+              "pid": me, "pid_start": dev._pid_start(me)})
+    s = d.sessions["yours/old"]
+    assert s.title == "claude on Remote" and not s.remote
+    d.signal({"event": "UserPromptSubmit", "session_id": "old", "text": "go on", "remote": True})
+    assert s.remote and s.title == "Remote session" and s.about == "go on"
+
+
+def test_a_projects_name_brings_bombadils_own_session_before_one_with_no_window(projects):
+    d, _, _ = _dev()
+    assert d.open("claude", "myapp")[0]
+    me = os.getpid()
+    d.signal({"event": "UserPromptSubmit", "tool": "claude", "session_id": "r", "cwd": str(projects / "myapp"),
+              "text": "hi", "remote": True, "pid": me, "pid_start": dev._pid_start(me)})
+    ok, text = d.open_project(projects / "myapp")
+    assert ok and text.startswith("Back to claude on Myapp")
+
+
 # -- what Codex says, which is not quite what Claude says --
 
 def _codex(d, event, turn="", **kw):
@@ -624,6 +680,7 @@ def test_the_wrapper_reports_how_its_tool_ended(projects, tmp_path, monkeypatch)
 
 def _signal(args, payload, env=None):
     e = {k: v for k, v in os.environ.items() if not k.startswith("BOMBADIL_")}
+    e["CLAUDE_CODE_ENVIRONMENT_KIND"] = ""   # not a remote session, even when the tests run in one
     e.update(env or {})
     return subprocess.run([sys.executable, str(ROOT / "bin" / "bombadil-signal"), *args], input=payload, env=e,
                           capture_output=True, text=True, timeout=10)
@@ -653,6 +710,62 @@ def test_the_hook_program_spools_when_agentd_is_away_and_skips_the_machine(home)
     _signal(["codex-notify", note], "", env)
     m = dev.take_spool()[0]
     assert (m["tool"], m["event"], m["session_id"], m["text"]) == ("codex", "agent-turn-complete", "t-9", "All green.")
+
+
+def test_the_hook_program_says_when_remote_control_serves_the_session(home):
+    env = {"BOMBADIL_STATE": str(home / "state"), "BOMBADIL_RUNTIME": str(home / "run"),
+           "BOMBADIL_DEV_ID": "myapp/claude", "BOMBADIL_DEV_RUN": "7", "CLAUDE_PID": str(os.getpid())}
+    payload = json.dumps({"hook_event_name": "UserPromptSubmit", "session_id": "r1", "cwd": "/w", "prompt": "hi"})
+    _signal(["claude"], payload, env)
+    m = dev.take_spool()[0]
+    assert (m["remote"], m["dev_id"], m["run"]) == (False, "myapp/claude", "7")
+    # The mark alone is what anything started from a remote session inherits.
+    marked = {**env, "CLAUDE_CODE_ENVIRONMENT_KIND": "bridge"}
+    _signal(["claude"], payload, marked)
+    m = dev.take_spool()[0]
+    assert (m["remote"], m["dev_id"], m["run"]) == (False, "myapp/claude", "7")
+    # Served by remote control, what it inherited from whoever started that is not its own.
+    above = home / "above.py"
+    above.write_text("import subprocess, sys\n"
+                     f"sys.exit(subprocess.run([sys.executable, {str(ROOT / 'bin' / 'bombadil-signal')!r}, 'claude'],"
+                     " input=sys.stdin.buffer.read()).returncode)\n")
+    subprocess.run([sys.executable, str(above), "remote-control"], input=payload, text=True, timeout=10, check=True,
+                   env={**os.environ, **marked, "BOMBADIL_OS": "1"})
+    m = dev.take_spool()[0]
+    assert (m["remote"], m["dev_id"], m["run"]) == (True, "", "")
+
+
+def test_a_remote_sessions_mark_is_not_handed_to_what_bombadil_starts(monkeypatch):
+    monkeypatch.setenv("CLAUDE_CODE_ENVIRONMENT_KIND", "bridge")
+    assert "CLAUDE_CODE_ENVIRONMENT_KIND" not in dev.viewer_env()
+
+
+def test_the_hook_program_wants_the_mark_and_remote_control_above_it(monkeypatch):
+    loader = importlib.machinery.SourceFileLoader("bombadil_signal", str(ROOT / "bin" / "bombadil-signal"))
+    hook = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(hook)
+    monkeypatch.setenv("CLAUDE_CODE_ENVIRONMENT_KIND", "bridge")
+    monkeypatch.setattr(hook.os, "getppid", lambda: 30)
+    monkeypatch.setattr(hook, "_stat", lambda pid: ("p", pid - 10, 0))
+    tree = {30: [b"sh", b"-c", b"bombadil-signal claude"], 20: [b"claude", b"--print"],
+            10: [b"claude", b"remote-control", b"--name", b"x"]}
+
+    def argv(pid):
+        if pid not in tree:
+            raise FileNotFoundError(pid)
+        return tree[pid]
+    monkeypatch.setattr(hook, "_argv", argv)
+    assert hook._remote_control("claude") and not hook._remote_control("codex")
+    for mark in (None, "", "cloud"):
+        if mark is None:
+            monkeypatch.delenv("CLAUDE_CODE_ENVIRONMENT_KIND")
+        else:
+            monkeypatch.setenv("CLAUDE_CODE_ENVIRONMENT_KIND", mark)
+        assert not hook._remote_control("claude"), mark
+    monkeypatch.setenv("CLAUDE_CODE_ENVIRONMENT_KIND", "bridge")
+    # A terminal's `claude --remote-control` is still a terminal's, and so is a prompt that says the words.
+    tree[10] = [b"claude", b"--remote-control", b"explain remote-control"]
+    assert not hook._remote_control("claude")
 
 
 def test_the_hook_program_says_what_codex_asks_in_the_same_words(home, tmp_path):

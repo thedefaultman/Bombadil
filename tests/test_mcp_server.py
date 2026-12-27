@@ -126,6 +126,18 @@ def test_undo_inside_a_turn_skips_that_turns_snapshot(monkeypatch):
     assert "snapshot 1" in r["content"][0]["text"] and s.snaps.rolled == 1
 
 
+def test_an_undo_that_only_says_what_else_it_would_take_is_an_error(monkeypatch):
+    # An error result, so that the turn is not counted as one that undid something (narrate.py).
+    monkeypatch.delenv("BOMBADIL_TURN_SNAPSHOT", raising=False)
+    s = make()
+    s.snaps.list = lambda limit=20: [snapshots.Snapshot(1, "turn:1: install htop"),
+                                     snapshots.Snapshot(2, "turn: remote: tidy up")]
+    r = call(s, "rollback")
+    assert r["isError"] and "“tidy up”" in r["content"][0]["text"] and s.snaps.rolled is None
+    r = call(s, "rollback", number=7)      # nothing was undone either
+    assert r["isError"] and s.snaps.rolled is None
+
+
 def test_rolling_back_to_a_named_restore_point_is_remembered_and_ends_redo(monkeypatch):
     monkeypatch.delenv("BOMBADIL_TURN_SNAPSHOT", raising=False)
     s = make()

@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -68,12 +69,50 @@ def note_stretch(number: int, turns: list[int]) -> None:
 
 def forget_stretch(number: int) -> None:
     """A restore point taken anew: what an older one of the same number stood for is gone."""
-    kept = _stretches()
-    if kept.pop(str(number), None) is not None:
-        try:
-            paths.replace_text(paths.state_dir() / "stretches.json", json.dumps(kept))
-        except OSError:
-            pass
+    _forget(number, ("stretches.json", _stretches()), ("ends.json", _ends()), ("warned.json", _warned()))
+
+
+def reopen(number: int) -> None:
+    """A turn goes on using restore point `number` (what goes with an update does): when it was over, and whether it
+    stands for anything, are said again when that turn is over."""
+    _forget(number, ("ends.json", _ends()), ("warned.json", _warned()))
+
+
+def _forget(number: int, *records: tuple[str, dict]) -> None:
+    for name, kept in records:
+        if kept.pop(str(number), None) is not None:
+            try:
+                paths.replace_text(paths.state_dir() / name, json.dumps(kept))
+            except OSError:
+                pass
+
+
+def _ends() -> dict[str, float]:
+    try:
+        data = json.loads((paths.state_dir() / "ends.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {k: v for k, v in data.items() if k.isdigit() and isinstance(v, (int, float)) and not isinstance(v, bool)}
+
+
+def note_end(number: int, at: float) -> None:
+    """When the turns on restore point `number` were over: what changes after that is not theirs, and going back to
+    the point takes it too (changes.py)."""
+    kept = _ends()
+    kept[str(number)] = at
+    for old in sorted(kept, key=int)[:-STRETCHES_KEPT]:
+        kept.pop(old)
+    try:
+        paths.replace_text(paths.state_dir() / "ends.json", json.dumps(kept))
+    except OSError:
+        pass
+
+
+def ended(number: int) -> float | None:
+    """When the turns on restore point `number` were over, None when that was not noted."""
+    return _ends().get(str(number))
 
 
 def stretch_of(number: int) -> list[int]:
@@ -174,3 +213,29 @@ class Snapshots:
                 self.rollback(snap.number)
                 return snap
         return None
+
+
+def _warned() -> dict[str, float]:
+    try:
+        data = json.loads((paths.state_dir() / "warned.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {k: v for k, v in data.items() if k.isdigit()} if isinstance(data, dict) else {}
+
+
+def note_warned(number: int) -> None:
+    """The turn on restore point `number` asked for an undo, heard what else it would take and changed nothing:
+    "undo" is never about it."""
+    kept = _warned()
+    kept[str(number)] = time.time()
+    for old in sorted(kept, key=int)[:-STRETCHES_KEPT]:
+        kept.pop(old)
+    try:
+        paths.replace_text(paths.state_dir() / "warned.json", json.dumps(kept))
+    except OSError:
+        pass
+
+
+def warned() -> set[int]:
+    """The restore points of turns that only heard what an undo would take."""
+    return {int(k) for k in _warned()}

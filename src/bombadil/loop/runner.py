@@ -8,14 +8,14 @@ the runner lives in its own process (bin/bombadil-probe) and only reads.
 
   Collectors        the real collectors, one method per Observation field; `Runner` also takes a dict
                     {field: callable} (what the tests do), and a field left out is None
-  Runner            run_once() looks, looks again 500 ms later at what is red, and records what counts;
+  Runner            run_once() looks, looks again a moment later at what is red, and records what counts;
                     run_event() and tick() decide when; serve() is the prober's loop
   EventStream       Hyprland's socket2 events, reconnecting with a backoff
   Presence          are they away (no prompt for 10 minutes, or the screen locked)?
   doctor_live()     the read-only part of bombadil-smoke, as the user: what `bombadil doctor --live` prints
 
 One thread at a time: the findings store is an SQLite connection, which belongs to the thread that
-opened it. The 500 ms retry sleeps in the caller's thread.
+opened it. The retry (500 ms, or the longest `retry_after` among what is red) sleeps in the caller's thread.
 """
 
 import functools
@@ -1029,7 +1029,7 @@ class Runner:
 
     def run_once(self, ids: Iterable[str] | None = None, now: float | None = None, *,
                  fresh: bool | None = None) -> list[Finding]:
-        """Run the probes (all, or `ids`), look again 500 ms later at each invariant that is red, and
+        """Run the probes (all, or `ids`), look again a moment later at each invariant that is red, and
         record what counts. Returns the findings that got a new sighting. Never raises. `fresh` forgets
         what the collectors keep between looks (the default when `ids` is given)."""
         wanted = None if ids is None else set(ids)

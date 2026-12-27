@@ -500,12 +500,12 @@ class Host:
 
     def _place(self, size: tuple[int, int]) -> tuple[int, int]:
         """Before a window maps: shrink it to the screen if needed, and have Hyprland map it
-        straight into the app's drawer (floating, centered, this size), so it slides in."""
+        straight into the app's drawer (floating, this size, clear of the line above the pill), so it slides in."""
         self._room = placement.usable_area()
         fitted = placement.fit(*size, self._room)
         if fitted != size:
             self._fitted = fitted
-        _log(f"window: {placement.prepare(self.ctx.name, *fitted)}")
+        _log(f"window: {placement.prepare(self.ctx.name, *fitted, at=placement.spot(*fitted))}")
         return fitted
 
     def _theme_bg(self):

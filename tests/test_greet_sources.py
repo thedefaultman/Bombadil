@@ -294,6 +294,15 @@ def test_a_session_stopped_by_a_restart(tmp_path):
     assert f.key == "dev:batch/builder:stopped" and f.value == str(NOW - 100)
 
 
+def test_a_session_remote_control_serves_is_not_said_to_have_finished_and_has_its_own_name(tmp_path):
+    remote = {"yours": True, "remote": True, "project": "remote", "role": "claude"}
+    path = registry(tmp_path, [session(key="yours/a", state="done", **remote),
+                               session(key="yours/b", state="failed", number=2, **remote)])
+    assert src.dev(path, NOW, 0) == []
+    assert src._title(session(**remote)) == "Remote session"
+    assert src._title(session(**{**remote, "number": 2, "project": "myapp"})) == "Remote session 2 on Myapp"
+
+
 def test_a_stopped_session_without_progress_has_no_number(tmp_path):
     for progress in (None, "half", {}, {"done": 14}, {"total": 20}, {"done": "14", "total": "20"},
                      {"done": 1, "total": 0}, {"done": -1, "total": 20}, [14, 20], {"done": True, "total": True}):

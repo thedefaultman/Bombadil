@@ -47,7 +47,7 @@ Super+Q closes the window in front.
 
 Terminals are numbered in the order they opened, and a number stays with its window, so `close terminal 2` means the
 one the card calls Terminal 2. A terminal that runs something says what. A button that needs a second press says so
-(`Close htop?`, and every `Stop` becomes `Stop it?`), and only a press after the card has had time to be read counts.
+(`Close htop?`, and every `Stop` becomes `Stop it?`, or `End 3 sessions?` on a remote control that serves three), and only a press after the card has had time to be read counts.
 
 ## The rules
 
@@ -116,9 +116,9 @@ which `foot --server` and Chromium share between windows.
 
 | Source | Listed | Stop does |
 | --- | --- | --- |
-| Coding sessions (`dev.py`) | Alive ones. One you started by hand is listed with no button | `Dev.end` |
+| Coding sessions (`dev.py`) | Alive ones. One you started by hand, and one that remote control serves (`remote control, working · “set up the build”`, [why](coding-sessions.md#sessions-served-by-remote-control)), is listed with no button | `Dev.end` |
 | Background jobs and timers (`jobs.py`) | Running ones | `Jobs.stop` |
-| Remote control (`remote.py`) | When its tmux session is up | `remote.stop` |
+| Remote control (`remote.py`) | When its tmux session is up, on its own tmux server or on the default one (one started before it had its own). With sessions being served by it (those under its own tmux session, not those of a `claude remote-control` run elsewhere), the row, its second-press button and the line all say that stopping it ends them: it is the only button near the sessions, which have none of their own | `remote.stop` |
 | Apps (`appkit/placement.py`) | A `bombadil-app run` with no window | `placement.close` |
 | Your services | `app-*.service` units (apps you or an installer started) and units under `~/.config/systemd/user`. Not the desktop's own, and not one whose processes (by its cgroup) have a window, a shell or a multiplexer | `systemctl --user stop` |
 | Left by an earlier ask | Processes still in the scope of a turn that is over (`bombadil-turn-*`), outside every window and not above one, not part of an install, with no shell or multiplexer in them, and not a helper such as `gpg-agent` or `ssh-agent` | SIGTERM, then SIGKILL after 3 s, only to the same processes (pid and start time), looked at again before anything is sent |

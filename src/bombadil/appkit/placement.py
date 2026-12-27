@@ -1,8 +1,9 @@
 """Slide app windows in and out: each app lives in its own Hyprland special workspace.
 
 `prepare()` adds a runtime window rule before the app's window first maps, so it opens
-floating, centered, at its own size (shrunk by `fit()` when the screen is too small), straight
-into `special:app-<name>` (and therefore slides in). After that, showing and hiding is showing and hiding that special workspace.
+floating, at its own size (shrunk by `fit()` when the screen is too small), where `spot()` says (centered,
+or higher, so that it ends above the line over the pill), straight into `special:app-<name>` (and therefore
+slides in). After that, showing and hiding is showing and hiding that special workspace.
 Everything here returns a short sentence and is a no-op without Hyprland (dev machines,
 tests). No Qt: os-mcp and the bar's `bombadil-app close` use this too.
 """
@@ -19,8 +20,11 @@ from pathlib import Path
 from .. import apps, hypr
 
 NO_HYPRLAND = "Hyprland is not running"
-MARGIN = 24           # logical px kept free around a window that had to be shrunk to fit
-LINE_ROOM = 56        # and the height left for the finished line that sits above the prompt bar
+MARGIN = 24           # logical px kept free at each side of a window that had to be shrunk to fit
+TOP = 13              # and above it: the gap and the border that windows have (share/hypr/bombadil.lua)
+LINE_ROOM = 96        # the height left for the line above the pill, which reserves no space (StatusLine.qml)
+CHIP_ROW = 36         # the row of app chips the bar adds, and reserves, once an app has a window
+BELOW = 8 + LINE_ROOM + 4   # under a window: the line's gap to what the bar reserves, the line, a few px clear
 MIN_SIZE = (240, 160)
 _RUN_RE = re.compile(r"bombadil-app run ([a-z0-9][a-z0-9-]*)$")
 
@@ -50,11 +54,14 @@ def workspace(name: str) -> str:
     return f"special:app-{_check(name)}"
 
 
-def rule_lua(name: str, w: int, h: int) -> str:
-    """The runtime window rule. Named per app, so calling it again updates the same rule."""
+def rule_lua(name: str, w: int, h: int, at: tuple[int, int] | None = None) -> str:
+    """The runtime window rule. Named per app, so calling it again updates the same rule. With `at` the window
+    opens there and not centered. Never both in one rule: each undoes the other, and which comes last in a Lua
+    table is not fixed. A later rule's word wins, also over the config's `center` for every app."""
     cls = f"^(bombadil-app-{_check(name)})$"
+    where = "center = true" if at is None else f"move = {{ {int(at[0])}, {int(at[1])} }}"
     return (f"hl.window_rule({{ name = {lua_str('bombadil-app-' + name)}, match = {{ class = {lua_str(cls)} }}, "
-            f"float = true, center = true, size = {{ {int(w)}, {int(h)} }}, workspace = {lua_str(workspace(name))} }})")
+            f"float = true, {where}, size = {{ {int(w)}, {int(h)} }}, workspace = {lua_str(workspace(name))} }})")
 
 
 def show_lua(name: str) -> str:
@@ -143,13 +150,17 @@ def shown(h: hypr.Hyprland | None = None) -> set[str]:
     return {n.removeprefix("special:app-") for n in names if n.startswith("special:app-")}
 
 
-def usable_area(h: hypr.Hyprland | None = None) -> tuple[int, int] | None:
-    """The focused monitor's room for a window in logical px: without the bar, less a margin and
-    the room the status line takes above the prompt (it reserves no space, so a window that fills
-    the screen would sit under it)."""
-    h = _hypr(h)
-    if not h.available:
-        return None
+def _has_app_window(h: hypr.Hyprland) -> bool:
+    try:
+        return any(str((c.get("workspace") or {}).get("name", "")).startswith("special:app-") for c in h.clients())
+    except (OSError, RuntimeError, ValueError, AttributeError):
+        return False
+
+
+def _screen(h: hypr.Hyprland) -> tuple[float, float, float, float, float, float] | None:
+    """The focused monitor in logical px: width, height and what is reserved at the left, top, right and bottom
+    (the bar). The row of app chips is counted before it exists: the bar reserves it only once the first app has a
+    window, and Hyprland does not move a window that is already there."""
     mons = [m for m in _monitors(h) if isinstance(m, dict)]
     m = next((m for m in mons if m.get("focused")), mons[0] if mons else None)
     if m is None:
@@ -162,7 +173,38 @@ def usable_area(h: hypr.Hyprland | None = None) -> tuple[int, int] | None:
         left, top, right, bottom = ([float(x) for x in m.get("reserved") or []] + [0.0] * 4)[:4]
     except (KeyError, TypeError, ValueError, ZeroDivisionError):
         return None
-    return int(w - left - right - 2 * MARGIN), int(h_ - top - bottom - 2 * MARGIN - LINE_ROOM)
+    if bottom > 0 and not _has_app_window(h):
+        bottom += CHIP_ROW
+    return w, h_, left, top, right, bottom
+
+
+def usable_area(h: hypr.Hyprland | None = None) -> tuple[int, int] | None:
+    """The focused monitor's room for a window in logical px: without the bar, less a margin and
+    the room the status line takes above the prompt (it reserves no space, so a window that reaches
+    down into it would sit under it)."""
+    h = _hypr(h)
+    if not h.available:
+        return None
+    screen = _screen(h)
+    if screen is None:
+        return None
+    w, h_, left, top, right, bottom = screen
+    return int(w - left - right - 2 * MARGIN), int(h_ - top - bottom - TOP - BELOW)
+
+
+def spot(w: int, h_: int, h: hypr.Hyprland | None = None) -> tuple[int, int] | None:
+    """Where a w x h window opens on the focused monitor, counted from the monitor's corner: the middle of what
+    the bar leaves free, moved up as far as it takes to end above the line. None without Hyprland."""
+    h = _hypr(h)
+    if not h.available:
+        return None
+    screen = _screen(h)
+    if screen is None:
+        return None
+    sw, sh, left, top, right, bottom = screen
+    x = left + max(0.0, (sw - left - right - w) / 2)
+    y = max(top + TOP, min(top + (sh - top - bottom - h_) / 2, sh - bottom - BELOW - h_))
+    return int(x), int(y)
 
 
 def fit(w: int, h_: int, room: tuple[int, int] | None) -> tuple[int, int]:
@@ -172,14 +214,15 @@ def fit(w: int, h_: int, room: tuple[int, int] | None) -> tuple[int, int]:
     return min(int(w), max(room[0], MIN_SIZE[0])), min(int(h_), max(room[1], MIN_SIZE[1]))
 
 
-def prepare(name: str, w: int, h_: int, h: hypr.Hyprland | None = None) -> str:
-    """Before the window first maps: open it floating, centered, w x h, in its drawer.
+def prepare(name: str, w: int, h_: int, h: hypr.Hyprland | None = None,
+            at: tuple[int, int] | None = None) -> str:
+    """Before the window first maps: open it floating, w x h, in its drawer, at `at` (from spot()) or centered.
     Never raises: the app opens as a plain window when Hyprland does not answer."""
     h = _hypr(h)
     if not h.available:
         return f"{NO_HYPRLAND}; {name} opens as a plain window"
     try:
-        reply = _send(h, "eval " + rule_lua(name, w, h_))
+        reply = _send(h, "eval " + rule_lua(name, w, h_, at))
     except (OSError, RuntimeError) as e:
         return f"could not add the window rule for {name}, it opens as a plain window: {e}"
     if reply != "ok":

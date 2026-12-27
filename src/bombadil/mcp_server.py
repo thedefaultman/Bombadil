@@ -139,8 +139,9 @@ class OsTools:
 
         @t("rollback", "Undo: without a number, takes back the last agent turn, putting back the user's files it "
            "changed now and the system at the next restart (say what the result says). With a number, rolls only "
-           "the system back to that restore point (takes effect on reboot). `bombadil redo` takes an undo back. "
-           "Not for a fix of Bombadil's own: `bombadil fix undo <name>` takes that out.",
+           "the system back to that restore point (takes effect on reboot). If it answers that going back would also "
+           "take back other things, tell the person and call it again only when they say so. `bombadil redo` takes an "
+           "undo back. Not for a fix of Bombadil's own: `bombadil fix undo <name>` takes that out.",
            {"number": {"type": "integer"}})
         def rollback(a):
             lx = launcher.Launcher(hyprland=self.hypr, snaps=self.snaps, files=self.files)
@@ -148,10 +149,12 @@ class OsTools:
                 if not self.snaps.available:
                     return "snapshots unavailable"
                 ok, text = lx.go_back(int(a["number"]))
-                return f"{text} (your files stay as they are)" if ok else text
+                if not ok:     # an error: nothing was undone, so the turn does not count as one that undid
+                    raise ToolError(text)
+                return f"{text} (your files stay as they are)"
             ok, text = lx.run(launcher.Action("undo"))
             if not ok:
-                return text
+                raise ToolError(text)
             return f"{text} (restore point: snapshot {lx.last_undo()})"
 
         @t("later", "Put this request off until the other tasks running now are done. Only when it can be done after "

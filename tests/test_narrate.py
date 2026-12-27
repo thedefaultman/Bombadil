@@ -1474,3 +1474,19 @@ def test_many_maybe_cds_and_odd_paths_never_raise(house):
     assert _for_good("; ".join(f"if x; then cd d{i}; fi" for i in range(40)) + "; rm x")
     for command in ("rm -rf 'a\x00b'", "cd 'a\x00b' && rm x", "rm " + "a/" * 3000, "rm )", "( ( rm", "cd a b; rm x"):
         narrate.shell_step(command, covered=True)
+
+
+@pytest.mark.parametrize("call", [
+    {"kind": "tool", "name": "mcp__bombadil-os__rollback", "id": "r1", "input": {}},
+    {"kind": "tool", "name": "Bash", "id": "r1", "input": {"command": "bombadil undo"}},
+], ids=["the tool", "the command"])
+def test_an_undo_counts_only_when_it_went_back(call):
+    n = narrate.Narrator()
+    n.on_event(call)
+    n.on_event({"kind": "tool_result", "id": "r1", "output": "Say undo again to do it.", "error": True})
+    assert n.done == [] and n.summary() == ""
+    n.on_event({**call, "id": "r2"})
+    n.on_event({"kind": "tool_result", "id": "r2", "output": "Undone.", "error": False})
+    n.on_event({**call, "id": "r3"})      # a second one that fails leaves the first counted
+    n.on_event({"kind": "tool_result", "id": "r3", "output": "Nothing to undo yet.", "error": True})
+    assert n.done == ["Undid the last change"]

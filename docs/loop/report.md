@@ -4,7 +4,7 @@ Three modules in `src/bombadil/loop/`. The runner looks at the machine and keeps
 
 ## What they do
 
-- **`runner.py`** collects what the probes look at (hyprctl, coredumps, agentd, the bar's files, the turn ledger and logs, the apps' status files, failed units), runs the probes, looks again 500 ms later at every invariant that is red, and hands the result to the findings store. Hyprland's events decide when to look; while they are away it looks once a minute, and once a day it runs the doctor.
+- **`runner.py`** collects what the probes look at (hyprctl, coredumps, agentd, the bar's files, the turn ledger and logs, the apps' status files, failed units), runs the probes, looks again 500 ms later at every invariant that is red (5 s later when `agentd-ping` is among them: one wait serves them all), and hands the result to the findings store. Hyprland's events decide when to look; while they are away it looks once a minute, and once a day it runs the doctor.
 - **`versions.py`** asks for the build, Hyprland, Quickshell, Claude Code, Codex and the kit, once each per process, with a 4 s timeout. Anything missing is `"unknown"`.
 - **`report.py`** builds the report from typed fields, shows what goes and what stays, and makes the new-issue link. They press Submit themselves: no token is stored and `gh` is not used. Opening the page puts the report in the page's address, so GitHub receives the text when the page loads; nothing is posted until Submit.
 
@@ -86,7 +86,7 @@ A link over about 7000 characters after quoting opens the empty new-issue page (
 
 ## Traps
 
-- **One thread owns the store.** `FindingsStore` is an SQLite connection. The runner uses it from the thread that calls `run_once`, `tick` and `run_event`, and schedules delayed checks in `tick` rather than with timers. The 500 ms retry sleeps in that thread.
+- **One thread owns the store.** `FindingsStore` is an SQLite connection. The runner uses it from the thread that calls `run_once`, `tick` and `run_event`, and schedules delayed checks in `tick` rather than with timers. The retry (500 ms, or 5 s for `agentd-ping`) sleeps in that thread.
 - **`hyprctl` has no timeout of its own.** Every call goes through `bounded()`. A call that hangs costs one timeout per look (the rest of that look is skipped) and its thread is left to finish; four stuck threads stop new calls until one comes back.
 - **Window checks wait a second.** A window event schedules the layout probes at +1 s (`SETTLE`), because a window that is still being placed looks stacked or oversize and would flip red-green, which quarantines a good probe. The drawer is judged at +2.1 s, after the probe's own grace.
 - **Tool errors are os-mcp's only.** `tool_results` keeps `mcp__bombadil-os__*` results; a failing Bash command in a turn is their shell's, not Bombadil's.

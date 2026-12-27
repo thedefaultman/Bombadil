@@ -14,6 +14,7 @@ import pytest
 from qml_theme import THEME
 
 from bombadil import launcher
+from bombadil.appkit import placement
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QT_QUICK_BACKEND", "software")
@@ -439,6 +440,36 @@ def test_undo_on_the_line_does_not_also_open_details(bar):
     assert bar.sent[-1] == {"type": "details", "turn": 1}
 
 
+def test_the_lines_undo_names_the_restore_point_its_turn_took(bar):
+    """So it goes back to that turn, whatever has taken a restore point since (a remote session's prompt), and the Undo
+    on a warning about that sends what the warning asked for."""
+    bar.call("submit", "install ffmpeg")
+    bar.send(kind="turn_start", turn=1, prompt="install ffmpeg")
+    bar.send(kind="turn_end", turn=1, seconds=3, changed=True, summary="Installed ffmpeg.", point=4)
+    before = len(bar.sent)
+    bar.click("undoButton")
+    assert bar.sent[before:] == [{"type": "local", "action": "undo", "point": 4}]
+    asked = {"type": "local", "action": "undo", "point": 4}
+    bar.send(kind="local", turn=None, action="undo", phase="done", ok=False, undo_msg=asked,
+             text="Going back to before “install ffmpeg” also takes back what a remote session was asked (“tidy up”). "
+                  "Say undo again to do it.")
+    assert bar.shown("undoButton")
+    bar.click("undoButton")
+    assert bar.sent[-1] == asked
+
+
+def test_a_warning_from_restart_and_go_back_says_so_on_its_button(bar):
+    """That press restarts the computer, so the button does not call itself Undo."""
+    again = {"type": "offer", "turn": 1, "id": "back", "label": "Restart and go back"}
+    bar.send(kind="local", turn=None, action="undo", phase="done", ok=False, undo_msg=again,
+             text="Going back to before “Update” also takes back what ran since (“install git”). "
+                  "Press Restart and go back again. The computer restarts then.")
+    assert bar.shown("undoButton") and bar.item("undoButton").property("label") == "Restart and go back"
+    bar.pump(0.3)                       # the line grows to two lines, and its button moves down
+    bar.click("undoButton")
+    assert bar.sent[-1] == again
+
+
 def test_an_undo_that_can_be_taken_back_has_a_redo_button(bar):
     bar.send(kind="local", turn=None, action="undo", phase="done", ok=True, redo=True,
              text="Undone: notes.md is as it was before “tidy”. System files follow when you restart.")
@@ -451,6 +482,30 @@ def test_an_undo_that_can_be_taken_back_has_a_redo_button(bar):
     assert not bar.shown("redoButton")
     bar.send(kind="local", turn=None, action="redo", phase="done", ok=True, text="Redone.")
     assert bar.text() == "Redone." and not bar.shown("redoButton") and not bar.shown("closingRow")
+
+
+def test_over_an_app_a_finished_answer_keeps_to_two_lines_and_offers_the_rest(bar):
+    answer = "Installed ffmpeg 7.1, with the hardware decoders for this computer's graphics. " * 6
+    bar.call("submit", "install ffmpeg")
+    bar.send(kind="turn_start", turn=1, prompt="install ffmpeg")
+    bar.send(kind="result", turn=1, ok=True, text=answer)
+    bar.send(kind="turn_end", turn=1, seconds=9, changed=True, summary="Installed ffmpeg.", stopped=False)
+    for over, lines in ((False, 4), (True, 2)):
+        bar.item("statusLine").setProperty("overApp", over)
+        bar.pump(0.3)
+        assert bar.item("line").property("maximumLineCount") == lines
+        assert bar.item("line").property("lineCount") == lines and bar.item("line").property("truncated")
+        assert bar.shown("detailsButton")
+    # A notice that takes the line over the answer is nothing Read could show, so it is not cut.
+    feed(bar, type="notice", id=1, source="mail", line="The disk is almost full. " * 8, tone="error", ttl=0, at=1.0,
+         actions=[])
+    bar.pump(0.3)
+    assert bar.text().startswith("The disk is almost full.")
+    assert bar.item("line").property("maximumLineCount") == 4
+    feed(bar, type="notice_end", id=1)
+    # What an undo or a word answers has no Read to go to, so it stays whole.
+    bar.send(kind="local", turn=None, action="undo", phase="done", ok=True, text="Left alone: changed since. " * 12)
+    assert bar.item("line").property("maximumLineCount") != 2
 
 
 def test_what_undo_says_is_never_cut_short(bar):
@@ -1719,6 +1774,17 @@ def _answered(bar, turn=1, result="The server did not answer.", **end):
     bar.send(kind="turn_start", turn=turn, prompt="add my email")
     bar.send(kind="result", turn=turn, text=result, ok=True)
     bar.send(kind="turn_end", turn=turn, seconds=4, changed=False, stopped=False, asks=ASKS, **end)
+
+
+def test_over_an_app_an_answer_with_next_steps_stays_in_the_room_an_app_leaves(bar):
+    answer = "Installed ffmpeg 7.1, with the hardware decoders for this computer's graphics. " * 6
+    bar.item("statusLine").setProperty("overApp", True)
+    for changed in (False, True):
+        _answered(bar, result=answer, more=True, on_panel=True, **({"summary": "Installed."} if changed else {}))
+        bar.pill.setProperty("readerHere", True)
+        bar.pump(0.6)
+        assert bar.item("line").property("maximumLineCount") == 1 and bar.shown("offer_do1") and bar.shown("readButton")
+        assert bar.item("statusLine").height() <= placement.LINE_ROOM
 
 
 def test_next_steps_sit_under_the_answer_and_stay_until_the_next_ask(bar):
