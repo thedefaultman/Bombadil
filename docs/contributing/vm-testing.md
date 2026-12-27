@@ -424,7 +424,7 @@ Every mode runs the common checks. The catalogue, with every check name, is in
   `shown above the bar`). The boot picture must hold at least three timed lines. On a guest without KVM
   the smoke waits for the guest to be calm first and asks a capture that gave up again with more time
   (see [Traps](#traps)).
-- **The pill.** Hyprland lists the bar's two global shortcuts (`pill-shortcuts-registered`, waited for up to 60
+- **The pill.** Hyprland lists the bar's three global shortcuts (`pill-shortcuts-registered`, waited for up to 60
   seconds: Hyprland does nothing, and says nothing, for a shortcut nobody registered), then a Super tap and
   Alt+Space give the pill the keyboard, a launcher word runs without a model, a `!` turn runs and Super+Esc stops
   it and says so in the history. When the tap does nothing, the log says whether the bind or the pill failed

@@ -1,5 +1,6 @@
 """Bombadil settings: /etc/bombadil/config.toml, overridden by ~/.config/bombadil/config.toml."""
 
+import json
 import os
 import re
 import sys
@@ -24,7 +25,7 @@ DEFAULT_EFFORT = "default"
 EXPLAIN = ("brief", "normal", "teach")
 TASKS_AT_ONCE = 3     # how many asks run beside each other (docs/design/several-tasks.md); 1 is one at a time
 MOST_TASKS = 8
-TABLES = ("models", "effort")   # tables the two config files are merged key by key in
+TABLES = ("models", "effort", "talk")   # tables the two config files are merged key by key in
 
 
 @dataclass
@@ -36,6 +37,8 @@ class Config:
     snapshots: bool = True
     explain: str = "normal"     # brief | normal | teach: how much it shows without being asked
     tasks_at_once: int = TASKS_AT_ONCE
+    talk_send: bool = True      # [talk] send: heard words go at once; false leaves them in the pill for Enter
+    talk_model: str = ""        # [talk] model: a whisper.cpp model file of your own, for another language
 
     def model_for(self, provider: str) -> str | None:
         """What to pass the CLI as --model: the [models] entry, else a bare `model` for the
@@ -85,12 +88,27 @@ def load() -> Config:
         snapshots=bool(merged.get("snapshots", True)),
         explain=merged.get("explain", "normal"),
         tasks_at_once=_tasks(merged.get("tasks_at_once")),
+        talk_send=_talk(merged).get("send") is not False,
+        talk_model=str(_talk(merged).get("model") or ""),
     )
     if cfg.explain not in EXPLAIN:
         cfg.explain = "normal"
     if cfg.provider not in PROVIDERS:
         raise ValueError(f"unknown provider {cfg.provider!r}, expected one of {PROVIDERS}")
     return cfg
+
+
+def _talk(data: dict) -> dict:
+    """The [talk] table, with only the two keys it has, of the right kinds."""
+    table = data.get("talk")
+    if not isinstance(table, dict):
+        return {}
+    kept = {}
+    if isinstance(table.get("send"), bool):
+        kept["send"] = table["send"]
+    if isinstance(table.get("model"), str) and table["model"]:
+        kept["model"] = table["model"]
+    return kept
 
 
 def _table(data: dict, name: str) -> dict[str, str]:
@@ -153,7 +171,7 @@ def save_user(provider: str, model: str | None = None) -> Path:
         before = tomllib.loads(path.read_text())
     except (OSError, ValueError):
         before = {}
-    kept = {name: _table(before, name) for name in TABLES}   # switching provider keeps the models and efforts
+    kept = {name: _table(before, name) for name in ("models", "effort")}   # switching provider keeps these
     lines = [f'provider = "{provider}"']
     if model:
         lines.append(f'model = "{model}"')
@@ -167,5 +185,7 @@ def save_user(provider: str, model: str | None = None) -> Path:
     for name, table in kept.items():
         if table:
             lines += ["", f"[{name}]"] + [f'{k} = "{v}"' for k, v in table.items()]
+    if talk := _talk(before):   # and how talking was set
+        lines += ["", "[talk]"] + [f"{k} = {json.dumps(v)}" for k, v in talk.items()]
     path.write_text("\n".join(lines) + "\n")
     return path

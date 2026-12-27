@@ -968,6 +968,7 @@ Window {
     QtObject { id: devState; objectName: "sessions"; property var sessions: []; property int nexts: 0
                function next() { nexts += 1 } }
     QtObject { id: root; objectName: "root"; property int released: 0; function release() { released += 1 } }
+    QtObject { id: win; objectName: "win"; property bool talking: false }    // (the bar's own: a take is on)
     QtObject { id: cardHost; property var item: host }
     ColumnLayout {
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: 12 }
@@ -1045,6 +1046,20 @@ def on(bar):
 
 def presses(bar):
     return [m for m in bar.sent if m["type"].startswith("notice")]
+
+
+def test_tab_stays_in_the_field_while_words_are_being_said(keyed):
+    bar = keyed
+    meeting(bar, 1)
+    take = bar.win.findChild(QtCore.QObject, "win")
+    take.setProperty("talking", True)
+    press(bar, TAB)
+    assert on(bar) == "pillField"
+    press(bar, BACK)
+    assert on(bar) == "pillField"
+    take.setProperty("talking", False)
+    press(bar, TAB)
+    assert on(bar) == "Join" and bar.warnings == []
 
 
 def test_tab_goes_over_the_chips_and_the_cross_and_back_to_the_pill(keyed):

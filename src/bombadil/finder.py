@@ -220,7 +220,8 @@ def read_asks(path: Path | None = None, limit: int = PAST_ASKS) -> list[dict]:
             continue
         prompt = str(e.get("prompt") or "").strip() if isinstance(e, dict) else ""
         if (not prompt or e.get("kind") or e.get("stopped") or e.get("requeued") or e.get("ok") is not True
-                or prompt.startswith(("!", "[from app")) or e.get("origin") in NOT_THEIRS):
+                or prompt.startswith(("!", "[from app")) or e.get("origin") in NOT_THEIRS
+                or e.get("origin") == "offer"):     # a button's words were the model's: not one of their past asks
             continue
         out.append(e)
     return out[-limit:]

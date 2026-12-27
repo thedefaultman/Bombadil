@@ -201,6 +201,8 @@ hl.bind("SUPER + SUPER_R", hl.dsp.global("bombadil:pill-release"), { release = t
 -- Alt+Space does the same where Super never arrives: a VM window on Windows keeps the Windows key
 -- for its Start menu.
 hl.bind("ALT + space", hl.dsp.global("bombadil:pill-press"))
+-- Hold Super+Space and talk (talk.py): let go to send. A global shortcut hears both the press and the release.
+hl.bind("SUPER + space", hl.dsp.global("bombadil:talk"))
 -- Stop from anywhere: ends the running turn and everything it started, sudo'd commands too.
 hl.bind("SUPER + Escape", hl.dsp.exec_cmd("bombadil stop"))
 -- If the bar itself hangs: start it again.

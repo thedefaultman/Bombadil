@@ -23,6 +23,7 @@ QtObject {
     property double last: -1e9
     property var clock: () => Date.now()   // (a test has its own)
     property var loop: null      // the LoopState that tells agentd a key was pressed here (it cannot see one)
+    property var talk: null      // the TalkState that Super+Space, held or tapped, talks to
 
     function tapped() {
         const at = clock()
@@ -44,6 +45,13 @@ QtObject {
         name: "pill-release"
         description: "Tap Super: the pill takes the keyboard (a second tap gives it back)"
         onReleased: keys.tapped()
+    }
+    property GlobalShortcut talkKey: GlobalShortcut {
+        appid: "bombadil"
+        name: "talk"
+        description: "Hold Super+Space and talk; let go to send. A tap goes on until the next tap."
+        onPressed: if (keys.talk) keys.talk.press()
+        onReleased: if (keys.talk) keys.talk.release()
     }
     property GlobalShortcut key: GlobalShortcut {
         appid: "bombadil"
