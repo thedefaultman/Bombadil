@@ -49,7 +49,8 @@ flowchart TB
    It is not a sandbox: a test that signals a process by its number or name, or writes to a full path, still reaches it.
    The tests as they were also run on the fix, so a test cannot be changed, removed or renamed to get a pass. Only a
    failure that the code did not have before blocks. A change that no test covers, or that could not run, is unproven and needs
-   `--untested`. `--title` says what the fix does, for the lines and the project.
+   `--untested`. `--title` says what the fix does, for the lines and the project. The venv takes pytest from the system's
+   packages or installs its own, never from the home folder, which a run does not see.
 5. **Put in.** `apply` puts in all of a fix or none of it. If any part needs a new file, or a file that only an update
    changes, nothing goes in. `bombadil-fixes install` (root) checks the installed files are the ones the fix was made
    from, refuses while pacman runs (a lock with no pacman under it is not one), keeps the old and new copy of each file,

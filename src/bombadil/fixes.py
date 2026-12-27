@@ -347,20 +347,23 @@ def venv() -> Path | None:
     cannot be made (no network)."""
     folder = work_root() / "venv"
     python = folder / "bin" / "python"
+    # Without the packages in the home folder: a test run has a home folder of its own, so a pytest that is only there
+    # would pass this look and then be missing from the run.
+    alone = {**os.environ, "PYTHONNOUSERSITE": "1"}
     if python.exists() and subprocess.run([str(python), "-c", "import pytest, pytest_asyncio"],
-                                          capture_output=True, check=False).returncode == 0:
+                                          capture_output=True, check=False, env=alone).returncode == 0:
         return python
     print("Setting up the tests (once).", flush=True)
     pip = [str(python), "-m", "pip", "install", "--quiet", "--disable-pip-version-check"]
     try:
         subprocess.run([sys.executable, "-m", "venv", "--system-site-packages", str(folder)], check=True,
                        capture_output=True, timeout=300)
-        subprocess.run([*pip, *TEST_PACKAGES], check=True, capture_output=True, timeout=600)
+        subprocess.run([*pip, *TEST_PACKAGES], check=True, capture_output=True, timeout=600, env=alone)
     except (OSError, subprocess.SubprocessError) as e:
         err = getattr(e, "stderr", b"") or b""
         print(f"Could not set up the tests: {err.decode(errors='replace').strip()[-300:] or e}", file=sys.stderr)
         return None
-    subprocess.run([*pip, *TEST_EXTRAS], capture_output=True, timeout=600, check=False)
+    subprocess.run([*pip, *TEST_EXTRAS], capture_output=True, timeout=600, check=False, env=alone)
     return python
 
 

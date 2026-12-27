@@ -68,7 +68,17 @@ def installable(path: str) -> bool:
 
 
 @pytest.fixture
-def box(tmp_path, monkeypatch, home):
+def inner_python(monkeypatch):
+    """This run's Python, for the test runs that a test makes. Such a run has a home folder of its own, and pytest may
+    be installed under the real one (it is on the build machine), so it is pointed there."""
+    real = fixes.test_env
+    there = str(Path(pytest.__file__).parents[1])
+    monkeypatch.setattr(fixes, "test_env", lambda scratch: {**real(scratch), "PYTHONPATH": there})
+    return Path(sys.executable)
+
+
+@pytest.fixture
+def box(tmp_path, monkeypatch, home, inner_python):
     """A project in git and the tree a computer got from it."""
     project, root = tmp_path / "project", tmp_path / "root"
     for path, text in FILES.items():
@@ -88,7 +98,7 @@ def box(tmp_path, monkeypatch, home):
     monkeypatch.setenv("BOMBADIL_SOURCE_URL", str(project))
     monkeypatch.setenv("BOMBADIL_REPO", "acme/bombadil")
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
-    monkeypatch.setattr(fixes, "venv", lambda: Path(sys.executable))
+    monkeypatch.setattr(fixes, "venv", lambda: inner_python)
     if fixes.isolation() is None:      # a machine that forbids user namespaces: the made-up project's tests are harmless
         monkeypatch.setattr(fixes, "isolation", list)
     monkeypatch.setattr(fixes, "mail_addresses", list)
@@ -1190,14 +1200,35 @@ def test_a_sign_in_is_read_from_the_mail_services_own_answer(tmp_path, monkeypat
 
 
 @pytest.mark.skipif(fixes.isolation() is None, reason="user namespaces are not allowed on this machine")
-def test_a_test_run_has_a_cgroup_of_its_own_and_cannot_become_root(tmp_path):
+def test_a_test_run_has_a_cgroup_of_its_own_and_cannot_become_root(tmp_path, inner_python):
     (tmp_path / "tests").mkdir()
     (tmp_path / "tests/test_apart.py").write_text(
         "from pathlib import Path\n\n\ndef test_apart():\n"
         "    assert Path('/proc/self/cgroup').read_text().strip().endswith(':/')\n"
         "    assert 'NoNewPrivs:\\t1' in Path('/proc/self/status').read_text()\n")
-    failed, passed, tail = fixes.run_tests(Path(sys.executable), tmp_path, ["tests/test_apart.py"])
+    failed, passed, tail = fixes.run_tests(inner_python, tmp_path, ["tests/test_apart.py"])
     assert not failed and passed == 1, tail
+
+
+def test_the_test_tools_are_looked_for_without_the_home_folder(tmp_path, monkeypatch):
+    """A test run has a home folder of its own: a pytest that is only in the real one would pass the look, and every
+    check would then end with tests that could not run."""
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    looked = []
+
+    def run(argv, **kw):
+        looked.append((argv[1:3], (kw.get("env") or {}).get("PYTHONNOUSERSITE")))
+        return subprocess.CompletedProcess(argv, 0)
+
+    python = fixes.work_root() / "venv" / "bin" / "python"
+    python.parent.mkdir(parents=True)
+    python.write_text("")
+    monkeypatch.setattr(fixes.subprocess, "run", run)
+    assert fixes.venv() == python and looked == [(["-c", "import pytest, pytest_asyncio"], "1")]
+    looked.clear()
+    python.unlink()
+    assert fixes.venv() == python
+    assert [seen for what, seen in looked if what[:2] != ["-m", "venv"]] == ["1", "1"], looked
 
 
 def test_where_tests_cannot_be_kept_apart_they_are_not_run(box, monkeypatch):
