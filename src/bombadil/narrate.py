@@ -1170,7 +1170,12 @@ _PROPOSE_WORDS = {"slack_reply": "Drafting a reply", "task_create": "Drafting a 
 _BROWSER_WORDS = {"browser_look": "Looking at the page", "browser_click": "Clicking on the page",
                   "browser_type": "Typing on the page", "browser_key": "Pressing a key",
                   "browser_scroll": "Scrolling the page", "browser_read": "Reading the page",
-                  "browser_hand_over": "Handing you the browser"}
+                  "browser_hand_over": "Handing you the browser", "browser_wait": "Waiting for you to sign in"}
+
+
+# What connect_start's line calls each service (connect/setting_up.py has the same, and is not imported here).
+_SETUP_NAMES = {"slack": "Slack", "linear": "Linear", "notion": "Notion", "jira": "Jira", "todoist": "Todoist",
+                "clickup": "ClickUp", "google-calendar": "Google Calendar", "outlook-calendar": "Outlook calendar"}
 
 
 def _and_runs(step: Step, a: dict) -> Step:
@@ -1325,6 +1330,11 @@ def _os_tool(tool: str, a: dict) -> Step | None:
         return Step("Looking at what waits on you")
     if tool == "connections":
         return Step("Checking what is connected")
+    if tool == "connect_start":
+        name = _SETUP_NAMES.get(str(a.get("service") or ""))
+        return Step(f"Setting up {name}" if name else "Setting it up")
+    if tool == "connect_key":
+        return Step("Saving the key")
     if tool == "calendar":
         return Step("Looking at your calendar")
     if tool == "propose":
@@ -1834,7 +1844,8 @@ CONNECT_READS = {"mcp__bombadil-os__messages_unread": ("your messages", "message
 # The browser tools that put a page's words in front of the agent. (The rest answer with an address and a
 # title, and are not used without one of these.)
 BROWSER_READS = tuple(f"mcp__bombadil-os__browser_{verb}" for verb in ("look", "read", "click"))
-BROWSER_ANSWERS = tuple(f"mcp__bombadil-os__browser_{verb}" for verb in ("open", "type", "key", "scroll"))
+BROWSER_ANSWERS = (*(f"mcp__bombadil-os__browser_{verb}" for verb in ("open", "type", "key", "scroll")),
+                   "mcp__bombadil-os__connect_start")     # (the page a setup opens: its address and title)
 A_PAGE = "a page in the browser"
 _LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "[::1]", "0.0.0.0"}
 # What prints a file. Codex reads with these (and `sed` without -i), having no Read tool of its own.

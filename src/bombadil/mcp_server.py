@@ -122,8 +122,12 @@ class OsTools:
             tpl = _share() / "app-template"
             return {"main.qml": (tpl / "main.qml").read_text(), "app.py": (tpl / "app.py").read_text()}
 
-        @t("screenshot", "Take a screenshot of the whole screen and return it as an image.", {})
+        @t("screenshot", "Take a screenshot of the whole screen and return it as an image. Refused while a page that "
+           "shows a key, or one where keys are made, is on screen: use browser_look there.", {})
         def screenshot(_a):
+            if _key_on_screen():
+                raise ToolError("A page on the screen shows a key, or is one where keys are made, so no picture of it "
+                                "is taken. Use browser_look, which leaves keys out.")
             out = Path(tempfile.mkdtemp()) / "screen.png"
             self.hypr.screenshot(out)
             return {"image": base64.b64encode(out.read_bytes()).decode(), "mimeType": "image/png"}
@@ -564,6 +568,20 @@ def _asks(limit) -> str:
         return "Nothing counted yet."     # not a database, or one from before the counting
     finally:
         store.close()
+
+
+def _key_on_screen() -> bool:
+    """Does the browser panel show a key just now (agentd asks the browser service)? False outside a turn, and when
+    nobody can say: then there is no setup going on in front of anyone."""
+    turn = os.environ.get("BOMBADIL_TURN", "")
+    if not turn.isdigit():
+        return False
+    msg = {"type": "browser-tool", "id": uuid.uuid4().hex, "turn": int(turn), "op": "exposed"}
+    try:
+        reply = _ask_agentd(msg, "browser-result", 10.0, "the screen", "use browser_look to see the page.")
+    except ToolError:
+        return False
+    return reply.get("ok") is True and reply.get("text") == "yes"
 
 
 def _ask_agentd(msg: dict, answer: str, timeout: float, subject: str = "the desk",

@@ -417,9 +417,11 @@ from .brain import client as brain_client
 from .browserd import tools as browser_tools
 from .connect import calendar_setup
 from .connect import cardmake as connect_cards
+from .connect import setting_up
 from .connect import tools as connect_tools
 from .connect import watch as connect_watch
 from .connect.driver import KINDS as CONNECT_KINDS
+from .connect.protocol import CALENDAR
 from .desk import Desk, asked_for_desk
 from .jobs import JobError, Jobs, ending, started_text
 from .memory import Memory, clean, covered, fact_id, fact_of, from_the_person, keeps, label_of
@@ -491,7 +493,7 @@ CANNOT_WRITE = frozenset({"Read", "NotebookRead", "Grep", "Glob", "LS", "WebFetc
         "mail_add", "mail_fix",
         "messages_unread", "message_thread", "tasks_waiting", "calendar", "connections", "propose", "browser_open",
         "browser_look", "browser_click", "browser_type", "browser_key", "browser_scroll", "browser_read",
-        "browser_hand_over", "later", "offer_actions"))
+        "browser_hand_over", "browser_wait", "connect_start", "connect_key", "later", "offer_actions"))
 # What the next turn is told for the brain's words, in place of the brain's own line.
 BRAIN_NOTES = {"brain": "opened the Brain", "whyhere": "the brain answered in the line"}
 # The CLI says nothing while it retries an unreachable provider. With no tool running and no event
@@ -544,7 +546,7 @@ MAIL_TEXT_TOOLS = ("mail_read", "mail_search")
 # the tool's name -> what stands in its place.
 NOT_KEPT = {**{tool: MAIL_NOT_KEPT for tool in MAIL_TEXT_TOOLS},
             **{tool: connect_tools.NOT_KEPT for tool in connect_tools.TEXT_TOOLS},
-            **{tool: browser_tools.NOT_KEPT for tool in browser_tools.TOOLS}}
+            **{tool: browser_tools.NOT_KEPT for tool in (*browser_tools.TOOLS, "connect_start")}}
 # The tools an agent's turn sends for itself: each is answered as that turn's (AgentD.handle).
 TURN_TOOLS = ("desk-tool", "job-tool", "standing-tool", "memory-tool", "mail-tool", "connect-tool", "browser-tool",
               "later-tool", "offer-tool", "card")
@@ -563,6 +565,9 @@ MORE = re.compile(_OPENERS + r"(?:actually\b|instead\b|wait\b|no(?:\s+wait\b|[,.
 GO_ON = re.compile(_OPENERS + r"(?:continue|go on|carry on|keep going)(?:\s+please)?[.!\s]*$", re.I)
 # What a press is called, and what the agent is told it did (no word of the message or the place: other people's).
 CONNECT_BUTTONS = {"slack_reply": "Send", "task_create": "Create", "task_comment": "Comment"}
+# What a turn that a Connect button asked for is told beside the button's words.
+CONNECT_ASKED = ("The user pressed Connect. Set it up yourself with connect_start: signing in is theirs, the rest is "
+                 "yours.")
 CONNECT_PRESSED = {"slack_reply": "the person pressed Send on your reply",
                    "task_create": "the person pressed Create on your new task",
                    "task_comment": "the person pressed Comment on your comment"}
@@ -917,6 +922,7 @@ class AgentD:
                                                self.open_url, self._card_is_open)
         self.agenda = agenda.Agenda(self.connect_says, functools.partial(self._ask_as, "meetings"))  # docs/CALENDAR.md
         self.connect = connect_tools.Broker(self.connect_says, mail=self.mail, show_day=self.agenda.show)
+        self.connect_says.by_agent = self._connect_by_agent      # a Connect button is asked for in a turn
         self._connect_watch = connect_watch.Watch(self._connect_push, joined=self.agenda.joined)
         self.notifier = notifications.Notifier(self.notices, self._enqueue_all, self._connect_card)
         self._open_card: dict | None = None         # the message, task or list card the bar was last given, as made
@@ -927,6 +933,8 @@ class AgentD:
                                           busy=self.connect_says.any_walk,
                                           still=lambda: os.environ.get("BOMBADIL_REDUCE_MOTION") == "1")
         self.mail.in_front = self.hands.in_front
+        # connect_start and connect_key: the hands set a service up, and signing in is all the person does.
+        self.connect.setups = setting_up.Setups(self.hands, self.connect_says, self.connect.request, self.agenda)
         self._covers: dict = {}                     # connection -> what its tool puts in front of the browser
         self._wheel_line = ""                       # what the row last said
         self._wheel_at = 0                          # the last ask made before the row said that
@@ -1523,6 +1531,11 @@ class AgentD:
                                           "text": "Connecting a service is yours to do. It cannot be done from an "
                                                   "agent's turn."})
                 return
+            if (action is not None and action.kind == "connect" and self.access == "ready"
+                    and (action.target != CALENDAR or action.tool)):
+                # With the AI there the words are a turn like any other, and the turn does the setup (connect_start,
+                # docs/design/setting-up.md). Which calendar, when they did not say, is still asked first.
+                action = None
             if (action is not None and action.kind in ("newkey", "showkey")
                     and (msg.get("asked_by") or not await self._persons(writer))):
                 # The key opens the disk: a turn does not get the card, or a new one, by asking.
@@ -3012,6 +3025,8 @@ class AgentD:
         if self.current is None or isinstance(turn, bool) or turn != self.current or self.stopping:
             return result(False, "That turn is over, so connections stay as they are.")
         typed = mail_tools.typed_words(self.turn_prompt or "")   # the person's own words, as for a mail draft
+        if msg.get("op") in connect_tools.SETUP_OPS:
+            self._browsed = True      # what comes back can quote the page the setup is on
 
         def alive() -> bool:
             return self.current == turn and not self.stopping
@@ -3040,6 +3055,8 @@ class AgentD:
         if self.current is None or isinstance(turn, bool) or turn != self.current or self.stopping:
             return result(False, browser_tools.OVER)
         op = str(msg.get("op", ""))
+        if op == "exposed":           # the screenshot tool: is a key on the screen? (No claim of the browser.)
+            return result(True, "yes" if await self.hands.exposed() else "no")
         if op == "hiding":            # for as long as the tool that says so keeps this connection (`_client`)
             self._covers.setdefault(writer, []).append(str(msg.get("id") or ""))
         elif op != "put_away":        # (neither carries a word of a page)
@@ -5240,6 +5257,24 @@ class AgentD:
             self._offers.pop(old, None)
         return asks
 
+    async def _connect_by_agent(self, words: str) -> bool:
+        """A Connect button, or which calendar, pressed while the AI is there: a turn sets it up, asked for in the
+        button's words (connect/setting_up.py). False, and the walk does it."""
+        if self.access != "ready":
+            return False
+        self.next_id += 1
+        turn_id = self.next_id
+        self._origins[turn_id] = "offer"      # a button's words, not typed ones
+        self._ask_notes[turn_id] = CONNECT_ASKED
+        self._order(turn_id, words, None, None)
+        if (reason := self._wait_reason(turn_id, words)) is not None:
+            await self.broadcast({"type": "event", "kind": "queued", "turn": turn_id, "prompt": words,
+                                  **({"wait": reason} if reason else {})})
+        self.pending.append((turn_id, words))
+        self._wake.set()
+        await self.broadcast(self._status())
+        return True
+
     async def _press_ask(self, label: str, entry: str, words: str = ""):
         """A button offered under an answer, pressed by the person: its words are their next ask, about that
         answer, queued as a typed one is. `words` is what they typed for the ask that answer replies to."""
@@ -5722,6 +5757,8 @@ class AgentD:
             # (A button's press is theirs to take the browser back with, and its words are not typed ones.)
             words = mail_tools.typed_words(prompt) if typed and self._origins.get(turn_id) != "offer" else ""
             (self.hands.join if turn.beside else self.hands.begin)(turn_id, talk, words, persons, watched=not alone)
+            if typed and self._origins.get(turn_id) == "offer":
+                self.hands.asked(turn_id, prompt)     # a button's words name what it asks to connect
             longest = routines.LONGEST * (4 if updates.is_update_prompt(prompt) else 1)   # a slow link, a big update
             limit = asyncio.get_running_loop().call_later(longest, self._routine_overran, turn_id) \
                 if routine is not None else None

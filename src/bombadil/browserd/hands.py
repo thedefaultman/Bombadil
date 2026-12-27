@@ -111,7 +111,8 @@ WHYS = ("signin", "code", "puzzle", "pay", "asked")
 # the pointer waits on the button; any other stop hands the browser over
 STAYS = ("leaving", "unreadable")
 
-ARGS = {"hands_begin": ("hand", "still"), "hands_open": ("hand", "url"), "hands_look": ("hand", "find"),
+ARGS = {"hands_begin": ("hand", "still"), "hands_open": ("hand", "url", "trusted"),
+        "hands_setup": ("hand", "setup"), "hands_look": ("hand", "find"),
         "hands_click": ("hand", "ref"), "hands_type": ("hand", "ref", "text", "add", "enter"),
         "hands_key": ("hand", "key"), "hands_scroll": ("hand", "to", "ref"), "hands_read": ("hand", "start"),
         "hands_over": ("hand", "why"), "hands_watch": ("hand", "seen", "timeout"), "hands_end": ("hand",)}
@@ -144,6 +145,7 @@ THIS_BUTTON = "this button"
 
 _HAND = re.compile(r"[a-f0-9]{8,64}")
 _REF = re.compile(r"e[1-9][0-9]{0,8}")
+_SERVICE = re.compile(r"[a-z][a-z-]{0,39}")
 _NOT_TYPED = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _TARGET = ("host", "lang", "role", "name", "above", "tag", "input_type", "autocomplete", "ident", "href",
            "submit", "form", "form_method", "form_password", "form_button", "form_writes", "beside", "beyond",
@@ -200,6 +202,8 @@ class Hand:
         self.tab: HandTab | None = None
         self.refs = look.Refs()
         self.typed = False                  # wrote words in a box of this page that is no search
+        self.setup: tuple[str, ...] = ()    # the connections being set up, whose presses the guard eases
+        self.from_setup = False             # the way to this page is the machine's own (leaving.Target.consent)
         self._back: list[tuple[str, bool]] = []     # the tabs a page of ours came from, the last one last
         self.went: dict | None = None       # what the act that runs has already done, for when it is stopped
         self._wanted: dict | None = None    # the button that waits: its element, and what had been done by then
@@ -927,6 +931,7 @@ class Hand:
         front = left[0][0]
         if front["id"] == self.hands.avoid():
             raise Refusal(REFUSED, CONNECTS)
+        self.from_setup = False
         await self.hands.bring(front["id"])
         await self._enter(front, own=False)
 
@@ -1019,7 +1024,9 @@ class Hand:
             # form takes it away, and in a frame of another site nobody sees it.
             typed = (self.typed or any(self._is_said(leaving.Box(**b)) for b in about.get("written") or ())
                      or not set(self._before).issubset(about.get("blank") or ()))
-            target = leaving.Target(**told, top_host=(top.hostname or "").lower(), path=top.path, typed=typed)
+            consent = self.from_setup or leaving.loopback_redirect(self.tab.url)
+            target = leaving.Target(**told, top_host=(top.hostname or "").lower(), path=top.path, typed=typed,
+                                    setup=self.setup, consent=consent and bool(self.setup))
             stop = getattr(self.guard, how)(target)
             if stop is None and how == "enter" and about.get("item"):
                 return self._judge("click", about["item"])
@@ -1027,6 +1034,17 @@ class Hand:
         except Exception as e:  # noqa: BLE001 - whatever is wrong with it, the button is the person's
             self.hands.log(f"the guard: {type(e).__name__}")
             return leaving.Stop("unreadable", self._name(str(about.get("name") or "")))
+
+    def _pressing_on(self) -> None:
+        """A press is about to be made on this page. It decides whether what comes next is the machine's own way to a
+        page that lets an app in: it was pressed on the service's own settings page, or on such a page while already on
+        that way (docs/design/setting-up.md, rule 4)."""
+        here = getattr(self.guard, "setting_up_page", None)
+        if here is None or not self.setup or self.tab is None:
+            self.from_setup = False
+            return
+        url = self.tab.url
+        self.from_setup = here(url, self.setup) or (self.from_setup and here(url, self.setup, consent=True))
 
     def _is_said(self, box: leaving.Box) -> bool:
         """Whether what is in a box may be words to somebody, and not what is looked for."""
@@ -1143,9 +1161,12 @@ class Hand:
             raise Refusal(STALE, IS_STALE)
         return el
 
-    async def open(self, url: str) -> dict:
+    async def open(self, url: str, trusted: bool = False) -> dict:
+        """`trusted`: the address is the machine's own, for a connection that is being set up (agentd's word, never
+        the model's), so a page it leads to may let the app in."""
         if self._answers(url):      # a mail's "Yes, I am coming" is a link: opening it is the answer
             raise Refusal(REFUSED, "Opening that address answers somebody, so it is the user's to open.")
+        self.from_setup = trusted
         self._do("open", host=one_line(host_of(url), 200))
         tab = self.tab
         ours = tab is not None and tab.own and not tab.gone
@@ -1227,6 +1248,7 @@ class Hand:
             return await self._stopped(stop, spot, name)
         if spot.other:
             raise Refusal(STALE, IS_OTHER)
+        self._pressing_on()
         return await self._press(spot)
 
     async def _right_there(self, el: El) -> tuple[Spot, leaving.Stop | None]:
@@ -1539,6 +1561,8 @@ class Hand:
         try:
             if not await self._steady(as_it_was):
                 raise Refusal(PAGE, KEYS_MOVED)
+            if key[0] in ("Enter", " "):
+                self._pressing_on()
             await tab.key(*key)
             return await self._after(frames, differs)
         finally:
@@ -1747,6 +1771,17 @@ class Hands:
             raise Refusal(NO_HAND, IS_GONE)
         return self.hand
 
+    def named(self, req) -> Hand:
+        """The hand a request names, for the service's own ops about it."""
+        return self._hand(req)
+
+    def held(self, req) -> Hand:
+        """The hand a request names, while the machine has the browser: for an op that acts on its page."""
+        hand = self._hand(req)
+        hand.touch()
+        hand.may()
+        return hand
+
     @staticmethod
     def _flag(req, key: str) -> bool:
         value = req.get(key)
@@ -1780,8 +1815,19 @@ class Hands:
         return {"hand": name}
 
     async def _op_open(self, req) -> dict:
-        hand, url = self._hand(req), self._url(req.get("url"))
-        return await hand.act(lambda: hand.open(url))
+        hand, url, trusted = self._hand(req), self._url(req.get("url")), self._flag(req, "trusted")
+        return await hand.act(lambda: hand.open(url, trusted))
+
+    async def _op_setup(self, req) -> dict:
+        """Which connections are being set up with this hand (agentd's word): what `[[setup]]` eases, and nothing
+        else."""
+        hand, setup = self._hand(req), req.get("setup")
+        if (not isinstance(setup, list) or len(setup) > 8
+                or not all(isinstance(s, str) and _SERVICE.fullmatch(s) for s in setup)):
+            raise Refusal(BAD_REQUEST, "setup is a list of the connections being set up.")
+        hand.touch()
+        hand.setup = tuple(setup)
+        return {}
 
     @staticmethod
     def _url(value) -> str:

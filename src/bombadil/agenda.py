@@ -388,6 +388,8 @@ class Agenda:
             return self._setup(connection, provider, say, cancelled)
 
         self._answered()
+        if self.says.by_agent is not None and await self.says.by_agent(f"connect {PROVIDERS[provider]} calendar"):
+            return True, f"I'll connect your {PROVIDERS[provider]} calendar now."
         try:
             began = await self.says.walk(CALENDAR, "your calendar", setup, self._walked)
         except (connect_client.ConnectUnavailable, connect_client.ConnectError) as e:
@@ -582,6 +584,12 @@ class Agenda:
             return cid not in says._bad or says.notices.get(self._awaited[cid][0]) is not None
         warned = says._warned.get(cid, 0)
         return warned in self._came_to_nothing and says.notices.get(warned) is not None
+
+    async def took_place_of(self, cid: str) -> None:
+        """A turn connected `cid` (connect/setting_up.py): what was asked about calendars is answered, and a dead copy
+        of the same one goes."""
+        self._answered()
+        await self._takes_the_place(cid)
 
     async def _takes_the_place(self, cid: str) -> bool:
         """A calendar whose link stopped working and that is connected again has a new connection. The dead one goes,
