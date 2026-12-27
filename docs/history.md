@@ -157,6 +157,7 @@ The current state is in [the roadmap](roadmap.md) and the plan is in the design 
 - Right-click and copy, asked for by the owner: one menu at the pointer in the bar, on the desk and in the kit's apps that copies what is under it, a terminal that copies what is selected and pastes on a right-click, and a clipboard that outlives the window copied from. See [right-click and copy](architecture/copy-and-paste.md).
 - Quick settings, asked for by the owner: a native card above the pill for sound, Wi-Fi, Bluetooth, brightness, screen size, power mode, the closed lid plugged in and on battery, idle sleep and the power buttons, opened by the clock or a word, with no AI model and no network. `bombadil settings` does the same from a terminal and for the agent. See [quick settings](design/quick-settings.md).
 - A charger that drops for a moment no longer puts a closed laptop to sleep: the lid is looked at again a minute after the power goes. See [hardware](architecture/hardware.md#the-keys-the-lid-and-the-power-button).
+- What you can type, asked for by the owner: a `?` on the pill and the words `commands` and `?` open a card of every word the pill answers itself, a press puts a word in the pill, and `bombadil commands` prints the same list. See [what you can type](architecture/commands.md).
 
 ## In flight
 

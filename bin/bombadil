@@ -28,6 +28,7 @@
   bombadil settings set scale SCREEN 1.5
   bombadil settings connect NAME       join a Wi-Fi network; the password is asked for, or read from the input
   bombadil settings disconnect | forget NAME
+  bombadil commands                    every word the pill answers itself, and what only a terminal does
   bombadil open URL                    open a link in the browser panel (bombadil-browser)
   bombadil dev list                    the coding sessions and what each is doing
   bombadil dev next                    bring the next session waiting for you to the front
@@ -1137,6 +1138,10 @@ def main() -> int:
             return 2
         import subprocess
         return subprocess.run([str(Path(__file__).resolve().parent / "bombadil-browser"), *args]).returncode
+    elif cmd == "commands":
+        from bombadil import commands, dev
+        print(commands.text(None, dev.Dev()))
+        return 0
     elif cmd == "loop":
         return loop(args)
     elif cmd == "probe":

@@ -109,6 +109,7 @@ def said(home, monkeypatch, brain, desk, bar, widgets_card, day_bar):  # noqa: F
     tt.day_says(s, day_bar)
     tt.bang_ends(s, bar, monkeypatch)
     tt.pill_says(s, bar)
+    tt.commands_says(s)
     tt.wheel_says(s, bar)
     tt.buttons(s)
     return s
@@ -438,7 +439,8 @@ GOES = {"How am I connected?": "picture", "Where did my disk go?": "picture", "H
         "pause Claude": "rest", "resume Claude": "rest", "undo": "undo", "desk": "desk", "brain": "brain",
         "where did this come from?": "whyhere", "why": "why", "!uname -r": "bang", "widgets": "widgets", "today": "messages",
         "this computer": "picture", "lock": "lock", "set a password": "password", "bluetooth": "bluetooth",
-        "note: Leo owns the empty state": "note", "chat": "chat", "use opus": "model", "effort high": "effort"}
+        "note: Leo owns the empty state": "note", "chat": "chat", "use opus": "model", "effort high": "effort",
+        "What can I type?": "commands"}
 
 
 def goes(text):

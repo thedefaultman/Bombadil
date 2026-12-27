@@ -432,6 +432,7 @@ ShellRoot {
     // over the pill at a time, and the pill takes the keyboard so Esc puts it away.
     function raiseSettings() {
         pillState.closeAi()
+        pillState.closeCommands()
         loopState.closeCard()
         deskState.closeWidgets()
         root.takeKeyboard()
@@ -1206,6 +1207,7 @@ ShellRoot {
                                     if (win.summoned) idle.restart()
                                     if (text !== "") pillState.dismissWelcome()
                                     if (text !== "") pillState.closeAi()
+                                    if (text !== "") pillState.closeCommands()
                                     if (text !== "") deskState.closeWidgets()
                                     if (text !== "") settingsState.close()
                                 }
@@ -1247,6 +1249,8 @@ ShellRoot {
                                     // So does the card opened for the model: it can be up while a turn works, and Esc
                                     // must not stop the turn to put it away.
                                     else if (pillState.modelCardUp) { pillState.closeAi(); root.release() }
+                                    // And the list of commands: it is for reading, and a turn may be working meanwhile.
+                                    else if (pillState.commandsUp) { pillState.closeCommands(); root.release() }
                                     // "to: …" goes, then the reading panel: it closes before anything is stopped.
                                     else if (conversation.replyTo !== null) conversation.clearReply()
                                     else if (conversation.open) { conversation.close(); root.release() }
@@ -1287,6 +1291,40 @@ ShellRoot {
                             pill: pillState
                             wide: win.pillMax >= 480
                             visible: !win.capsule && root.connected && pillState.modelName !== "" && launcherHint.target === ""
+                        }
+
+                        // Everything that can be typed, on a card. Only beside an empty field: with words in it the
+                        // room is theirs.
+                        Rectangle {
+                            objectName: "commandsButton"
+                            property bool copySkip: true     // (a button: its mark is not words to copy)
+                            visible: !win.capsule && root.connected && input.text === "" && win.pillMax >= 360
+                            implicitWidth: 24
+                            implicitHeight: 24
+                            radius: 12
+                            color: pillState.commandsUp ? Kit.Theme.raised : "transparent"
+                            border.width: 1
+                            border.color: commandsHover.hovered ? Kit.Theme.borderActive : Kit.Theme.borderStrong
+                            Accessible.role: Accessible.Button
+                            Accessible.name: "What you can type"
+                            Text {
+                                anchors.centerIn: parent
+                                text: "?"
+                                textFormat: Text.PlainText
+                                font.family: Kit.Theme.fontFamily
+                                font.pixelSize: Kit.Theme.smallSize
+                                font.weight: Font.DemiBold
+                                color: pillState.commandsUp || commandsHover.hovered ? Kit.Theme.fg : Kit.Theme.muted
+                            }
+                            HoverHandler { id: commandsHover; cursorShape: Qt.PointingHandCursor }
+                            // No grab of its own, so the pill's handler gets the tap too and takes the keyboard: Esc
+                            // and typing put the card away.
+                            TapHandler {
+                                onTapped: {
+                                    if (!pillState.commandsUp) { deskState.closeWidgets(); loopState.closeCard(); settingsState.close() }
+                                    pillState.toggleCommands()
+                                }
+                            }
                         }
 
                         // A click: the quick settings, with what is waiting to be updated. Nothing pops up by itself. (Not

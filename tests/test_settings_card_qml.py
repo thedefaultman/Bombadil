@@ -724,10 +724,10 @@ def test_a_socket_that_drops_or_comes_back_forgets_what_was_out(app, up):
     assert "settings" in run_js(app, stubs, braced(shell_qml(), "onConnectionStateChanged:"))
 
 
-@pytest.mark.parametrize("screen, did", [("eDP-1", ["ai", "loop", "widgets", "keyboard", "field"]),
-                                         ("", ["ai", "loop", "widgets", "keyboard", "close"])])
+@pytest.mark.parametrize("screen, did", [("eDP-1", ["ai", "commands", "loop", "widgets", "keyboard", "field"]),
+                                         ("", ["ai", "commands", "loop", "widgets", "keyboard", "close"])])
 def test_a_raised_card_leaves_the_keyboard_in_the_pills_field(app, screen, did):
-    stubs = f"""var pillState = {{ closeAi: said("ai"), focusPill: said("field") }}
+    stubs = f"""var pillState = {{ closeAi: said("ai"), closeCommands: said("commands"), focusPill: said("field") }}
         var loopState = {{ closeCard: said("loop") }}, deskState = {{ closeWidgets: said("widgets") }}
         var settingsState = {{ close: said("close") }}
         var root = {{ summonedOn: "", takeKeyboard: function () {{ log.push("keyboard"); this.summonedOn = "{screen}" }} }}"""

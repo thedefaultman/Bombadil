@@ -50,6 +50,7 @@ Everything about how Bombadil is designed, how it is built and how to build on i
 | The day, from the word `today`: the person's meetings and what is due as one card with a Join button, from calendars connected by their private link and kept as a copy on the machine, and one line before each meeting with Join and Brief me | Partly shipped | [today and the calendar](architecture/calendar.md), contract [CALENDAR.md](CALENDAR.md) |
 | A line that starts with `note:` kept in a plain file with no model: the meeting's, or today's | Shipped | [notes](architecture/notes.md) |
 | What is running, and closing it: the × on windows, the close words and the card | Partly shipped | [running](architecture/running.md) |
+| What you can type: every word on one card, from a `?` on the pill | Shipped | [what you can type](architecture/commands.md) |
 | Letters, budgets and PDFs written and changed on the machine, a changed copy beside the original | Partly shipped | [documents](architecture/documents.md) |
 | Printing and scanning as jobs that count pages, scans with the words in them, set up on first need | Partly shipped | [printing](architecture/printing.md) |
 | When the AI's plan runs out | Partly shipped | [poor man switch](architecture/poor-man-switch.md) |
