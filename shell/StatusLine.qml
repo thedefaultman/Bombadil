@@ -488,6 +488,26 @@ Rectangle {
             }
         }
 
+        // What it can do next (offer_actions): a press sends the button's words as the person's next ask.
+        Flow {
+            id: nextRow
+            objectName: "nextRow"
+            Layout.fillWidth: true
+            spacing: 8
+            visible: bar.notice === null && bar.pill.shownNext.length > 0
+            Repeater {
+                model: bar.pill.shownNext
+                LineButton {
+                    required property var modelData
+                    objectName: "offer_" + modelData.id
+                    label: modelData.label
+                    wraps: true
+                    width: Math.min(implicitWidth, nextRow.width)
+                    onClicked: bar.pill.pressNext(modelData.id)
+                }
+            }
+        }
+
         // What the turn learned about the person, forgot, or holds until they press Keep. A turn that forgot many
         // facts gives each its own Put back, so past a height they scroll: the line stays on the screen.
         CardScroll {

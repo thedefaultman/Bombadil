@@ -15,7 +15,7 @@ Files: `src/bombadil/agentd.py`, `providers.py`, `watch.py`, `loop/signals.py`.
   restarts at 1 with every agentd. `id` does not repeat. **`n`** is main's other number, the count of turns begun
   ([the two numbers](../architecture/agentd.md#one-turn)); the loop reads `id` and never `n`.
 - **`origin`** comes from the prompt message (`typed`, `button`, `app`, `session`, `routine`,
-  `loop`, `retry`, `cli`; anything else is ignored), else `app` for a text starting `[from app `,
+  `loop`, `retry`, `cli`, `offer`; anything else is ignored), else `app` for a text starting `[from app `,
   else `typed`. It follows the queued turn, not the connection. A turn with an `asked_by` is written as
   `session` whatever it came with: a coding session's, a process of an agent's, and one a press on a notice
   asked for (`_ask_as`: `Fix` in Autopilot, `Brief me` before a meeting). A routine's run is the exception: it is
@@ -25,7 +25,8 @@ Files: `src/bombadil/agentd.py`, `providers.py`, `watch.py`, `loop/signals.py`.
   second run under the same `turn`, but its row has an `id` and an `n` of its own, so the two do not join by them.
 - **`tools.n`** counts provider `tool` events (a Bash call, an MCP call, a web search, a Codex to-do
   update), never the streamed `tool_start`/`tool_input` pieces. A `!command` is one step, `Bash`.
-- **`model`, `cost`, `usage`, `rate_limit`** are merged from the provider's `meta` events, last one wins.
+- **`model`, `cost`, `usage`, `rate_limit`** are merged from the provider's `meta` events, last one wins, except
+  `usage`, which is summed: a turn with helpers or background work has one for each of its replies.
   `usage.input` never includes cache reads, for either provider (Codex's `input_tokens` does, so it
   is reduced by `cached_input_tokens`). `cost` is what the CLI reports as dollars; Codex reports none.
   Codex says no model: it is filled only when one is configured.
