@@ -733,7 +733,7 @@ These are values in the code. The hands worked with them when they were tried on
 | `360` px wide, `36` by `20` px switch | The AI card, and a switch on it | `shell/AiCard.qml:16, 70-71` |
 | `300` px wide, at most `3` rows and `2` other ways a row | The Noticed card. The chip counts everything that waits, the card shows the first `3` (`maxRows`, `MAX_ROWS`) | `shell/NoticedCard.qml`, `shell/LoopState.qml`, `src/bombadil/loop/service.py` |
 | `24` px high | The `Undo` and `Details` buttons | `shell/LineButton.qml:15` |
-| `1` line while a turn runs, `2` for a flash, up to `4` once it ended (`2` for the agent's finished answer while an app is on screen; `14` for the answer of `undo` or `redo`) | The line above the pill (`maximumLineCount`) | `shell/StatusLine.qml:283` |
+| `1` line while a turn runs, `2` for a flash, up to `4` once it ended (`2` for the agent's finished answer while an app is on screen, `1` if next-step buttons are under it; `14` for the answer of `undo` or `redo`) | The line above the pill (`maximumLineCount`) | `shell/StatusLine.qml:283` |
 | `1` line each, `2` for the reason | The exact command, the `after reading` note and the reason (`because`) under a marked step | `shell/StatusLine.qml:336, 370, 353` |
 | `400` characters | How much of the agent's own words `StatusLine.newest` looks through to find the newest words that fit | `shell/StatusLine.qml:175-186` |
 | `200` characters | The tail of the agent's own words the narrator sends as the line | `src/bombadil/narrate.py:2489, 2497, 2504` |

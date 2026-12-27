@@ -311,7 +311,8 @@ Rectangle {
                 // Over an app, a finished answer keeps to two lines: an app ends where four lines of text do (placement.py
                 // LINE_ROOM), and the buttons under them would reach into it. Read and Details have the rest.
                 maximumLineCount: bar.pill.flash !== "" ? 2 : bar.pill.mode === "working" ? 1 : bar.pill.isAccount ? 14
-                                  : bar.overApp && !bar.notice && bar.pill.mode === "closing" && bar.pill.source === "agent" ? 2 : 4
+                                  : bar.overApp && !bar.notice && bar.pill.mode === "closing" && bar.pill.source === "agent"
+                                    ? (bar.pill.shownNext.length > 0 ? 1 : 2) : 4
                 elide: bar.pill.mode === "working" && bar.pill.source === "agent" ? Text.ElideLeft : Text.ElideRight
             }
 

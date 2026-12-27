@@ -14,6 +14,7 @@ import pytest
 from qml_theme import THEME
 
 from bombadil import launcher
+from bombadil.appkit import placement
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QT_QUICK_BACKEND", "software")
@@ -1743,6 +1744,17 @@ def _answered(bar, turn=1, result="The server did not answer.", **end):
     bar.send(kind="turn_start", turn=turn, prompt="add my email")
     bar.send(kind="result", turn=turn, text=result, ok=True)
     bar.send(kind="turn_end", turn=turn, seconds=4, changed=False, stopped=False, asks=ASKS, **end)
+
+
+def test_over_an_app_an_answer_with_next_steps_stays_in_the_room_an_app_leaves(bar):
+    answer = "Installed ffmpeg 7.1, with the hardware decoders for this computer's graphics. " * 6
+    bar.item("statusLine").setProperty("overApp", True)
+    for changed in (False, True):
+        _answered(bar, result=answer, more=True, on_panel=True, **({"summary": "Installed."} if changed else {}))
+        bar.pill.setProperty("readerHere", True)
+        bar.pump(0.6)
+        assert bar.item("line").property("maximumLineCount") == 1 and bar.shown("offer_do1") and bar.shown("readButton")
+        assert bar.item("statusLine").height() <= placement.LINE_ROOM
 
 
 def test_next_steps_sit_under_the_answer_and_stay_until_the_next_ask(bar):
