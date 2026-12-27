@@ -48,6 +48,7 @@ ROOTS = ("bin", "src", "shell", "share")     # the parts of the tree a local fix
 NEVER = (
     "bin/bombadil-fixes", "bin/bombadil-boot", "bin/bombadil-recovery-key", "bin/bombadil-home-files",
     "bin/bombadil-update", "bin/bombadil-updates-check", "bin/bombadil-brain-watch", "bin/bombadil-connect",
+    "bin/bombadil-lid-grace",
     "src/bombadil/fixes.py", "src/bombadil/snapshots.py", "src/bombadil/recovery.py", "src/bombadil/recovery_key.py",
     "src/bombadil/recovery_card.py", "src/bombadil/homeundo.py", "src/bombadil/homefiles.py", "src/bombadil/updates/",
     "src/bombadil/outbox.py", "src/bombadil/procs.py", "src/bombadil/installplan.py", "src/bombadil/hardware.py",
@@ -58,6 +59,7 @@ NEVER = (
 ROOT_ENTRIES = (
     "bin/bombadil-boot", "bin/bombadil-home-files", "bin/bombadil-recovery-key", "bin/bombadil-update",
     "bin/bombadil-updates-check", "bin/bombadil-brain-watch", "bin/bombadil-connect", "bin/bombadil-fixes",
+    "bin/bombadil-lid-grace",
 )
 # What shows the person something to press, checks that the press was theirs, or sends. A change here is put in only
 # on the person's own press (`bombadil fix apply` offers it), because it is the guard on everything else.
@@ -74,6 +76,8 @@ PRESS = (
     "src/bombadil/loop/offers.py", "src/bombadil/offers.py", "src/bombadil/commands.py", "bin/bombadil-shell",
     # What starts a process of the agent's: the scope it gets is how a press is told from the agent's.
     "src/bombadil/jobs.py", "src/bombadil/dev.py", "src/bombadil/standing.py", "src/bombadil/remote.py",
+    # What makes the person's words out of their voice, and what does what they press on the settings card.
+    "src/bombadil/talk.py", "src/bombadil/controls.py",
 )
 # The long-running programs, and the script each one starts from: a unit restarts when a changed file is one that its
 # script imports. The system ones restart with sudo.

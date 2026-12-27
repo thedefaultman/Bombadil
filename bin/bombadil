@@ -21,6 +21,13 @@
                                        which Claude model answers, or choose it (from the next message on; kept)
   bombadil effort [default|low|medium|high|xhigh|max]
                                        how hard Claude thinks, or choose it (the same way)
+  bombadil settings [wifi|sound|display|power] [--scan]
+                                       what is set: sound, Wi-Fi, screens, power, the lid and sleep (JSON)
+  bombadil settings set KEY VALUE      change one (volume 40, mute on, brightness 60, wifi off, bluetooth on,
+                                       power-mode power-saver, lid-plugged awake, lid-battery sleep, idle-sleep 10|never)
+  bombadil settings set scale SCREEN 1.5
+  bombadil settings connect NAME       join a Wi-Fi network; the password is asked for, or read from the input
+  bombadil settings disconnect | forget NAME
   bombadil commands                    every word the pill answers itself, and what only a terminal does
   bombadil open URL                    open a link in the browser panel (bombadil-browser)
   bombadil dev list                    the coding sessions and what each is doing
@@ -61,6 +68,7 @@
   bombadil fix logs|start|check|apply|list|show|undo|send
                                        fix a fault of Bombadil's own (the bombadil-fix skill; `bombadil fix -h`)
 """
+import getpass
 import json
 import os
 import re
@@ -142,6 +150,37 @@ def choose_command(what: str, args: list[str]) -> int:
         return 1
     print("Saved. It applies when the agent starts.")
     return 0
+
+
+def settings_command(args: list[str]) -> int:
+    """`bombadil settings`: the quick settings card's controls (controls.py) from a terminal, with no agentd needed."""
+    from bombadil import controls
+    c = controls.Controls()
+    words = [a for a in args if a != "--scan"]
+    first = words[0] if words else "quick"
+    if first in controls.SECTIONS:
+        print(json.dumps(c.read(first, scan="--scan" in args), indent=2, ensure_ascii=False))
+        return 0
+    if first == "set" and len(words) == 3:
+        ok, why = c.set(words[1], words[2])
+    elif first == "set" and len(words) == 4 and words[1] == "scale":
+        ok, why = c.set("scale", words[3], words[2])
+    elif first == "connect" and len(words) == 2:
+        password = sys.stdin.readline().rstrip("\n") or None if not sys.stdin.isatty() else None
+        ok, why, need = c.connect(words[1], password)
+        if need and sys.stdin.isatty():
+            ok, why, need = c.connect(words[1], getpass.getpass(f"Password for {words[1]}: ") or None)
+    elif first == "disconnect" and len(words) == 1:
+        ok, why = c.disconnect()
+    elif first == "forget" and len(words) == 2:
+        ok, why = c.forget(words[1])
+    else:
+        print("usage: bombadil settings [quick|wifi|sound|display|power] | set KEY VALUE | set scale SCREEN N | "
+              "connect NAME | disconnect | forget NAME", file=sys.stderr)
+        return 2
+    if not ok:
+        print(why, file=sys.stderr)
+    return 0 if ok else 1
 
 
 def talk(msg: dict, until: str | None = "turn_end"):
@@ -1069,6 +1108,8 @@ def main() -> int:
         print(f"wrote {config.save_user(args[0])}; apply it with: systemctl --user restart bombadil-agentd")
     elif cmd in ("model", "effort"):
         return choose_command(cmd, args)
+    elif cmd == "settings":
+        return settings_command(args)
     elif cmd == "signin":
         if args and args[0] not in config.PROVIDERS:
             print(f"unknown provider; choose from {config.PROVIDERS}")

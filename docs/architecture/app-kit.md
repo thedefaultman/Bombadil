@@ -129,7 +129,7 @@ All 38 entries of `share/qml/Bombadil/qmldir` are three singletons and 35 types.
 | Text | `Body` | Running text in `Theme.fg` that wraps and fills the layout's width |
 | Text | `Caption` | Secondary text in `Theme.muted`, 12 px |
 | Text | `Mono` | A read-only, selectable `TextEdit` in the mono font, for paths, ids and hashes |
-| Text | `Icon` | A Lucide icon from `icons/` (85 SVG files, `icons/LICENSE`) tinted to `color` |
+| Text | `Icon` | A Lucide icon from `icons/` (86 SVG files, `icons/LICENSE`) tinted to `color` |
 | Text | `Badge` | A small status pill: `text`, `tone`, `icon` |
 | Input | `IconButton` | A square flat icon button with a tooltip, optionally `checkable`, with a `tone` |
 | Input | `SearchField` | A `TextField` with a search icon and clear button; `Ctrl+F` focuses it and `Esc` clears it; `focusOnOpen` (true by default) lets `AppWindow` give it the keyboard when the window opens |

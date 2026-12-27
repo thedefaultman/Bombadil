@@ -612,6 +612,7 @@ def plain(value):
 def hyprland(tmp_path, monkeypatch):
     lupa = pytest.importorskip("lupa.lua54")
     monkeypatch.setenv("BOMBADIL_SYS", str(tmp_path / "sys"))
+    monkeypatch.setenv("BOMBADIL_CONFIG", str(tmp_path / "config"))     # (the screen sizes a person chose)
     monkeypatch.delenv("AQ_DRM_DEVICES", raising=False)
 
     def run(before=""):
@@ -767,6 +768,29 @@ def test_a_screen_that_says_no_size_is_not_taken_for_a_dense_one(hyprland, scree
     seen = hyprland("hl.get_monitors = function() return {{ name = 'HDMI-A-1', %s }} end" % screen)
     # (once when it is plugged in, once when the config is read again)
     assert seen["monitor"][2:] == ([{"output": "HDMI-A-1", "scale": 1}] * 2 if one else [])
+
+
+def chosen(tmp_path, text):
+    (tmp_path / "config").mkdir(exist_ok=True)
+    (tmp_path / "config" / "screens.lua").write_text(text)
+
+
+def test_a_screen_size_chosen_on_the_card_is_applied_and_left_alone(tmp_path, hyprland):
+    chosen(tmp_path, 'return {\n  ["eDP-1"] = 1.5,\n  ["DP-3"] = 2,\n}\n')
+    # (a projector that says no size would be given 1; its chosen size stays)
+    seen = hyprland("hl.get_monitors = function() return {{ name = 'DP-3', physical_width = 0, physical_height = 0,"
+                    " height = 1080, scale = 2 }} end")
+    # (only the size: a mode or a place a screen has from the rules above stays)
+    assert sorted(seen["monitor"][2:], key=lambda m: m["output"]) == [
+        {"output": "DP-3", "scale": 2}, {"output": "eDP-1", "scale": 1.5}]
+
+
+@pytest.mark.parametrize("text", [
+    "return {\n", "os.exit()", "return 3", 'return { ["eDP-1"] = "large" }', 'return { ["eDP-1"] = 9 }',
+    'return { ["eDP-1\\"); os.exit()"] = 2 }', ""])
+def test_a_screens_file_that_says_something_else_changes_nothing(tmp_path, hyprland, text):
+    chosen(tmp_path, text)
+    assert len(hyprland()["monitor"]) == 2      # the two rules Bombadil always has
 
 
 def test_the_session_locks_before_the_bar_and_no_failure_keeps_the_bar_away(hyprland, tmp_path):

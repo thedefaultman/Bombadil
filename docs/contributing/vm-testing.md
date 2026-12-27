@@ -424,7 +424,7 @@ Every mode runs the common checks. The catalogue, with every check name, is in
   `shown above the bar`). The boot picture must hold at least three timed lines. On a guest without KVM
   the smoke waits for the guest to be calm first and asks a capture that gave up again with more time
   (see [Traps](#traps)).
-- **The pill.** Hyprland lists the bar's two global shortcuts (`pill-shortcuts-registered`, waited for up to 60
+- **The pill.** Hyprland lists the bar's three global shortcuts (`pill-shortcuts-registered`, waited for up to 60
   seconds: Hyprland does nothing, and says nothing, for a shortcut nobody registered), then a Super tap and
   Alt+Space give the pill the keyboard, a launcher word runs without a model, a `!` turn runs and Super+Esc stops
   it and says so in the history. When the tap does nothing, the log says whether the bind or the pill failed
@@ -542,7 +542,7 @@ Every mode runs the common checks. The catalogue, with every check name, is in
   `pacman -U` takes an unsigned local file under Arch's default `LocalFileSigLevel`, and it takes a fraction of a second where it
   was run in a container, so it is in every mode, the stick's included; the check's comment says to leave it to `tests/repo/e2e.sh`
   if a VM ever shows it taking over ten seconds). The smoke prints two `NOTE` lines for them: the keys the image trusts, and what the
-  refusal check saw, with how long it took. The thirteen units the
+  refusal check saw, with how long it took. The fourteen units the
   package turns on, two of them the units of the way back (`bombadil-boot-snapshot` and `bombadil-boot-ok`) and four of them other packages' (`bluetooth.service`, `power-profiles-daemon.service`, `cups.socket` and `linux-modules-cleanup.service`),
   are in the ledger and enabled (`package-ledger-has-the-listed-units`), the five that something else starts read `static`
   (`bombadil-agentd`, `bombadil-shell`, `bombadil-idle`, `bombadil-lock` and `bombadil-probe`), greetd runs the config the
@@ -736,7 +736,7 @@ Every mode runs the common checks. The catalogue, with every check name, is in
   leaves the link in `/etc/systemd/user` where it is and says so, so it would not test that an update leaves a turned-off
   unit off.
 - **The restore point comes before the turn-off.** The undo then brings the unit back on, and the second boot's
-  `package-*` checks find all thirteen units enabled again.
+  `package-*` checks find all fourteen units enabled again.
 
 > **Warning: entries 03, 04 and 06 erase a disk without asking, and entry 05 replaces a system.** Entries 03 and 06 run
 > `bombadil-install /dev/vda --yes` and entry 04 `bombadil-install --plan` on `/dev/vda`: each wipes and formats the

@@ -23,7 +23,7 @@ Client -> daemon:  {"type": "prompt", "text": "..."}   a turn, or a launcher wor
                    {"type": "offer-tool", "id": s, "turn": n, "actions": ["Try the other server"]}
                                                         the os-mcp `offer_actions` tool; answered with
                                                         offer-result
-                   {"type": "updates"}                  show the card about what is waiting (a click on the clock)
+                   {"type": "updates"}                  show the card about what is waiting (Show on quick settings)
                    {"type": "details", "turn": n}       show a turn's commands and output (drawer);
                                                         again while it shows closes it
                    {"type": "close_details"}            put the drawer away (Esc in the pill)
@@ -52,6 +52,16 @@ Client -> daemon:  {"type": "prompt", "text": "..."}   a turn, or a launcher wor
                    {"type": "model", "op": "set", "model"?: "fable"|"opus"|"sonnet"|"haiku",
                     "effort"?: "default"|"low"|"medium"|"high"|"xhigh"|"max"}
                                                         choose them for the next turns (the AI card, `bombadil model`)
+                   {"type": "settings", "op": "get", "section": "quick"|"wifi"|"sound"|"display"|"power",
+                    "scan": bool?}                      the quick settings card and `bombadil settings` (controls.py),
+                                                        answered with "settings" op "state"
+                   {"type": "settings", "op": "set", "key": "volume", "value": 40, "screen": name?, "section": s?}
+                                                        one change (controls.set's keys), answered the same way with
+                                                        "did", "ok" and "text"
+                   {"type": "settings", "op": "connect", "ssid": "...", "password": "..."?}   join a network; the
+                                                        password is not kept, logged or sent back
+                   {"type": "settings", "op": "disconnect"} / {"op": "forget", "ssid": "..."} / {"op": "terminal"}
+                                                        (nmtui in the drawer)
                                                         the card's switch, the same as "pause claude" typed
                    {"type": "signin", "provider": "codex"?}  sign in (again), after switching provider
                    {"type": "open_url", "url": "...", "signin": id?}  a link for the browser panel
@@ -114,6 +124,9 @@ Client -> daemon:  {"type": "prompt", "text": "..."}   a turn, or a launcher wor
                    {"type": "card_action", "card": id, "row"?: id, "action": "open"|"disconnect"|"connect"|
                     "join"|"copy_open"|"dismiss"|"pause"|"resume"|"stop"}
                                                          a button on a card or on one of its rows
+                   {"type": "talk", "op": "start"|"latch"|"finish"|"cancel"}
+                                                        push to talk, from the bar only (talk.py, which holds
+                                                        the answers, sent to that bar only)
                    {"type": "commands"}                  the "?" on the pill: the card of what can be typed
                    {"type": "notification", "id": n, "app", "summary", "body", "urgency", "icon", "actions"}
                                                         from the bar's notification server (notifications.py)
@@ -153,6 +166,10 @@ Daemon -> clients: {"type": "event", "kind": "turn_start"|"snapshot"|"status"|"t
                    {"type": "ai", "rows": [{"name", "title", "state": "ready"|"limit"|"paused"|"signed_out"|
                     "missing", "text": "ready", "on": bool, "enabled": bool, "current": bool}]}
                                                         the AI card, to whoever asked and on every change
+                   {"type": "settings", "op": "open", "section": "quick"|...}   a word opened the quick settings
+                   {"type": "settings", "op": "state", "section": s, "wifi"?: {...}, "volume"?: {...}, ...,
+                    "did"?: key, "ok"?: bool, "text"?: "...", "need_password"?: bool}
+                                                        to whoever asked: the parts that section shows (controls.py)
                    {"type": "found", "turn": n, "prompt": "...", "line": "Kept for 15:00. Found on this computer:",
                     "matches": [{"id": "1", "kind": "app"|"word"|"ask", "label", "hint"}]}
                                                         while resting, for an ask typed in the pill that has to wait:
@@ -392,9 +409,10 @@ from datetime import datetime
 from pathlib import Path
 
 from . import commands as word_list
-from . import (agenda, autopilot, browser, cards, config, conversation, dev, finder, fix_lines, greet, holding, homefix,
-               homeundo, hypr, launcher, models, narrate, notes, notifications, offers, outbox, paths, persona, procs,
-               providers, recovery_card, rest, routines, running, signin, snapshots, sysmap, version, voice, watch)
+from . import (agenda, autopilot, browser, cards, config, controls, conversation, dev, finder, fix_lines,
+               greet, holding, homefix, homeundo, hypr, launcher, models, narrate, notes, notifications,
+               offers, outbox, paths, persona, procs, providers, recovery_card, rest, routines, running,
+               signin, snapshots, sysmap, talk, version, voice, watch)
 from . import updates
 from .autopilot import Autopilot
 from .awake import Awake, jobs_work, sessions_work
@@ -430,6 +448,11 @@ MAY_NOT_PICK = "Only the person, or a turn they asked for, can change the model 
 # Messages that are a person's press: something done since a note, so a typed "undo" is no longer about it.
 PRESSES = frozenset({"stop", "cancel", "unqueue", "found_open", "offer", "updates", "commands", "local", "open", "details",
                      "press", "card_action", "notice_action", "notice_dismiss", "wheel", "close_window"})
+# The words that open the quick settings card above the pill, and at which part (controls.SECTIONS).
+CARD_SECTIONS = {"settings": "quick", "wifi": "wifi", "wifi_on": "wifi", "sound": "sound", "brightness": "display",
+                 "display": "display", "battery": "power", "power_settings": "power"}
+# What the card and `bombadil settings` may ask of a setting beyond reading it.
+SETTINGS_CHANGES = ("set", "connect", "disconnect", "forget", "terminal")
 LEDGER_V = 2
 # The launcher actions whose row says which way they went ("open", "close", "hide", "keep", "start"); the rest name
 # themselves ("undo", "lock").
@@ -809,10 +832,15 @@ class AgentD:
         self._after: dict[int, int] = {}                     # queued turn -> the turn that has to finish first
         self._offers: dict[int, dict] = {}                   # turn -> what the buttons under its closing line do
         self.voice = voice.Voice(self)
+        # Push to talk: the mic, and the words recognised on this computer (talk.py).
+        self.talk = talk.Talk(self)
         # The disk's recovery key card, and the line after a start that went back (recovery_card.py).
         self.keycard = recovery_card.KeyCard(self)
         self.recovered = recovery_card.Recovered(self)
         self._tasks: set[asyncio.Task] = set()      # local actions and stops running beside the reader
+        self.controls = controls.Controls()
+        self._settings_lock = asyncio.Lock()
+        self._settings_network = asyncio.Lock()
         self._poking: asyncio.Task | None = None    # the last note to the brain, still going
         self._card_seq = 0
         self._closed_turn: int | None = None        # the turn whose closing line is on screen
@@ -1116,6 +1144,42 @@ class AgentD:
                                     "result": text, "ok": True})
         await self._send(writer, {**self._model_msg(), "reply": True, "ok": ok, "text": text or self._model_line()})
 
+    async def _settings_op(self, msg: dict, writer: asyncio.StreamWriter):
+        """The quick settings card and `bombadil settings` (controls.py): read a part, or change one thing. No model is
+        asked, so these work with no network. A Wi-Fi password is not kept, logged or sent back."""
+        op = str(msg.get("op") or "get")
+        section = str(msg.get("section") or "quick")
+        if section not in controls.SECTIONS:
+            section = "quick"
+        if op not in SETTINGS_CHANGES:
+            state = await asyncio.to_thread(self.controls.read, section, msg.get("scan") is True)
+            await self._send(writer, {"type": "settings", "op": "state", **state})
+            return
+        if await self._persons(writer):
+            self._acts += 1     # as a press: "undo" is no longer about a note
+        ssid = str(msg.get("ssid") or "")
+        key, need = str(msg.get("key") or op), False
+        # One at a time and in the order asked, so a slider's last value is the one that stays. Joining a network takes
+        # half a minute at the longest and has its own turn, so the sound can be turned down meanwhile.
+        lock = self._settings_network if op in ("connect", "disconnect", "forget") else self._settings_lock
+        async with lock:
+            if op == "set":
+                ok, text = await asyncio.to_thread(self.controls.set, key, msg.get("value"), str(msg.get("screen") or ""))
+            elif op == "connect":
+                password = msg.get("password")
+                ok, text, need = await asyncio.to_thread(self.controls.connect, ssid,
+                                                         password if isinstance(password, str) else None)
+                key = "connect"
+            elif op == "disconnect":
+                ok, text = await asyncio.to_thread(self.controls.disconnect)
+            elif op == "forget":
+                ok, text = await asyncio.to_thread(self.controls.forget, ssid)
+            else:
+                ok, text = await asyncio.to_thread(self.launcher.wifi_terminal)
+            state = await asyncio.to_thread(self.controls.after, key, section)
+        await self._send(writer, {"type": "settings", "op": "state", "section": section, "did": key, "ok": ok,
+                                  "text": text, "need_password": need, "ssid": ssid, **state})
+
     async def _may_pick(self, writer: asyncio.StreamWriter) -> bool:
         """The person, at any time. The agent's own process only from inside a running turn, and only when the
         person asked for that turn: not from a routine, an app's or a coding session's ask, or something an earlier
@@ -1216,6 +1280,7 @@ class AgentD:
                 await server.serve_forever()
             finally:
                 self.awake.close()
+                self.talk.close()
                 self.connect_says.close()
                 for task in (*tasks, self._jobs_task, self._notices_task, self._rest_task, self._vitals_task,
                              self._tips_timer):
@@ -1260,6 +1325,7 @@ class AgentD:
                 self.signals.bar_gone()
             # The client hung up or half-closed: what is already queued for it still goes out.
             self.voice.on_disconnect(writer)
+            self.talk.on_disconnect(writer)
             if self.clients.pop(writer, None) is not None:
                 try:
                     queue.put_nowait(None)
@@ -1332,6 +1398,8 @@ class AgentD:
 
     async def _handle(self, msg: dict, writer: asyncio.StreamWriter):
         t = msg.get("type")
+        if t == "stop" and self.talk.busy and self.talk.stopped(writer):
+            return   # Super+Escape while still holding Super+Space: only the words are thrown away, nothing was done
         if t in PRESSES and writer is not None and await self._persons(writer):
             self._acts += 1     # the person did something else: "undo" is no longer about a note
         if t == "prompt":
@@ -1547,8 +1615,11 @@ class AgentD:
                 self._presence()
             if t == "bar":
                 await self._send(writer, self._model_msg())   # the chip beside its clock
+                await self.talk.hello(writer)                  # its mic
             if t == "bar" and await self._persons(writer):
                 await self.keycard.on_bar(writer)
+        elif isinstance(t, str) and t in talk.TYPES:
+            await self.talk.handle(msg, writer)
         elif t == "desk":
             await self._desk_op(msg, writer)
         elif t == "desk-tool":
@@ -1637,6 +1708,8 @@ class AgentD:
             self._background(self._ai_op(msg, writer))
         elif t == "model":
             await self._model_op(msg, writer)
+        elif t == "settings":
+            self._background(self._settings_op(msg, writer))
         elif t == "signin":
             name = msg.get("provider")
             self._background(self.choose(str(name)) if name and (name != self.provider.name or not self.chosen)
@@ -3855,6 +3928,8 @@ class AgentD:
             text = bye
         await self.event("local", turn=None, action=action.kind, target=action.target, verb=action.verb,
                          phase="done", ok=ok, text=text, **extra)
+        if ok and action.kind in CARD_SECTIONS:
+            await self.broadcast({"type": "settings", "op": "open", "section": CARD_SECTIONS[action.kind]})
         if ok:
             # The brain's answers quote page titles, which whoever made the page wrote: the
             # model hears that it was asked, not what it said.

@@ -343,6 +343,15 @@ def test_what_runs_as_root_holds_keys_or_is_a_way_back_is_never_changed_locally(
         assert real("tier", path) == "never", path
 
 
+def test_every_program_a_system_unit_starts_is_never_changed_locally():
+    """Those run as root or as the key owner: neither they nor what they import may be changed from here."""
+    for unit in (ROOT / "packaging/bombadil/root/usr/lib/systemd/system").glob("*.service"):
+        for name in re.findall(r"^ExecStart=/usr/bin/(bombadil[\w-]*)", unit.read_text(), re.MULTILINE):
+            if (ROOT / "bin" / name).is_file():
+                assert real("tier", f"bin/{name}") == "never", name
+    assert real("tier", "src/bombadil/lid_grace.py") == "never"
+
+
 def test_what_shows_or_checks_the_press_is_put_in_only_on_the_press():
     for path in ("src/bombadil/agentd.py", "shell/PillState.qml", "share/apps/mail/app.py",
                  "src/bombadil/mail/service.py", "src/bombadil/fix_lines.py", "src/bombadil/browserd/hands.py",
@@ -352,7 +361,8 @@ def test_what_shows_or_checks_the_press_is_put_in_only_on_the_press():
                  "src/bombadil/autopilot.py", "src/bombadil/holding.py", "src/bombadil/notifications.py",
                  "src/bombadil/running.py", "src/bombadil/today.py", "src/bombadil/loop/offers.py",
                  "src/bombadil/offers.py", "src/bombadil/commands.py", "bin/bombadil-shell", "src/bombadil/jobs.py",
-                 "src/bombadil/dev.py", "src/bombadil/standing.py", "src/bombadil/remote.py"):
+                 "src/bombadil/dev.py", "src/bombadil/standing.py", "src/bombadil/remote.py", "src/bombadil/talk.py",
+                 "src/bombadil/controls.py"):
         assert real("tier", path) == "press", path
     for path in ("src/bombadil/mail/accounts.py", "src/bombadil/narrate.py", "bin/bombadil-mail",
                  "share/skills/bombadil-fix/SKILL.md"):

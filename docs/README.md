@@ -37,6 +37,7 @@ Everything about how Bombadil is designed, how it is built and how to build on i
 | What keeps the session alive | Partly shipped | [session services](architecture/session-services.md) |
 | The index that writes itself | Partly shipped | [brain](architecture/brain.md), contract [BRAIN.md](BRAIN.md) |
 | One image on a computer nobody has seen, with or without NVIDIA: drivers, safe graphics, the laptop's keys, lid and power button, the lock screen, idle and sleep, and "this computer" | Partly shipped | [hardware](architecture/hardware.md) |
+| The quick settings behind the clock: sound, Wi-Fi, Bluetooth, the screens, power, the lid and sleep, with no model | Shipped | [quick settings](architecture/quick-settings.md) |
 | "update": Arch's packages and Bombadil's in one turn with a restore point, a line that counts, Undo and [Restart and go back], Arch's notes read first, and a quiet look that counts what waits | Shipped | [updates](architecture/updates.md) |
 | Named coding sessions and the dots above the pill | Partly shipped | [coding sessions](architecture/coding-sessions.md) |
 | A name, three voices, and the lines said when the person arrives or leaves | Partly shipped | [voice](architecture/voice.md) |
@@ -48,6 +49,7 @@ Everything about how Bombadil is designed, how it is built and how to build on i
 | Mail in its own window, with Thunderbird as the unseen engine | Partly shipped | [mail](architecture/mail.md), contract [MAIL.md](MAIL.md) |
 | Slack and the work tools (Notion, Linear, Jira, Todoist, ClickUp) as one line and one card, a reply or a ticket that leaves only on the person's press, and a service of its own that keeps the keys | Shipped | [connect](architecture/connect.md), contract [CONNECT.md](CONNECT.md) |
 | The day, from the word `today`: the person's meetings and what is due as one card with a Join button, from calendars connected by their private link and kept as a copy on the machine, and one line before each meeting with Join and Brief me | Partly shipped | [today and the calendar](architecture/calendar.md), contract [CALENDAR.md](CALENDAR.md) |
+| Saying an ask instead of typing it: hold Super+Space or press the mic | Shipped | [talk](architecture/talk.md), [push to talk](design/push-to-talk.md) |
 | A line that starts with `note:` kept in a plain file with no model: the meeting's, or today's | Shipped | [notes](architecture/notes.md) |
 | What is running, and closing it: the × on windows, the close words and the card | Partly shipped | [running](architecture/running.md) |
 | What you can type: every word on one card, from a `?` on the pill | Shipped | [what you can type](architecture/commands.md) |

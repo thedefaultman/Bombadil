@@ -378,6 +378,7 @@ PILL = """
     QtObject { id: devState; objectName: "sessions"; property var sessions: []; property int nexts: 0
                function next() { nexts += 1 } }
     QtObject { id: root; objectName: "root"; property int released: 0; function release() { released += 1 } }
+    QtObject { id: win; property bool talking: false }    // (the bar's own: a take is on)
     QtObject { id: cardHost; property var item: host }
     StatusLine {
         id: statusLine

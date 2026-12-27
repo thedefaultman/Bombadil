@@ -4,9 +4,10 @@
 #   scripts/run-vm.sh --disk       live boot with a 40G disk to install onto (created if missing)
 #   scripts/run-vm.sh --installed  boot the installed disk, no ISO
 # MEM, SMP and RES (1600x900) size the VM; GL=0 swaps virtio-vga-gl for plain virtio-vga (the
-# guest renders in software), for hosts without working host OpenGL. While it runs, out/vm/qmp.sock takes
-# `scripts/qmp.py out/vm/qmp.sock screenshot shot.png`, out/vm/serial.log has the serial console
-# and host port 2222 reaches the guest's ssh.
+# guest renders in software), for hosts without working host OpenGL. MIC=1 also gives the guest this
+# computer's microphone, for push to talk (AUDIO names QEMU's driver for it: pa).
+# While it runs, out/vm/qmp.sock takes `scripts/qmp.py out/vm/qmp.sock screenshot shot.png`,
+# out/vm/serial.log has the serial console and host port 2222 reaches the guest's ssh.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 vm="$root/out/vm"; mkdir -p "$vm"
@@ -19,8 +20,12 @@ done
 res="${RES:-1600x900}"
 gpu=(-device "virtio-vga-gl,xres=${res%x*},yres=${res#*x}" -display gtk,gl=on)
 [[ "${GL:-1}" == 0 ]] && gpu=(-device "virtio-vga,xres=${res%x*},yres=${res#*x}" -display gtk)
+# The guest hears this computer's microphone only when asked to.
+sound=(-device intel-hda -device hda-output)
+[[ "${MIC:-0}" == 1 ]] &&
+  sound=(-audiodev "${AUDIO:-pa},id=snd0" -device intel-hda -device "hda-micro,audiodev=snd0")
 args=(-enable-kvm -m "${MEM:-6G}" -smp "${SMP:-4}" -cpu host -name Bombadil "${gpu[@]}"
-      -device virtio-keyboard -device virtio-tablet -device intel-hda -device hda-output
+      -device virtio-keyboard -device virtio-tablet "${sound[@]}"
       -netdev "user,id=n0,hostfwd=tcp:127.0.0.1:${SSH_PORT:-2222}-:22" -device virtio-net,netdev=n0
       -bios "$ovmf" -qmp "unix:$vm/qmp.sock,server,nowait"
       -chardev "socket,id=s0,path=$vm/serial.sock,server=on,wait=off,logfile=$vm/serial.log" -serial chardev:s0)
@@ -40,7 +45,7 @@ case "${1:-}" in
   --installed)
     [[ -f "$disk" ]] || { echo "no disk at $disk; install first with --disk"; exit 2; }
     args+=(-drive file="$disk",if=virtio,format=qcow2) ;;
-  *) sed -n '2,9p' "$0"; exit 2 ;;
+  *) sed -n '2,11p' "$0"; exit 2 ;;
 esac
 rm -f "$vm/qmp.sock" "$vm/serial.sock"
 exec qemu-system-x86_64 "${args[@]}" "${@:2}"

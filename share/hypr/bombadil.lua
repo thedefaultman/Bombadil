@@ -7,10 +7,26 @@ hl.monitor({ output = "", mode = "preferred", position = "auto", scale = "auto" 
 -- A QEMU or virtio guest reports the size of the host window it started in (often 640x480) as
 -- the preferred mode and never moves off it. 1920x1080 is always in the virtual display's list.
 hl.monitor({ output = "Virtual-1", mode = "1920x1080@60", position = "auto", scale = 1 })
+-- The size of the words a person chose for a screen, on the quick settings card (~/.config/bombadil/screens.lua, a table of
+-- a screen's name and its scale). Its scale wins over the rules above, and the mode and place a screen has from them stay;
+-- a line in your own file wins over it. A file that cannot be read, or says something else, changes nothing.
+local chosen = {}
+pcall(function()
+    local base = os.getenv("BOMBADIL_CONFIG")
+        or (os.getenv("XDG_CONFIG_HOME") or (os.getenv("HOME") .. "/.config")) .. "/bombadil"
+    local read = loadfile(base .. "/screens.lua", "t", {})   -- (no names to call: it can only be a table)
+    for name, scale in pairs(read and read() or {}) do
+        if type(name) == "string" and name:match("^[%w_.-]+$") and type(scale) == "number" and scale >= 1 and scale <= 3 then
+            chosen[name] = scale
+            hl.monitor({ output = name, scale = scale })
+        end
+    end
+end)
 -- A projector says no size, and some televisions say the shape of the picture (160 by 90 mm) for it. "auto" takes both
 -- for a very dense screen and draws at 2: 960 by 540 of a 1080p one. They get 1. A 4K one keeps its 2.
 local function without_a_size(m)
     local w, h = m.physical_width, m.physical_height
+    if chosen[m.name] then return end
     if m.scale == 2 and m.height <= 1440 and (w == 0 or h == 0 or (w == 160 and (h == 90 or h == 100))) then
         hl.monitor({ output = m.name, scale = 1 })
     end
@@ -185,6 +201,8 @@ hl.bind("SUPER + SUPER_R", hl.dsp.global("bombadil:pill-release"), { release = t
 -- Alt+Space does the same where Super never arrives: a VM window on Windows keeps the Windows key
 -- for its Start menu.
 hl.bind("ALT + space", hl.dsp.global("bombadil:pill-press"))
+-- Hold Super+Space and talk (talk.py): let go to send. A global shortcut hears both the press and the release.
+hl.bind("SUPER + space", hl.dsp.global("bombadil:talk"))
 -- Stop from anywhere: ends the running turn and everything it started, sudo'd commands too.
 hl.bind("SUPER + Escape", hl.dsp.exec_cmd("bombadil stop"))
 -- If the bar itself hangs: start it again.

@@ -40,6 +40,9 @@ QtObject {
     property bool together: false    // the closing line's Undo takes back several tasks
     property string _doneFlash: ""   // the flash that is a finished task's words: Esc puts it away, a new ask is about it
     property var _doneFlashTurn: null
+    property string _saidOver: ""    // ... with a sentence of the shell's over them (say): both, the sentence and
+    property string _saidWords: ""   // the words under it
+    property string _saidUnder: ""
     property var _shownWas: null     // the task on the line before this one, and when this one came to it
     property double _shownAt: 0
 
@@ -827,7 +830,7 @@ QtObject {
             if (!beside) {
                 _waiting = null
                 done = []
-                if (flash !== "" && flash === _doneFlash) flash = ""   // ... and its words, if they are still up
+                _dropDone()                                            // ... and its words, if they are still up
                 if (!_keepsCard()) card = null   // (a box the person is writing in stays: they are in the middle of it)
             }
             // "Claude is back. Running your 3 waiting asks." goes on being said over the turn it starts.
@@ -862,7 +865,7 @@ QtObject {
                 line = now.line; source = now.source; risk = now.risk; command = now.command; because = now.because
                 why = now.why; after = now.after
             }
-            if (risk === "irreversible" && flash !== "" && flash === _doneFlash) flash = ""
+            if (risk === "irreversible") _dropDone()
             break
         }
         case "error":
@@ -898,7 +901,8 @@ QtObject {
             if (_backLine !== "" && flash === _backLine) flash = ""   // the turn's own line is next
             // A note's receipt gives way too: the buttons under the turn's line are the turn's. So do the words of a
             // task that ended earlier, which have their "done" chip.
-            if (flashUndo !== null || (flash !== "" && flash === _doneFlash)) flash = ""
+            if (flashUndo !== null) flash = ""
+            else _dropDone()
             // (A turn the limit stopped halfway has no error and no "Done.": it waits as a chip and carries on at
             // the reset.)
             const said = _closing(ev, _result, _resultOk, _error)
@@ -1342,9 +1346,22 @@ QtObject {
 
     function submit(text) { return send(text, null) }
 
+    // The task an ask sent now would be about, null when none is singled out: the finished one whose words are up, or
+    // with several, the one on the line. With `alone`, an only task is named too: for words that are sent later, when
+    // another may have taken the line.
+    function aim(alone) {
+        if (flash !== "" && flash === _doneFlash) return _doneFlashTurn
+        return tasks.length > (alone ? 0 : 1) ? _aimed() : null
+    }
+
     // `extra` goes beside the words for agentd: what a Reply on the reading panel points at. A launcher word and a
     // "!command" go without it.
-    function send(text, extra) {
+    function send(text, extra) { return sendAbout(text, extra, undefined) }
+
+    // The same, about the task `aimed` (null: about none in particular), where that was settled before the words
+    // were sent: said words are about what was on the line as the take began, since the take hides it meanwhile.
+    // `undefined` asks the line now.
+    function sendAbout(text, extra, aimed) {
         const t = String(text || "").trim()
         if (!t) return false
         if (!connected) {
@@ -1356,7 +1373,7 @@ QtObject {
         // A prompt while the card is up simply runs; the card folds with the defaults agentd saved.
         if (personaAsk !== null) personaSkip()
         // With several, or with a finished one's words up, say which task the ask is about, if it is about one.
-        const on = flash !== "" && flash === _doneFlash ? _doneFlashTurn : tasks.length > 1 ? _aimed() : null
+        const on = aimed !== undefined ? aimed : aim()
         const msg = on === null ? { type: "prompt", text: t } : { type: "prompt", text: t, on: on }
         outgoing(Object.assign(msg, extra && exact(t) === "" && !t.startsWith("!") ? extra : {}))
         nextSteps = []
@@ -1434,6 +1451,30 @@ QtObject {
         if (connected) return false
         flash = "Not connected to the agent yet."; flashAt = _now(); flashFor = 3500
         return true
+    }
+
+    // A short sentence over the line for a few seconds, from what is not a turn (a take that heard nothing).
+    // What the shell has to say of a take that came to nothing, or of words that wait for Enter. A finished task's
+    // words stay under it, and the next ask is still about that task.
+    function say(words) {
+        const done = flash !== "" && flash === _doneFlash
+        const under = !done ? "" : flash === _saidOver ? _saidUnder : flash
+        flash = done ? words + "\n" + under : words
+        flashAt = _now(); flashFor = done ? 6000 : 4500
+        if (done) { _saidWords = words; _saidUnder = under; _saidOver = _doneFlash = flash }
+    }
+
+    // A finished task's words give way. What the shell was saying over them stays for its own time.
+    function _dropDone() {
+        if (flash !== "" && flash === _doneFlash) flash = flash === _saidOver ? _saidWords : ""
+    }
+
+    // Something else is drawn over the line (what is being said): the line's time does not run meanwhile, so what
+    // came under it is still there to read.
+    function holdLine(now) {
+        lineAt = now; noticeAt = now
+        if (flash !== "") flashAt = now
+        if (touchedAt > 0) touchedAt = now
     }
 
     // Stop on the stone, and Esc: the task on the line. With one task it is a plain Stop, which also calls off a
@@ -1586,7 +1627,7 @@ QtObject {
     }
     function closeCommands() { if (commandsUp) dismissCard() }
 
-    // A click on the clock: the card about what is waiting to be updated. Again, it goes.
+    // The card about what is waiting to be updated (Show on quick settings). Again, it goes.
     function toggleUpdates() {
         if (card && card.type === "list" && card.id === "updates") { dismissCard(); return }
         if (_offline()) return

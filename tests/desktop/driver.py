@@ -3100,6 +3100,58 @@ loops = [p.name for p in OUT.glob("quickshell*.log")
          if any("Binding loop" in line and "CloseButtons" in line for line in p.read_text(errors="replace").splitlines())]
 check("the × draws with no binding loop", not loops, loops)
 
+
+# 54. Quick settings: the word "settings" and a press on the clock open the card above the pill, with no model
+# (a container has no sound or Wi-Fi to set, so its parts say why), and Esc puts it away.
+def above_the_pill(name):
+    from PySide6.QtGui import QImage
+    img = QImage(str(OUT / f"{name}.png"))
+    return [img.pixel(x, y) for y in range(600, 720, 3) for x in range(460, 820, 3)]
+
+
+def changed(a, b):
+    """The share of the looked-at pixels that differ between two screenshots."""
+    before, after = above_the_pill(a), above_the_pill(b)
+    return sum(p != q for p, q in zip(before, after)) / len(before)
+
+
+def pill_right(name):
+    """The pill's right edge in a screenshot: it is narrower while a card is up on a rail, so the clock moves."""
+    from PySide6.QtGui import QImage
+    img = QImage(str(OUT / f"{name}.png"))
+    for x in range(img.width() - 1, -1, -1):
+        c = img.pixelColor(x, 762)
+        if c.red() + c.green() + c.blue() > 75:      # clearly lighter than the wallpaper
+            return x
+    return 0
+
+
+run("swaymsg", '[app_id=".*"] kill')
+key("Escape")
+time.sleep(2.0)
+shot("56-bare")
+summon()
+typ("settings")
+asked_before, n = api_requests(), mark()
+key("Return")
+opened = wait(lambda m: m.get("type") == "settings" and m.get("op") == "open", 10, n)
+time.sleep(1.5)
+shot("57-settings")
+check("the word settings opens the quick settings, with no model",
+      opened and opened.get("section") == "quick" and changed("56-bare", "57-settings") > 0.5
+      and api_requests() == asked_before, (opened, changed("56-bare", "57-settings")))
+key("Escape")
+time.sleep(1.5)
+shot("58-settings-gone")
+check("Esc puts the card away", changed("57-settings", "58-settings-gone") > 0.5,
+      changed("57-settings", "58-settings-gone"))
+click(pill_right("58-settings-gone") - 30, 762)     # the clock, at the right end of the pill
+time.sleep(1.0)
+shot("59-clock")
+check("a press on the clock opens it too", changed("58-settings-gone", "59-clock") > 0.5,
+      changed("58-settings-gone", "59-clock"))
+key("Escape")
+
 (OUT / "results.json").write_text(json.dumps(results, indent=2))
 for p in procs[::-1]:
     p.terminate()

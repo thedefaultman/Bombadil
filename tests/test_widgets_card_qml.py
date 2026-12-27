@@ -740,14 +740,16 @@ def test_shell_qml_takes_the_keyboard_for_the_card_without_toggling_it_away():
 
 def test_shell_qml_has_the_card_open_only_while_the_pill_holds_the_keyboard():
     code = shell_code()
-    assert re.search(r'onSummonedOnChanged:\s*if \(summonedOn === ""\) deskState\.closeWidgets\(\)', code)
+    # (The quick settings close in the same handler, in a block: test_settings_card_qml.py.)
+    assert re.search(r'onSummonedOnChanged:\s*if \(summonedOn === ""\) (\{ )?deskState\.closeWidgets\(\)', code)
     # Esc: this card first (it is on top, and it can be up while a turn runs, since a launcher word does not wait for
     # one: the first Esc closes it and the keyboard goes back, a second stops the turn), then a turn, then the AI card.
     esc = code.split("Keys.onEscapePressed:", 1)[1].split("\n                                }", 1)[0]
     order = [esc.index(x) for x in ("widgetsCard.shown", "pillState.stoppable", "pillState.aiOpen", 'text !== ""')]
     assert order == sorted(order) and len(set(order)) == 4
-    assert esc.lstrip().split("\n", 1)[1].lstrip().startswith(
-        "if (widgetsCard.shown) { deskState.closeWidgets(); root.release() }")
+    # Only words being said go before it (the person is in the middle of saying them).
+    first = esc[esc.index("if ("):esc.index("else if (widgetsCard.shown) { deskState.closeWidgets(); root.release() }")]
+    assert first.startswith("if (talkState.taking && talkState.cancel())") and "else" not in first
     # ...and that is the card drawn on this screen, so one open in state but not drawn here cannot swallow the Esc.
     assert "deskState.widgetsOpen" not in esc
     assert 'if (text !== "") deskState.closeWidgets()' in code.split("onTextChanged:", 1)[1].split("}", 1)[0]
@@ -755,7 +757,7 @@ def test_shell_qml_has_the_card_open_only_while_the_pill_holds_the_keyboard():
     idle = code.split("id: idle", 1)[1].split("onOver", 1)[0]
     assert "running: win.summoned && !widgetsCard.shown" in idle
     # One card over the pill at a time.
-    assert "onAiOpenChanged: if (aiOpen) { deskState.closeWidgets(); loopState.closeCard() }" in code   # (and Noticed's)
+    assert "onAiOpenChanged: if (aiOpen) { deskState.closeWidgets(); loopState.closeCard();" in code   # (and Noticed's)
     assert "pillState.closeAi()" in code.split("onWidgetsRequested:", 1)[1].split("\n        }", 1)[0]
 
 
