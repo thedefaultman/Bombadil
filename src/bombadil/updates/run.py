@@ -49,12 +49,13 @@ RESTARTS = (
     (("amd-ucode", "intel-ucode"), "processor fixes"), (("hyprland",), "a new desktop"), (("bombadil",), "Bombadil's new version"),
 )
 # What of Bombadil's own package only a restart of the computer (or a new sign-in) puts to use: units and boot files,
-# what the desktop runs as it starts, and the lists of units to turn on. Its services read the rest when they start
-# again, so an update that changes only the rest asks for Bombadil to restart, not the computer.
+# what the desktop and the terminal server run or read as they start, and the lists of units to turn on. Its services
+# read the rest when they start again, so an update that changes only the rest asks for Bombadil to restart, not the
+# computer.
 AT_BOOT = ("/usr/lib/systemd/", "/usr/lib/udev/", "/usr/lib/initcpio/", "/usr/lib/sysusers.d/", "/usr/lib/tmpfiles.d/",
            "/usr/lib/NetworkManager/", "/etc/mkinitcpio.conf.d/", "/etc/grub.d/", "/etc/default/grub.d/",
-           "/usr/share/bombadil/share/hypr/", "/usr/share/bombadil/greetd/", "/usr/share/bombadil/enable.",
-           "/usr/share/bombadil/nvidia-power/")
+           "/usr/share/bombadil/share/hypr/", "/usr/share/bombadil/share/xdg/", "/usr/share/bombadil/greetd/",
+           "/usr/share/bombadil/enable.", "/usr/share/bombadil/nvidia-power")
 ONLY_BOMBADIL = ["Bombadil's new version"]
 # Named first in the closing line when they changed.
 FIRST = ("bombadil", "chromium", "thunderbird", "hyprland")
@@ -124,14 +125,21 @@ def enough_power() -> None:
         raise Failed(f"The battery is at {left}%. Plug this computer in, then update.")
 
 
+def boot_id() -> str:
+    """This start of the computer's id, "" when the kernel does not say."""
+    try:
+        return Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    except OSError:
+        return ""
+
+
 def undo_waiting() -> bool:
     """Has an "undo" yet to be applied by a restart? What is installed now would be undone with it."""
     try:
         marker = json.loads((paths.state_dir() / "undo.json").read_text(encoding="utf-8"))
-        boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
     except (OSError, ValueError):
         return False
-    return bool(isinstance(marker, dict) and marker.get("boot") and marker.get("boot") == boot)
+    return bool(isinstance(marker, dict) and marker.get("boot") and marker.get("boot") == boot_id())
 
 
 def pacman_lock() -> Path:
@@ -290,6 +298,20 @@ def at_boot_files() -> dict[str, str] | None:
     return found
 
 
+def restart_owed() -> bool:
+    """Did an update since this start of the computer ask for a restart of it? Until it happens, an update that
+    changes only what Bombadil's services read does not say the computer stays on."""
+    marker = load_marker()
+    if "restart_due" in marker:
+        return bool(marker["restart_due"]) and marker["restart_due"] == boot_id()
+    # Written by a version that kept no record of it, and asked for a restart after every update of Bombadil.
+    try:
+        booted = time.time() - float(Path("/proc/uptime").read_text().split()[0])
+        return float(marker.get("updated") or 0) > booted
+    except (OSError, ValueError, IndexError, TypeError):
+        return False
+
+
 def restart_reasons(changed: set[str]) -> list[str]:
     reasons = [words for packages, words in RESTARTS if changed & set(packages)]
     if "new kernel" not in reasons and kernel_replaced():
@@ -332,6 +354,7 @@ class Update:
         self.files: dict[str, list[str]] = {}
         self.broken: list[str] = []      # what a setup step that failed was doing
         self.at_boot: dict[str, str] | None = None      # Bombadil's boot-only files before it was updated
+        self.owed = restart_owed()                      # asked before anything is written down about this update
         self.errors: list[str] = []      # pacman's and its hooks' own error lines
         self.keys: list[tuple[str, str]] = []      # the steps that installed the signing keys, ahead of the rest
         self.aur: list = []
@@ -540,7 +563,7 @@ class Update:
         """What a restart of the computer is for, and whether restarting Bombadil is enough instead: when its own new
         version is the only reason, and nothing of it that only a start of the computer reads has changed."""
         reasons = restart_reasons(changed)
-        if reasons == ONLY_BOMBADIL and self.at_boot is not None and at_boot_files() == self.at_boot:
+        if reasons == ONLY_BOMBADIL and not self.owed and self.at_boot is not None and at_boot_files() == self.at_boot:
             return [], True
         return reasons, False
 
@@ -591,6 +614,7 @@ class Update:
         why = failure_words(output)
         done, total = self.progress.done, self.progress.total
         if done:
+            mark({"restart_due": boot_id()})    # part of it is in: nothing here can tell which part needs a restart
             say(f"The update failed after {done} of {max(total, done)}: {why.lower()}. Undo goes back to before it.")
         else:
             kept = "Only Arch's keys were updated" if self.keys and self.progress.steps == [] else "Nothing was installed"
@@ -642,6 +666,8 @@ class Update:
         files = {p: [*self.files.get(p, []), *after.get(p, [])] for p in set(changed)}
         names = {**self.names, **app_names(files)}
         restart, reload = self.restarts(set(changed)) if changed else ([], False)
+        if changed:
+            mark({"restart_due": boot_id() if restart or self.owed else ""})
         reopen = [] if restart else to_reopen(files, names)
         security = len(self.security & set(changed))
         self.details(changed, names, flatpaks)
@@ -657,7 +683,7 @@ class Update:
         if stayed:
             line += f" {stayed}"
         emit({"receipt": {"things": len(changed) + len(flatpaks), "restart": restart, "reopen": reopen,
-                          "reload": reload and not self.broken,
+                          "reload": reload,
                           "pacnew": self.progress.pacnew, "aur": self.aur, "broken": self.broken}})
         say(line)
         refresh_counts()      # after the line: a Stop from here on loses nothing

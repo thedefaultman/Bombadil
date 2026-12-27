@@ -160,7 +160,8 @@ def offers(update: UpdateTurn | None, stopped: bool, ok: bool, waiting: bool, un
     reload = bool(update.receipt and update.receipt.get("reload"))
     if update.receipt and update.receipt.get("broken"):
         # A setup step failed: going back is the safe press, and a restart is not urged.
-        return [*([{**BACK, "primary": True}] if undoable else []), *([{**RESTART, "primary": False}] if restart else [])]
+        return [*([{**BACK, "primary": True}] if undoable else []), *([{**RESTART, "primary": False}] if restart else []),
+                *([{**RELOAD, "primary": False}] if reload else [])]
     if update.refused_stop and update.changed:
         return [*([BACK] if undoable else []), {**(RELOAD if reload else RESTART), "primary": False}]
     return [RESTART] if restart else [RELOAD] if reload else []

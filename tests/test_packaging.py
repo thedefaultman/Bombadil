@@ -450,6 +450,17 @@ def test_the_greetd_drop_in_runs_greetd_with_the_packages_config_after_clearing_
     assert not (AIROOTFS / "etc/greetd").exists() and not (PAYLOAD / "etc/greetd").exists()
 
 
+def test_the_disk_drop_ins_leave_no_failed_unit_where_there_is_nothing_to_watch_or_scrub():
+    def lines(path):
+        return [ln for ln in (UNITS / path).read_text().splitlines() if ln.strip() and not ln.startswith("#")]
+
+    # smartd ends well, and says so, where no disk keeps a health report: -q nodev0.
+    assert lines("system/smartd.service.d/50-bombadil.conf") == [
+        "[Service]", "ExecStart=", "ExecStart=/usr/bin/smartd -n -q nodev0 $SMARTD_ARGS"]
+    # The stick's root is not btrfs, so there is nothing to scrub and the unit is skipped.
+    assert lines("system/btrfs-scrub@-.service.d/50-bombadil.conf") == [
+        "[Service]", "ExecCondition=/usr/bin/findmnt --noheadings --types btrfs --mountpoint /"]
+
 def test_tmpfiles_makes_the_linger_file_and_sysusers_the_connection_account():
     lines = [ln for ln in (PAYLOAD / "usr/lib/tmpfiles.d/bombadil.conf").read_text().splitlines()
              if ln.strip() and not ln.startswith("#")]

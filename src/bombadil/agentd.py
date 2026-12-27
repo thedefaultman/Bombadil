@@ -16,7 +16,7 @@ Client -> daemon:  {"type": "prompt", "text": "..."}   a turn, or a launcher wor
                    {"type": "note", "op": "undo", "id": s}
                                                         the Undo under a "note:" line's answer, from the person
                                                         only; the line's "local" event carried it as "undo_msg"
-                   {"type": "offer", "turn": n, "id": "restart"|"back"|"finish"|"anyway"|"do1"|...}
+                   {"type": "offer", "turn": n, "id": "restart"|"reload"|"back"|"finish"|"anyway"|"do1"|...}
                                                         a button under a closing line, from the person only
                                                         (turn_end said which: "offers" for an update, "asks"
                                                         for offer_actions)
@@ -841,6 +841,8 @@ class AgentD:
         self._chain_kind: dict[int, str] = {}                # "news" (before it), "update" or "followup" (after)
         self._after: dict[int, int] = {}                     # queued turn -> the turn that has to finish first
         self._offers: dict[int, dict] = {}                   # turn -> what the buttons under its closing line do
+        self._reload_notice: int | None = None               # "Restart Bombadil" waiting for what runs to end
+        self._reload_warned: list[int] = []                  # the waiting steps a press of it has been told about
         self.voice = voice.Voice(self)
         # Push to talk: the mic, and the words recognised on this computer (talk.py).
         self.talk = talk.Talk(self)
@@ -2840,7 +2842,8 @@ class AgentD:
                     self.notices.dismiss(notice)
                     notice = None
                 if said != warner.GONE:
-                    notice = self.notices.post("battery", said.line, tone=said.tone)
+                    # keep: it is said over a running turn, and over the line that asks to sign in.
+                    notice = self.notices.post("battery", said.line, tone=said.tone, keep=True)
             await asyncio.sleep(lowbattery.NONE_POLL if percent is None else lowbattery.POLL)
 
     async def _notices_loop(self):
@@ -5426,7 +5429,7 @@ class AgentD:
         elif offer == "restart":
             await self.local(launcher.Action("restart"), "restart", via="button")
         elif offer == "reload":
-            if not await self._restart_bombadil():
+            if not await self._restart_bombadil(turn):
                 self._offers[turn] = kept     # it said why not: the same press again once it can
         elif offer == "back" and kept["snapshot"] is not None:
             again = {"type": "offer", "turn": turn, "id": offer, "label": "Restart and go back"}
@@ -5438,19 +5441,45 @@ class AgentD:
             await self._drop_steps()
             await self._queue_update(updates.news_args(["all"]))
 
-    async def _restart_bombadil(self) -> bool:
+    async def _restart_bombadil(self, turn: int | None = None) -> bool:
         """"Restart Bombadil": after an update that changed only what its services read, they start again. A task that
-        runs or waits would be lost with the daemon, so it waits for them; coding sessions and jobs keep running."""
+        runs or waits to run would be lost with the daemon, so it is not done under one; coding sessions and jobs keep
+        running. A step that only waits for the AI is said first, and a second press restarts without it. `turn` is
+        the closing line whose button was pressed."""
+        queued = [t for t, _ in self.pending]
+        # What waits while the AI is ready starts in a moment. With no AI it may wait for ever.
+        busy = self._installing() or self._anything_runs() or bool(self.running
+                                                                   or (queued and self.access == "ready"))
         if self._installing():
             ok, text = False, update_turn.INSTALLING
-        elif self._anything_runs() or self.running or self.pending:
-            ok, text = False, "Something is still running or waiting. Press Restart Bombadil again when it is done."
+        elif busy:
+            ok, text = False, "Something is still running or waiting. Restart Bombadil once it is done."
+        elif queued and self._reload_warned != queued:
+            self._reload_warned = queued
+            ok, text = False, (f"A step waits until {self._until_ready()}, and restarting Bombadil drops it. "
+                               "Press Restart Bombadil again to restart without it.")
         else:
             ok, text = await asyncio.to_thread(self.launcher.restart_bombadil)
-        await self.event("local", turn=None, action="reload", phase="done", ok=ok, text=text, teaches=False)
+        again = {"type": "offer", "turn": turn, "id": "reload", "label": "Restart Bombadil"}
+        await self.event("local", turn=None, action="reload", phase="done", ok=ok, text=text, teaches=False,
+                         **({"undo_msg": again} if not ok and not busy and turn is not None else {}))
         self._log_line({"t": time.time(), "kind": "local", "prompt": "restart bombadil", "action": "reload",
                         "result": text, "ok": ok})
+        if busy:
+            self._ask_reload_later()
         return ok
+
+    def _ask_reload_later(self):
+        """The press came while something ran, and the line that had the button is gone by the time it has ended: a
+        line with the button on it waits for that."""
+        if self._reload_notice is not None and self.notices.get(self._reload_notice) is not None:
+            return
+        self._reload_notice = self.notices.post(
+            "update", "Restart Bombadil to use its new version, once what runs is done.", "ask",
+            [{"id": "reload", "label": "Restart Bombadil", "style": "primary"}], handler=self._reload_pressed, keep=True)
+
+    async def _reload_pressed(self, _action: str) -> bool:
+        return await self._restart_bombadil()      # (False leaves the line up)
 
     def _running_point(self) -> int | None:
         """The restore point of what runs now, which is not over."""

@@ -100,7 +100,7 @@ These are services of other packages. Arch leaves them off, and Bombadil's packa
 
 The package turns on three things of other packages that look after the hardware ([the units](session-services.md#units-of-other-packages-and-logind)).
 
-**The battery.** `upower.service` shuts a laptop down when its battery is nearly empty, at upower's own levels (critical at 5%, the action at 2%). On Arch only a program that asks upower something starts it, so without this a laptop can run flat and lose power. upower would sooner suspend to disk (`HybridSleep`), which needs swap, and Bombadil sets none up, so it turns the computer off. Because nothing on the screen said this was coming, agentd says it: it reads `/sys` every 30 seconds (as `bombadil battery` does) and on battery posts one line above the pill at 10%, `Battery at 10%. Plug in the charger soon.`, and again at 5%, `Battery at 5%. Plug in now: the computer turns off when it is nearly empty.` Plugging in takes the line down. A level is said once, and again only after the battery has been charged back above 15%, so a loose plug does not repeat it. A computer without a battery is looked at every ten minutes and never told anything (`src/bombadil/lowbattery.py`, `AgentD._battery_watch`).
+**The battery.** `upower.service` shuts a laptop down when its battery is nearly empty, at upower's own levels (critical at 5%, the action at 2%). On Arch only a program that asks upower something starts it, so without this a laptop can run flat and lose power. upower would sooner suspend to disk (`HybridSleep`), which needs swap, and Bombadil sets none up, so it turns the computer off. Because nothing on the screen said this was coming, agentd says it: it reads `/sys` every 30 seconds (as `bombadil battery` does) and on battery posts one line above the pill at 10%, `Battery at 10%. Plug in the charger soon.`, and again at 5%, `Battery at 5%. Plug in now: the computer turns off when it is nearly empty.` It is said over a turn that runs (for a few seconds, and it stays for when the turn is over) and over the line that asks to sign in. Plugging in takes the line down, and so does a battery found charged above 15% (it was charged while the computer slept). A level is said once, and again only after the battery has been charged back above 15%, so a loose plug does not repeat it. A computer without a battery is looked at every ten minutes and never told anything (`src/bombadil/lowbattery.py`, `AgentD._battery_watch`).
 
 **The disks.** `smartd` watches what the disks say about their own health and writes what it finds to the journal; nothing puts it on the screen yet. `btrfs-scrub@-.timer` reads every block of the system's file system once a month (with up to a week's delay, and as idle work), so damage is found early, while a copy from elsewhere can still replace the file. It cannot repair a file itself, and a restore point shares the damaged blocks. Both are in the machine's care on the [Autopilot](autopilot.md) list, where they can be paused.
 
@@ -235,11 +235,12 @@ A row says what the kernel shows. "Works" for the speakers means that a sound ca
 | the level on the line | `tests/test_level_qml.py` |
 | the lock, idle, sleep, the units, the lid's settings and the rule for a charger that is pulled out | `tests/test_lock.py` |
 | what keeps the computer awake | `tests/test_awake.py` |
+| the low battery warning | `tests/test_lowbattery.py` |
 | the minute a closed lid waits after the charger goes, and its unit | `tests/test_lid_grace.py` |
 | the lock with a password, a wrong one and a crash; a volume key; an install with the NVIDIA set; the text of the safe graphics entry in GRUB's menu (no test starts it) | the `laptop-`, `lock-`, `drivers-` and `layout-` checks of `bombadil-smoke` in a virtual machine ([VM testing](../contributing/vm-testing.md)) |
 
 ```bash
-python3 -m pytest -q -n 4 tests/test_hardware.py tests/test_driver_sets.py tests/test_key.py tests/test_lock.py tests/test_awake.py tests/test_lid_grace.py
+python3 -m pytest -q -n 4 tests/test_hardware.py tests/test_driver_sets.py tests/test_key.py tests/test_lock.py tests/test_awake.py tests/test_lid_grace.py tests/test_lowbattery.py
 PYTHONPATH=src python3 -m bombadil.hardware                        # in a checkout: what this computer is made of
 PYTHONPATH=/usr/share/bombadil/src python3 -m bombadil.hardware    # the same on the stick or an installed system
 ```

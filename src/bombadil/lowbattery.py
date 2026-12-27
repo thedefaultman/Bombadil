@@ -22,7 +22,7 @@ class Line(NamedTuple):
 
 
 _LINES = {
-    10: Line("Battery at {percent}%. Plug in the charger soon.", "ask"),
+    10: Line("Battery at {percent}%. Plug in the charger soon.", "error"),
     5: Line("Battery at {percent}%. Plug in now: the computer turns off when it is nearly empty.", "error"),
 }
 
@@ -45,7 +45,8 @@ class Warner:
     def look(self, external: bool, percent: int | None) -> "Line | str | None":
         if percent is not None and percent > REARM:
             self.said = None
-        if external or percent is None:
+        # (charged while it slept, a battery is full again before a charger is ever seen)
+        if external or percent is None or percent > REARM:
             if self.up:
                 self.up = False
                 return self.GONE
