@@ -22,8 +22,8 @@ left the computer to turn your voice into words.
    "sending is yours". Bombadil gives the agent no way to say something. (A rule about what Bombadil does, not a
    wall: with full access, anything on the machine can record and press keys.)
 4. **A word you cannot take back is never heard alone.** Restart, shut down, a new recovery key, an update, closing
-   terminals or a window, ending a session and forgetting or stopping something that runs on its own wait in the
-   pill for your Enter.
+   terminals or a window, ending a session, turning remote control off and forgetting or stopping something that runs
+   on its own wait in the pill for your Enter.
 5. **Esc throws it away,** at any moment before it is sent, also after you let go.
 
 ## What you see
@@ -35,8 +35,12 @@ left the computer to turn your voice into words.
 - **Grey words.** While you speak, the pill shows what has been heard so far in grey. They are looks at a growing
   recording, so the last word can change; the whole recording is read once more after you let go.
 - **What you had typed stays.** Spoken words are added after it, and the whole line waits for your Enter.
-- **What can I say?** Every word on the [card of what can be typed](what-you-can-type.md) can be said too. Open
-  it with `?`, or say `commands`, and it stays up while you talk, so you can read a word off it as you say it.
+- **What can I say?** The words on the [card of what can be typed](what-you-can-type.md) can be said too, except
+  the ones only a terminal takes. Open it with `?`, or say `commands`, and it stays up while you talk, so you can
+  read a word off it as you say it.
+- **What speech gets wrong.** Where a word of the pill's is written otherwise, it is put right when the line as
+  written would not be one: `note call mum` becomes a `note:` line (nobody says the colon), `use codecs` becomes
+  `use codex`, and `close terminal two` becomes `close terminal 2`. A sentence for the AI keeps its own words.
 - **Under a full-screen window** the words show on the line beside the dot, `Super+Esc` throws them away, and what
   would need your Enter is not kept: the line says to say it again.
 - **The first time.** The speech model is about 83 MB and comes from the internet on the first press. The pill

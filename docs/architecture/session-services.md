@@ -179,6 +179,7 @@ A second `agentd` takes over the socket path and leaves the first running with n
 | Key | Does | Needs `agentd` |
 |---|---|---|
 | Super (tap) or Alt+Space | the pill takes the keyboard, and a second tap gives it back. Hyprland fires the bar's global shortcuts `bombadil:pill-release` and `bombadil:pill-press` (`share/hypr/bombadil.lua:173-184`, `shell/PillKeys.qml`), and the bar calls `PillState.summon` itself ([how a tap reaches the pill](#how-a-tap-reaches-the-pill)) | no |
+| Super+Space, held | push to talk: what is said goes into the pill ([talk](talk.md)). Hyprland fires `bombadil:talk`, and the bar answers both the press and the release | yes |
 | Super+Return | `bombadil terminal`: a terminal on the desktop, with a drawer that shows put away first and Hyprland's workspace token left out of its environment, so it does not open inside the drawer (`share/hypr/bombadil.lua:171-172`, `Hyprland.open_terminal`, `hypr.py:290`) | no |
 | Super+Esc | `bombadil stop`: ends every running turn and everything they started, `sudo` commands too (`share/hypr/bombadil.lua:185-186`). A command that Stop ended reads `stopped` in `bombadil watch` and in the details drawer, not `failed (exit -2)` | yes |
 | Super+Ctrl+Esc | `systemctl --user restart bombadil-shell`, for a bar that hangs (`share/hypr/bombadil.lua:187-188`) | no |

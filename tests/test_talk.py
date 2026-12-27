@@ -391,6 +391,44 @@ def test_words_that_close_everything_wait_for_enter(speech, monkeypatch, said, s
     asyncio.run(go())
 
 
+@pytest.mark.parametrize("written,taken,shown", [
+    ("Note, call the bank.", "note: call the bank.", None),
+    ("Close terminal two.", "Close terminal 2.", "close the terminals"),
+    ("Use codecs.", "Use codex.", None),
+    ("Note that the meeting moved.", "Note that the meeting moved.", None),     # a sentence for the agent
+    ("Tell me about codecs.", "Tell me about codecs.", None),
+])
+def test_what_is_written_for_a_word_that_was_said_is_put_right(speech, monkeypatch, written, taken, shown):
+    monkeypatch.setenv("FAKE_WHISPER_TEXT", written)
+
+    async def go():
+        d = make()
+        async with running(d) as connect:
+            c = await bar(connect)
+            await start(c)
+            await asyncio.sleep(0.3)
+            await c.send("talk", op="finish", n=1)
+            last = await done(c)
+            assert last["text"] == taken and last["send"] is (shown is None)
+            assert last["line"] == (f"Press Enter to {shown}." if shown else "")
+
+    asyncio.run(go())
+
+
+@pytest.mark.parametrize("written,word", [
+    ("Note call the bank.", "note"), ("Note colon by milk.", "note"), ("Switch to codecs.", "provider"),
+    ("Male.", "mail"), ("Close console number three.", "terminals"),
+])
+def test_a_word_said_is_the_pills_word(written, word):
+    assert launcher.match(written, []) is None or word == "mail"
+    assert launcher.match(talk.meant(written), []).kind == word
+
+
+def test_a_note_about_nothing_and_a_request_stay_as_written():
+    for written in ("Note.", "Notes.", "Note colon.", "Note down the meeting.", "Notebook, open."):
+        assert talk.meant(written) == written
+
+
 def test_send_can_be_left_to_enter(speech):
     path = config.user_config_path()
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -434,10 +472,12 @@ def test_stop_while_super_space_is_held_throws_away_only_the_words(speech):
                 stops.append(kw)
                 return await original(**kw)
             d.stop = spy
+            acts = d._acts
             await key.send("stop")
             assert (await done(c))["state"] == "off"
             await quiet(d)
             assert stops == []                        # held: nothing but the words was stopped
+            assert d._acts == acts                    # nor was anything done: "undo" still takes back a note
 
             await start(c, 2)
             await c.send("talk", op="latch", n=2)
@@ -836,6 +876,7 @@ def test_the_words_with_no_way_back_wait_for_enter():
     assert waits("Close this window.") == "close the window"
     assert waits("Close the terminal.") == "close the terminal"
     assert waits("Update.") == "update"
+    assert waits("Remote stop.") == waits("Stop remote control.") == "turn remote control off"
 
     def kept(text):
         return talk.needs_enter(launcher.match(text, [], None, False, [("watch-pdfs", "new PDFs")]))

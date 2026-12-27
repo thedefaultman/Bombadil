@@ -1217,6 +1217,8 @@ ShellRoot {
                                 // chips of the notice on the line (a meeting's Join), and Shift+Tab there comes back;
                                 // else it walks to the next session waiting for you.
                                 Keys.onTabPressed: {
+                                    // While words are being said the keys stay here, so that Esc reaches the take.
+                                    if (win.talking) return
                                     if (text === "" && cardHost.item && cardHost.item.shown && cardHost.item.kind === "list"
                                             && cardHost.item.focusFrom(input)) return
                                     if (text === "" && statusLine.focusNotice()) return
@@ -1231,7 +1233,7 @@ ShellRoot {
                                 // (Shift+Tab leaves typed words alone too: past them is a notice's cross, on a narrow
                                 // line as well, where the chips stand under it.)
                                 Keys.onBacktabPressed: event => {
-                                    event.accepted = text !== "" || statusLine.focusNotice(true)
+                                    event.accepted = win.talking || text !== "" || statusLine.focusNotice(true)
                                 }
                                 // Esc puts the Widgets card away first, whatever is running: it is the card on top, and
                                 // it can be open while a turn works (a launcher word does not wait for a turn), so the
@@ -1241,10 +1243,13 @@ ShellRoot {
                                 // and the drawer away. Closing a card gives the keyboard back.
                                 Keys.onEscapePressed: {
                                     // Words being said go first: Esc throws them away and nothing else. A card that
-                                    // the next Esc puts away keeps the keyboard for it.
+                                    // the next Esc puts away keeps the keyboard for it (not one that Esc only reaches
+                                    // after stopping a turn).
                                     if (talkState.taking && talkState.cancel()) {
                                         const under = widgetsCard.shown || loopState.cardOpen || conversation.open
-                                                      || pillState.modelCardUp || pillState.commandsUp
+                                                      || pillState.modelCardUp
+                                                      || (!pillState.stoppable && (pillState.aiOpen || !!pillState.card))
+                                                      || pillState.commandsUp
                                         if (text === "" && !under) root.release()
                                     }
                                     else if (widgetsCard.shown) { deskState.closeWidgets(); root.release() }

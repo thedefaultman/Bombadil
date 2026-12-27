@@ -12,8 +12,9 @@ from your phone, open and close, and on down to your own words and apps and what
 the word and one plain sentence on what it does. You press `remote status`: the word goes into the pill
 and nothing else happens. You press Enter, and the line says whether remote control is on. Typing puts the
 card away, and so does Esc. Typing `?`, `commands` or `what can I type` and pressing Enter opens the same
-card. Any word on it can be said too: hold Super+Space, or press the mic in the pill
-([push to talk](push-to-talk.md)). A word with no way back, such as `restart`, waits for your Enter.
+card. Its words can be said too, except the ones only a terminal takes: hold Super+Space, or
+press the mic in the pill ([push to talk](push-to-talk.md)). A word with no way back, such as `restart`, waits for
+your Enter.
 
 ## The rules
 

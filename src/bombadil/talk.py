@@ -77,7 +77,7 @@ GETTING_LINE = "Getting the speech model, {} MB, only this once"
 # away something that runs on its own.
 NEEDS_ENTER = {"restart": "restart", "shutdown": "shut down", "newkey": "make a new recovery key",
                "update": "update", "terminals": "close the terminals", "window": "close the window",
-               "end": "end that session"}
+               "end": "end that session", "remotestop": "turn remote control off"}
 
 # -- the speech models --
 
@@ -176,6 +176,27 @@ def clean(text: str) -> str:
     text = "".join(c if c.isprintable() else " " for c in text)
     text = " ".join(text.split())
     return text.lstrip("! ")[:MAX_TEXT].strip()
+
+
+_NUMBERS = ("one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve")
+_WRITTEN = (
+    # "close terminal two": the pill takes the number in figures.
+    (re.compile(rf"(?i)\b((?:terminal|console)(?: number)?) ({'|'.join(_NUMBERS)})\b"),
+     lambda m: f"{m[1]} {_NUMBERS.index(m[2].lower()) + 1}"),
+    (re.compile(r"(?i)\bcodecs\b"), "codex"),          # "use codex" comes out as "Use codecs."
+    (re.compile(r"(?i)^male(?=\W*$)"), "mail"),         # "mail" alone can come out as "Male."
+    # Nobody says the colon of a "note:" line. ("Note that …" and the like stay the agent's.)
+    (re.compile(r"(?i)^note(?:\s+colon)?(?:\s*[,.:]\s*|\s+(?!(?:colon|that|the|this|how|down|it|if|whether)\b))"
+                r"(?=\S)"), "note: "),
+)
+
+
+def meant(text: str) -> str:
+    """`text` with what was most likely said in place of what was written for it. It is taken only when the words
+    as written are no launcher word and these are one, so that a sentence for the agent keeps its own."""
+    for pattern, put in _WRITTEN:
+        text = pattern.sub(put, text)
+    return text
 
 
 def needs_enter(action: launcher.Action | None) -> str:
@@ -402,7 +423,11 @@ class Talk:
             return await self._done(take, state="off", line=NOT_WRITTEN)
         if not text:
             return await self._done(take, state="off", line=NOT_HEARD)
-        wants = needs_enter(await self.agentd._match(text))
+        action = await self.agentd._match(text)
+        if action is None and (other := meant(text)) != text:
+            action = await self.agentd._match(other)
+            text = other if action is not None else text
+        wants = needs_enter(action)
         if not wants and (take.long or silence is None):
             # Nobody said when to stop (a stuck key, or something that is not the person), or there was no
             # detector, and then a click can come out as "you": the person looks before it goes.

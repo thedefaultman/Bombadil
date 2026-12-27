@@ -1314,6 +1314,8 @@ class AgentD:
 
     async def _handle(self, msg: dict, writer: asyncio.StreamWriter):
         t = msg.get("type")
+        if t == "stop" and self.talk.busy and self.talk.stopped(writer):
+            return   # Super+Escape while still holding Super+Space: only the words are thrown away, nothing was done
         if t in PRESSES and writer is not None and await self._persons(writer):
             self._acts += 1     # the person did something else: "undo" is no longer about a note
         if t == "prompt":
@@ -1453,8 +1455,6 @@ class AgentD:
                 # Asked for something while signed out: sign in, and the ask runs after.
                 self._background(self.start_signin())
         elif t in ("stop", "cancel"):
-            if t == "stop" and self.talk.busy and self.talk.stopped(writer):
-                return   # Super+Escape while still holding Super+Space: only the words are thrown away
             only = _turn_number(msg.get("turn"))
             if only is not None and any(i == only for i, _ in self.pending):
                 await self._unqueue(only)       # it had not started: there is nothing to stop

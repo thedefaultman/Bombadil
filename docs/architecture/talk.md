@@ -57,7 +57,9 @@ sequenceDiagram
    or 60 seconds. `pw-record` gets `SIGINT` so it writes out what it holds, and the whole take is read once more
    with the Silero voice activity detector, which is what keeps silence from being heard as "you".
 7. **Said.** The words are cleaned (no sound tags, no newlines, no leading `!`, at most 4000 characters) and matched
-   as typed words are (`agentd._match`). `TalkState.place` puts them in the field: into an empty one they are sent
+   as typed words are (`agentd._match`). When they are no launcher word as written, what speech commonly writes for
+   one is put right (`talk.meant`: `note …` to `note: …`, `codecs` to `codex`, `Male.` to `mail`, a terminal's number
+   in words), and that line is taken only if it is one. `TalkState.place` puts them in the field: into an empty one they are sent
    through the bar's own `prompt`; said onto something already there they are added to it and wait for Enter, so
    that the whole line is looked over and a word that waits never rides along with the next thing said. A bar's
    takes are answered in the order they were spoken, a take let go goes on to be written down while the next is
@@ -66,8 +68,8 @@ sequenceDiagram
 ### Words that wait for Enter
 
 `talk.needs_enter`, by the launcher's action: `restart`, `shut down`, `new recovery key`, `update`, closing
-terminals or a window, ending a coding session, `close the terminal`, and `forget` or `stop` with the name of
-something that runs on its own. The line says `Press Enter to restart.` A take that ran to the 60 seconds waits
+terminals or a window, ending a coding session, `close the terminal`, `remote stop` (it ends the session that is
+steered from the phone), and `forget` or `stop` with the name of something that runs on its own. The line says `Press Enter to restart.` A take that ran to the 60 seconds waits
 too, and with `[talk] send = false` everything does. If the person has taken the keyboard elsewhere meanwhile, it
 stays there and the line says to click the pill first. Under a full-screen window there is no field, so what would
 wait is not kept, and the line says to say it again.
@@ -76,8 +78,9 @@ wait is not kept, and the line says to say it again.
 
 Esc in the pill throws a take away at any point before its words are sent, including after the key was let go
 (`TalkState.cancel`, which also ignores late answers of that take). The pill then gives the keyboard back, unless
-words are in it or a card that the next Esc puts away is up (`shell.qml`): the desk's cards, the reading panel, the
-AI card or [the card of what can be typed](commands.md). Super+Esc (`bombadil stop`) throws away any
+words are in it or a card that the next Esc puts away is up (`shell.qml`): the Widgets or Noticed card, the reading
+panel, [the card of what can be typed](commands.md), and, when no turn is running, the AI card or any card above the
+pill. While a take is on, Tab stays in the field, so that Esc reaches the take. Super+Esc (`bombadil stop`) throws away any
 take; while Super+Space is still held, or while a bar with no field listens (`bare` on its `start`), it does only
 that, and does not stop the machine's turn. A bar that disconnects takes its takes with it.
 

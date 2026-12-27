@@ -48,7 +48,7 @@ Where a word hides a split, the brief's block says which pieces. At `7d17600` th
 
 ## Notes that are not briefs
 
-Ten files here are not briefs: they are not named `<name>-brief.md` and have no page of their own in `pages/`. Each has a status block.
+Eleven files here are not briefs: they are not named `<name>-brief.md` and have no page of their own in `pages/`. Each has a status block.
 
 | Note | Status | What it holds |
 |---|---|---|
