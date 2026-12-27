@@ -375,3 +375,63 @@ def test_what_goes_too_is_said_with_the_right_verb(machine, home, since, says):
     assert undo(lx, mine.number)[0] is False
     ok, text = undo(lx, mine.number)
     assert ok and says in text
+
+
+@pytest.mark.parametrize("lines, only", [
+    (["[ALPM] installed ffmpeg (7.1-1)"], True),
+    (["[ALPM] installed libass (0.17-1)", "[ALPM] installed ffmpeg (7.1-1)"], True),   # what it needs came with it
+    (["[ALPM] reinstalled ffmpeg (7.1-1)"], True),
+    (["[ALPM] upgraded ffmpeg (7.0-1 -> 7.1-1)"], True),                              # itself: asked for by name
+    (["[ALPM] removed ffmpeg-git (1-1)", "[ALPM] installed ffmpeg (7.1-1)"], True),    # swapped, nothing updated
+    (["[ALPM] upgraded openssl (3.4.0-1 -> 3.4.1-1)", "[ALPM] installed ffmpeg (7.1-1)"], False),
+    ([], False),                                             # it failed, or had nothing to do: no install is claimed
+    (["[ALPM] removed ffmpeg-git (1-1)"], False),
+])
+def test_pacman_only_added_when_its_log_shows_an_install_and_no_other_update(home, lines, only):
+    at = time.strftime("%Y-%m-%dT%H:%M:%S+0000", time.gmtime())
+    run = ["[PACMAN] Running 'pacman -Syu ffmpeg'", *lines]
+    (home / "pacman.log").write_text("".join(f"[{at}] {line}\n" for line in run))
+    assert changes.only_added(time.time() - 2, {"ffmpeg"}) is only
+    assert changes.only_added(time.time() + 60, {"ffmpeg"}) is False    # nothing since then: it cannot say
+
+
+def test_without_pacmans_log_nothing_is_said_of_what_it_did(home):
+    assert changes.only_added(0, {"ffmpeg"}) is False
+
+
+@pytest.mark.parametrize("change", [
+    lambda etc: (etc / "conf.d" / "new.conf").write_text("x"),
+    lambda etc: (etc / "conf.d" / "kept.conf").write_text("changed"),
+    lambda etc: (etc / "conf.d" / "kept.conf").unlink(),
+    lambda etc: (etc / "conf.d" / "kept.conf").rename(etc / "conf.d" / "kept.conf.off"),
+    lambda etc: (etc / "conf.d" / "kept.conf").chmod(0o600),
+    lambda etc: (etc / "wants" / "sshd.service").unlink(),                             # a service turned off
+    lambda etc: (etc / "conf.d").chmod(0o700),
+])
+def test_the_fingerprint_of_etc_sees_what_a_rollback_would_put_back(home, change):
+    etc = home / "etc"
+    (etc / "conf.d").mkdir(parents=True)
+    (etc / "wants").mkdir()
+    (etc / "conf.d" / "kept.conf").write_text("x")
+    (etc / "wants" / "sshd.service").symlink_to("/usr/lib/systemd/system/sshd.service")
+    before = changes.fingerprint()
+    assert changes.fingerprint() == before
+    (etc / "resolv.conf").write_text("nameserver 1.1.1.1")                              # rewritten by itself
+    assert changes.fingerprint() == before
+    change(etc)
+    assert changes.fingerprint() != before
+
+
+def test_a_folder_of_etc_that_cannot_be_listed_still_shows_what_came_into_it(home, monkeypatch):
+    etc = home / "etc"
+    (etc / "sudoers.d").mkdir(parents=True)
+    real = os.scandir
+
+    def closed(path):
+        if str(path).endswith("sudoers.d"):
+            raise PermissionError(path)
+        return real(path)
+    monkeypatch.setattr(changes.os, "scandir", closed)
+    before = changes.fingerprint()
+    os.utime(etc / "sudoers.d", ns=(1, 1))          # what adding a file there does to the folder's own time
+    assert changes.fingerprint() != before

@@ -53,6 +53,8 @@ class Step:
 
 # What the step of an agent's undo says once it has gone back (the rollback tool, or `bombadil undo`).
 UNDID_STEP = "Undid the last change"
+# What a workflow's agents did does not come through, so it counts as a change until the machine shows there was none.
+WORKFLOW_STEP = "Ran a workflow"
 
 
 PANEL_WORDS = {"browser": "the browser", "terminal": "the terminal", "files": "Files"}
@@ -1517,7 +1519,7 @@ def tool_step(name: str, a: dict | None, covered: bool = False, shell: Cwd | Non
         return Step(from_description(a.get("description", "")) or "Working on part of it")
     if name == "Workflow":
         # Its agents' own steps do not come through, so what it may have changed is counted as changed: Undo is there.
-        return Step("Starting a workflow", "Ran a workflow")
+        return Step("Starting a workflow", WORKFLOW_STEP)
     if name in ("BashOutput", "TaskOutput"):
         return Step("Checking on a background job")
     if name in ("KillShell", "KillBash", "TaskStop"):
@@ -2573,6 +2575,11 @@ class Narrator:
             if self.step is None and not self.said:
                 return {"text": "Thinking", "risk": None, "command": None, "source": "step"}
         return None
+
+    def installed_only(self) -> None:
+        """`pacman -Syu ffmpeg` brought nothing else up to date: the line says only what it did."""
+        self.done = list(dict.fromkeys(d.replace("Updated the system and installed ", "Installed ", 1)
+                                       if d.startswith("Updated the system and installed ") else d for d in self.done))
 
     def summary(self) -> str:
         """One sentence for what the turn changed: "Installed ffmpeg and made Passwords."."""

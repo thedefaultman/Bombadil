@@ -238,6 +238,12 @@ def test_an_install_that_updates_the_system_is_summed_up_as_both():
     assert line["text"] == "Updating the system and installing ffmpeg"
     n.on_event({"kind": "tool_result", "id": None, "output": ""})
     assert n.stopped_line() == "Stopped while updating the system and installing ffmpeg."
+    assert n.summary() == "Updated the system and installed ffmpeg."
+    n.installed_only()                                       # nothing else was brought up to date
+    assert n.summary() == "Installed ffmpeg."
+    n.done.append("Updated the system and installed ffmpeg")
+    n.installed_only()
+    assert n.summary() == "Installed ffmpeg."                # said once, not twice
 
 
 def test_the_agents_own_words_show_their_newest_line():

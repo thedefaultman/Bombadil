@@ -405,10 +405,10 @@ from datetime import datetime
 from pathlib import Path
 
 from . import commands as word_list
-from . import (agenda, autopilot, browser, cards, config, controls, conversation, dev, finder, greet, holding, homefix,
-               homeundo, hypr, launcher, models, narrate, notes, notifications, offers, outbox, paths, persona, procs,
-               providers, recovery_card, rest, routines, running, signin, snapshots, sysmap, talk, version, voice,
-               watch)
+from . import (agenda, autopilot, browser, cards, changes, config, controls, conversation, dev, finder, greet, holding,
+               homefix, homeundo, hypr, launcher, models, narrate, notes, notifications, offers, outbox, paths,
+               persona, procs, providers, recovery_card, rest, routines, running, signin, snapshots, sysmap, talk,
+               version, voice, watch)
 from . import updates
 from .autopilot import Autopilot
 from .awake import Awake, jobs_work, sessions_work
@@ -607,6 +607,8 @@ class _Stretch:
     open: set[int] = field(default_factory=set)          # the ids of those that have not ended
     changed: bool = False                                # one of them changed something
     updated: bool = False                                # ... or an update did, on the point this one goes on using
+    etc: dict | None = None                              # /etc as it was before them (changes.fingerprint)
+    pair: bool = False                                   # both restore points of /home were taken
     irreversible: bool = False                           # ... and something undo cannot take back
     skip: bool = True                                    # ... and, if not, each of them asked for it to be passed by
     undo_before: dict | None = None                      # the undo marker the first one cleared
@@ -6189,6 +6191,9 @@ class AgentD:
             if quiet_watch:
                 quiet_watch.cancel()
             stopped = self.stopping
+            if any(d.startswith("Updated the system and installed ") for d in narrator.done) \
+                    and await asyncio.to_thread(changes.only_added, started, narrator.touched.get("package", set())):
+                narrator.installed_only()
             summary = narrator.summary()
             ends = {}
             logged = None
@@ -6247,6 +6252,11 @@ class AgentD:
                                       "prompt": self._shown(self.current, prompt)})
             # Before the line says it is over: "undo" may come at once.
             await self._leave_stretch()
+            if narrator.done == [narrate.WORKFLOW_STEP] and result["ok"] is True and not stopped \
+                    and await asyncio.to_thread(self._nothing_changed, mine.stretch, started):
+                # It only looked (a health check): no Undo is offered for that.
+                narrator.done.clear()
+                line, summary = "" if line == summary else line, ""
             ends = {**ends, **await self._memory_over(n, shell, self._alone(self.current))}
             if snap is not None:
                 ends = {**ends, "point": snap.number}     # what its Undo goes back to
@@ -6334,6 +6344,8 @@ class AgentD:
                         if chain is not None:
                             chain.snapshot = stretch.snap   # one that waited for the AI, for those after it too
                 await self._home_before(n, shown, stretch)
+                if stretch.pre is not None:     # for a turn whose steps cannot be seen (_nothing_changed)
+                    stretch.etc = await asyncio.to_thread(changes.fingerprint)
                 self._stretch = stretch
             elif stretch.snap is not None:
                 await self.event("snapshot", number=stretch.snap.number)
@@ -6346,6 +6358,15 @@ class AgentD:
             if joined and stretch.snap is not None:
                 await asyncio.to_thread(snapshots.note_stretch, stretch.snap.number, list(stretch.members))
         return stretch, joined
+
+    def _nothing_changed(self, stretch: _Stretch | None, since: float) -> bool:
+        """Do the machine's own records show that nothing changed since `since`, in a turn that ran alone? False when
+        they cannot say. Blocking."""
+        if stretch is None or stretch.open or len(stretch.members) != 1 or not stretch.pair or stretch.etc is None \
+                or not updates.pacman_log().exists():
+            return False
+        return not (changes.packages(since - 1)          # (the log keeps whole seconds)
+                    or changes.fingerprint() != stretch.etc or self.files.changed(stretch.snap))
 
     @staticmethod
     def _done_by_all(mine: _Turn) -> _Stretch | None:
@@ -6412,6 +6433,7 @@ class AgentD:
             await asyncio.wait(set(stretch.stops), timeout=60)
         try:
             await asyncio.to_thread(self.files.after, pre.number, pre.description)
+            stretch.pair = True
         except (OSError, ValueError, subprocess.CalledProcessError) as e:
             said = (getattr(e, "stderr", "") or str(e)).strip()[-200:]
             await self.event("error", text="your files cannot be put back after this turn: snapper failed "

@@ -199,7 +199,7 @@ The words of the interface are part of its look. The rules are in the [design sy
 |---|---|---|
 | Full sentences in sentence case | `shell/shell.qml`, `src/bombadil/launcher.py` | `Ask anything`, `Opened Passwords.`, `Closed Passwords.` |
 | Present tense while working, past tense at the end | `src/bombadil/narrate.py` | `Installing ffmpeg`, then `Installed ffmpeg.` (what a plain `pacman -S` reads); `Building Passwords, 12 lines` |
-| Say what an install also does | `src/bombadil/narrate.py`, `src/bombadil/providers.py` | The system prompt tells the agent to install with `sudo pacman -Syu --noconfirm --needed <packages>`, and `_pkg_step` words that as `Updating the system and installing ffmpeg`, then `Updated the system and installed ffmpeg.` |
+| Say what an install also does | `src/bombadil/narrate.py`, `src/bombadil/providers.py` | The system prompt tells the agent to install with `sudo pacman -Syu --noconfirm --needed <packages>`, and `_pkg_step` words that as `Updating the system and installing ffmpeg`, then `Updated the system and installed ffmpeg.`, or `Installed ffmpeg.` when pacman's log shows that nothing else was updated |
 | A setting changed by a word says what it is set to | `src/bombadil/launcher.py`, `src/bombadil/agentd.py` | `Using Opus from the next message. Say "use sonnet" to go back.`, `Volume 55%.`, `Volume 55%, muted.` |
 | Name what changed and how to take it back | `src/bombadil/launcher.py`, `shell/StatusLine.qml` | `Undone. System files go back to before “…” when you restart.`, `can’t be undone` |
 | Say what is wrong and what to do | `src/bombadil/agentd.py`, `src/bombadil/launcher.py` | `No internet. Connect to a network to sign in to Claude.`, `Set a password first: type "set a password".` |

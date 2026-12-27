@@ -1624,6 +1624,104 @@ def _claude_files_script(home):
     )
 
 
+def _one_tool_script(name, given, then=""):
+    """A Claude turn that uses one tool, does `then` (Python) as that tool's work, and answers."""
+    return (
+        "import json, os, sys, time\n"
+        "sys.stdin.read()\n"
+        "def say(**m): print(json.dumps(m), flush=True)\n"
+        "say(type='assistant', message={'content': [\n"
+        f"    {{'type': 'tool_use', 'id': 't1', 'name': {name!r}, 'input': {given!r}}}]}})\n"
+        f"{then}\n"
+        "say(type='user', message={'content': [{'type': 'tool_result', 'tool_use_id': 't1', 'content': 'ok'}]})\n"
+        "say(type='result', result='Done.', session_id='s1')\n"
+    )
+
+
+def _pacman_wrote(log, *lines):
+    """Python for a scripted turn: pacman notes a run of its own, and `lines`, now."""
+    return (f"at = time.strftime('%Y-%m-%dT%H:%M:%S+0000', time.gmtime())\n"
+            f"with open({str(log)!r}, 'a') as f:\n"
+            f"    for line in [\"[PACMAN] Running 'pacman -Syu'\", *{list(lines)!r}]:\n"
+            "        f.write(f'[{at}] {line}\\n')")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("others, said", [
+    ([], "Installed ffmpeg."),
+    (["[ALPM] removed ffmpeg-git (1-1)"], "Installed ffmpeg."),
+    (["[ALPM] upgraded openssl (3.4.0-1 -> 3.4.1-1)"], "Updated the system and installed ffmpeg."),
+])
+async def test_an_install_says_the_system_was_updated_only_when_something_else_was(home, others, said):
+    script = _one_tool_script("Bash", {"command": "sudo pacman -Syu --noconfirm --needed ffmpeg"},
+                              _pacman_wrote(home / "pacman.log", *others, "[ALPM] installed ffmpeg (7.1-1)"))
+    d = agentd.AgentD(Scripted(script), agentd._NoSnapshots())
+    server, r, w = await _start(d)
+    await _ask(w, "install ffmpeg")
+    end = (await _events_until(r, lambda m: m.get("kind") == "turn_end"))[-1]
+    assert end["summary"] == said
+    w.close()
+    server.cancel()
+
+
+class QuietFiles(RecordingFiles):
+    """homeundo, which can also say whether a turn changed any file."""
+
+    def __init__(self, snaps_log, touched=False):
+        super().__init__(snaps_log)
+        self.touched = touched
+
+    def changed(self, root):
+        return self.touched
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("then, touched, undo", [
+    ("", False, False),                                                             # it only looked
+    ("", True, True),                                                               # a file of theirs changed
+    ("open({etc!r} + '/fstab', 'w').close()", False, True),                        # a setting changed
+    ("{installed}", False, True),                                                   # a package came
+    ("os.unlink({etc!r} + '/wants/sshd.service')", False, True),                    # a service was turned off
+])
+async def test_a_workflow_that_only_looked_offers_no_undo(home, then, touched, undo):
+    log = home / "pacman.log"
+    log.write_text("[2026-11-01T10:00:00+0000] [PACMAN] Running 'pacman -Syu'\n")
+    (home / "etc" / "wants").mkdir(parents=True)
+    (home / "etc" / "wants" / "sshd.service").symlink_to("/usr/lib/systemd/system/sshd.service")
+    then = then.format(etc=str(home / "etc"), installed=_pacman_wrote(log, "[ALPM] installed htop (3.4-1)"))
+    snaps = RecordingSnaps()
+    d = agentd.AgentD(Scripted(_one_tool_script("Workflow", {"script": "x"}, then)), snaps,
+                      files=QuietFiles(snaps.log, touched))
+    server, r, w = await _start(d)
+    await _ask(w, "check the health of this computer")
+    end = (await _events_until(r, lambda m: m.get("kind") == "turn_end"))[-1]
+    assert end["changed"] is undo and (end["summary"] == "Ran a workflow.") is undo
+    w.close()
+    server.cancel()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fails", ["before", "after"])
+async def test_a_workflow_keeps_its_undo_without_both_restore_points_of_home(home, monkeypatch, fails):
+    (home / "pacman.log").write_text("")
+
+    class HalfFiles(QuietFiles):
+        pass
+
+    def full(*a, **k):
+        raise subprocess.CalledProcessError(1, ["snapper"], stderr="no space left on device")
+    snaps = RecordingSnaps()
+    files = HalfFiles(snaps.log)
+    monkeypatch.setattr(files, fails, full)
+    d = agentd.AgentD(Scripted(_one_tool_script("Workflow", {"script": "x"})), snaps, files=files)
+    server, r, w = await _start(d)
+    await _ask(w, "check the health of this computer")
+    end = (await _events_until(r, lambda m: m.get("kind") == "turn_end"))[-1]
+    assert end["changed"] is True and end["summary"] == "Ran a workflow."
+    w.close()
+    server.cancel()
+
+
 class Noted:
     """brain_client.notify, recording what agentd told the brain (from its threads)."""
 

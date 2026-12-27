@@ -114,6 +114,12 @@ def test_what_runs_in_the_background_and_where_a_workflow_is_are_read():
         {"kind": "workflow", "text": "Look: read the logs (1 of 2 done)"}]
     progress[2]["state"] = "done"
     assert line(subtype="task_progress", workflow_progress=progress) == []
+    # A label that starts with its phase says it once.
+    for phase, label, said in (("Check", "check:safety", "Check: safety"), ("Check", "check", "Check"),
+                               ("Check", "checkup notes", "Check: checkup notes"),
+                               ("Cross-check", "cross-check:disk", "Cross-check: disk")):
+        one = [{"type": "workflow_agent", "label": label, "phaseTitle": phase, "state": "progress"}]
+        assert line(subtype="task_progress", workflow_progress=one) == [{"kind": "workflow", "text": said}]
     assert line(subtype="task_progress") == []
 
 
