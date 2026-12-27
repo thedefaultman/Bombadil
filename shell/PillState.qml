@@ -143,6 +143,14 @@ QtObject {
     property var kept: []
     property var offers: []          // the buttons under an update's closing line (agentd's turn_end)
     property var offerTurn: null
+    // The next steps offered under an answer (offer_actions; turn_end "asks"): {id, label}, of the turn `nextTurn`. They
+    // go with the answer's words (`nextLine`) and are only shown where those words are.
+    property var nextSteps: []
+    property var nextTurn: null
+    property string nextLine: ""
+    property double nextAt: 0        // when they appeared: a click meant for what was there before is not a press
+    readonly property var shownNext: nextSteps.length > 0 && (flash !== "" ? flash === nextLine
+                                     : (mode === "closing" || mode === "local") && line === nextLine) ? nextSteps : []
     // What the turn learned about the person, forgot, or holds until they press Keep (agentd's turn_end): {id, text,
     // from, done}. `done` is what a press made of one ("Forgotten", "Kept", "Put back").
     property var learned: []
@@ -366,7 +374,8 @@ QtObject {
             done = done.filter(d => d.turn !== ev.turn)
                        .concat([{ turn: ev.turn, prompt: prompt, words: said.line, source: said.source,
                                   // (More to the answer than the line holds, and the panel has all of it.)
-                                  onPanel: ev.more === true && ev.on_panel === true && !ev.stopped }]).slice(-3)
+                                  onPanel: ev.more === true && ev.on_panel === true && !ev.stopped,
+                                  next: _nextRows(ev.asks) }]).slice(-3)
         if (ev.turn === turn) _show(_pick())
         else { const next = _pick(); if (next && next.turn !== turn) _show(next) }
         if (risk !== "irreversible") {      // nothing covers the command of a step that cannot be undone
@@ -387,9 +396,12 @@ QtObject {
         if (risk !== "irreversible") {
             if (panel || mode === "working" || (mode === "closing" && sticky)) {
                 flash = d.words; flashAt = _now(); flashFor = 12000; _doneFlash = flash; _doneFlashTurn = t
+                // Its buttons come with its words, unless the line under them has its own.
+                if (d.next.length > 0 && (nextSteps.length === 0 || mode === "working")) _setNext(d.next, t, d.words)
             } else {
-                mode = "local"; line = d.words; source = d.source; sticky = false; undoMsg = null; risk = ""
+                mode = "local"; line = d.words; source = d.source; sticky = d.next.length > 0; undoMsg = null; risk = ""
                 command = ""; lineAt = _now(); fadeAfter = 30000
+                _setNext(d.next, t, d.words)
             }
         }
         if (panel && !_offline()) readWanted(t, false)
@@ -425,6 +437,15 @@ QtObject {
                 && typeof f.id === "string" && typeof f.text === "string").slice(0, most || 20)
     }
 
+    function _nextRows(list) {
+        return (list && typeof list === "object" ? Array.from(list) : []).filter(a => a && typeof a === "object"
+                && typeof a.id === "string" && typeof a.label === "string" && a.label !== "").slice(0, 3)
+    }
+
+    function _setNext(list, of, words) {
+        nextSteps = list; nextTurn = of; nextLine = words; nextAt = _now()
+    }
+
     function _keptRows(list) {
         return (list && typeof list === "object" ? Array.from(list) : []).filter(k => k && typeof k === "object"
                 && typeof k.name === "string" && typeof k.title === "string")
@@ -439,7 +460,7 @@ QtObject {
         // The last of what waited for a press is answered: the line has nothing left to wait for.
         // (Only the closing line: a later receipt's own Undo stays where it is.)
         if (mode === "closing" && sticky && held.length > 0 && held.every(f => f.done) && !(changed && (!stopped || together))
-                && offers.length === 0) {
+                && offers.length === 0 && nextSteps.length === 0) {
             sticky = false
             if (!lineRead) lineAt = _now()   // (a line that had its time does not come back over a meeting's Join)
         }
@@ -818,7 +839,7 @@ QtObject {
             optimistic = false
             mode = "working"; busy = true
             changed = false; irreversible = false; stopped = false; together = false; sticky = false; undoMsg = null
-            offers = []; more = false; opened = false; onPanel = false
+            offers = []; nextSteps = []; more = false; opened = false; onPanel = false
             if (!beside) { kept = []; learned = []; forgot = []; held = [] }
             tasks = (beside ? tasks.filter(t => t.turn !== ev.turn) : [])
                     .concat([_record(ev.turn, ev.prompt || "", since, "On it")])
@@ -888,10 +909,11 @@ QtObject {
             offers = (ev.offers && typeof ev.offers === "object" ? Array.from(ev.offers) : []).filter(o => o && typeof o === "object"
                         && typeof o.id === "string" && typeof o.label === "string").slice(0, 2)
             offerTurn = ev.turn
+            _setNext(_nextRows(ev.asks), ev.turn, said.line)
             learned = learned.concat(_facts(ev.learned)); forgot = forgot.concat(_facts(ev.forgot, 500))
             held = held.concat(_facts(ev.held))
             // (what waits for Keep needs a press, as the update's buttons do)
-            sticky = (changed && (!stopped || together)) || offers.length > 0 || held.length > 0
+            sticky = (changed && (!stopped || together)) || offers.length > 0 || nextSteps.length > 0 || held.length > 0
             more = ev.more === true && !stopped
             onPanel = ev.on_panel === true
             opened = false
@@ -1337,12 +1359,19 @@ QtObject {
         const on = flash !== "" && flash === _doneFlash ? _doneFlashTurn : tasks.length > 1 ? _aimed() : null
         const msg = on === null ? { type: "prompt", text: t } : { type: "prompt", text: t, on: on }
         outgoing(Object.assign(msg, extra && exact(t) === "" && !t.startsWith("!") ? extra : {}))
+        nextSteps = []
+        _sent(t)
+        return true
+    }
+
+    // What the line does once an ask is on its way: typed, or a button's words.
+    function _sent(t) {
         if (resting && !t.startsWith("!")) {
             // The AI rests: the ask waits as a chip and the line says so (a launcher word does not wait:
             // its own answer is the line). Never "On it".
             if (exact(t) === "") { found = null; _foundOwed = false }   // an earlier ask's matches are not this one's
             if (exact(t) === "" && setupLine) { if (mode === "working") _restOwed = true; else _showRest() }
-            return true
+            return
         }
         if (!ready && !t.startsWith("!")) {
             // No AI to answer yet: the prompt waits in the queue, the setup line stays (or
@@ -1351,7 +1380,7 @@ QtObject {
                 sticky = false
                 if (setupLine) _showSetup()
             }
-            return true
+            return
         }
         if (!busy && mode !== "working") {
             // Something true on screen at once; agentd confirms with turn_start (or a local answer).
@@ -1362,7 +1391,6 @@ QtObject {
         } else if (mode === "closing" || mode === "local" || mode === "welcome") {
             mode = "idle"
         }
-        return true
     }
 
     // The socket dropped: agentd restarted or died. Its status says what runs when it is back.
@@ -1370,6 +1398,7 @@ QtObject {
         connected = false
         tasks = []; done = []   // what runs is said again when agentd is back, and its turn numbers may start over
         notices = []   // agentd's own stack died with it; the new one sends what is live
+        nextSteps = []   // ... and with it what its buttons would send
         _acted = ({})
         wheel = _noWheel; _goingOn = ""   // the same: its chips reach nobody, and it is sent again if it still holds
         busy = false
@@ -1524,7 +1553,7 @@ QtObject {
         // A receipt with its own Undo puts back only what it made; the machine's undo is for turns.
         if (mode === "local" && undoMsg !== null) { outgoing(undoMsg); undoMsg = null }
         else outgoing({ type: "local", action: "undo" })
-        sticky = false; kept = []; offers = []     // (undo takes those back too)
+        sticky = false; kept = []; offers = []; nextSteps = []     // (undo takes those back too)
         learned = []; forgot = []; held = []
     }
 
@@ -1539,6 +1568,17 @@ QtObject {
         if (_offline()) return
         outgoing({ type: "offer", turn: offerTurn, id: id })
         sticky = false; offers = []
+    }
+
+    // A next step under an answer: its words are the person's next ask, and the line says so at once.
+    function pressNext(id) {
+        const a = nextSteps.find(x => x.id === id)
+        if (!a || _offline() || _now() - nextAt < slip) return
+        outgoing({ type: "offer", turn: nextTurn, id: id })
+        done = done.map(d => d.turn === nextTurn ? Object.assign({}, d, { next: [] }) : d)   // one press each
+        nextSteps = []; flash = ""; sticky = false
+        _dropHoldingUntil = 0
+        _sent(a.label)
     }
 
     // The "?" on the pill, and the word "commands": the card of everything that can be typed. Typing puts it away.
@@ -1600,6 +1640,7 @@ QtObject {
         if (mode === "closing" || mode === "local" || mode === "resting") {
             sticky = false
             undoMsg = null
+            nextSteps = []
             if (line === setupLine) _restOwed = false     // it has just been said
             if (!ready && !resting && setupLine) _showSetup()
             else if (!_sayOwed()) { mode = "idle"; line = "" }

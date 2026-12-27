@@ -1442,6 +1442,8 @@ def tool_step(name: str, a: dict | None, covered: bool = False, shell: Cwd | Non
     if name.startswith("mcp__"):
         _, server, tool = (name.split("__", 2) + ["", ""])[:3]
         if server == "bombadil-os":
+            if tool == "offer_actions":
+                return None      # its buttons come with the closing line
             return _os_tool(tool, a) or Step("Working on it")
         return Step(f"Using {server.replace('-', ' ')}" if server else "Working on it")
     if name == "Bash":
@@ -1509,6 +1511,9 @@ def tool_step(name: str, a: dict | None, covered: bool = False, shell: Cwd | Non
         return None
     if name in ("Task", "Agent"):
         return Step(from_description(a.get("description", "")) or "Working on part of it")
+    if name == "Workflow":
+        # Its agents' own steps do not come through, so what it may have changed is counted as changed: Undo is there.
+        return Step("Starting a workflow", "Ran a workflow")
     if name in ("BashOutput", "TaskOutput"):
         return Step("Checking on a background job")
     if name in ("KillShell", "KillBash", "TaskStop"):
@@ -1972,6 +1977,9 @@ def tool_reads(name: str, a: dict | None) -> list[Read]:
         return [r] if r else []
     if name == "WebSearch":
         return [Read(_quote(a["query"], 50), "search", True)] if a.get("query") else []
+    if name == "Workflow":
+        # What its agents read does not come through either, so it counts as read from outside.
+        return [Read("what a workflow found", "web", True)]
     if name == "Bash":
         return command_reads(str(a.get("command", "")))
     if name in ("mcp__bombadil-os__mail_read", "mcp__bombadil-os__mail_search"):
