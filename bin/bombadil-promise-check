@@ -7,9 +7,10 @@ one, and agentd says that this turn has kept no promise, no watcher and no routi
 the agent is told once and goes on: it keeps it, or it says plainly that it will not. The hook's event comes as JSON
 on stdin; {"decision": "block", "reason": ...} on stdout is how both Claude Code and Codex are told to go on.
 
-It never asks twice in one turn (stop_hook_active), and when anything is not as expected (no agentd, no message, not
-the machine's own agent) it says nothing and the turn ends. Standard library only, and nothing from Bombadil: it runs at
-the end of every turn.
+It says nothing while something the agent started still works (background_tasks: a helper, a workflow, a command), for
+then the CLI wakes the agent when that reports back. It never asks twice in one turn (stop_hook_active), and when
+anything is not as expected (no agentd, no message, not the machine's own agent) it says nothing and the turn ends.
+Standard library only, and nothing from Bombadil: it runs at the end of every turn.
 """
 import json
 import os
@@ -61,7 +62,7 @@ def main():
     if os.environ.get("BOMBADIL_OS") != "1" or not turn.isdigit():
         return
     event = json.loads(sys.stdin.buffer.read())
-    if event.get("stop_hook_active"):
+    if event.get("stop_hook_active") or event.get("background_tasks"):
         return
     text = event.get("last_assistant_message")
     if isinstance(text, str) and promises(text) and not followed(int(turn)):

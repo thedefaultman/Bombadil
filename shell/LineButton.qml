@@ -9,10 +9,11 @@ Rectangle {
     property string label: ""
     property bool primary: false
     property bool quiet: false
+    property bool wraps: false       // a next step's words, shown whole on as many lines as they take
     signal clicked()
 
     implicitWidth: text.implicitWidth + (quiet ? 12 : 20)
-    implicitHeight: quiet ? 22 : 24
+    implicitHeight: Math.max(quiet ? 22 : 24, wraps ? text.implicitHeight + 8 : 0)
     radius: Kit.Theme.radiusLineButton
     color: quiet ? "transparent"
          : primary ? (tap.pressed ? Kit.Theme.accentPressed : hover.hovered ? Kit.Theme.accentHover : Kit.Theme.accent)
@@ -25,6 +26,12 @@ Rectangle {
         id: text
         font.family: Kit.Theme.fontFamily
         anchors.centerIn: parent
+        // (A button narrower than its words cuts them: its words may be the model's, and are never markup.)
+        width: Math.min(implicitWidth, Math.max(0, button.width - (button.quiet ? 12 : 20)))
+        elide: Text.ElideRight
+        wrapMode: button.wraps ? Text.Wrap : Text.NoWrap
+        maximumLineCount: button.wraps ? 4 : 1
+        textFormat: Text.PlainText
         text: button.label
         color: button.primary ? Kit.Theme.accentFg : button.quiet ? (hover.hovered ? Kit.Theme.fg : Kit.Theme.muted) : Kit.Theme.fg
         font.pixelSize: Kit.Theme.captionSize

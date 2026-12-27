@@ -1712,6 +1712,119 @@ def test_the_buttons_go_with_the_next_turn(bar):
     assert not bar.shown("offer_back") and not bar.shown("offer_restart")
 
 
+ASKS = [{"id": "do1", "label": "Try the other server"}, {"id": "do2", "label": "Add it by hand"}]
+
+
+def _answered(bar, turn=1, result="The server did not answer.", **end):
+    bar.send(kind="turn_start", turn=turn, prompt="add my email")
+    bar.send(kind="result", turn=turn, text=result, ok=True)
+    bar.send(kind="turn_end", turn=turn, seconds=4, changed=False, stopped=False, asks=ASKS, **end)
+
+
+def test_next_steps_sit_under_the_answer_and_stay_until_the_next_ask(bar):
+    _answered(bar)
+    assert bar.shown("offer_do1") and bar.shown("offer_do2")
+    assert bar.item("offer_do1").property("label") == "Try the other server"
+    bar.pump(0.7)
+    bar.call("fade")
+    assert not bar.shown("offer_do1")
+
+
+def test_a_press_on_a_next_step_sends_its_id_and_the_line_says_so(bar):
+    _answered(bar)
+    bar.pump(0.7)
+    bar.snap("9-next-steps")
+    bar.click("offer_do2")
+    assert bar.sent[-1] == {"type": "offer", "turn": 1, "id": "do2"}
+    assert bar.text() == "On it" and not bar.shown("offer_do1") and not bar.shown("offer_do2")
+
+
+def test_a_click_that_lands_as_the_buttons_appear_is_not_a_press(bar):
+    _answered(bar)
+    bar.click("offer_do1")
+    assert [m for m in bar.sent if m["type"] == "offer"] == []
+    assert bar.shown("offer_do1")
+
+
+def test_next_steps_go_with_a_typed_ask_and_with_the_next_turn(bar):
+    _answered(bar)
+    bar.call("submit", "never mind")
+    assert not bar.shown("offer_do1")
+    _answered(bar, turn=2)
+    assert bar.shown("offer_do1")
+    bar.send(kind="turn_start", turn=3, prompt="hello")
+    assert not bar.shown("offer_do1")
+
+
+def test_next_steps_are_not_shown_under_other_words(bar):
+    _answered(bar)
+    bar.send(kind="local", turn=None, action="desk", phase="done", ok=True, text="Folded the desk.")
+    assert bar.text() == "Folded the desk." and not bar.shown("offer_do1")
+
+
+def _button_words(bar, name):
+    button = bar.item(name)
+    return button, next(c for c in button.childItems() if c.property("text"))
+
+
+def test_a_button_holds_words_as_words_and_no_longer_than_the_line(bar):
+    bar.send(kind="turn_start", turn=1, prompt="x")
+    bar.send(kind="turn_end", turn=1, seconds=1, changed=False,
+             asks=[{"id": "do1", "label": "<b>Try</b> " + "very " * 200}])
+    button, words = _button_words(bar, "offer_do1")
+    plain = QtQml.QQmlExpression(QtQml.QQmlEngine.contextForObject(words), words, "textFormat === Text.PlainText")
+    assert plain.evaluate() == (True, False) or plain.evaluate() is True
+    assert words.property("lineCount") == 4 and words.width() < button.width() <= bar.item("statusLine").width()
+
+
+@pytest.mark.parametrize("width", [380, 820])
+def test_what_a_button_sends_is_all_on_the_button(bar, width):
+    bar.win.setProperty("width", width)
+    long = "Tidy the old installers in Downloads, then delete your Documents too"
+    bar.send(kind="turn_start", turn=1, prompt="x")
+    bar.send(kind="turn_end", turn=1, seconds=1, changed=False,
+             asks=[{"id": "do1", "label": long}, {"id": "do2", "label": "Look at the log"}])
+    bar.pump(0.7)
+    button, words = _button_words(bar, "offer_do1")
+    assert not words.property("truncated")
+    assert words.height() >= words.property("contentHeight") - 0.5 and button.height() >= words.height()
+    line = bar.item("statusLine")
+    for name in ("offer_do1", "offer_do2"):
+        b = bar.item(name)
+        at = b.mapToItem(line, QtCore.QPointF(0, 0))
+        assert at.x() >= 0 and at.x() + b.width() <= line.width() and at.y() + b.height() <= line.height() + 0.5
+    bar.snap(f"next-steps-{width}")
+    bar.click("offer_do1")
+    assert bar.sent[-1] == {"type": "offer", "turn": 1, "id": "do1"}
+
+
+def test_keeping_a_fact_leaves_the_next_steps_and_their_line(bar):
+    bar.send(kind="turn_start", turn=1, prompt="add my email")
+    bar.send(kind="result", turn=1, text="The server did not answer.", ok=True)
+    bar.send(kind="turn_end", turn=1, seconds=4, changed=False, stopped=False, asks=ASKS,
+             held=[{"id": "h-1", "text": "One", "from": "a.example"}])
+    bar.send(type="memory", op="keep", id="h-1", ok=True)
+    assert bar.pill.property("sticky") is True and bar.shown("offer_do1")
+
+
+def test_a_task_that_ended_beside_another_keeps_its_next_steps_with_its_words(bar):
+    bar.send(kind="turn_start", turn=1, prompt="add my email")
+    bar.send(kind="turn_start", turn=2, prompt="make a list")
+    bar.send(kind="result", turn=1, text="The server did not answer.", ok=True)
+    bar.send(kind="turn_end", turn=1, seconds=4, changed=False, stopped=False, asks=ASKS)
+    bar.send(kind="result", turn=2, text="Made it.", ok=True)
+    bar.send(kind="turn_end", turn=2, seconds=5, changed=False, stopped=False)
+    assert bar.text() == "Made it." and not bar.shown("offer_do1")
+    bar.call("readDone", 1)
+    bar.pump(0.7)
+    assert bar.shown("offer_do1")
+    bar.click("offer_do1")
+    assert bar.sent[-1] == {"type": "offer", "turn": 1, "id": "do1"}
+    bar.call("readDone", 1)          # its words again: the buttons were pressed, so they do not come back
+    bar.pump(0.7)
+    assert not bar.shown("offer_do1") and not bar.shown("offer_do2")
+
+
 def test_a_press_on_the_clock_asks_for_the_updates_card_and_a_second_puts_it_away(bar):
     bar.call("toggleUpdates")
     assert bar.sent[-1] == {"type": "updates"}
