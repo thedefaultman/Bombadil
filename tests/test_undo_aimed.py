@@ -148,6 +148,42 @@ def test_packages_and_settings_changed_since_are_named_before_they_are_lost(mach
     assert ok and points.rolled == [1] and "go back too." in text
 
 
+def test_a_fix_of_bombadils_own_put_in_since_is_named_before_it_is_lost(machine, home, monkeypatch):
+    points, lx = machine
+    monkeypatch.setenv("BOMBADIL_ROOT", str(home / "root"))
+    turn(points, 1, "install htop")
+
+    def fix(name, title, status, made):
+        folder = home / "root/var/lib/bombadil/fixes" / name
+        folder.mkdir(parents=True)
+        (folder / "meta.json").write_text(json.dumps(
+            {"id": name, "title": title, "status": status,
+             "made": datetime.fromtimestamp(made).astimezone().strftime("%Y-%m-%dT%H:%M:%S%z")}))
+
+    fix("older", "An older fix", "kept", time.time() - 900)       # in before the point: going back keeps it
+    fix("gone", "Taken out again", "reverted", time.time() + 30)
+    fix("mail", "Mail signs in again", "kept", time.time() + 30)
+    ok, text = undo(lx)
+    assert not ok and points.rolled == []
+    assert "also takes back Bombadil's own fix “Mail signs in again”. Say undo again" in text
+    assert "older" not in text and "Taken out" not in text
+    ok, text = undo(lx)
+    assert ok and points.rolled == [1] and "goes back too." in text
+
+
+def test_going_back_to_a_point_no_turn_made_names_a_fix_put_in_since(machine, home, monkeypatch):
+    points, lx = machine
+    monkeypatch.setenv("BOMBADIL_ROOT", str(home / "root"))
+    point = points.create("turn: by hand")             # `bombadil snapshot`: no turn, so no end is noted
+    folder = home / "root/var/lib/bombadil/fixes/mail"
+    folder.mkdir(parents=True)
+    made = datetime.fromtimestamp(time.time() + 30).astimezone().strftime("%Y-%m-%dT%H:%M:%S%z")
+    (folder / "meta.json").write_text(json.dumps({"id": "mail", "title": "t" * 80, "status": "kept", "made": made}))
+    ok, text = lx.go_back(point.number)
+    assert not ok and points.rolled == []
+    assert f"Bombadil's own fix “{'t' * 59}…”" in text
+
+
 def test_what_changed_before_the_turn_was_over_is_the_turns(machine, home):
     points, lx = machine
     before = time.time() - 60

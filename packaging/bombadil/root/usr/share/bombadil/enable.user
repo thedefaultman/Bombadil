@@ -3,4 +3,5 @@
 # bombadil-probe: agentd starts it.
 bombadil-brain.service
 bombadil-browserd.service
+bombadil-fixes-watch.service
 bombadil-mail.service

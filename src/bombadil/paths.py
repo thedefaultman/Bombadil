@@ -37,6 +37,11 @@ def state_dir() -> Path:
     return _env_path("BOMBADIL_STATE", Path(base) / "bombadil")
 
 
+def mail_tried_file() -> Path:
+    """Domains of mail accounts that could not be set up, one to a line. A fix is not sent with one in it."""
+    return state_dir() / "mail-tried-domains"
+
+
 def persona_file() -> Path:
     return config_dir() / "persona.toml"
 

@@ -49,7 +49,7 @@ from collections import deque
 from datetime import datetime
 from pathlib import Path
 
-from .. import paths
+from .. import faults, paths
 from . import accounts as accts
 from . import bridge, drafts, protocol, text
 from .protocol import (
@@ -164,6 +164,22 @@ def _chosen(value) -> str | None:
     if isinstance(value, str) and value.strip().lower() in accts.PROVIDERS:
         return value.strip().lower()
     raise _bad("Mail knows these: google, microsoft, icloud, and imap for any other server.")
+
+
+def _note_tried(email: str) -> None:
+    """Keep the domain of an address that could not be set up, on this computer only: there is no account row to say it
+    is theirs, and a fix that is sent must not carry it."""
+    domain = email.rpartition("@")[2].lower()
+    path = paths.mail_tried_file()
+    try:
+        try:
+            have = path.read_text(encoding="utf-8").split()
+        except OSError:
+            have = []
+        if domain not in have:
+            paths.replace_text(path, "\n".join([*have, domain][-50:]) + "\n")
+    except OSError as e:
+        log(f"keeping a domain that failed: {type(e).__name__}: {e}")
 
 
 def _wire(msg: dict) -> bytes:
@@ -1067,7 +1083,11 @@ class Service:
             if known is not None and (known["state"] == "ok" or chosen is None and known["state"] in USABLE
                                       and known["provider"] != "imap"):
                 return self._account_out(known, self._unread(known))   # it works, or is on its way
-            provider = await self._pick(known, email.email, chosen)
+            try:
+                provider = await self._pick(known, email.email, chosen)
+            except Refusal:
+                await asyncio.to_thread(_note_tried, email.email)
+                raise
             if known is not None and known["state"] == "syncing" and known["provider"] == provider.key:
                 return self._account_out(known, self._unread(known))   # still fetching from the right server
             row = await self._set_up(known, email.email, provider)
@@ -1088,7 +1108,11 @@ class Service:
             a = await self.job(lambda: self.store.account(a["id"]))
             if a is None:
                 raise Refusal(NO_ACCOUNT, "There is no mail account like that.")
-            provider = await self._pick(a, a["email"], chosen)
+            try:
+                provider = await self._pick(a, a["email"], chosen)
+            except Refusal:
+                await asyncio.to_thread(_note_tried, a["email"])
+                raise
             row = await self._set_up(a, a["email"], provider)
             if row is None:
                 raise Refusal(NO_ACCOUNT, "There is no mail account like that.")
@@ -1185,9 +1209,16 @@ class Service:
                 self._poke.set()
         except Exception as e:  # the account is ours either way; the engine is the supervisor's
             log(f"seeding {row['email']}: {type(e).__name__}: {e}")
+            await self._report_fault(e)
             raise Refusal(ENGINE_ERROR, "The account was added, but Thunderbird could not be set up for it yet.") from e
         finally:
             self._reseeding.discard(row["id"])
+
+    async def _report_fault(self, e: Exception) -> None:
+        """Thunderbird could not be given an account. That is Bombadil's own fault, not a wrong password or a mistyped
+        address, so the line offers to fix it (faults.py takes addresses out of what is kept)."""
+        await asyncio.to_thread(faults.report, "mail", "Thunderbird could not be set up for a mail account.",
+                                f"{type(e).__name__}: {e}")
 
     async def _op_remove_account(self, req, conn):
         self._yours(conn, "Removing an account")
@@ -2233,6 +2264,10 @@ class Service:
         self._next_heal = 0.0
         if self._poke is not None:
             self._poke.set()
+        # ... and the one place that offers to fix it: the agent can set the account up again, or say what is in the
+        # way (faults.py takes addresses out of what is kept).
+        self._spawn(asyncio.to_thread(faults.report, "mail", "A mail account stopped working.",
+                                      note or "no reason given"))
 
     async def _heal(self) -> None:
         """An account on a generic guess whose server does not exist can never work. It is looked up again and,
@@ -2331,6 +2366,7 @@ class Service:
                 except Exception as e:  # noqa: BLE001 - one address Thunderbird cannot be given stops no other
                     log(f"seeding {a['email']}: {type(e).__name__}: {e}")
                     note = f"Thunderbird could not be set up for {a['email']}."
+                    await self._report_fault(e)
                     await self.job(lambda a=a, note=note: self.store.update_account(a["id"], state="error",
                                                                                     note=note))
                     self._stuck(a, note)

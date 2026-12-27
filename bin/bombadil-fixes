@@ -1,0 +1,992 @@
+#!/usr/bin/env python3
+"""bombadil-fixes: the part of a local fix that runs as root, and the watch over it.
+
+`bombadil fix` (src/bombadil/fixes.py) makes and checks a fix; this program is the one that puts it into the
+installed tree, keeps it through updates and takes it out again. It uses the standard library and imports nothing of
+Bombadil's, and a local fix may not change it: a fix that breaks Bombadil cannot break the program that takes the
+fix out. docs/architecture/self-fix.md says how the pieces fit.
+
+  sudo bombadil-fixes install STAGING [--expect HASH]   put a staged fix into /usr/share/bombadil and record it
+  sudo bombadil-fixes revert ID [--why W]               take a kept fix out, with the later ones built on it
+  sudo bombadil-fixes reapply                           after an upgrade of bombadil (the pacman hook runs this)
+  sudo bombadil-fixes proven ID...                      (the guard and the watch) these fixes came up and stayed up
+  bombadil-fixes guard ID                               (as the person) restart what changed and watch it
+  bombadil-fixes watch                                  (as the person, when the daemon starts) watch the unproven
+  bombadil-fixes restart ID...                          (as the person) restart what fixes taken out had changed
+  bombadil-fixes list [--json]                          what is kept, and what became of the others
+
+Records live in /var/lib/bombadil/fixes/<id>/ (meta.json, base/ and new/ copies of every file, fix.patch). They are
+part of the root restore points, so an undo of the system takes back the files and the record together.
+BOMBADIL_ROOT is a prefix for every path this touches, so a test can run it on a made-up system.
+"""
+
+import argparse
+import ast
+import contextlib
+import difflib
+import fcntl
+import hashlib
+import json
+import os
+import re
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+ID = re.compile(r"[a-z0-9][a-z0-9-]{0,59}")
+ROOTS = ("bin", "src", "shell", "share")     # the parts of the tree a local fix may change
+
+# What a local fix never changes: the fixer itself, the ways back (restore points, undo, a start that failed,
+# updates), what runs as root or holds the keys (and the data that says where the keys are sent), and what takes effect
+# the moment it is written and leaves no way back if it is broken (the keys, the lock screen). These change in the
+# project, where they are reviewed.
+NEVER = (
+    "bin/bombadil-fixes", "bin/bombadil-boot", "bin/bombadil-recovery-key", "bin/bombadil-home-files",
+    "bin/bombadil-update", "bin/bombadil-updates-check", "bin/bombadil-brain-watch", "bin/bombadil-connect",
+    "bin/bombadil-lid-grace",
+    "src/bombadil/fixes.py", "src/bombadil/snapshots.py", "src/bombadil/recovery.py", "src/bombadil/recovery_key.py",
+    "src/bombadil/recovery_card.py", "src/bombadil/homeundo.py", "src/bombadil/homefiles.py", "src/bombadil/updates/",
+    "src/bombadil/changes.py",
+    "src/bombadil/outbox.py", "src/bombadil/procs.py", "src/bombadil/installplan.py", "src/bombadil/hardware.py",
+    "src/bombadil/connect/", "src/bombadil/browserd/leaving.py", "share/bombadil/", "share/connect/", "share/hypr/",
+    "share/lock/",
+)
+# The programs that run as root or as the key owner: every file they import is never changed here either.
+ROOT_ENTRIES = (
+    "bin/bombadil-boot", "bin/bombadil-home-files", "bin/bombadil-recovery-key", "bin/bombadil-update",
+    "bin/bombadil-updates-check", "bin/bombadil-brain-watch", "bin/bombadil-connect", "bin/bombadil-fixes",
+    "bin/bombadil-lid-grace",
+)
+# What shows the person something to press, checks that the press was theirs, or sends. A change here is put in only
+# on the person's own press (`bombadil fix apply` offers it), because it is the guard on everything else.
+PRESS = (
+    "shell/", "share/qml/", "share/apps/", "share/mail/", "bin/agentd", "bin/bombadil", "src/bombadil/agentd.py",
+    "src/bombadil/proposals.py", "src/bombadil/mcp_server.py", "src/bombadil/fix_lines.py",
+    "src/bombadil/notices.py", "src/bombadil/pager.py", "src/bombadil/launcher.py", "src/bombadil/cards.py",
+    "src/bombadil/cardtools.py", "src/bombadil/appkit/", "src/bombadil/browserd/", "src/bombadil/mail/service.py",
+    "src/bombadil/mail/tools.py", "src/bombadil/mail/watch.py", "src/bombadil/mail/drafts.py",
+    "src/bombadil/mail/store.py", "src/bombadil/mail/engine.py", "src/bombadil/mail/bridge.py",
+    "src/bombadil/mail/protocol.py", "src/bombadil/loop/service.py", "src/bombadil/loop/report.py",
+    "src/bombadil/agenda.py", "src/bombadil/autopilot.py", "src/bombadil/holding.py",
+    "src/bombadil/away.py", "src/bombadil/finder.py",
+    "src/bombadil/notifications.py", "src/bombadil/running.py", "src/bombadil/today.py",
+    "src/bombadil/loop/offers.py", "src/bombadil/offers.py", "src/bombadil/commands.py", "bin/bombadil-shell",
+    # What starts a process of the agent's: the scope it gets is how a press is told from the agent's.
+    "src/bombadil/jobs.py", "src/bombadil/dev.py", "src/bombadil/standing.py", "src/bombadil/remote.py",
+    # What makes the person's words out of their voice, and what does what they press on the settings card.
+    "src/bombadil/talk.py", "src/bombadil/controls.py",
+)
+# The long-running programs, and the script each one starts from: a unit restarts when a changed file is one that its
+# script imports. The system ones restart with sudo.
+UNITS = (
+    ("bombadil-agentd.service", "user", "bin/agentd"),
+    ("bombadil-mail.service", "user", "bin/bombadil-mail"),
+    ("bombadil-brain.service", "user", "bin/bombadil-brain"),
+    ("bombadil-browserd.service", "user", "bin/bombadil-browserd"),
+    ("bombadil-probe.service", "user", "bin/bombadil-probe"),
+)
+BAR = "bombadil-shell.service"
+AGENTD = "bombadil-agentd.service"
+MAIL = "bombadil-mail.service"
+# Data a service reads when it starts, by the folder it sits in.
+DATA_UNITS = {"share/mail/": ("bombadil-mail.service",), "share/voice/": (AGENTD,), "share/tips/": (AGENTD,)}
+BAR_DIRS = ("shell/", "share/qml/")
+
+IDLE_WAIT = 1800.0      # how long the guard waits for the turns to end before it gives up on restarting the daemon
+WATCH = 180.0           # how long it watches what it restarted
+BAR_GRACE = 45.0        # how long the bar has to say hello after a restart
+LOGIN_WAIT = 180.0      # how long the watch at sign-in waits for the daemon
+STEP = 5.0
+
+
+class Refused(Exception):
+    pass
+
+
+# -- where things are --
+
+def _root() -> Path:
+    return Path(os.environ.get("BOMBADIL_ROOT") or "/")
+
+
+def tree() -> Path:
+    return _root() / "usr/share/bombadil"
+
+
+def records() -> Path:
+    return _root() / "var/lib/bombadil/fixes"
+
+
+def version() -> str:
+    try:
+        return (tree() / "VERSION").read_text(encoding="utf-8").strip().splitlines()[0]
+    except (OSError, IndexError):
+        return ""
+
+
+def sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+# -- what may change, and how --
+
+def _under(path: str, names: tuple[str, ...]) -> bool:
+    return any(path == n or (n.endswith("/") and path.startswith(n)) for n in names)
+
+
+_ROOT_FILES: dict[tuple, set[str]] = {}
+
+
+def root_files() -> set[str]:
+    """Every file that a program running as root, or as the key owner, imports."""
+    key = (str(tree()), version())
+    if key not in _ROOT_FILES:
+        _ROOT_FILES[key] = set().union(*(closure(e) for e in ROOT_ENTRIES if (tree() / e).is_file()), set())
+    return _ROOT_FILES[key]
+
+
+def tier(path: str) -> str:
+    """"never" (only through the project), "press" (put in on the person's press) or "free"."""
+    if _under(path, NEVER) or path in root_files():
+        return "never"
+    return "press" if _under(path, PRESS) else "free"
+
+
+def check_path(path: str) -> str:
+    """A path inside the tree that a local fix may change, or Refused."""
+    parts = path.split("/")
+    if not path or path.startswith("/") or any(p in ("", ".", "..") for p in parts) or "\x00" in path:
+        raise Refused(f"{path!r} is not a path inside Bombadil's tree")
+    if parts[0] not in ROOTS:
+        raise Refused(f"{path}: a local fix changes only {', '.join(ROOTS)}; the rest goes to the project")
+    if tier(path) == "never":
+        raise Refused(f"{path}: this part is only changed through the project, so a mistake there cannot take away "
+                      "the way back or change what runs as root")
+    return path
+
+
+def installed_file(path: str) -> Path:
+    """The file in the tree for `path`, which has to be a plain file that is really inside the tree."""
+    target = tree() / check_path(path)
+    if target.is_symlink() or not target.is_file():
+        raise Refused(f"{path}: not a file of the installed Bombadil (a fix that adds a file arrives with an update)")
+    if not target.resolve().is_relative_to(tree().resolve()):
+        raise Refused(f"{path}: leads outside Bombadil's tree")
+    return target
+
+
+def packaged_files() -> set[str] | None:
+    """The files the package owns, relative to the tree; None where pacman cannot say."""
+    if os.environ.get("BOMBADIL_ROOT") or not shutil.which("pacman"):
+        return None
+    try:
+        out = subprocess.run(["pacman", "-Qlq", "bombadil"], capture_output=True, text=True, timeout=60, check=True)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    prefix = str(tree()) + "/"
+    return {line[len(prefix):] for line in out.stdout.splitlines() if line.startswith(prefix)}
+
+
+def write(path: Path, data: bytes, mode: int) -> None:
+    """A whole file or none, with the mode it had; a stale compiled copy of a module goes with it."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+    _forget_compiled(path)
+
+
+def remove(path: Path) -> None:
+    path.unlink(missing_ok=True)
+    _forget_compiled(path)
+
+
+def _forget_compiled(path: Path) -> None:
+    if path.suffix == ".py":
+        for old in (path.parent / "__pycache__").glob(f"{path.stem}.*.pyc"):
+            old.unlink(missing_ok=True)
+
+
+# -- the checks on what is written --
+
+def parses(path: str, data: bytes) -> str | None:
+    """Why this file does not parse, or None. What cannot be judged passes."""
+    first = data.split(b"\n", 1)[0]
+    try:
+        if path.endswith(".py") or (first.startswith(b"#!") and b"python" in first):
+            compile(data, path, "exec", dont_inherit=True)
+        elif path.endswith(".json"):
+            json.loads(data)
+        elif first.startswith(b"#!") and (b"bash" in first or first.endswith(b"/sh") or b"/sh " in first):
+            shell = "bash" if b"bash" in first else "sh"
+            r = subprocess.run([shell, "-n"], input=data, capture_output=True, timeout=30, check=False)
+            if r.returncode:
+                return f"{path}: {r.stderr.decode(errors='replace').strip()[:200]}"
+    except (SyntaxError, ValueError) as e:
+        return f"{path}: {type(e).__name__}: {e}"
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return None
+
+
+# -- what has to restart --
+
+def _module_file(name: str, root: Path | None = None) -> str | None:
+    base = "src/" + name.replace(".", "/")
+    for path in (f"{base}.py", f"{base}/__init__.py"):
+        if ((root or tree()) / path).is_file():
+            return path
+    return None
+
+
+def _imports(path: str, root: Path | None = None) -> set[str]:
+    """The Bombadil modules `path` names in any import, at the top or inside a function."""
+    try:
+        node = ast.parse(((root or tree()) / path).read_bytes())
+    except (OSError, SyntaxError, ValueError):
+        return set()
+    package = path.removeprefix("src/").removesuffix(".py").replace("/", ".") if path.startswith("src/") else ""
+    package = package.removesuffix(".__init__") if path.endswith("__init__.py") else package.rpartition(".")[0]
+    found: set[str] = set()
+    for n in ast.walk(node):
+        if isinstance(n, ast.Import):
+            found.update(a.name for a in n.names)
+        elif isinstance(n, ast.ImportFrom):
+            base = n.module or ""
+            if n.level:
+                up = package.split(".")[: len(package.split(".")) - n.level + 1]
+                base = ".".join(up + ([base] if base else []))
+            found.add(base)
+            found.update(f"{base}.{a.name}" for a in n.names)
+    return {m for m in found if m == "bombadil" or m.startswith("bombadil.")}
+
+
+def closure(entry: str, root: Path | None = None) -> set[str]:
+    """Every file of the tree (or of another copy of it, `root`) that running `entry` may import."""
+    seen: set[str] = set()
+    todo = [entry]
+    while todo:
+        path = todo.pop()
+        if path in seen:
+            continue
+        seen.add(path)
+        for name in _imports(path, root):
+            parts = name.split(".")
+            for i in range(1, len(parts) + 1):
+                if (file := _module_file(".".join(parts[:i]), root)) and file not in seen:
+                    todo.append(file)
+    return seen
+
+
+def units_for(paths: list[str]) -> list[tuple[str, str]]:
+    """(unit, "user" | "system") for what has to restart so that these files are the ones running."""
+    changed = set(paths)
+    out: dict[str, str] = {}
+    for unit, kind, entry in UNITS:
+        if changed & closure(entry):
+            out[unit] = kind
+    for prefix, units in DATA_UNITS.items():
+        if any(p.startswith(prefix) for p in changed):
+            out.update({u: k for u, k, _ in UNITS if u in units})
+    if any(p.startswith(BAR_DIRS) or p == "bin/bombadil-shell" for p in changed):
+        out[BAR] = "user"
+    return sorted(out.items())
+
+
+# -- the records --
+
+def load(fix_id: str) -> dict:
+    if not ID.fullmatch(fix_id):
+        raise Refused(f"{fix_id!r} is not the name of a fix")
+    try:
+        return json.loads((records() / fix_id / "meta.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise Refused(f"no record of a fix named {fix_id}") from e
+
+
+def save(meta: dict) -> None:
+    write(records() / meta["id"] / "meta.json", (json.dumps(meta, indent=1) + "\n").encode(), 0o644)
+
+
+def every() -> list[dict]:
+    """All records, in the order they were put in."""
+    found = []
+    for folder in sorted(records().glob("*")):
+        try:
+            meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(meta, dict) and ID.fullmatch(str(meta.get("id", ""))):
+            found.append(meta)
+    return sorted(found, key=lambda m: (m.get("seq", 0), m["id"]))
+
+
+def saved(fix_id: str, side: str, path: str) -> bytes:
+    return (records() / fix_id / side / path).read_bytes()
+
+
+def mark_unproven() -> None:
+    """The file that makes the watch at sign-in run: there while a kept fix has not yet come up and stayed up."""
+    marker = records() / "unproven"
+    if any(m.get("status") == "kept" and m.get("unproven") for m in every()):
+        write(marker, b"", 0o644)
+    else:
+        marker.unlink(missing_ok=True)
+
+
+@contextlib.contextmanager
+def locked():
+    """One of install, revert, reapply and proven at a time, and none of them cut off by a Stop in the middle."""
+    records().mkdir(parents=True, exist_ok=True)
+    with open(records() / ".lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        old = {s: signal.signal(s, signal.SIG_IGN) for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
+        try:
+            yield
+        finally:
+            for s, handler in old.items():
+                signal.signal(s, handler)
+
+
+def _runs_pacman() -> bool:
+    for folder in Path("/proc").glob("[0-9]*"):
+        try:
+            if (folder / "comm").read_text(encoding="utf-8").strip() == "pacman":
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def pacman_is_busy() -> bool:
+    """An update or an install is running. A lock that a power cut left behind, with no pacman under it, is not one, and
+    must not stop a broken fix from being taken out."""
+    if not (_root() / "var/lib/pacman/db.lck").exists():
+        return False
+    return bool(os.environ.get("BOMBADIL_ROOT")) or _runs_pacman()
+
+
+class Half(OSError):
+    """A write failed and the ones already made could not be put back, so the fix's record has to stay."""
+
+
+def _write_all(writes: list[tuple[str, bytes | None, bytes, int]]) -> None:
+    """Make every write of (path, new or None to delete, what is there now, mode), or leave the tree as it was."""
+    done: list[tuple[str, bytes, int]] = []
+    try:
+        for path, new, old, mode in writes:
+            if new is None:
+                remove(tree() / path)
+            else:
+                write(tree() / path, new, mode)
+            done.append((path, old, mode))
+    except OSError as failed:
+        try:
+            for path, old, mode in done:
+                write(tree() / path, old, mode)
+        except OSError:
+            raise Half(f"{failed}; putting the files back failed as well") from failed
+        raise
+
+
+def patch_of(files: list[tuple[str, bytes, bytes | None]]) -> str:
+    """A unified diff of (path, before, after), after None for a deleted file."""
+    out = []
+    for path, before, after in files:
+        a = before.decode("utf-8", "replace").splitlines(keepends=True)
+        b = (after or b"").decode("utf-8", "replace").splitlines(keepends=True)
+        out.extend(difflib.unified_diff(a, b, f"a/{path}", "/dev/null" if after is None else f"b/{path}"))
+    return "".join(line if line.endswith("\n") else line + "\n" for line in out)
+
+
+# -- install --
+
+def staged_hash(manifest: dict, read) -> str:
+    """One number for a staged fix: what it says and every byte it would put in. `read(side, path)` gives a file."""
+    parts = [json.dumps(manifest, sort_keys=True).encode()]
+    for entry in manifest.get("files") or []:
+        parts.append(read("base", entry["path"]))
+        if entry.get("op") != "delete":
+            parts.append(read("new", entry["path"]))
+    return sha(b"".join(len(p).to_bytes(8, "big") + p for p in parts))
+
+
+def install(staging: Path, expect: str | None = None) -> dict:
+    """Put a staged fix in. `staging` holds manifest.json ({"id", "title", "untested", "files": [{"path", "op"}]})
+    and base/ and new/ copies of each file; base is what the fix was made against, which has to be what is installed.
+    With `expect` (the person pressed for one exact change) what is staged must hash to it."""
+    manifest = json.loads((staging / "manifest.json").read_text(encoding="utf-8"))
+    cache: dict[tuple[str, str], bytes] = {}
+
+    def read(side: str, path: str) -> bytes:
+        if (side, path) not in cache:
+            cache[side, path] = (staging / side / check_path(path)).read_bytes()
+        return cache[side, path]
+
+    if expect is not None and staged_hash(manifest, read) != expect:
+        raise Refused("what is staged is not what was shown; nothing was put in")
+    fix_id = str(manifest.get("id", ""))
+    if not ID.fullmatch(fix_id):
+        raise Refused(f"{fix_id!r} is not a name for a fix")
+    with locked():
+        if pacman_is_busy():
+            raise Refused("an update or an install is running; put the fix in when it is done")
+        if (records() / fix_id / "meta.json").exists() and load(fix_id).get("status") == "kept":
+            raise Refused(f"a fix named {fix_id} is already kept")
+        owned = packaged_files()
+        changes: list[tuple[str, bytes, bytes | None, int]] = []
+        for entry in manifest.get("files") or []:
+            path, op = str(entry.get("path", "")), entry.get("op")
+            target = installed_file(path)
+            if owned is not None and path not in owned:
+                raise Refused(f"{path}: not a file of the bombadil package")
+            if op not in ("modify", "delete"):
+                raise Refused(f"{path}: a local fix can change or delete a file, not {op!r}")
+            base = read("base", path)
+            if target.read_bytes() != base:
+                raise Refused(f"{path}: the installed file changed since the fix was made; start the fix again")
+            new = None if op == "delete" else read("new", path)
+            if new is not None and (bad := parses(path, new)):
+                raise Refused(bad)
+            changes.append((path, base, new, target.stat().st_mode & 0o777))
+        if not changes:
+            raise Refused("the fix changes no installed file")
+        folder = records() / fix_id
+        shutil.rmtree(folder, ignore_errors=True)
+        for path, base, new, mode in changes:
+            write(folder / "base" / path, base, mode)
+            if new is not None:
+                write(folder / "new" / path, new, mode)
+        write(folder / "fix.patch", patch_of([(p, b, n) for p, b, n, _ in changes]).encode(), 0o644)
+        names = [c[0] for c in changes]
+        meta = {"id": fix_id, "title": " ".join(str(manifest.get("title", "")).split())[:200],
+                "made": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "put": time.time(), "version": version(),
+                "status": "kept",
+                "untested": bool(manifest.get("untested")), "unproven": True,
+                "seq": max([m.get("seq", 0) for m in every()], default=0) + 1,
+                "units": units_for(names),
+                "files": [{"path": p, "op": "delete" if n is None else "modify", "mode": mode, "base": sha(b),
+                           "new": None if n is None else sha(n)} for p, b, n, mode in changes]}
+        # Recorded before the tree changes: a cut-off install is one that revert, or the watch at sign-in, undoes.
+        save(meta)
+        mark_unproven()
+        try:
+            _write_all([(path, new, base, mode) for path, base, new, mode in changes])
+        except Half:
+            raise
+        except OSError:
+            shutil.rmtree(folder, ignore_errors=True)
+            mark_unproven()
+            raise
+    return meta
+
+
+# -- take one out --
+
+def builds_on(later: dict, earlier: dict, root: Path | None = None) -> bool:
+    """Was `later` made on top of `earlier`? It touches one of the same files, or imports one of them (as `later` is in
+    the tree, or in the copy of it at `root`)."""
+    mine = {f["path"] for f in later["files"]}
+    theirs = {f["path"] for f in earlier["files"]}
+    return bool(mine & theirs) or any(closure(p, root) & theirs for p in mine if p.startswith(("src/", "bin/")))
+
+
+def chain_of(meta: dict) -> list[dict]:
+    """`meta` and the kept fixes that are built on it, oldest first."""
+    chain = [meta]
+    for other in every():
+        if (other.get("status") == "kept" and other.get("seq", 0) > meta.get("seq", 0)
+                and any(builds_on(other, c) for c in chain)):
+            chain.append(other)
+    return chain
+
+
+def revert(fix_id: str, why: str = "") -> list[str]:
+    """Take a kept fix out, and before it the later fixes built on it. All of it, or nothing."""
+    with locked():
+        if pacman_is_busy():
+            raise Refused("an update or an install is running; try again when it is done")
+        meta = load(fix_id)
+        if meta.get("status") != "kept":
+            raise Refused(f"{fix_id} is not in: it is {meta.get('status')}")
+        chain = chain_of(meta)
+        planned: dict[str, bytes] = {}          # what each file will be, taking out the newest fix first
+        modes: dict[str, int] = {}
+        for fix in reversed(chain):
+            for f in fix["files"]:
+                path = check_path(f["path"])
+                target = tree() / path
+                current = planned[path] if path in planned else (target.read_bytes() if target.is_file() else None)
+                base = saved(fix["id"], "base", path)
+                ours = None if f["op"] == "delete" else saved(fix["id"], "new", path)
+                if current != ours and current != base:       # (base: already out, or never written)
+                    raise Refused(f"{path} was changed after {fix['id']}; nothing was taken out")
+                planned[path], modes[path] = base, f["mode"]
+        for path, data in planned.items():
+            write(tree() / path, data, modes[path])
+        for fix in chain:
+            fix.update(status="reverted", unproven=False, ended=time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                       why=why if fix["id"] == fix_id else f"it was built on {fix_id}")
+            save(fix)
+        mark_unproven()
+    return [f["id"] for f in chain]
+
+
+# -- after an upgrade --
+
+def reapply_one(meta: dict, later: dict[str, set[str]] | None = None) -> str:
+    """Put one kept fix back into the files the new package brought. It goes back only onto files that are exactly the
+    ones it was made from: a change in one of them, however small, sets it aside rather than guess how the two fit.
+    `later` is what the fixes made after this one put into each file: an update that has one of those has this one."""
+    todo = []
+    for f in meta["files"]:
+        path = check_path(f["path"])
+        target = tree() / path
+        current = target.read_bytes() if target.is_file() else None
+        if current is None and f["op"] == "delete":
+            continue
+        if current is not None and f["op"] == "modify" and sha(current) == f["new"]:
+            continue
+        if current is None or sha(current) != f["base"]:
+            if current is not None and sha(current) in (later or {}).get(path, ()):
+                continue
+            return _aside(meta, f"the update changed {path}")
+        todo.append(f)
+    with_update = dict(meta.get("with_update") or {})      # files an earlier update brought with the fix's change
+    if todo:
+        for path, had in with_update.items():
+            now = _hash_of(tree() / path)
+            if now != had and now not in (later or {}).get(path, ()):
+                return _aside(meta, f"the update changed {path}")
+    if not todo:
+        if meta.get("version") == version():
+            return "kept"          # nothing was upgraded
+        meta.update(status="upstream", unproven=False, why=f"in Bombadil since {version()}",
+                    ended=time.strftime("%Y-%m-%dT%H:%M:%S%z"))
+        save(meta)
+        return "upstream"
+    _write_all([(f["path"], None if f["op"] == "delete" else saved(meta["id"], "new", f["path"]),
+                 (tree() / f["path"]).read_bytes(), f["mode"]) for f in todo])
+    if meta.get("version") != version():
+        # The others came with the update: they are not this fix's to take out any more, but what is put back here
+        # stands on them, so a later change to one still sets the fix aside.
+        brought = {f["path"] for f in meta["files"]} - {f["path"] for f in todo}
+        meta["files"] = todo
+        meta["with_update"] = {path: _hash_of(tree() / path) for path in {*with_update, *brought}}      # as they are now
+    meta.update(version=version(), unproven=True, put=time.time(),
+                units=units_for([f["path"] for f in meta["files"]]))
+    save(meta)
+    return "kept"
+
+
+def _hash_of(path: Path) -> str | None:
+    return sha(path.read_bytes()) if path.is_file() else None
+
+
+def _aside(meta: dict, why: str) -> str:
+    meta.update(status="aside", unproven=False, why=why, ended=time.strftime("%Y-%m-%dT%H:%M:%S%z"))
+    save(meta)
+    return "aside"
+
+
+def _put_by(fixes_: list[dict]) -> dict[str, set[str]]:
+    """What these fixes put into each file, as hashes. A record that cannot be read says nothing."""
+    out: dict[str, set[str]] = {}
+    for meta in fixes_:
+        for f in meta.get("files") or []:
+            if isinstance(f, dict) and isinstance(f.get("new"), str):
+                out.setdefault(str(f.get("path")), set()).add(f["new"])
+    return out
+
+
+def reapply() -> list[tuple[str, str]]:
+    """Every kept fix, oldest first. One built on a fix that was set aside is set aside with it; one that fails for a
+    reason of its own is set aside and the others go on."""
+    done, aside = [], []
+    with locked():
+        kept = [m for m in every() if m.get("status") == "kept"]
+        for at, meta in enumerate(kept):
+            try:
+                broken = next((a["id"] for a in aside if builds_on(meta, a)), None)
+                status = (_aside(meta, f"it was built on {broken}") if broken
+                          else reapply_one(meta, _put_by(kept[at + 1:])))
+            except Half as e:
+                print(f"bombadil: your fix {meta['id']} is half in; `bombadil fix undo {meta['id']}` takes it out ({e})")
+                status = "kept"
+                meta.update(unproven=True)
+                save(meta)
+            except Exception as e:  # noqa: BLE001 - an upgrade never fails because of a local fix
+                status = _aside(meta, f"{type(e).__name__}: {e}")
+            if status == "aside":
+                aside.append(meta)
+            done.append((meta["id"], status))
+            words = {"kept": "put back", "upstream": "now part of Bombadil", "aside": "set aside"}[status]
+            print(f"bombadil: your fix {meta['id']} is {words}" + (f" ({meta['why']})" if status != "kept" else ""))
+        mark_unproven()
+    return done
+
+
+def proven(ids: list[str]) -> None:
+    with locked():
+        for fix_id in ids:
+            meta = load(fix_id)
+            if meta.get("unproven"):
+                meta["unproven"] = False
+                save(meta)
+        mark_unproven()
+
+
+# -- the watch (as the person) --
+
+def _state_dir() -> Path:
+    base = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local/state")
+    return Path(os.environ.get("BOMBADIL_STATE") or Path(base) / "bombadil")
+
+
+def _socket_path() -> str:
+    runtime = os.environ.get("BOMBADIL_RUNTIME") or os.path.join(
+        os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"), "bombadil")
+    return os.environ.get("BOMBADIL_SOCKET") or os.path.join(runtime, "agentd.sock")
+
+
+def ask(msg: dict, want: str | None, timeout: float = 5.0) -> dict | None:
+    """One message to agentd and, with `want`, the first reply of that type. None when nothing answers."""
+    try:
+        with socket.socket(socket.AF_UNIX) as s:
+            s.settimeout(timeout)
+            s.connect(_socket_path())
+            s.sendall((json.dumps(msg) + "\n").encode())
+            if want is None:
+                return {}
+            deadline, buffer = time.monotonic() + timeout, b""
+            while time.monotonic() < deadline:
+                if not (chunk := s.recv(65536)):
+                    return None
+                *lines, buffer = (buffer + chunk).split(b"\n")
+                for line in lines:
+                    try:
+                        reply = json.loads(line)
+                    except ValueError:
+                        continue
+                    if isinstance(reply, dict) and reply.get("type") == want:
+                        return reply
+    except OSError:
+        return None
+    return None
+
+
+def systemctl(kind: str, *args: str) -> subprocess.CompletedProcess:
+    argv = ["systemctl", "--user", *args] if kind == "user" else ["systemctl", *args]
+    if kind == "system" and args[0] not in ("is-active", "show"):
+        argv = ["sudo", "-n", *argv]
+    return subprocess.run(argv, capture_output=True, text=True, timeout=90, check=False)
+
+
+def state_of(unit: str, kind: str) -> str:
+    return systemctl(kind, "is-active", unit).stdout.strip()
+
+
+def restarts(unit: str, kind: str) -> int:
+    out = systemctl(kind, "show", "-p", "NRestarts", "--value", unit).stdout.strip()
+    return int(out) if out.isdigit() else 0
+
+
+def active_since(unit: str, kind: str) -> int | None:
+    """When the unit last started, in seconds since 1970; None when systemd cannot say."""
+    out = systemctl(kind, "show", "--timestamp=unix", "-p", "ActiveEnterTimestamp", "--value", unit).stdout.strip()
+    return int(out[1:]) if out.startswith("@") and out[1:].isdigit() else None
+
+
+def _runs_it(meta: dict) -> bool:
+    """Has everything that runs this fix started since it was put in? A watch at a restart of the daemon alone would
+    otherwise prove a fix that no process has loaded yet."""
+    put = meta.get("put")
+    if not isinstance(put, (int, float)):
+        return True
+    for unit, kind in meta.get("units") or []:
+        started = active_since(unit, kind) if state_of(unit, kind) != "inactive" else None
+        if started is not None and started < int(put):
+            return False
+    return True
+
+
+def bar_connected_since(since: float) -> bool:
+    try:
+        bar = json.loads((_state_dir() / "loop/bar.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    at = bar.get("connected_at") if isinstance(bar, dict) else None
+    return isinstance(at, (int, float)) and at >= since
+
+
+@contextlib.contextmanager
+def watching():
+    """One of the guard and the watch at a time, as the person: both restart things and take fixes out."""
+    path = _state_dir() / "fix-watch.lock"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w", encoding="utf-8") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def event(fix_id: str, what: str, why: str = "") -> None:
+    """A line for agentd to tell the person, kept until it has: agentd may be the thing that restarted."""
+    path = _state_dir() / "fix-events.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    row = {"t": time.time(), "id": fix_id, "what": what, "why": why}
+    with path.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(row) + "\n")
+    ask({"type": "fix", "op": "events"}, None)
+
+
+def _mail_socket() -> str:
+    return os.environ.get("BOMBADIL_MAIL_SOCKET") or str(Path(_socket_path()).with_name("mail.sock"))
+
+
+def signing_in() -> bool:
+    """Is a mail account waiting for the person to sign in? The window they do it in goes with the Mail service."""
+    try:
+        with socket.socket(socket.AF_UNIX) as s:
+            s.settimeout(5.0)
+            s.connect(_mail_socket())
+            s.sendall(b'{"id": 1, "op": "accounts"}\n')
+            with s.makefile("rb") as replies:
+                reply = json.loads(replies.readline())
+        return any(a.get("state") == "signin" for a in (reply.get("result") or {}).get("accounts") or [])
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def wait_until_idle(limit: float, sleep=time.sleep, clock=time.monotonic, also=None) -> bool:
+    """Until no turn runs or waits (and `also()` says nothing else is in the way), so that a restart cuts nothing of
+    the person's; False when the wait ran out. A daemon that does not answer for a minute is not waited for: it may be
+    what the fix broke."""
+    deadline, silent = clock() + limit, None
+    while clock() < deadline:
+        status = ask({"type": "status"}, "status")
+        if status is None:
+            silent = silent if silent is not None else clock()
+            if clock() - silent > 60:
+                return True
+        else:
+            silent = None
+            if not status.get("busy") and not status.get("queued") and not (also and also()):
+                return True
+        sleep(2.0)
+    return False
+
+
+def healthy(units: list, since: float, started: dict, sleep=time.sleep, clock=time.monotonic,
+            watch: float | None = None) -> str | None:
+    """Watch what restarted. None when it stays up; else what failed."""
+    watch = WATCH if watch is None else watch
+    begun = clock()
+    first = True
+    while True:
+        sleep(STEP if first else STEP * 3)
+        first = False
+        for unit, kind in units:
+            if state_of(unit, kind) != "active":
+                return f"{unit} did not stay up"
+            if restarts(unit, kind) > started.get(unit, 0):
+                return f"{unit} keeps restarting"
+        names = [u for u, _ in units]
+        if AGENTD in names and ask({"type": "ping"}, "pong") is None:
+            return "Bombadil's daemon did not answer"
+        if BAR in names and clock() - begun >= min(BAR_GRACE, watch) and not bar_connected_since(since):
+            return "the bar did not come back"
+        if clock() - begun >= watch:
+            return None
+
+
+def _to_restart(units: list) -> list:
+    """Only what was running is restarted: a service that was off stays off. One that failed is restarted, as a fix
+    for a crash must be. The daemon and the bar are the machine itself."""
+    return [(u, k) for u, k in units if u in (AGENTD, BAR) or state_of(u, k) != "inactive"]
+
+
+def _restart(units: list, sleep=time.sleep) -> tuple[float, dict]:
+    since = time.time()
+    for unit, kind in units:
+        systemctl(kind, "restart", unit)
+    sleep(1.0)
+    return since, {u: restarts(u, k) for u, k in units}
+
+
+def _sudo_self(*args: str) -> subprocess.CompletedProcess:
+    argv = [sys.executable, "-I", str(Path(__file__).resolve()), *args]
+    if not os.environ.get("BOMBADIL_ROOT"):
+        argv = ["sudo", "-n", *argv]
+    return subprocess.run(argv, capture_output=True, text=True, timeout=120, check=False)
+
+
+def _taken_out(fix_id: str, units: list, why: str) -> str:
+    r = _sudo_self("revert", fix_id, "--why", why)
+    out = json.loads(r.stdout or "[]") if not r.returncode else []      # this fix, and those built on it
+    gone = [u for g in out for u in load(g).get("units") or []]
+    for unit, kind in sorted({tuple(u) for u in [*units, *_to_restart(gone)]}):
+        systemctl(kind, "restart", unit)
+    if r.returncode:
+        event(fix_id, "stuck", f"{why}; taking the fix out failed: {r.stderr.strip()[:200]}")
+        return "stuck"
+    event(fix_id, "put-back", why)
+    for other in out:
+        if other != fix_id:
+            event(other, "put-back", f"it was built on {fix_id}")
+    return "put-back"
+
+
+def _free(also=None) -> bool:
+    """Nothing of the person's that a restart would cut, as far as can be told right now. A daemon that does not answer
+    counts as free: it may be what the fix broke."""
+    status = ask({"type": "status"}, "status")
+    return status is None or not (status.get("busy") or status.get("queued") or (also and also()))
+
+
+def guard(fix_id: str, sleep=time.sleep, clock=time.monotonic) -> str:
+    """Restart what the fix changed, watch it, and take the fix out again when it does not come up."""
+    meta = load(fix_id)
+    also = signing_in if any(u == MAIL for u, _ in meta.get("units") or []) else None
+    deadline = clock() + IDLE_WAIT
+    while True:
+        idle = wait_until_idle(max(0.0, deadline - clock()), sleep=sleep, clock=clock, also=also)
+        with watching():
+            # Another guard, or the watch, may have held the lock for minutes, and a turn may have begun meanwhile.
+            if idle and not _free(also):
+                if clock() < deadline:
+                    continue
+                idle = False
+            if load(fix_id).get("status") != "kept":
+                return "gone"
+            units = _to_restart(meta.get("units") or [])
+            if not idle and any(u in (AGENTD, MAIL) for u, _ in units):
+                # Restarting would lose what was asked, or close a sign-in: the watch at the next start proves it.
+                event(fix_id, "waiting")
+                return "waiting"
+            since, started = _restart(units, sleep=sleep)
+            failed = healthy(units, since, started, sleep=sleep, clock=clock) if units else None
+            if failed is None:
+                _sudo_self("proven", fix_id)
+                event(fix_id, "in")
+                return "in"
+            return _taken_out(fix_id, units, failed)
+
+
+def _came_up(changed: list, since: float, sleep, clock) -> tuple[list, str | None]:
+    """Did the machine come up with what is in it? (what was watched, None or what failed). The daemon is waited for
+    first: at a sign-in nothing has been started yet, and the sign-in starts it and the bar."""
+    deadline = clock() + LOGIN_WAIT
+    while ask({"type": "ping"}, "pong") is None and clock() <= deadline:
+        sleep(3.0)
+    answered = ask({"type": "ping"}, "pong") is not None
+    units = _to_restart(changed)          # asked only now: before the sign-in every one of them is off
+    if not answered:
+        return units, "Bombadil's daemon did not answer"
+    if not units:
+        return units, None
+    started = {u: restarts(u, k) for u, k in units}
+    return units, healthy(units, since, started, sleep=sleep, clock=clock, watch=90.0)
+
+
+def watch(sleep=time.sleep, clock=time.monotonic) -> str:
+    """At each start of the daemon while a fix is not yet proven (a sign-in is one): the machine has to come up with
+    it, or it goes out again, before a second failed start would make the computer take back the update itself. Newest
+    first and one at a time, so a sound fix made before a broken one stays in."""
+    since = time.time() - 120          # taken now: a wait behind a guard does not make the bar's hello look old
+    with watching():
+        unproven = [m for m in every() if m.get("status") == "kept" and m.get("unproven")]
+        if not unproven:
+            return "nothing"
+        changed = sorted({tuple(u) for m in unproven for u in m.get("units") or []})
+        units, failed = _came_up(changed, since, sleep, clock)
+        outcome = "in"
+        for meta in sorted(unproven, key=lambda m: m.get("seq", 0), reverse=True):
+            if failed is None:
+                break
+            if load(meta["id"]).get("status") != "kept":
+                continue          # it came out with one it was built on
+            since = time.time()
+            if _taken_out(meta["id"], units, failed) == "stuck":
+                outcome = "stuck"
+                continue
+            outcome = "stuck" if outcome == "stuck" else "put-back"
+            sleep(1.0)
+            units, failed = _came_up(changed, since, sleep, clock)
+        if failed is None:
+            left = [m for m in unproven if load(m["id"]).get("status") == "kept"]
+            if running := [m["id"] for m in left if _runs_it(load(m["id"]))]:
+                _sudo_self("proven", *running)
+        return outcome
+
+
+def restart(ids: list[str], sleep=time.sleep) -> str:
+    """Restart what fixes that were taken out had changed, once no turn runs."""
+    changed = sorted({tuple(u) for fix_id in ids for u in load(fix_id).get("units") or []})
+    idle = wait_until_idle(IDLE_WAIT, sleep=sleep)
+    units = _to_restart(changed)
+    if not idle and any(u == AGENTD for u, _ in units):
+        return "waiting"
+    _restart(units, sleep=sleep)
+    return "restarted"
+
+
+# -- the command --
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="bombadil-fixes", description=__doc__.split("\n")[0])
+    sub = parser.add_subparsers(dest="command", required=True)
+    i = sub.add_parser("install")
+    i.add_argument("staging", type=Path)
+    i.add_argument("--expect")
+    r = sub.add_parser("revert")
+    r.add_argument("id")
+    r.add_argument("--why", default="")
+    sub.add_parser("reapply")
+    sub.add_parser("proven").add_argument("ids", nargs="+")
+    sub.add_parser("guard").add_argument("id")
+    sub.add_parser("watch")
+    sub.add_parser("restart").add_argument("ids", nargs="+")
+    sub.add_parser("list").add_argument("--json", action="store_true")
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "install":
+            print(json.dumps(install(args.staging, args.expect)))
+        elif args.command == "revert":
+            print(json.dumps(revert(args.id, args.why)))
+        elif args.command == "reapply":
+            reapply()
+        elif args.command == "proven":
+            proven(args.ids)
+        elif args.command == "guard":
+            print(guard(args.id))
+        elif args.command == "watch":
+            print(watch())
+        elif args.command == "restart":
+            print(restart(args.ids))
+        elif args.json:
+            print(json.dumps(every()))
+        else:
+            for m in every():
+                print(f"{m['id']}  {m.get('status')}  {m.get('title', '')}")
+    except Refused as e:
+        print(f"bombadil-fixes: {e}", file=sys.stderr)
+        return 2
+    except (OSError, ValueError) as e:
+        print(f"bombadil-fixes: {type(e).__name__}: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
