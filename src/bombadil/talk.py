@@ -61,7 +61,7 @@ ROOM_CAP = 600.0          # how loud a room is taken to be at most, so that spee
 MAX_TEXT = 4000
 
 NOT_INSTALLED = 'Speech recognition is not installed yet. Say "update" to get it.'
-MUTED = "The microphone is off. Its key turns it back on."
+MUTED = "The microphone is off. Turn it on with its key, or type “sound”."
 NO_MIC = "There is no microphone."
 MIC_STOPPED = "The microphone stopped."
 NOT_HEARD = "I didn't hear anything."

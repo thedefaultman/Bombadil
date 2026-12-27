@@ -458,7 +458,7 @@ refresh_restore() {
 # The things about this computer that a new system keeps from the old one (patterns, from the old root).
 REFRESH_KEEP=(etc/NetworkManager/system-connections etc/hostname etc/localtime etc/locale.conf etc/vconsole.conf
               etc/machine-id 'etc/ssh/ssh_host_*' var/lib/systemd/linger var/lib/bombadil/recovery-key
-              etc/cryptsetup-keys.d)
+              etc/cryptsetup-keys.d etc/systemd/logind.conf.d/70-bombadil-lid.conf)
 
 refresh_keep() {
   step "Keeping what belongs to this computer"

@@ -89,6 +89,13 @@ too, and with `[talk] send = false` everything does. If the person has taken the
 stays there and the line says to click the pill first. Under a full-screen window there is no field, so what would
 wait is not kept, and the line says to say it again.
 
+### Not into a password box
+
+The [quick settings card](quick-settings.md) asks for a Wi-Fi password in a box of its own, and said words go to
+the pill and from there to the agent, so the two never share the keys. No take starts while the box is up, a
+box that would open during a take waits for it to end, and words that arrive while the box has the keys are
+dropped with a line that says to say them again.
+
 ### Stopping
 
 Esc in the pill throws a take away at any point before its words are sent, including after the key was let go

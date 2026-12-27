@@ -2,6 +2,7 @@
 # Not listed: bombadil-live, bombadil-live-drivers and pacman-init, which only the live stick has.
 bombadil-brain-watch.service
 bombadil-connect.service
+bombadil-lid-grace.service
 bombadil-smoke.service
 # Other packages' units, off by default on Arch and on in Bombadil: Bluetooth, the power profiles, and printing (the
 # socket: cups itself runs only while something prints).

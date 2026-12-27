@@ -1,0 +1,32 @@
+[Unit]
+Description=Bombadil: a charger that drops for a moment does not put a closed laptop to sleep
+Documentation=file:///usr/share/bombadil/src/bombadil/lid_grace.py
+After=systemd-logind.service
+# A new rule for the lid is read here too: at `systemctl reload systemd-logind`, which the settings card does, and at a
+# restart of logind, which would otherwise keep what this holds.
+ReloadPropagatedFrom=systemd-logind.service
+PartOf=systemd-logind.service
+
+[Service]
+Type=simple
+# On a computer with no battery it ends once the drivers have loaded. It only holds logind's inhibitors and reads /sys,
+# so most of the machine is closed to it.
+ExecStart=/usr/bin/bombadil-lid-grace
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+CapabilityBoundingSet=
+# The system bus for logind, and udev's netlink for the power supply's changes.
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -37,6 +37,7 @@ Everything about how Bombadil is designed, how it is built and how to build on i
 | What keeps the session alive | Partly shipped | [session services](architecture/session-services.md) |
 | The index that writes itself | Partly shipped | [brain](architecture/brain.md), contract [BRAIN.md](BRAIN.md) |
 | One image on a computer nobody has seen, with or without NVIDIA: drivers, safe graphics, the laptop's keys, lid and power button, the lock screen, idle and sleep, and "this computer" | Partly shipped | [hardware](architecture/hardware.md) |
+| The quick settings behind the clock: sound, Wi-Fi, Bluetooth, the screens, power, the lid and sleep, with no model | Shipped | [quick settings](architecture/quick-settings.md) |
 | "update": Arch's packages and Bombadil's in one turn with a restore point, a line that counts, Undo and [Restart and go back], Arch's notes read first, and a quiet look that counts what waits | Shipped | [updates](architecture/updates.md) |
 | Named coding sessions and the dots above the pill | Partly shipped | [coding sessions](architecture/coding-sessions.md) |
 | A name, three voices, and the lines said when the person arrives or leaves | Partly shipped | [voice](architecture/voice.md) |

@@ -1,0 +1,33 @@
+#!/bin/bash
+# What bombadil-idle.service runs: hypridle with Bombadil's steps (share/lock/hypridle.conf). The one step a person
+# chooses is how long before an unused laptop on battery sleeps, on the quick settings card, which writes it to
+# ~/.config/bombadil/idle.conf ("sleep_after_minutes=10", 0 for never). With a choice other than the config's own,
+# hypridle gets a copy with that step changed or left out. Nothing here may keep hypridle from starting: on any doubt it
+# runs the config as it is.
+export LC_ALL=C
+share=${BOMBADIL_SHARE:-/usr/share/bombadil}
+[[ -d $share/share ]] && share+=/share    # (dev-session.sh names the folder itself)
+conf=$share/lock/hypridle.conf
+chosen=${BOMBADIL_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/bombadil}/idle.conf
+
+minutes=$(sed -n 's/^sleep_after_minutes=\([0-9]\{1,4\}\)$/\1/p' "$chosen" 2>/dev/null | tail -n 1)
+if [[ -n $minutes && -n ${XDG_RUNTIME_DIR:-} && $((10#$minutes)) != 20 ]]; then
+    own=$XDG_RUNTIME_DIR/bombadil/hypridle.conf
+    # A listener's lines are held until it closes: the one that sleeps gets the new time, or is not written at all.
+    if mkdir -p "${own%/*}" 2>/dev/null && awk -v seconds=$((10#$minutes * 60)) '
+        /^listener[ \t]*\{/ { held = 1; block = "" }
+        held { block = block $0 "\n" }
+        !held { print }
+        held && /^\}/ {
+            held = 0
+            if (block ~ /on-timeout[ \t]*=[ \t]*bombadil-sleep --idle/) {
+                if (seconds == 0) next
+                sub(/timeout[ \t]*=[ \t]*[0-9]+/, "timeout = " seconds, block)
+            }
+            printf "%s", block
+        }
+        ' "$conf" >"$own.new" && mv -f "$own.new" "$own"; then
+        conf=$own
+    fi
+fi
+exec /usr/bin/hypridle --config "$conf"
