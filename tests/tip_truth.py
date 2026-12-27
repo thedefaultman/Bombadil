@@ -15,6 +15,7 @@ import contextlib
 import json
 import re
 import tempfile
+import time
 from collections import defaultdict
 from datetime import date
 from pathlib import Path
@@ -226,6 +227,7 @@ class _Snaps(snapshots.Snapshots):
         return True
 
     def list(self, limit=20):
+        snapshots.note_end(1, time.time())        # as agentd does when a turn is over
         return [snapshots.Snapshot(1, "turn:1: install htop")]
 
     def rollback(self, number):

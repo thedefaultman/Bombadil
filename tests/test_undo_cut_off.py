@@ -113,6 +113,7 @@ class Machine:
         work()
         if ends:
             self.files.after(pre, f"turn:{number}: {what}")
+            snapshots.note_end(point, time.time())      # as agentd does when a turn is over
 
     def say(self, word: str) -> str:
         return self.launcher().run(launcher.Action(word))[1]
@@ -725,6 +726,7 @@ def test_an_undo_asked_of_the_agent_that_stops_part_way_is_not_undone_by_the_nex
 def test_undo_of_a_turn_that_never_ended_says_so(pc):
     pc.write("a.txt", "before")
     pc.turn(1, "tidy my notes", lambda: pc.write("a.txt", "half done"), ends=False)
+    assert "“tidy my notes” has no record of when it ended" in pc.say("undo")     # asked once first
     text = pc.say("undo")
     assert "What “tidy my notes” changed in your files stays: no restore point was taken when it ended." in text
     assert "stay as they are" not in text and pc.read("a.txt") == "half done"

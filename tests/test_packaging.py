@@ -11,10 +11,13 @@ import shutil
 import socket
 import stat
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
 from payload import PAYLOAD, ROOT
+
+from bombadil import changes
 
 PKG = ROOT / "packaging/bombadil"
 PKGBUILD = PKG / "PKGBUILD"
@@ -621,6 +624,45 @@ def test_the_hook_runs_the_migrate_steps_after_any_transaction_so_a_repository_t
     assert action["When"] == ["PostTransaction"] and action["Exec"] == ["/usr/share/bombadil/migrate/run"]
     assert action["Description"][0]
     assert (MIGRATE / "run").is_file() and git_mode(MIGRATE / "run") == "100755"
+
+
+# -- who asked pacman for a change ---------------------------------------------------------------------------------------
+
+NOTE = PAYLOAD / "usr/bin/bombadil-note-transaction"
+
+
+def test_the_hook_notes_who_asked_pacman_for_each_change():
+    text = (PAYLOAD / "usr/share/libalpm/hooks/bombadil-note-transaction.hook").read_text()
+    hook = configparser.ConfigParser(strict=False, allow_no_value=True, comment_prefixes=("#",))
+    hook.optionxform = str
+    hook.read_string(text)
+    assert re.findall(r"^Operation = (\w+)$", text, re.M) == ["Install", "Upgrade", "Remove"]
+    assert hook["Trigger"]["Type"] == "Package" and hook["Trigger"]["Target"] == "*"
+    assert hook["Action"]["When"] == "PostTransaction" and hook["Action"]["Exec"] == "/usr/bin/bombadil-note-transaction"
+    assert "NeedsTargets" in hook["Action"] and git_mode(NOTE) == "100755"
+
+
+def test_the_noted_lines_are_the_ones_undo_reads(tmp_path, monkeypatch):
+    cgroup = tmp_path / "cgroup"
+    cgroup.write_text("0::/user.slice/user-1000.slice/user@1000.service/app.slice/bombadil-turn-9-1-5.scope\n")
+    log = tmp_path / "var/log/bombadil/transactions.log"
+    env = {**os.environ, "BOMBADIL_SYSTEMD": str(tmp_path), "BOMBADIL_TRANSACTIONS": str(log),
+           "BOMBADIL_CGROUP": str(cgroup)}
+    subprocess.run(["bash", NOTE], input="vim\nhtop\n", env=env, text=True, check=True)
+    monkeypatch.setenv("BOMBADIL_TRANSACTIONS", str(log))
+    now = time.time()
+    assert changes.outside(now - 60, now + 60, {"bombadil-turn-1-1-1"}) == ["vim", "htop"]
+    assert changes.outside(now - 60, now + 60, {"bombadil-turn-9-1-5"}) == []
+    assert log.stat().st_mode & 0o777 == 0o644
+    # Past about a megabyte only the newest lines are kept.
+    log.write_text("1 old.scope x\n" * 100_000)
+    subprocess.run(["bash", NOTE], input="nano\n", env=env, text=True, check=True)
+    assert len(log.read_text().splitlines()) == 5000 and log.read_text().endswith(" bombadil-turn-9-1-5.scope nano\n")
+    # In a chroot or an image being built there is no one's undo: nothing is written.
+    log.unlink()
+    subprocess.run(["bash", NOTE], input="vim\n", env={**env, "BOMBADIL_SYSTEMD": str(tmp_path / "no")}, text=True,
+                   check=True)
+    assert not log.exists()
 
 
 # -- the desktop after an update -----------------------------------------------------------------------------------------

@@ -100,6 +100,7 @@ def descendants(root: int, procs: dict[int, Proc]) -> set[int]:
 # timer (jobs.py), the check of a promise or a watcher with what it starts (standing.py), and remote control with the
 # sessions it serves (remote.py). All are the agent's hands, not the person's, so what only the person does (a press
 # on a card, a chip on a notice, words typed in the pill) is refused to a process in any of them.
+REMOTE_TMUX = "bombadil-remote"   # the tmux server of Bombadil's remote control (remote.SESSION)
 AGENT_SCOPES = ("bombadil-turn-", "bombadil-dev-", "bombadil-job-", "bombadil-timer-", "bombadil-promise-",
                 "bombadil-watch-", "bombadil-routine-", "bombadil-remote-")
 
@@ -277,12 +278,26 @@ def cgroup_of(pid: int) -> Path | None:
     return None
 
 
+def _left_from_remote_pane(pid: int) -> bool:
+    """A program that detached from a pane on the remote control's tmux server: tmux gave the pane a scope of its own
+    and the program no longer comes from that server, so neither tells. The TMUX it was started with does."""
+    try:
+        if "/tmux-spawn-" not in (PROC / str(pid) / "cgroup").read_text():
+            return False
+        env = (PROC / str(pid) / "environ").read_bytes()
+    except OSError:
+        return False
+    return any(e.startswith(b"TMUX=") and e[5:].split(b",")[0].endswith(b"/" + REMOTE_TMUX.encode()) for e in env.split(b"\0"))
+
+
 def under_remote_control(pid: int) -> bool:
     """Is this process, or one it comes from, a `claude remote-control` or what it started? An agent there is steered
     from another device, so what only the person does is refused to it. Its scope (`AGENT_SCOPES`) says the same
     for Bombadil's own; this also covers one somebody started themselves, one that was already running when
     Bombadil began to give it a scope, and what Bombadil's remote control tmux server starts later: tmux puts each
     pane in a scope of its own, but the server stays in ours."""
+    if _left_from_remote_pane(pid):
+        return True
     seen = set()
     while pid > 1 and pid not in seen:
         seen.add(pid)

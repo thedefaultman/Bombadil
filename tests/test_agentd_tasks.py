@@ -927,3 +927,18 @@ async def test_a_task_that_ends_after_a_switch_of_ai_leaves_no_conversation_of_t
     _end(1)
     await _events_until(r, _ended(1))
     await _close(server, w)
+
+
+@pytest.mark.asyncio
+async def test_each_task_is_noted_on_its_restore_point_and_a_working_remote_session_too(home, monkeypatch):
+    monkeypatch.setattr(procs, "scope_supported", lambda: False)   # (no systemd here)
+    d = _daemon(snaps=RecordingSnaps())
+    monkeypatch.setattr(d, "_remote_busy", lambda: True)
+    server, r, w = await _two(d)
+    point = d._stretch.snap.number
+    assert [t["n"] for t in snapshots.turns_on(point)] == [1, 2]
+    assert [t["ask"] for t in snapshots.turns_on(point)] == ["alpha", "beta"]
+    assert snapshots.units_on(point) is None and snapshots.remote_busy(point)
+    _end(1, 2)
+    await _events_until(r, _ended(2))
+    await _close(server, w)

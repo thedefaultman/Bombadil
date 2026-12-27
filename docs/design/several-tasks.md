@@ -107,7 +107,7 @@ tasks learned, promised and left running is taken back with them.
 |---|---|---|
 | "undo" | tasks of the stretch still run, and more than one has been in it | The line says once that they are still working and that undo takes back everything they did together. "undo" again stops them and takes it back |
 | "undo" | one task runs, alone since it began | It is stopped and taken back, as before |
-| "undo" | nothing runs | The last stretch is taken back, and the line says that the others went back too |
+| "undo" | nothing runs | When more than one task ran, the line first says what the others did (`what “…” did at the same time`) and asks again, unless it has just asked while they ran. Then the last stretch is taken back, and the line says that the others went back too |
 | "redo" | tasks run | It is refused and says so ("Redo waits until the running tasks end"). Say it again when they have |
 | "undo that" to the AI in a task that shares its restore point | it runs | The task does not do it, and says that only your own "undo" can |
 

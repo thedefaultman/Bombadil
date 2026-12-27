@@ -435,3 +435,163 @@ def test_a_folder_of_etc_that_cannot_be_listed_still_shows_what_came_into_it(hom
     before = changes.fingerprint()
     os.utime(etc / "sudoers.d", ns=(1, 1))          # what adding a file there does to the folder's own time
     assert changes.fingerprint() != before
+
+
+# -- what goes back that was not the task's own, and a task with no noted end --------------------------------
+
+
+def transaction(home, name, unit, at=None):
+    """A line as bombadil-note-transaction writes it: who asked pacman for `name`."""
+    with (home / "transactions.log").open("a") as log:
+        log.write(f"{int(at or time.time())} {unit} {name}\n")
+
+
+def running(points, words, unit="bombadil-turn-1-1-1", number=1):
+    """A turn that began: its restore point and the scope it is noted under, with no end yet."""
+    point = points.create(f"turn:{number}: {words}")
+    snapshots.note_turn(point.number, number, unit, words)
+    return point
+
+
+def test_a_turn_with_no_noted_end_is_asked_for_twice_and_says_what_changed_since_it_began(machine, home):
+    points, lx = machine
+    point = points.create("turn:1: install htop")     # cut off by a power-off, or from before ends were noted
+    install(home, "htop")
+    setting(home, "htoprc")
+    ok, text = undo(lx)
+    assert not ok and points.rolled == [] and lx.confirm_point == point.number
+    assert text == ("“install htop” has no record of when it ended, so going back takes everything changed since it "
+                    "began, which includes the package htop that was installed, updated or removed since and settings "
+                    "changed since (htoprc). Say undo again to do it.")
+    ok, _ = undo(lx)
+    assert ok and points.rolled == [point.number]
+
+
+def test_a_turn_with_no_noted_end_is_asked_for_twice_even_when_nothing_is_seen_to_have_changed(machine):
+    points, lx = machine
+    points.create("turn:1: tidy the downloads")
+    ok, text = undo(lx)
+    assert not ok and points.rolled == [] and "everything changed since it began." in text
+    assert undo(lx)[0] is True
+
+
+def test_the_turn_that_runs_now_is_not_one_whose_end_was_lost(machine):
+    points, lx = machine
+    point = running(points, "install htop")
+    assert lx.undo_would_ask(launcher.Action("undo"), running=point.number) is None
+    assert "no record of when it ended" in lx.undo_would_ask(launcher.Action("undo"))
+
+
+def test_what_somebody_else_installed_while_it_ran_is_named_and_its_own_is_not(machine, home):
+    points, lx = machine
+    point = running(points, "set up the printer")
+    transaction(home, "cups-filters", "bombadil-turn-1-1-1.scope")     # the task's own
+    transaction(home, "vim", "session-3.scope")                        # a terminal
+    transaction(home, "htop", "bombadil-remote-claude-7-9.scope")      # a remote session
+    snapshots.note_end(point.number, time.time() + 1)
+    ok, text = undo(lx)
+    assert not ok and points.rolled == []
+    assert "also takes back the packages vim and htop that were installed" in text and "cups-filters" not in text
+    assert undo(lx)[0] is True
+
+
+def test_what_somebody_else_installed_while_it_still_runs_is_said_before_anything_stops(machine, home):
+    points, lx = machine
+    point = running(points, "set up the scanner")
+    transaction(home, "nano", "session-3.scope")
+    said = lx.undo_would_ask(launcher.Action("undo"), running=point.number)
+    assert said and "the package nano" in said and lx.confirm_point == point.number
+
+
+def test_nothing_is_told_apart_where_a_turns_scope_is_not_known(machine, home):
+    points, lx = machine
+    point = running(points, "set up the printer", unit=None)
+    transaction(home, "cups-filters", "-")
+    snapshots.note_end(point.number, time.time() + 1)
+    assert undo(lx)[0] is True
+
+
+def test_a_remote_session_that_was_working_while_it_ran_is_named(machine):
+    points, lx = machine
+    point = turn(points, 1, "install htop")
+    snapshots.note_remote_busy(point.number)
+    ok, text = undo(lx)
+    assert not ok and points.rolled == []
+    assert "also takes back whatever a remote session changed while it ran." in text
+    ok, text = undo(lx)
+    assert ok and "Whatever a remote session changed while it ran goes back too." in text
+
+
+def test_tasks_that_ran_together_are_named_before_they_are_taken_back(machine):
+    points, lx = machine
+    point = turn(points, 1, "rename my photos")
+    snapshots.note_stretch(point.number, [1, 2])
+    snapshots.note_turn(point.number, 1, "a", "rename my photos")
+    snapshots.note_turn(point.number, 2, "b", "why is my printer not showing up?")
+    ok, text = undo(lx)
+    assert not ok and points.rolled == []
+    assert ("Going back to before “rename my photos” also takes back what “why is my printer not showing up?” did "
+            "at the same time.") in text
+    ok, text = undo(lx)
+    assert ok and points.rolled == [point.number]
+    assert "did at the same time goes back too." in text and "ran on the same restore point" not in text
+
+
+def test_tasks_that_agentd_already_warned_of_are_not_said_twice(machine):
+    points, lx = machine
+    point = turn(points, 1, "rename my photos")
+    snapshots.note_stretch(point.number, [1, 2])
+    lx.told_beside(point.number)
+    ok, text = undo(lx)
+    assert ok and "The task that ran with it went back too." in text
+
+
+def test_what_was_put_in_usr_local_and_opt_and_flatpak_apps_since_are_named(machine, home):
+    points, lx = machine
+    turn(points, 1, "install htop")
+    later = time.time() + 5
+    for path in ("usr/local/bin/mytool", "opt/thing/run", "usr/local/share/old"):
+        file = home / "root" / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text("x")
+        stamp = later if "old" not in path else time.time() - 3600
+        os.utime(file, (stamp, stamp))
+    app = home / "root/var/lib/flatpak/app/org.example.App/x86_64/stable"
+    app.mkdir(parents=True)
+    (app / "active").symlink_to("abc123")
+    os.utime(app / "active", (later, later), follow_symlinks=False)
+    ok, text = undo(lx)
+    assert not ok and points.rolled == []
+    assert "what was put in /usr/local and /opt since" in text and "the Flatpak app org.example.App" in text
+
+
+def test_going_back_an_update_that_was_cut_off_is_asked_for_twice(machine):
+    points, lx = machine
+    point = points.create("turn:1: Update")
+    ok, text = lx.go_back(point.number, "Update", "Press it again.")
+    assert not ok and points.rolled == []
+    assert text == ("“Update” has no record of when it ended, so going back takes everything changed since it "
+                    "began. Press it again.")
+    assert lx.go_back(point.number, "Update", "Press it again.")[0] is True
+    assert points.rolled == [point.number]
+
+
+def test_outside_reads_only_the_times_of_the_task(home):
+    transaction(home, "before", "session-1.scope", at=100)
+    transaction(home, "during", "session-1.scope", at=205)
+    transaction(home, "own", "bombadil-turn-1-1-1.scope", at=205)
+    transaction(home, "after", "session-1.scope", at=900)
+    (home / "transactions.log").open("a").write("not a line\n")
+    assert changes.outside(200, 300, {"bombadil-turn-1-1-1"}) == ["during"]
+    assert changes.outside(200, 300, {"bombadil-turn-1-1-1"}, taken=(204, 206)) == []
+
+
+def test_the_turns_of_a_point_are_forgotten_with_it(home):
+    snapshots.note_turn(4, 1, "a", "one")
+    snapshots.note_turn(4, 2, "b", "two")
+    snapshots.note_remote_busy(4)
+    assert snapshots.units_on(4) == {"a", "b"} and snapshots.remote_busy(4)
+    snapshots.reopen(4)                       # what goes with an update runs on the same point
+    assert snapshots.units_on(4) == {"a", "b"}
+    snapshots.forget_stretch(4)               # snapper gave the number to another point
+    assert snapshots.turns_on(4) == [] and snapshots.units_on(4) is None and not snapshots.remote_busy(4)

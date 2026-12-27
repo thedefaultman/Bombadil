@@ -3952,6 +3952,8 @@ class AgentD:
             # A task that is stopped does not come back, and undo takes back more here than the last thing: said
             # once first. The next "undo" does it.
             self._undo_asked = stretch
+            if stretch.snap is not None:
+                self.launcher.told_beside(stretch.snap.number)
             names = " and ".join(self._quoted(self._shown(t.id, t.prompt), 40) for t in self._live())
             text = (f"{names} {'are' if len(self._live()) > 1 else 'is'} still working. Undo stops that and takes "
                     "back everything done by the tasks that ran together. Say undo again to do it.")
@@ -3970,7 +3972,8 @@ class AgentD:
                     said, again = None, {}
                     if action.kind == "undo" and (self._anything_runs() or self.running):
                         try:
-                            said = await asyncio.to_thread(self.launcher.undo_would_ask, action)
+                            said = await asyncio.to_thread(self.launcher.undo_would_ask, action,
+                                                           self._running_point())
                             if said is not None:
                                 said += " That also stops what runs now."
                                 again = {"undo_msg": {"type": "local", "action": "undo"}}
@@ -5449,6 +5452,10 @@ class AgentD:
                         "result": text, "ok": ok})
         return ok
 
+    def _running_point(self) -> int | None:
+        """The restore point of what runs now, which is not over."""
+        return self._stretch.snap.number if self._stretch is not None and self._stretch.snap is not None else None
+
     async def _go_back(self, snapshot: int, again: dict) -> bool:
         """"Restart and go back": the files as they were before the update, whatever has run since, then a restart.
         What has run since is said first, with a button that sends `again`; True when it only said it."""
@@ -5465,7 +5472,8 @@ class AgentD:
                 try:
                     if self._anything_runs() or self.running:
                         # Said before anything stops: a stopped task does not come back.
-                        said = await asyncio.to_thread(self.launcher.go_back_would_ask, snapshot, "Update", ask)
+                        said = await asyncio.to_thread(self.launcher.go_back_would_ask, snapshot, "Update", ask,
+                                                       self._running_point())
                         if said is None:
                             await self.stop()
                             while self.running:
@@ -5931,7 +5939,9 @@ class AgentD:
         self._befores = {}
         if not shell and self.explain != "brief":
             before = asyncio.ensure_future(asyncio.to_thread(sysmap.snapshot, sysmap.BEFORE_KINDS, ai.name))
-        stretch, joined = await self._enter_stretch(n, shown, chain)
+        # The scope this turn's programs run in (below), noted on its restore point.
+        unit = f"bombadil-turn-{os.getpid()}-{self.current}-{int(started * 1000)}"
+        stretch, joined = await self._enter_stretch(n, shown, chain, unit if procs.scope_supported() else None)
         snap = stretch.snap
         narrator.files_undone = stretch.pre is not None
         if chain is not None and chain.opening:
@@ -6059,7 +6069,6 @@ class AgentD:
         if update:
             env["BOMBADIL_UPDATE_RECORDS"] = "1"   # it tells agentd what it is doing in lines of its own
         env["BOMBADIL_SOCKET"] = str(self.socket_path)
-        unit = f"bombadil-turn-{os.getpid()}-{self.current}-{int(started * 1000)}"
         self._unit = unit if procs.scope_supported() else None
         self.proc = proc = await asyncio.create_subprocess_exec(
             *procs.in_scope(cmd, unit), stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
@@ -6347,7 +6356,11 @@ class AgentD:
         self._save_state()
         return f"{said} (the previous conversation is gone; the next prompt starts a new one)"
 
-    async def _enter_stretch(self, n: int, shown: str, chain) -> tuple[_Stretch, bool]:
+    def _remote_busy(self) -> bool:
+        """Is a remote session at work now? What it changes goes back with what runs beside it."""
+        return any(s.remote and s.alive and s.state == "working" for s in list(self.dev.sessions.values()))
+
+    async def _enter_stretch(self, n: int, shown: str, chain, unit: str | None) -> tuple[_Stretch, bool]:
         """The restore points this turn runs on: taken for it when nothing else runs, else shared with what does
         (and then True). Held while they are taken, so a turn that joins has them too."""
         mine = self._mine()
@@ -6389,6 +6402,10 @@ class AgentD:
             stretch.open.add(mine.id)
             stretch.members.append(n)
             mine.stretch, mine.left = stretch, False
+            if stretch.snap is not None:
+                await asyncio.to_thread(snapshots.note_turn, stretch.snap.number, n, unit, shown)
+                if self._remote_busy():
+                    await asyncio.to_thread(snapshots.note_remote_busy, stretch.snap.number)
             if joined and stretch.snap is not None:
                 await asyncio.to_thread(snapshots.note_stretch, stretch.snap.number, list(stretch.members))
         return stretch, joined
@@ -6432,6 +6449,8 @@ class AgentD:
             if stretch.stops:   # what Stop is still ending would write after this, and look like somebody else's change
                 await asyncio.wait(set(stretch.stops), timeout=60)
             if stretch.snap is not None:     # what changes from here on is not theirs (undo says so first)
+                if self._remote_busy():
+                    await asyncio.to_thread(snapshots.note_remote_busy, stretch.snap.number)
                 await asyncio.to_thread(snapshots.note_end, stretch.snap.number, time.time())
             await self._home_after(stretch)
             # A point shared with an update stands for what the update changed, not only for what ran on it just now.

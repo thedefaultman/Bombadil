@@ -1,4 +1,5 @@
-"""What changed in the system since a moment: the packages pacman names, and the settings in /etc.
+"""What changed in the system since a moment: the packages pacman names, the settings in /etc, what was put in
+/usr/local and /opt, and the Flatpak apps.
 
 Undo swaps the whole root for a restore point, so everything that changed after that point goes too, whoever
 changed it. launcher.py asks here what that would be, to say it before it happens. Best effort: a log that cannot
@@ -11,6 +12,11 @@ from pathlib import Path
 from . import updates
 
 ETC = Path(os.environ.get("BOMBADIL_ETC") or "/etc")
+ROOT = Path(os.environ.get("BOMBADIL_ROOT") or "/")
+# What goes back with a restore point that pacman does not keep a list of. The rest of /var does too (databases, what
+# services remember), and is not named.
+FOLDERS = ("/usr/local", "/opt")
+FLATPAK = "/var/lib/flatpak/app"
 LOG_TAIL = 8 * 1024 * 1024   # bytes of pacman.log read, newest last: far more than a restore point is old
 
 # What the system rewrites by itself, which is nobody's change to lose. Paths under /etc, matched whole or as a
@@ -28,10 +34,15 @@ def _inside(at: float, taken: tuple[float, float] | None) -> bool:
     return taken is not None and taken[0] <= at <= taken[1]
 
 
-def _log_tail() -> list[str] | None:
-    """The end of pacman's log, None when it cannot be read."""
+def transactions_log() -> Path:
+    """Which unit asked pacman for each change (bombadil-note-transaction, run by pacman)."""
+    return Path(os.environ.get("BOMBADIL_TRANSACTIONS") or "/var/log/bombadil/transactions.log")
+
+
+def _log_tail(path: Path | None = None) -> list[str] | None:
+    """The end of pacman's log (or of `path`), None when it cannot be read."""
     try:
-        with updates.pacman_log().open("rb") as f:
+        with (path or updates.pacman_log()).open("rb") as f:
             f.seek(max(0, f.seek(0, os.SEEK_END) - LOG_TAIL))
             return f.read().decode("utf-8", errors="replace").splitlines()
     except OSError:
@@ -49,6 +60,50 @@ def packages(since: float, taken: tuple[float, float] | None = None) -> list[str
         if parsed is not None and parsed[3] > since and not _inside(parsed[3], taken):
             names[parsed[0]] = None
     return list(names)
+
+
+def outside(since: float, until: float, units: set[str], taken: tuple[float, float] | None = None) -> list[str]:
+    """The packages changed from `since` to `until` that none of `units` asked pacman for: a terminal, a remote
+    session or another program did, while the tasks of one restore point ran. [] when the log cannot say."""
+    names: dict[str, None] = {}
+    for line in _log_tail(transactions_log()) or []:
+        parts = line.split()
+        if len(parts) != 3:
+            continue
+        try:
+            at = float(parts[0])
+        except ValueError:
+            continue
+        # (The log keeps whole seconds, so one from the second the restore point was taken in counts.)
+        if int(since) <= at <= until + 1 and parts[1].removesuffix(".scope") not in units and not _inside(at, taken):
+            names[parts[2]] = None
+    return list(names)
+
+
+def folders(since: float, taken: tuple[float, float] | None = None) -> list[str]:
+    """Which of FOLDERS has a file written after `since` and not within `taken`. A package's own files keep the
+    time they were built at, so an install by pacman does not count here."""
+    found = []
+    for folder in FOLDERS:
+        for where, _dirs, names in os.walk(ROOT / folder.lstrip("/")):
+            if any(_written(Path(where) / name, since, taken) for name in names):
+                found.append(folder)
+                break
+    return found
+
+
+def flatpaks(since: float, taken: tuple[float, float] | None = None) -> list[str]:
+    """The Flatpak apps installed or updated after `since` and not within `taken`, by their ids."""
+    apps = ROOT / FLATPAK.lstrip("/")
+    return sorted({deployed.parts[-4] for deployed in apps.glob("*/*/*/active") if _written(deployed, since, taken)})
+
+
+def _written(path: Path, since: float, taken: tuple[float, float] | None) -> bool:
+    try:
+        at = path.lstat().st_mtime
+    except OSError:
+        return False
+    return at > since + 1 and not _inside(at, taken)
 
 
 def only_added(since: float, named: set[str]) -> bool:

@@ -36,6 +36,8 @@ class Root(snapshots.Snapshots):
     available = property(lambda self: True)
 
     def list(self, limit=20):
+        for i in range(1, self.n + 1):
+            snapshots.note_end(i, 1000.0 * i + 1)        # as agentd does when a turn is over
         return [snapshots.Snapshot(i, f"turn:{i}: prompt {i}", at=1000.0 * i) for i in range(1, self.n + 1)]
 
     def rollback(self, number):
@@ -471,6 +473,7 @@ def test_the_away_card_offers_no_undo_while_a_turn_since_the_last_one_comes_firs
 def test_an_undone_update_is_named_plainly(home):
     class Updated(Root):
         def list(self, limit=20):
+            snapshots.note_end(1, 1001.0)
             return [snapshots.Snapshot(1, "turn:1: Update", at=1000.0)]
 
     _, text = undo(launcher.Launcher(snaps=Updated(1), files=Files({1: ["a.txt"]})))

@@ -45,6 +45,17 @@ def not_this_desktops_bombadil(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def not_this_machines_changes(tmp_path, monkeypatch):
+    """What undo would take back with it is read from the system's own files (changes.py): a test has its own, not this
+    machine's."""
+    from bombadil import changes
+    monkeypatch.setattr(changes, "ETC", tmp_path / "etc")
+    monkeypatch.setattr(changes, "ROOT", tmp_path / "root")
+    monkeypatch.setenv("BOMBADIL_PACMAN_LOG", str(tmp_path / "pacman.log"))
+    monkeypatch.setenv("BOMBADIL_TRANSACTIONS", str(tmp_path / "transactions.log"))
+
+
+@pytest.fixture(autouse=True)
 def not_under_remote_control(monkeypatch):
     """The suite may be run from a remote control session (a phone, claude.ai/code), whose processes agentd takes for
     the agent's. Which client is the person is decided by the cgroup a test fakes, not by where the suite runs."""
@@ -60,10 +71,6 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setenv("BOMBADIL_STATE", str(tmp_path / "state"))
     monkeypatch.setenv("BOMBADIL_CONFIG", str(tmp_path / "config"))
     monkeypatch.setenv("BOMBADIL_APPS", str(tmp_path / "Apps"))
-    # What undo would take back with it is read from the system's own files: a test has its own, not this machine's.
-    from bombadil import changes
-    monkeypatch.setattr(changes, "ETC", tmp_path / "etc")
-    monkeypatch.setenv("BOMBADIL_PACMAN_LOG", str(tmp_path / "pacman.log"))
     # On an installed Bombadil, a test must not read the real disk's recovery key or the last way back.
     monkeypatch.setenv("BOMBADIL_RECOVERY_CARD", "0")
     monkeypatch.setenv("BOMBADIL_RECOVERY_ROOT", str(tmp_path / "recovery-root"))

@@ -69,7 +69,8 @@ def note_stretch(number: int, turns: list[int]) -> None:
 
 def forget_stretch(number: int) -> None:
     """A restore point taken anew: what an older one of the same number stood for is gone."""
-    _forget(number, ("stretches.json", _stretches()), ("ends.json", _ends()), ("warned.json", _warned()))
+    _forget(number, ("stretches.json", _stretches()), ("ends.json", _ends()), ("warned.json", _warned()),
+            ("on.json", _on()))
 
 
 def reopen(number: int) -> None:
@@ -113,6 +114,57 @@ def note_end(number: int, at: float) -> None:
 def ended(number: int) -> float | None:
     """When the turns on restore point `number` were over, None when that was not noted."""
     return _ends().get(str(number))
+
+
+def _on() -> dict[str, dict]:
+    try:
+        data = json.loads((paths.state_dir() / "on.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {k: v for k, v in data.items() if k.isdigit() and isinstance(v, dict)}
+
+
+def _note_on(number: int, change) -> None:
+    kept = _on()
+    change(kept.setdefault(str(number), {}))
+    for old in sorted(kept, key=int)[:-STRETCHES_KEPT]:
+        kept.pop(old)
+    try:
+        paths.replace_text(paths.state_dir() / "on.json", json.dumps(kept))
+    except OSError:
+        pass
+
+
+def note_turn(number: int, turn: int, unit: str | None, ask: str) -> None:
+    """Task `turn` runs on restore point `number`: the scope its programs are in, by which what pacman did for it is
+    told from what somebody else did meanwhile (changes.outside), and what it was asked."""
+    def add(entry: dict) -> None:
+        others = [t for t in entry.get("turns") or [] if t.get("n") != turn]
+        entry["turns"] = [*others, {"n": turn, "unit": unit or "", "ask": ask[:60]}]
+    _note_on(number, add)
+
+
+def note_remote_busy(number: int) -> None:
+    """A remote session was working while the tasks on restore point `number` ran: what it changed then goes back
+    with them."""
+    _note_on(number, lambda entry: entry.update(remote=True))
+
+
+def turns_on(number: int) -> list[dict]:
+    """The tasks noted on restore point `number`, [] for one from before they were noted."""
+    return [t for t in _on().get(str(number), {}).get("turns") or [] if isinstance(t, dict)]
+
+
+def units_on(number: int) -> set[str] | None:
+    """The scopes of the tasks on restore point `number`, None when one of them is not known."""
+    units = [t.get("unit") for t in turns_on(number)]
+    return set(units) if units and all(units) else None
+
+
+def remote_busy(number: int) -> bool:
+    return bool(_on().get(str(number), {}).get("remote"))
 
 
 def stretch_of(number: int) -> list[int]:

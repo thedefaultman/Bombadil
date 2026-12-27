@@ -1,6 +1,7 @@
 import json
 import os
 import subprocess
+import time
 import tomllib
 from pathlib import Path
 
@@ -187,6 +188,8 @@ class Snaps(snapshots.Snapshots):
         return True
 
     def list(self, limit=20):
+        for i in range(1, self.n + 1):
+            snapshots.note_end(i, time.time())        # as agentd does when a turn is over
         return [snapshots.Snapshot(i, f"turn:{i}: prompt {i}") for i in range(1, self.n + 1)]
 
     def rollback(self, number):
