@@ -440,6 +440,35 @@ def test_undo_on_the_line_does_not_also_open_details(bar):
     assert bar.sent[-1] == {"type": "details", "turn": 1}
 
 
+def test_the_lines_undo_names_the_restore_point_its_turn_took(bar):
+    """So it goes back to that turn, whatever has taken a restore point since (a remote session's prompt), and the Undo
+    on a warning about that sends what the warning asked for."""
+    bar.call("submit", "install ffmpeg")
+    bar.send(kind="turn_start", turn=1, prompt="install ffmpeg")
+    bar.send(kind="turn_end", turn=1, seconds=3, changed=True, summary="Installed ffmpeg.", point=4)
+    before = len(bar.sent)
+    bar.click("undoButton")
+    assert bar.sent[before:] == [{"type": "local", "action": "undo", "point": 4}]
+    asked = {"type": "local", "action": "undo", "point": 4}
+    bar.send(kind="local", turn=None, action="undo", phase="done", ok=False, undo_msg=asked,
+             text="Going back to before “install ffmpeg” also takes back what a remote session was asked (“tidy up”). "
+                  "Say undo again to do it.")
+    assert bar.shown("undoButton")
+    bar.click("undoButton")
+    assert bar.sent[-1] == asked
+
+
+def test_a_warning_from_restart_and_go_back_says_so_on_its_button(bar):
+    """That press restarts the computer, so the button does not call itself Undo."""
+    again = {"type": "offer", "turn": 1, "id": "back", "label": "Restart and go back"}
+    bar.send(kind="local", turn=None, action="undo", phase="done", ok=False, undo_msg=again,
+             text="Going back to before “Update” also takes back what ran since (“install git”). "
+                  "Press Restart and go back again. The computer restarts then.")
+    assert bar.shown("undoButton") and bar.item("undoButton").property("label") == "Restart and go back"
+    bar.click("undoButton")
+    assert bar.sent[-1] == again
+
+
 def test_an_undo_that_can_be_taken_back_has_a_redo_button(bar):
     bar.send(kind="local", turn=None, action="undo", phase="done", ok=True, redo=True,
              text="Undone: notes.md is as it was before “tidy”. System files follow when you restart.")

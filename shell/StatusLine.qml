@@ -307,10 +307,11 @@ Rectangle {
                 textFormat: Text.PlainText
                 // Working: one line. The agent's own words show their newest end.
                 wrapMode: bar.pill.mode === "working" && bar.pill.flash === "" ? Text.NoWrap : Text.Wrap
-                // A flash (the answer to "why") may take two lines; the working line is one.
+                // A flash (the answer to "why") may take two lines, one that asks for a press four; the working line is one.
                 // Over an app, a finished answer keeps to two lines: an app ends where four lines of text do (placement.py
                 // LINE_ROOM), and the buttons under them would reach into it. Read and Details have the rest.
-                maximumLineCount: bar.pill.flash !== "" ? 2 : bar.pill.mode === "working" ? 1 : bar.pill.isAccount ? 14
+                maximumLineCount: bar.pill.flash !== "" ? (bar.pill.flashUndo !== null ? 4 : 2)
+                                  : bar.pill.mode === "working" ? 1 : bar.pill.isAccount ? 14
                                   : bar.overApp && !bar.notice && bar.pill.mode === "closing" && bar.pill.source === "agent"
                                     ? (bar.pill.shownNext.length > 0 ? 1 : 2) : 4
                 elide: bar.pill.mode === "working" && bar.pill.source === "agent" ? Text.ElideLeft : Text.ElideRight
@@ -470,7 +471,10 @@ Rectangle {
                     visible: closingRow.flashed
                              || (bar.pill.sticky && (bar.pill.mode === "local"
                                                      || (bar.pill.changed && (!bar.pill.stopped || bar.pill.together))))
-                    label: "Undo"
+                    // (a press that would do more than undo says so: "Restart and go back" again)
+                    readonly property var sends: closingRow.flashed ? bar.pill.flashUndo
+                                                 : bar.pill.mode === "local" ? bar.pill.undoMsg : null
+                    label: sends && sends.label || "Undo"
                     onClicked: closingRow.flashed ? bar.pill.undoFlash() : bar.pill.undo()
                 }
                 LineButton {

@@ -133,6 +133,7 @@ QtObject {
     property bool stopped: false
     property bool sticky: false      // a closing line that stays until the next prompt
     property var undoMsg: null       // a local receipt's own Undo: the message the button sends, not the machine's undo
+    property int undoPoint: 0        // the restore point of the turn the closing line is about: what its Undo goes back to
     // The line of an undo that can be taken back: it carries a Redo button while it is what is on screen.
     property string redoLine: ""
     readonly property bool canRedo: mode === "local" && redoLine !== "" && line === redoLine
@@ -839,6 +840,7 @@ QtObject {
             optimistic = false
             mode = "working"; busy = true
             changed = false; irreversible = false; stopped = false; together = false; sticky = false; undoMsg = null
+            undoPoint = 0
             offers = []; nextSteps = []; more = false; opened = false; onPanel = false
             if (!beside) { kept = []; learned = []; forgot = []; held = [] }
             tasks = (beside ? tasks.filter(t => t.turn !== ev.turn) : [])
@@ -892,6 +894,7 @@ QtObject {
             together = !!ev.together
             stopped = !!ev.stopped
             changed = !!ev.changed
+            undoPoint = ev.point || 0
             irreversible = !!ev.irreversible
             risk = ""; command = ""; because = ""; why = ""; after = ""
             _cutOff = !stopped && !!ev.requeued
@@ -953,7 +956,8 @@ QtObject {
                     // A receipt that can take itself back keeps its button over the turn's line, for longer.
                     _flashUndoFor = flash
                     flashUndo = ev.undo_msg && typeof ev.undo_msg === "object" ? ev.undo_msg : null
-                    if (flashUndo !== null) flashFor = 8000
+                    // (what an undo would take is a sentence or two to read before pressing)
+                    if (flashUndo !== null) flashFor = ev.action === "undo" ? 15000 : 8000
                 }
             } else {
                 optimistic = false
@@ -1547,7 +1551,8 @@ QtObject {
         if (_offline()) return
         // A receipt with its own Undo puts back only what it made; the machine's undo is for turns.
         if (mode === "local" && undoMsg !== null) { outgoing(undoMsg); undoMsg = null }
-        else outgoing({ type: "local", action: "undo" })
+        else outgoing(mode === "closing" && undoPoint > 0 ? { type: "local", action: "undo", point: undoPoint }
+                                                           : { type: "local", action: "undo" })
         sticky = false; kept = []; offers = []; nextSteps = []     // (undo takes those back too)
         learned = []; forgot = []; held = []
     }

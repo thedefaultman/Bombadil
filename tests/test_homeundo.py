@@ -447,6 +447,8 @@ def test_a_file_held_all_along_does_not_stop_undo_going_further_back(home):
 def test_after_going_back_to_a_number_undo_still_reaches_that_turns_files(home, monkeypatch):
     s, f = Root(3), Files({1: ["one.txt"], 2: ["two.txt"], 3: ["three.txt"]})
     lx = launcher.Launcher(snaps=s, files=f)
+    ok, text = lx.go_back(2)          # turn 3 ran since: said first, and nothing is rolled back
+    assert not ok and "“prompt 3”" in text and s.rolled == []
     lx.go_back(2)
     assert lx.undoes() is None
     monkeypatch.setattr(launcher, "_boot_id", lambda: "boot-2")

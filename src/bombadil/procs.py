@@ -97,11 +97,11 @@ def descendants(root: int, procs: dict[int, Proc]) -> set[int]:
 
 
 # The units an agent's work runs in: a turn of the machine's own agent, a coding session (dev.py), a background job or
-# timer (jobs.py), and the check of a promise or a watcher with what it starts (standing.py). All are the agent's
-# hands, not the person's, so what only the person does (a press on a card, a chip on a notice, words typed in the
-# pill) is refused to a process in any of them.
+# timer (jobs.py), the check of a promise or a watcher with what it starts (standing.py), and remote control with the
+# sessions it serves (remote.py). All are the agent's hands, not the person's, so what only the person does (a press
+# on a card, a chip on a notice, words typed in the pill) is refused to a process in any of them.
 AGENT_SCOPES = ("bombadil-turn-", "bombadil-dev-", "bombadil-job-", "bombadil-timer-", "bombadil-promise-",
-                "bombadil-watch-", "bombadil-routine-")
+                "bombadil-watch-", "bombadil-routine-", "bombadil-remote-")
 
 
 def started_at(p: Proc) -> float:
@@ -277,12 +277,33 @@ def cgroup_of(pid: int) -> Path | None:
     return None
 
 
+def under_remote_control(pid: int) -> bool:
+    """Is this process, or one it comes from, a `claude remote-control` or what it started? An agent there is steered
+    from another device, so what only the person does is refused to it. Its scope (`AGENT_SCOPES`) says the same
+    for Bombadil's own; this also covers one somebody started themselves, one that was already running when
+    Bombadil began to give it a scope, and what Bombadil's remote control tmux server starts later: tmux puts each
+    pane in a scope of its own, but the server stays in ours."""
+    seen = set()
+    while pid > 1 and pid not in seen:
+        seen.add(pid)
+        p = read(pid)
+        if p is None:
+            return False
+        argv = p.cmdline.split("\0")
+        if "remote-control" in argv[1:3] and any("claude" in os.path.basename(a) for a in argv[:2]):
+            return True
+        if (cg := cgroup_of(pid)) is not None and cg.name.startswith("bombadil-remote-"):
+            return True
+        pid = p.ppid
+    return False
+
+
 def in_turn_scope(pid: int) -> bool:
-    """Is this process inside a scope of the agent's? `cgroup_of` says "no" for a process whose cgroup it cannot read,
-    which would let one that cannot be told pass for the person, so the file is read first: what cannot be read
-    raises, and the caller refuses that as the agent's."""
+    """Is this process inside a scope of the agent's, or under a remote control? `cgroup_of` says "no" for a process
+    whose cgroup it cannot read, which would let one that cannot be told pass for the person, so the file is read
+    first: what cannot be read raises, and the caller refuses that as the agent's."""
     (PROC / str(pid) / "cgroup").read_text()
-    return cgroup_of(pid) is not None
+    return cgroup_of(pid) is not None or under_remote_control(pid)
 
 
 def scope_cgroup(unit: str | None, runner=subprocess.run) -> Path | None:

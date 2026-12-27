@@ -3,6 +3,7 @@
 tmux and claude are replaced by a script of answers, so nothing here starts anything.
 """
 import json
+import shlex
 import subprocess
 import sys
 import types
@@ -10,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from bombadil import launcher, remote
+from bombadil import launcher, procs, remote
 
 LINK = "https://claude.ai/code/session_01AbCdEfGh"
 
@@ -18,10 +19,12 @@ LINK = "https://claude.ai/code/session_01AbCdEfGh"
 class FakeTmux:
     """Answers the tmux calls remote.py makes. `screens` is what the session shows on each look, in order."""
 
-    def __init__(self, screens=(), session=False, dead=False, die_on_start=False):
+    def __init__(self, screens=(), session=False, dead=False, die_on_start=False, old=False):
         self.calls: list[list[str]] = []
         self.scopes: list[list[str]] = []
+        self.servers: list[str] = []     # the tmux server each call was made to: its own, or "" for the default one
         self.session = session
+        self.old = old                  # a session on the default server, from before remote control had its own
         self.dead, self.die_on_start = dead, die_on_start
         self.screens = list(screens)
         self.screen = ""
@@ -31,15 +34,23 @@ class FakeTmux:
         if argv[0] == "systemd-run":   # the scope it is started in; what is run is what the rest of the line says
             self.scopes.append(argv[:argv.index("tmux")])
             argv = argv[argv.index("tmux"):]
+        server = ""
+        if argv[1] == "-L":
+            server, argv = argv[2], [argv[0], *argv[3:]]
+        self.servers.append(server)
         self.calls.append(argv)
         sub = argv[1]
+        here = self.session if server else self.old
         out, rc = "", 0
         if sub == "has-session":
-            rc = 0 if self.session else 1
+            rc = 0 if here else 1
         elif sub == "new-session":
             self.session, self.dead, self.options = True, self.die_on_start, {}
         elif sub == "kill-session":
-            self.session, self.screen, self.options = False, "", {}
+            if server:
+                self.session, self.screen, self.options = False, "", {}
+            else:
+                self.old = False
         elif sub == "set-option":
             self.options[argv[-2]] = argv[-1]
         elif sub == "show-options":
@@ -64,7 +75,7 @@ def installed(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setattr(remote.shutil, "which", lambda name: f"/usr/bin/{name}")
     monkeypatch.setattr(remote.socket, "gethostname", lambda: "thinkpad")
-    monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "run"))     # (with systemd-run: a scope can be made)
 
 
 def go(tmux, folder=None):
@@ -77,7 +88,12 @@ def test_it_starts_claude_in_a_detached_tmux_session_and_gives_the_link():
     assert ok and LINK in text and "Bombadil on thinkpad" in text
     (call,) = tmux.started()
     assert call[:5] == ["tmux", "new-session", "-d", "-s", remote.SESSION]
-    assert "claude remote-control --name 'Bombadil on thinkpad'" in call
+    # Claude runs in a scope of its own in the pane: tmux moves each pane out of the server's.
+    (command,) = [a for a in call if "remote-control" in a]
+    words = shlex.split(command)
+    assert words[:2] == ["systemd-run", "--user"] and words[-4:] == ["claude", "remote-control", "--name",
+                                                                   "Bombadil on thinkpad"]
+    assert any(w.startswith("--unit=bombadil-remote-claude-") for w in words)
     assert "remain-on-exit" in call   # what it said stays when it stops
 
 
@@ -138,7 +154,7 @@ def test_the_trust_question_is_not_answered_in_the_same_instant_it_is_drawn():
     order = []
 
     def watching(argv, **kw):
-        if argv[1] == "send-keys":
+        if "send-keys" in argv:
             order.append("send")
         return tmux(argv, **kw)
 
@@ -484,14 +500,42 @@ def test_a_turn_from_a_remote_session_leaves_an_undo_that_still_waits_for_its_re
     assert marker.exists() and json.loads(marker.read_text())["snapshot"] == 7
 
 
-def test_tmux_starts_in_a_scope_of_its_own_when_there_is_a_user_session(monkeypatch):
+def test_tmux_starts_in_a_scope_of_its_own_that_agentd_takes_for_an_agents():
     tmux = FakeTmux(screens=[LINK])
     go(tmux)
-    assert tmux.scopes == []   # no user session here: plain tmux
-    monkeypatch.setenv("XDG_RUNTIME_DIR", "/run/user/1000")
+    (scope,) = tmux.scopes
+    assert scope[:3] == ["systemd-run", "--user", "--scope"]
+    (unit,) = [a for a in scope if a.startswith("--unit=")]
+    assert unit.removeprefix("--unit=").startswith(procs.AGENT_SCOPES)
+    # And its own tmux server, or Claude would be the child of whatever tmux server was already running.
+    assert set(tmux.servers) == {remote.SESSION, ""}
+    new_session = tmux.servers[[c[1] for c in tmux.calls].index("new-session")]
+    assert new_session == remote.SESSION
+
+
+def test_without_a_user_session_to_scope_it_in_it_is_not_started(monkeypatch):
+    monkeypatch.delenv("XDG_RUNTIME_DIR")
     tmux = FakeTmux(screens=[LINK])
-    go(tmux)
-    assert tmux.scopes and tmux.scopes[0][:3] == ["systemd-run", "--user", "--scope"]
+    ok, text = go(tmux)
+    assert not ok and text == remote.NO_SCOPE and tmux.started() == []
+
+
+def test_one_still_on_the_default_tmux_server_is_seen_not_doubled_and_stopped_there():
+    old = FakeTmux(screens=[LINK, LINK], old=True)
+    ok, text = go(old)
+    assert ok and LINK in text and old.started() == []
+    assert remote.stop(old) == (True, "Remote control is off.")
+    assert not old.old
+    both = FakeTmux(session=True, old=True, screens=[LINK])
+    assert remote.stop(both) == (True, "Remote control is off.") and not both.session and not both.old
+
+
+def test_a_stopped_one_on_the_default_server_is_cleared_and_the_new_one_has_its_own():
+    tmux = FakeTmux(screens=["it stopped", LINK], old=True, dead=True)
+    ok, _ = go(tmux)
+    assert ok and not tmux.old and tmux.session
+    kills = [s for c, s in zip(tmux.calls, tmux.servers) if c[1] == "kill-session"]
+    assert kills == [""]
 
 
 def test_only_the_sessions_under_bombadils_own_remote_control_are_its_own(monkeypatch):

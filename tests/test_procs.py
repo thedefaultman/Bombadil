@@ -6,10 +6,13 @@ import textwrap
 import threading
 import time
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 
 from bombadil import procs
+
+REMOTE = procs.under_remote_control      # conftest stands in for it; the tests here are of the real one
 
 TREE = textwrap.dedent("""
     import os, signal, subprocess, sys, time
@@ -205,6 +208,7 @@ def test_stop_lets_pacman_finish_its_package_before_the_rest_stops(tmp_path):
     ("user.slice/user-1000.slice/user@1000.service/app.slice/bombadil-timer-3f9a01.service", True),
     ("user.slice/user-1000.slice/user@1000.service/app.slice/bombadil-promise-tea.service", True),
     ("user.slice/user-1000.slice/user@1000.service/app.slice/bombadil-watch-new-pdfs-first.service", True),
+    ("user.slice/user-1000.slice/user@1000.service/app.slice/bombadil-remote-812-1798000000000.scope", True),
     ("user.slice/user-1000.slice/user@1000.service/app.slice/app-foot-4242.scope", False),
     ("user.slice/user-1000.slice/user@1000.service/bombadil-shell.service", False),
     ("user.slice/user-1000.slice/user@1000.service/bombadil-dev-acme.slice/bombadil-viewer.scope", False),
@@ -468,3 +472,36 @@ def test_an_installer_in_its_own_session_is_told_apart_from_one_run_elsewhere():
 ])
 def test_only_an_install_itself_keeps_a_unit_from_being_stopped(comm, argv, runs):
     assert procs.runs_install(procs.Proc(10, 1, 1000, 5, comm, "\0".join(argv))) is runs
+
+
+def test_what_a_remote_control_runs_is_the_agents_whatever_scope_it_is_in(monkeypatch):
+    table = {pid: procs.Proc(pid, ppid, 1000, 0, "x", "\0".join(argv)) for pid, ppid, argv in (
+        (1, 0, ["/sbin/init"]),
+        (90, 1, ["claude", "remote-control", "--name", "Bombadil on box"]),
+        (91, 90, ["claude", "--sdk-url", "x"]),
+        (92, 91, ["bash", "-c", "bombadil ask hi"]),
+        (60, 1, ["node", "/usr/bin/claude", "remote-control"]),
+        (61, 60, ["sh"]),
+        (80, 1, ["foot"]),
+        (81, 80, ["bash"]),
+        (82, 81, ["grep", "remote-control", "claude.log"]),   # names it, is not it
+        (83, 80, ["claude", "--model", "opus"]))}             # an agent in a terminal, not served to another device
+    monkeypatch.setattr(procs, "read", lambda pid, root=None: table.get(pid))
+    assert all(REMOTE(pid) for pid in (90, 91, 92, 60, 61))
+    assert not any(REMOTE(pid) for pid in (1, 80, 81, 82, 83, 4242))
+
+
+def test_what_the_remote_controls_tmux_server_starts_is_the_agents(monkeypatch):
+    """tmux puts each pane in a scope of its own; the server stays in the one that start() made."""
+    table = {pid: procs.Proc(pid, ppid, 1000, 0, "x", "\0".join(argv)) for pid, ppid, argv in (
+        (1, 0, ["/sbin/init"]),
+        (30, 1, ["tmux", "-L", "bombadil-remote", "new-session"]),
+        (31, 30, ["bash"]),                  # a window the agent opened on that server
+        (32, 31, ["bombadil", "undo"]),
+        (40, 1, ["tmux"]),                   # the person's own tmux
+        (41, 40, ["bash"]))}
+    scopes = {30: Path("/sys/fs/cgroup/app.slice/bombadil-remote-7-8.scope")}
+    monkeypatch.setattr(procs, "read", lambda pid, root=None: table.get(pid))
+    monkeypatch.setattr(procs, "cgroup_of", lambda pid: scopes.get(pid))
+    assert all(REMOTE(pid) for pid in (30, 31, 32))
+    assert not any(REMOTE(pid) for pid in (1, 40, 41))

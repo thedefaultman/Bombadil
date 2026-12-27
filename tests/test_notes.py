@@ -10,7 +10,7 @@ from datetime import datetime
 import pytest
 from test_agentd import _ask, _events_until, _read_until, _start
 
-from bombadil import agentd, homeundo, launcher, notes, paths, providers
+from bombadil import agentd, homeundo, launcher, notes, paths, providers, snapshots
 
 
 def at(hour, minute, day=(2026, 10, 5)) -> datetime:
@@ -907,7 +907,7 @@ async def test_a_turns_process_cannot_take_a_note_for_the_person(home, monkeypat
 async def test_undo_on_the_away_card_is_that_turns_and_never_a_note(home, monkeypatch):
     d = agentd.AgentD(providers.Fake("x"), agentd._NoSnapshots())
     ran = _undoes(d, monkeypatch)
-    monkeypatch.setattr(d.launcher, "undoes", lambda: 7)
+    monkeypatch.setattr(d.launcher, "undo_target", lambda: snapshots.Snapshot(12, "turn:7: tidy"))
     server, r, w = await _start(d)
     await _note_over(r, w, "note: kept")
     await d._away_undo("turn:7")

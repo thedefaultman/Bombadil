@@ -10,8 +10,9 @@ import types
 import pytest
 from test_jobs import Systemd
 
-from bombadil import agentd, desk, hypr, launcher, paths, providers
+from bombadil import agentd, desk, hypr, launcher, paths, providers, snapshots
 from bombadil.jobs import Jobs
+from bombadil.updates import turn as update_turn
 
 
 @pytest.fixture(autouse=True)
@@ -771,6 +772,131 @@ class RecordingFiles:
         from bombadil import homeundo
         self.log.append(("redo", record[0]["want"], record[0]["expect"]))
         return homeundo.Outcome(found=True, files=["u/notes.md"])
+
+
+@pytest.mark.asyncio
+async def test_the_lines_undo_goes_back_to_its_own_turn_not_to_a_remote_sessions_point(home, monkeypatch):
+    """The closing line names its restore point, and its Undo goes back there. A remote session's prompt has taken one
+    since: that is named first, and the Undo on the warning does it."""
+    monkeypatch.setattr(agentd.procs, "cgroup_of", lambda pid: None)     # the presses are the person's
+    snaps = RecordingSnaps()
+    d = agentd.AgentD(providers.Fake("x"), snaps)
+    server, r, w = await _start(d)
+    await _ask(w, "!echo one")
+    end = (await _read_until(r, "turn_end"))[-1]
+    assert end["point"] == 1
+    assert snapshots.ended(1) is not None
+    snaps.create("turn: remote: tidy up")
+    await _say(w, {"type": "local", "action": "undo", "point": end["point"]})
+    said = (await _events_until(r, lambda m: m.get("kind") == "local" and m.get("phase") == "done"))[-1]
+    assert said["ok"] is False and "“tidy up”" in said["text"]
+    assert said["undo_msg"] == {"type": "local", "action": "undo", "point": 1}
+    assert ("rollback", 1) not in snaps.log and ("rollback", 2) not in snaps.log
+    await _say(w, said["undo_msg"])
+    done = (await _events_until(r, lambda m: m.get("kind") == "local" and m.get("phase") == "done"))[-1]
+    assert done["ok"] is True and "undo_msg" not in done
+    assert [x for x in snaps.log if x[0] == "rollback"] == [("rollback", 1)]
+    w.close()
+    server.cancel()
+
+
+@pytest.mark.asyncio
+async def test_an_earlier_lines_undo_does_not_end_the_turn_that_runs(home, monkeypatch):
+    monkeypatch.setattr(agentd.procs, "cgroup_of", lambda pid: None)
+    snaps = RecordingSnaps()
+    d = agentd.AgentD(providers.Fake("x"), snaps)
+    server, r, w = await _start(d)
+    await _ask(w, "!echo one")
+    await _read_until(r, "turn_end")
+    await _ask(w, "!sleep 30")
+    await _events_until(r, lambda m: m.get("kind") == "snapshot" and m.get("number") == 2)
+    await _say(w, {"type": "local", "action": "undo", "point": 1})
+    said = (await _events_until(r, lambda m: m.get("kind") == "local" and m.get("phase") == "done"))[-1]
+    assert said["ok"] is False and said["text"].startswith("Something else is working now")
+    assert not any(x[0] == "rollback" for x in snaps.log) and d.running
+    await _ask(w, "stop")
+    await _read_until(r, "turn_end")
+    w.close()
+    server.cancel()
+
+
+@pytest.mark.asyncio
+async def test_undo_says_what_else_it_would_take_before_it_stops_what_runs(home, monkeypatch):
+    monkeypatch.setattr(agentd.procs, "cgroup_of", lambda pid: None)     # the presses are the person's
+    snaps = RecordingSnaps()
+    d = agentd.AgentD(providers.Fake("x"), snaps)
+    server, r, w = await _start(d)
+    await _ask(w, "!sleep 30")
+    await _events_until(r, lambda m: m.get("kind") == "snapshot" and m.get("number") == 1)
+    snaps.create("turn: remote: tidy up")      # a remote session is asked something while the turn runs
+    await _ask(w, "undo")
+    said = (await _events_until(r, lambda m: m.get("kind") == "local" and m.get("phase") == "done"))[-1]
+    assert said["ok"] is False and "“tidy up”" in said["text"]
+    assert said["text"].endswith("That also stops what runs now.")
+    assert said["undo_msg"] == {"type": "local", "action": "undo"}
+    assert d.running and not any(x[0] == "rollback" for x in snaps.log)
+    await _say(w, said["undo_msg"])            # asked again: now it stops and goes back
+    done = (await _events_until(r, lambda m: m.get("kind") == "local" and m.get("phase") == "done"))[-1]
+    assert done["ok"] is True and not d.running
+    assert [x for x in snaps.log if x[0] == "rollback"] == [("rollback", 2)]
+    w.close()
+    server.cancel()
+
+
+@pytest.mark.asyncio
+async def test_an_undo_that_cannot_be_worked_out_stops_nothing(home, monkeypatch):
+    monkeypatch.setattr(agentd.procs, "cgroup_of", lambda pid: None)     # the presses are the person's
+    snaps = RecordingSnaps()
+    d = agentd.AgentD(providers.Fake("x"), snaps)
+    server, r, w = await _start(d)
+    await _ask(w, "!sleep 30")
+    await _events_until(r, lambda m: m.get("kind") == "snapshot" and m.get("number") == 1)
+
+    def unreadable(limit=20):
+        raise subprocess.CalledProcessError(1, ["snapper"], stderr="no space left on device\n")
+    with monkeypatch.context() as broken:
+        broken.setattr(snaps, "list", unreadable)
+        await _ask(w, "undo")
+        said = (await _events_until(r, lambda m: m.get("kind") == "local" and m.get("phase") == "done"))[-1]
+    assert said["ok"] is False and said["text"] == "Could not undo: no space left on device"
+    assert "undo_msg" not in said
+    assert d.running and not any(x[0] == "rollback" for x in snaps.log)
+    await _ask(w, "stop")
+    await _read_until(r, "turn_end")
+    w.close()
+    server.cancel()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("changed", [True, False])
+async def test_a_point_an_update_goes_on_with_stands_for_what_the_update_changed(home, monkeypatch, changed):
+    d = agentd.AgentD(providers.Fake("x"), RecordingSnaps())
+    turned, passed = [], []
+    monkeypatch.setattr(d.launcher, "turn_over", lambda n, stands: turned.append((n, stands)))
+    monkeypatch.setattr(d.launcher, "skip_restore_point", lambda n, before: passed.append(n))
+    point = snapshots.Snapshot(4, "turn:1: Update")
+    mine = d._mine()
+    mine.id, mine.narrator, mine.skip_point = 7, None, True      # it changed nothing: the limit cut it off, say
+    mine.stretch, mine.left = agentd._Stretch(snap=point, open={7}, members=[2]), False
+    d._stretch = mine.stretch
+    d._chain[7] = update_turn.Chain(snapshot=point, changed=changed)
+    await d._leave_stretch()
+    assert turned == [(4, changed)]
+    assert passed == ([] if changed else [4])
+
+
+@pytest.mark.asyncio
+async def test_a_turn_that_only_heard_an_undo_warning_is_marked_when_it_ends(home):
+    snaps = RecordingSnaps()
+    d = agentd.AgentD(providers.Fake("x"), snaps)
+    server, r, w = await _start(d)
+    await _ask(w, "!sleep 1")
+    await _events_until(r, lambda m: m.get("kind") == "snapshot" and m.get("number") == 1)
+    d.launcher._warn(None, snaps.made[0], {"ran_ids": [], "remote": [], "packages": [], "settings": []}, "", 1)
+    await _read_until(r, "turn_end")
+    assert snapshots.warned() == {1}
+    w.close()
+    server.cancel()
 
 
 @pytest.mark.asyncio

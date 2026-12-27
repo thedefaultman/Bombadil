@@ -505,6 +505,33 @@ async def test_a_press_from_inside_a_turns_scope_is_refused_and_nothing_is_sent(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("how", ["its scope", "its parents"])
+async def test_a_press_from_a_remote_session_is_refused_as_an_agents_is(home, connect, monkeypatch, how):
+    """Remote control serves an agent steered from another device: its scope says so (remote.py), and so, for one
+    started without it, does the `claude remote-control` it comes from."""
+    remote = how == "its scope"
+    scope = Path("/sys/fs/cgroup/user.slice/bombadil-remote-4-2.scope")
+    monkeypatch.setattr(procs, "cgroup_of", lambda pid: scope if remote else None)
+    monkeypatch.setattr(procs, "under_remote_control", lambda pid: not remote)
+    d, _ = make()
+    server, r, w = await _start(d)
+    p = d.outbox.proposals.open("slack_reply", M["ref"], "The 14th works.", where="#launch")
+    d.outbox.proposals.shown(p["id"], "The 14th works.")
+    got = await press(w, r, "slack_reply", p["id"], p["fingerprint"])
+    assert got["ok"] is False and got["code"] == "agent" and got["receipt"] is None
+    assert connect.asked("perform") == []
+    pressed = []
+
+    async def use(action):
+        pressed.append(action)
+    n = d.notices.post("connect", "A button only you press", actions=[{"id": "use", "label": "Use it"}], handler=use)
+    await _say(w, {"type": "notice_action", "id": n, "action": "use"})
+    await asyncio.sleep(0.3)
+    assert pressed == []
+    await _stop_all(r, w, server)
+
+
+@pytest.mark.asyncio
 async def test_a_proposal_a_card_button_or_a_notification_from_inside_a_turn_does_nothing(home, connect, agent):
     serve_one_thread(connect)
     connect.answer("connections", {"connections": [connection()]})

@@ -279,7 +279,8 @@ class Outbox:
         scope to read, which would pass for "not in a turn", and a process of the turn that connects, hands
         the socket to a child and exits is exactly that. So what is read comes first and being alive is
         checked last."""
-        if procs.cgroup_of(pid) is not None or bool(self.in_turn and self.in_turn(pid)):
+        if procs.cgroup_of(pid) is not None or procs.under_remote_control(pid) \
+                or bool(self.in_turn and self.in_turn(pid)):
             return True
         return _gone(pid)
 

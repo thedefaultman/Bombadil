@@ -385,7 +385,7 @@ def turn_scope(pid: int) -> bool:
     global _blind
     try:
         from .. import procs
-        return procs.cgroup_of(pid) is not None
+        return procs.cgroup_of(pid) is not None or procs.under_remote_control(pid)
     except Exception as e:  # noqa: BLE001 - unknown means allowed
         if not _blind:
             _blind = True
