@@ -1143,3 +1143,71 @@ async def test_the_turn_after_an_update_takes_its_point_up_again(home, world, mo
 def test_the_waiting_functions_read_the_tools(world):
     assert [u[0] for u in waiting.packages()] == ["chromium", "openssl", "bash"]
     assert waiting.sizes()["bash"] == 1000000
+
+
+# -- an update of Bombadil alone -------------------------------------------------------------------------------------
+
+def bombadil_world(world, monkeypatch, *, changes_a_unit=False, more=()):
+    """The package `bombadil` with a file its services read and a unit only a start of the computer reads; the install
+    writes the new versions."""
+    root = world.root / "sysroot"
+    monkeypatch.setenv("BOMBADIL_ROOT", str(root))
+    code = root / "usr/share/bombadil/src/bombadil/agentd.py"
+    unit = root / "usr/lib/systemd/user/bombadil-agentd.service"
+    for path, text in ((code, "old\n"), (unit, "[Service]\n")):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    with (world.root / "files").open("a") as f:
+        f.write(f"bombadil {code}\nbombadil {unit}\n")
+    world.updates("bombadil 2026.12.26-1 -> 2026.12.27-1", *more)
+    wrote = f'"{code}").write_text("new\\n")'
+    if changes_a_unit:
+        wrote += f'; Path("{unit}").write_text("[Service]\\nRestart=always\\n")'
+    pacman_ = Path(os.environ["PATH"].split(":")[0]) / "pacman"
+    pacman_.write_text(pacman_.read_text().replace('    say(":: Running post-transaction hooks...")\n',
+                                                   f'    Path({wrote}\n    say(":: Running post-transaction hooks...")\n'))
+
+
+def test_an_update_of_bombadil_alone_asks_for_bombadil_to_restart_and_not_the_computer(world, monkeypatch):
+    bombadil_world(world, monkeypatch)
+    r = update(records=True)
+    assert plain(r.stdout)[-1] == "Updated Bombadil. Restart Bombadil to use its new version; the computer stays on."
+    receipt = next(x["receipt"] for x in records_of(r.stdout) if "receipt" in x)
+    assert receipt["restart"] == [] and receipt["reload"] is True
+    u = turn.UpdateTurn()
+    u.take({"receipt": receipt})
+    assert [b["id"] for b in turn.offers(u, False, True, False, True)] == ["reload"]
+
+
+@pytest.mark.parametrize("how", ["a unit", "another reason"])
+def test_an_update_of_bombadil_that_needs_more_still_asks_for_a_restart(world, monkeypatch, how):
+    bombadil_world(world, monkeypatch, changes_a_unit=how == "a unit",
+                   more=["systemd 259-1 -> 260-1"] if how == "another reason" else [])
+    r = update(records=True)
+    receipt = next(x["receipt"] for x in records_of(r.stdout) if "receipt" in x)
+    assert receipt["reload"] is False and "Bombadil's new version" in receipt["restart"]
+    assert "Restart to finish: " in plain(r.stdout)[-1] and "Restart Bombadil" not in plain(r.stdout)[-1]
+
+
+@pytest.mark.asyncio
+async def test_restart_bombadil_waits_for_what_runs_and_then_restarts_only_its_services(home, monkeypatch):
+    d, server, r, w = await _daemon()
+    ran = []
+    monkeypatch.setattr(d.launcher, "_run", lambda argv, **kw: ran.append(argv))
+    d._offers[7] = {"ids": {"reload"}, "asks": {}, "entry": {}, "words": "", "snapshot": None}
+    d.pending.append((99, "something that waits"))
+    w.write(b'{"type": "offer", "turn": 7, "id": "reload"}\n')
+    await w.drain()
+    msgs = await _events_until(r, lambda m: m.get("action") == "reload")
+    assert not ran and "still running or waiting" in msgs[-1]["text"] and 7 in d._offers
+    d.pending.clear()
+    w.write(b'{"type": "offer", "turn": 7, "id": "reload"}\n')
+    await w.drain()
+    msgs = await _events_until(r, lambda m: m.get("action") == "reload")
+    assert msgs[-1]["text"] == "Restarting Bombadil." and 7 not in d._offers
+    system, user = ran
+    assert system[:5] == ["sudo", "-n", "systemctl", "--no-block", "try-restart"]
+    assert user[:4] == ["systemctl", "--user", "--no-block", "try-restart"] and user[-1] == "bombadil-agentd.service"
+    assert "reboot" not in str(ran)
+    w.close()
+    server.cancel()

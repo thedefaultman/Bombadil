@@ -459,6 +459,27 @@ def test_thunderbirds_windows_go_silently_to_a_workspace_nobody_opens():
         assert not window.fullmatch(cls), cls
 
 
+def test_the_session_starts_the_portals_again_once_they_can_know_the_desktop(tmp_path):
+    # A portal that came up before Hyprland handed over its environment left out the one for Hyprland, and screen
+    # sharing was not there. So the start hook, with the environment in, starts the running ones again.
+    lua = HYPR_LUA.read_text()
+    start = lua[lua.index('hl.on("hyprland.start"'):].split("\nend)")[0]
+    [command] = [c for c in re.findall(r'hl\.exec_cmd\("([^"]*)"\)', start) if "xdg-desktop-portal" in c]
+    calls = tmp_path / "calls"
+    fake = tmp_path / "systemctl"
+    # (one the computer does not have fails, and the others are still asked for)
+    fake.write_text(f'#!/bin/sh\necho "$*" >> "{calls}"\ncase "$*" in *gtk*) exit 5 ;; esac\n')
+    fake.chmod(0o755)
+    subprocess.run(["sh", "-c", command], env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"}, check=False)
+    assert calls.read_text().splitlines() == [
+        "--user import-environment",
+        "--user reset-failed xdg-desktop-portal*",
+        "--user try-restart xdg-desktop-portal-gtk.service",
+        "--user try-restart xdg-desktop-portal-hyprland.service",
+        "--user try-restart xdg-desktop-portal.service",
+    ]
+
+
 def test_the_session_hands_the_mail_unit_its_screen_before_thunderbird_needs_one():
     # The unit starts at login, before Hyprland has a screen; Thunderbird needs WAYLAND_DISPLAY.
     lua = HYPR_LUA.read_text()

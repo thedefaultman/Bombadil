@@ -35,6 +35,7 @@ class UpdateTurn:
     aur: list = field(default_factory=list)
     refused_stop: bool = False     # Stop was pressed while it installed, so it went on
     restart: list = field(default_factory=list)   # what a restart is for, told before the apps from Flatpak
+    reload: bool = False                          # or restarting Bombadil is enough
 
     def stop_is_due(self, record: dict) -> bool:
         """Was Stop refused for an install that has now finished, with more still to come? Only Arch's keys install
@@ -55,6 +56,7 @@ class UpdateTurn:
             self.aur = record["aur"]
         if isinstance(record.get("restart"), list):
             self.restart = record["restart"]
+            self.reload = record.get("reload") is True
 
 
 @dataclass
@@ -135,6 +137,8 @@ def waits_line(news: list[dict], until: str) -> str:
 
 
 RESTART = {"id": "restart", "label": "Restart", "primary": True}
+# After an update that changed only what Bombadil's services read when they start: the computer stays on.
+RELOAD = {"id": "reload", "label": "Restart Bombadil", "primary": True}
 BACK = {"id": "back", "label": "Restart and go back", "primary": False}
 FINISH = {"id": "finish", "label": "Finish it", "primary": True}
 ANYWAY = {"id": "anyway", "label": "Update anyway", "primary": False}
@@ -147,15 +151,16 @@ def offers(update: UpdateTurn | None, stopped: bool, ok: bool, waiting: bool, un
     if waiting:
         return [ANYWAY]
     if stopped:
-        if update.phase == "apps" and update.restart:
-            return [{**RESTART, "primary": False}, FINISH]
+        if update.phase == "apps" and (update.restart or update.reload):
+            return [{**(RESTART if update.restart else RELOAD), "primary": False}, FINISH]
         return [FINISH]
     if not ok and update.changed:
         return [FINISH, *([BACK] if undoable else [])]
     restart = bool(update.receipt and update.receipt.get("restart"))
+    reload = bool(update.receipt and update.receipt.get("reload"))
     if update.receipt and update.receipt.get("broken"):
         # A setup step failed: going back is the safe press, and a restart is not urged.
         return [*([{**BACK, "primary": True}] if undoable else []), *([{**RESTART, "primary": False}] if restart else [])]
     if update.refused_stop and update.changed:
-        return [*([BACK] if undoable else []), {**RESTART, "primary": False}]
-    return [RESTART] if restart else []
+        return [*([BACK] if undoable else []), {**(RELOAD if reload else RESTART), "primary": False}]
+    return [RESTART] if restart else [RELOAD] if reload else []

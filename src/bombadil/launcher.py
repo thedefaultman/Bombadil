@@ -2636,6 +2636,20 @@ class Launcher:
         self._run(["systemctl", "reboot"], capture_output=True, check=True, timeout=10)
         return True, "Restarting."
 
+    def restart_bombadil(self) -> tuple[bool, str]:
+        """The services that run Bombadil's own code start again, after an update that changed only what they read.
+        Not the computer: coding sessions, remote control and what is open keep running. Blocking."""
+        system = ("bombadil-connect", "bombadil-brain-watch")
+        user = ("bombadil-brain", "bombadil-browserd", "bombadil-mail", "bombadil-idle", "bombadil-probe",
+                "bombadil-shell", "bombadil-agentd")     # (agentd last: it is what runs this)
+        try:
+            for argv in (["sudo", "-n", "systemctl", "--no-block", "try-restart", *(f"{u}.service" for u in system)],
+                         ["systemctl", "--user", "--no-block", "try-restart", *(f"{u}.service" for u in user)]):
+                self._run(argv, capture_output=True, check=True, timeout=20)
+        except (OSError, subprocess.SubprocessError) as e:
+            return False, f"Could not restart Bombadil: {_reason(e)}."
+        return True, "Restarting Bombadil."
+
     def _shutdown(self, _a: Action) -> tuple[bool, str]:
         self._run(["systemctl", "poweroff"], capture_output=True, check=True, timeout=10)
         return True, "Shutting down."

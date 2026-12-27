@@ -372,11 +372,12 @@ def test_the_smokes_unit_lists_are_the_packages_own():
         [f"system {u}" for u in enable_list("enable.system")]
         + [f"user {u}" for u in enable_list("enable.user")]
     )
-    assert len(enable_list("enable.system")) + len(enable_list("enable.user")) == 14
+    assert len(enable_list("enable.system")) + len(enable_list("enable.user")) == 17
     loops = re.findall(r"for u in ([a-z. -]+); do", smoke_function("unit_checks").replace("\\\n", " "))
     system, user, static = (set(words.split()) for words in loops)
     timers = [u for u in enable_list("enable.system") if u.endswith(".timer")]
-    assert timers == ["bombadil-updates-check.timer"] and f"systemctl is-enabled {timers[0]}" in smoke_function("unit_checks")
+    assert timers == ["bombadil-updates-check.timer", "btrfs-scrub@-.timer"]
+    assert all(f"systemctl is-enabled {t}" in smoke_function("unit_checks") for t in timers)
     assert system == set(enable_list("enable.system")) - set(timers)   # by their whole names: one of them is a socket
     assert user == {u.removesuffix(".service") for u in enable_list("enable.user")}
     # The four that Hyprland starts, the one bombadil-lock does and the prober that agentd starts have no [Install]

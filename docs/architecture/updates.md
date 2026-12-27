@@ -16,6 +16,7 @@ Typing "update" updates the computer and shows it happening as one plain line: w
 | Looking and downloading | "Looking for updates", "Downloading Chromium, 12 of 214" |
 | Installing | "Updating the kernel, 103 of 107", "Finishing up, 3 of 23" |
 | The end | "Updated 214 things: Chromium, Hyprland and 4 security fixes. Restart to finish: new kernel." with [Restart]. "Everything is up to date." when nothing waited |
+| The end of an update where only Bombadil's own services need the new version | "Updated Bombadil. Restart Bombadil to use its new version; the computer stays on." with [Restart Bombadil] ([below](#restarting-bombadil-and-not-the-computer)) |
 | Details | Apps, security fixes, Bombadil, the system and the rest as versions, and anything to merge |
 | Esc while downloading | "The update stopped before anything was installed." with [Finish it] |
 | Esc while installing | "Finishing the install first: stopping halfway could leave this computer unable to start". It goes on; the end has [Restart and go back] |
@@ -58,9 +59,15 @@ The program (`updates/run.py`) does these in order:
 6. **Download.** `pacman -Suw` into its own cache with the private lists. Esc ends it and nothing has changed, except the keys if they were installed, which the line says.
 7. **Install.** `pacman -Syu` in the system unit `bombadil-update-install`.
 8. **Apps.** Flatpak, for the person and the system. An app that did not update is not counted, and the line says so.
-9. **Say what happened.** The count and the names a person knows, whether a restart or reopening an app is needed, failed setup steps, and Details. Only after the line does it ask the system to count again (`systemd-run --no-block`), so that a slow network costs the update nothing.
+9. **Say what happened.** The count and the names a person knows, whether a restart, a restart of Bombadil or reopening an app is needed, failed setup steps, and Details. Only after the line does it ask the system to count again (`systemd-run --no-block`), so that a slow network costs the update nothing.
 
 `pacman` prints no "12 of 214" when its output is read by a program. The count comes from the list it prints first (`Packages (214) ...`, or the table of `VerbosePkgLists`) and one line per package after it.
+
+### Restarting Bombadil and not the computer
+
+A restart ends whatever runs, a remote control session among it, so it is asked for only when something needs it. When Bombadil's own new version is the only reason ([`RESTARTS`](#extending-it)), the program looks at the files of the `bombadil` package that only a start of the computer (or a new sign-in) reads, before the install and after it: systemd units and drop-ins, udev rules, the initramfs and GRUB parts, `sysusers` and `tmpfiles` lines, NetworkManager settings, what the desktop runs as it starts (`share/hypr/` and greetd's part) and the lists of units to turn on (`AT_BOOT` in `updates/run.py`). If none changed, the line says to restart Bombadil, with the button **Restart Bombadil**. If one did, or a file cannot be read, or the follower of another turn's install did not see how they were before, the line asks for a restart as before.
+
+**Restart Bombadil** restarts the units that run Bombadil's code: `bombadil-connect` and `bombadil-brain-watch` (system units, with `sudo`), then the brain, the browser service, mail, the idle watch, the prober, the bar and agentd (user units), each with `try-restart`, so a unit that does not run is not started. The computer stays on, coding sessions, jobs and remote control keep running, and the bar is back in a few seconds. A task that runs or waits would be lost with agentd, so then the button says to press it again when it is done. Only the person's press reaches it, as for every button under a closing line.
 
 ### Stop cannot reach the install
 
@@ -123,9 +130,9 @@ Firmware is never part of an update. The agent runs `fwupdmgr` only when asked f
 |---|---|
 | `bombadil-update` | The update. Exit 0 done or nothing to do, 1 failed, 3 Arch asks a step first, 130 stopped. `--news-done KEYS\|all` goes on past notes; `aur-diff NAME` and `aur-build NAME COMMIT` are the AUR steps |
 | `bombadil-updates-check [--no-download]` | The quiet look |
-| Records on stdout, when `BOMBADIL_UPDATE_RECORDS=1` | `{"phase": "look"\|"download"\|"install"\|"done"\|"apps", "restart": [...]}`, `{"changed": true}`, `{"detail": "..."}`, `{"news": [...], "args": "!bombadil-update --news-done ..."}`, `{"receipt": {...}}`, `{"aur": [...]}`, `{"nothing": true}`, each a line that begins with `\x1e` + `rec ` |
+| Records on stdout, when `BOMBADIL_UPDATE_RECORDS=1` | `{"phase": "look"\|"download"\|"install"\|"done"\|"apps", "restart": [...], "reload": bool}`, `{"changed": true}`, `{"detail": "..."}`, `{"news": [...], "args": "!bombadil-update --news-done ..."}`, `{"receipt": {...}}`, `{"aur": [...]}`, `{"nothing": true}`, each a line that begins with `\x1e` + `rec ` |
 | Prompts | `!bombadil-update`, `!bombadil-update --news-done all` and `--news-done` with 16-digit hashes are update turns; anything else that only starts that way is an ordinary command |
-| Messages to `agentd` | `{"type": "updates"}` (**Show** was pressed on the quick settings card); `{"type": "offer", "turn": n, "id": "restart"\|"back"\|"finish"\|"anyway"}` (a button under a closing line; only the person's) |
+| Messages to `agentd` | `{"type": "updates"}` (**Show** was pressed on the quick settings card); `{"type": "offer", "turn": n, "id": "restart"\|"reload"\|"back"\|"finish"\|"anyway"}` (a button under a closing line; only the person's) |
 | `turn_end` | Gains `offers`: up to two `{id, label, primary}` |
 | The card | A `list` card with `id` "updates" and `source` "updates"; its row button sends `card_action` with `action` "update" |
 | Launcher words | "update", "update now", "update everything", "update all"; "updates", "check for updates", "check updates", "show updates", "any updates" |
@@ -154,6 +161,7 @@ The variables `BOMBADIL_UPDATE_LOG_DIR`, `BOMBADIL_PACMAN_LOG`, `BOMBADIL_PACMAN
 
 - **A setup step that fails without `pacman` saying so:** match its line in `Update._line` in `updates/run.py`, as `DKMS_FAILED` does for a driver that does not build for the new kernel. Arch's `dkms` hook ends well either way.
 - **A new restart reason:** add the package and its words to `RESTARTS` in `updates/run.py`. The first two that match are said.
+- **A new file of Bombadil's that only a start of the computer reads:** make sure its folder is in `AT_BOOT` in `updates/run.py`, or an update that changes it offers to restart Bombadil and the change waits.
 - **A plain name for a package without a desktop file:** add it to `NAMES` in `updates/pacman.py`.
 - **A new source of updates** (another package manager): list it in `updates/waiting.py`, count it in `check.py`, and run it in `run.py` after `pacman`. Anything that must not be interrupted goes in a unit of its own, as `pacman` does.
 - **A new thing for the agent after an update:** add it to the receipt in `run.py` and to `followup_prompt()` in `updates/turn.py`, and mark its text as outside text if it is.

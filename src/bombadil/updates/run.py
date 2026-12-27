@@ -12,6 +12,7 @@ Exit codes: 0 done (or nothing to do), 1 it failed, 3 Arch says a step is needed
 """
 
 import argparse
+import hashlib
 import http.client
 import json
 import os
@@ -47,6 +48,14 @@ RESTARTS = (
     (("nvidia-open", "nvidia-utils", "nvidia-open-dkms"), "new graphics drivers"),
     (("amd-ucode", "intel-ucode"), "processor fixes"), (("hyprland",), "a new desktop"), (("bombadil",), "Bombadil's new version"),
 )
+# What of Bombadil's own package only a restart of the computer (or a new sign-in) puts to use: units and boot files,
+# what the desktop runs as it starts, and the lists of units to turn on. Its services read the rest when they start
+# again, so an update that changes only the rest asks for Bombadil to restart, not the computer.
+AT_BOOT = ("/usr/lib/systemd/", "/usr/lib/udev/", "/usr/lib/initcpio/", "/usr/lib/sysusers.d/", "/usr/lib/tmpfiles.d/",
+           "/usr/lib/NetworkManager/", "/etc/mkinitcpio.conf.d/", "/etc/grub.d/", "/etc/default/grub.d/",
+           "/usr/share/bombadil/share/hypr/", "/usr/share/bombadil/greetd/", "/usr/share/bombadil/enable.",
+           "/usr/share/bombadil/nvidia-power/")
+ONLY_BOMBADIL = ["Bombadil's new version"]
 # Named first in the closing line when they changed.
 FIRST = ("bombadil", "chromium", "thunderbird", "hyprland")
 # dkms builds a driver for the new kernel in a hook that ends well also when the build failed: these lines are all it says.
@@ -262,6 +271,25 @@ def kernel_replaced(release: str | None = None) -> bool:
     return image.exists() and capture(["pacman", "-Qqo", str(image)]).returncode != 0
 
 
+def at_boot_files() -> dict[str, str] | None:
+    """Bombadil's files that only a restart of the computer puts to use, each with what is in it. None when they cannot
+    be read, which leaves the restart asked for."""
+    files = package_files(["bombadil"]).get("bombadil", [])
+    if not files:
+        return None
+    root = os.environ.get("BOMBADIL_ROOT") or ""
+    found = {}
+    for path in files:
+        if not path.removeprefix(root).startswith(AT_BOOT):
+            continue
+        try:
+            found[path] = (os.readlink(path) if os.path.islink(path)
+                           else hashlib.sha256(Path(path).read_bytes()).hexdigest())
+        except OSError:
+            return None
+    return found
+
+
 def restart_reasons(changed: set[str]) -> list[str]:
     reasons = [words for packages, words in RESTARTS if changed & set(packages)]
     if "new kernel" not in reasons and kernel_replaced():
@@ -270,7 +298,7 @@ def restart_reasons(changed: set[str]) -> list[str]:
 
 
 def closing_line(changed: list[str], names: dict[str, str], security: int, extra: int, restart: list[str],
-                 reopen: list[str]) -> str:
+                 reopen: list[str], reload: bool = False) -> str:
     """"Updated 214 things: Chromium, Hyprland and 4 security fixes. Restart to finish: new kernel." """
     total = len(changed) + extra
     wanted = [p for p in FIRST if p in changed] + sorted((p for p in changed if p in names and p not in FIRST),
@@ -286,8 +314,10 @@ def closing_line(changed: list[str], names: dict[str, str], security: int, extra
         lead = ", including " if len(named) == 1 else ": "
         line = f"Updated {total} things" + (f"{lead}{join(named)}." if named else ".")
     if restart:
-        line += f" Restart to finish: {join(restart)}."
-    elif reopen:
+        return line + f" Restart to finish: {join(restart)}."
+    if reload:
+        line += " Restart Bombadil to use its new version; the computer stays on."
+    if reopen:
         line += f" Reopen {join(reopen[:2])} to use the new version."
     return line
 
@@ -301,6 +331,7 @@ class Update:
         self.names: dict[str, str] = {}
         self.files: dict[str, list[str]] = {}
         self.broken: list[str] = []      # what a setup step that failed was doing
+        self.at_boot: dict[str, str] | None = None      # Bombadil's boot-only files before it was updated
         self.errors: list[str] = []      # pacman's and its hooks' own error lines
         self.keys: list[tuple[str, str]] = []      # the steps that installed the signing keys, ahead of the rest
         self.aur: list = []
@@ -436,7 +467,8 @@ class Update:
         if flatpaks:
             if changed := self.changed_packages():
                 # Stopped from here on, the system itself is updated, and may want its restart.
-                emit({"phase": "apps", "restart": restart_reasons(set(changed))})
+                restart, reload = self.restarts(set(changed))
+                emit({"phase": "apps", "restart": restart, "reload": reload})
             updated = self.flatpak(flatpaks)
         return self.finish(updated, [a for a in flatpaks if a not in updated])
 
@@ -477,6 +509,8 @@ class Update:
             return code
         self.download()
         enough_power()          # (a long download on battery)
+        if "bombadil" in names:
+            self.at_boot = at_boot_files()      # as they are, to see whether this update changes one of them
         emit({"phase": "install"})
         code, output = self.install(["-Syu"])
         emit({"phase": "done"})
@@ -501,6 +535,14 @@ class Update:
         before, self.progress = self.progress, Progress(self.names)
         self.keys, self.progress.pacnew = before.steps, before.pacnew
         return 0
+
+    def restarts(self, changed: set[str]) -> tuple[list[str], bool]:
+        """What a restart of the computer is for, and whether restarting Bombadil is enough instead: when its own new
+        version is the only reason, and nothing of it that only a start of the computer reads has changed."""
+        reasons = restart_reasons(changed)
+        if reasons == ONLY_BOMBADIL and self.at_boot is not None and at_boot_files() == self.at_boot:
+            return [], True
+        return reasons, False
 
     def changed_packages(self) -> list[str]:
         return [package for _, package in [*self.keys, *self.progress.steps]]
@@ -599,13 +641,13 @@ class Update:
         after = package_files(changed) if changed else {}
         files = {p: [*self.files.get(p, []), *after.get(p, [])] for p in set(changed)}
         names = {**self.names, **app_names(files)}
-        restart = restart_reasons(set(changed)) if changed else []
+        restart, reload = self.restarts(set(changed)) if changed else ([], False)
         reopen = [] if restart else to_reopen(files, names)
         security = len(self.security & set(changed))
         self.details(changed, names, flatpaks)
         # With a setup step that failed, the restart is not asked for: what it would start may be broken.
         line = closing_line(changed, names, security, len(flatpaks), [] if self.broken else restart,
-                            [] if self.broken else reopen)
+                            [] if self.broken else reopen, reload and not self.broken)
         if self.broken:
             steps = plural(len(self.broken), "setup step")
             line += f" {steps} failed ({self.broken[0]}): see Details before you restart."
@@ -615,6 +657,7 @@ class Update:
         if stayed:
             line += f" {stayed}"
         emit({"receipt": {"things": len(changed) + len(flatpaks), "restart": restart, "reopen": reopen,
+                          "reload": reload and not self.broken,
                           "pacnew": self.progress.pacnew, "aur": self.aur, "broken": self.broken}})
         say(line)
         refresh_counts()      # after the line: a Stop from here on loses nothing

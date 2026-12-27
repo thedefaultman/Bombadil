@@ -369,8 +369,8 @@ def test_the_image_pacman_conf_gets_the_repository_above_core_and_the_source_fil
 
 # -- the enable lists and the units -----------------------------------------------------------------------------------
 
-# Units of other packages that Bombadil turns on, and the package each is from (looked up on Arch, 2026-12-25: all three
-# have an [Install] section and are off by default there).
+# Units of other packages that Bombadil turns on, and the package each is from (looked up on Arch, 2026-12-25 and
+# 2026-12-27: each has an [Install] section and is off by default there).
 def test_networkmanager_asks_nothing_of_broadcoms_own_driver_that_it_cannot_do():
     c = configparser.ConfigParser()
     c.read(PAYLOAD / "usr/lib/NetworkManager/conf.d/31-bombadil-broadcom-wl.conf")
@@ -381,7 +381,8 @@ def test_networkmanager_asks_nothing_of_broadcoms_own_driver_that_it_cannot_do()
 
 
 FOREIGN_UNITS = {"bluetooth.service": "bluez", "power-profiles-daemon.service": "power-profiles-daemon",
-                 "cups.socket": "cups", "linux-modules-cleanup.service": "kernel-modules-hook"}
+                 "cups.socket": "cups", "linux-modules-cleanup.service": "kernel-modules-hook",
+                 "upower.service": "upower", "smartd.service": "smartmontools", "btrfs-scrub@-.timer": "btrfs-progs"}
 
 
 def test_the_enable_lists_name_units_that_exist_have_an_install_section_and_leave_out_the_ones_started_elsewhere():
@@ -414,9 +415,9 @@ def test_the_enable_lists_name_units_that_exist_have_an_install_section_and_leav
 
 def test_every_unit_starts_a_command_the_package_links_or_ships():
     commands = {p.name for p in (ROOT / "bin").iterdir() if p.is_file()} | {p.name for p in (PAYLOAD / "usr/bin").iterdir()}
-    # greetd's own command, started by the drop-in, hypridle's and wl-clip-persist's: other packages', which this one
-    # depends on.
-    foreign = {"greetd": "greetd", "hypridle": "hypridle", "wl-clip-persist": "wl-clip-persist"}
+    # greetd's own command, started by the drop-in, hypridle's, wl-clip-persist's and smartd's: other packages', which
+    # this one depends on.
+    foreign = {"greetd": "greetd", "hypridle": "hypridle", "wl-clip-persist": "wl-clip-persist", "smartd": "smartmontools"}
     depends = set(pkgbuild_depends())
     seen = []
     for unit in [*UNITS.rglob("*.service"), *UNITS.rglob("*.conf")]:

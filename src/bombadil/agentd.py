@@ -406,9 +406,9 @@ from pathlib import Path
 
 from . import commands as word_list
 from . import (agenda, autopilot, browser, cards, changes, config, controls, conversation, dev, finder, greet, holding,
-               homefix, homeundo, hypr, launcher, models, narrate, notes, notifications, offers, outbox, paths,
-               persona, procs, providers, recovery_card, rest, routines, running, signin, snapshots, sysmap, talk,
-               version, voice, watch)
+               homefix, homeundo, hypr, launcher, lowbattery, models, narrate, notes, notifications, offers, outbox,
+               paths, persona, procs, providers, recovery_card, rest, routines, running, signin, snapshots, sysmap,
+               talk, version, voice, watch)
 from . import updates
 from .autopilot import Autopilot
 from .awake import Awake, jobs_work, sessions_work
@@ -765,7 +765,7 @@ class AgentD:
                  vitals: Vitals | None = None, sessions: dev.Dev | None = None, away: Away | None = None,
                  tips: Tips | None = None, loop_service: bool = False, standing: Standing | None = None,
                  files: homeundo.HomeUndo | None = None, memory: Memory | None = None,
-                 stay_awake: bool = False, tasks_at_once: int = 3):
+                 stay_awake: bool = False, tasks_at_once: int = 3, warn_battery: bool = False):
         # The turns that run, by id, each in a task of its own; `_idle` stands for none of them (_mine).
         self.running: dict[int, _Turn] = {}
         self._idle = _Turn(daemon=self)
@@ -989,6 +989,7 @@ class AgentD:
         self._bar: asyncio.StreamWriter | None = None
         self.loop = None                            # the self-improvement loop's service, once it exists
         self._loop_service = loop_service           # make and start one when serving (the real daemon does)
+        self._warn_battery = warn_battery           # say a low battery on the line (the real daemon does)
 
     # -- the turns that run --
 
@@ -1338,6 +1339,8 @@ class AgentD:
         tasks = [asyncio.create_task(t) for t in (self._worker(), self._watch_apps(), self._mail_watch.run(),
                                                   self._connect_watch.run(), self._dev_signals(), self._dev_watch(),
                                                   self._follow_focus())]
+        if self._warn_battery:
+            tasks.append(asyncio.create_task(self._battery_watch()))
         self._start_loop()
         self._background(asyncio.to_thread(self.signals.agentd_started, self.socket_path))   # may run git
         self._background(self.check_access(start=self.auto_signin))
@@ -2825,6 +2828,20 @@ class AgentD:
     def _notices_kick(self):
         if self.notices.next_expiry() is not None and (self._notices_task is None or self._notices_task.done()):
             self._notices_task = asyncio.create_task(self._notices_loop())
+
+    async def _battery_watch(self):
+        """Say a low battery above the pill before upower turns the computer off (lowbattery.py)."""
+        warner, notice = lowbattery.Warner(), None
+        while True:
+            external, percent = await asyncio.to_thread(lowbattery.read)
+            said = warner.look(external, percent)
+            if said is not None:
+                if notice is not None:
+                    self.notices.dismiss(notice)
+                    notice = None
+                if said != warner.GONE:
+                    notice = self.notices.post("battery", said.line, tone=said.tone)
+            await asyncio.sleep(lowbattery.NONE_POLL if percent is None else lowbattery.POLL)
 
     async def _notices_loop(self):
         """Look at the clock while some notice has a time to live, and not otherwise."""
@@ -5405,6 +5422,9 @@ class AgentD:
             await self._press_ask(kept["asks"][offer], kept["entry"], kept.get("words", ""))
         elif offer == "restart":
             await self.local(launcher.Action("restart"), "restart", via="button")
+        elif offer == "reload":
+            if not await self._restart_bombadil():
+                self._offers[turn] = kept     # it said why not: the same press again once it can
         elif offer == "back" and kept["snapshot"] is not None:
             again = {"type": "offer", "turn": turn, "id": offer, "label": "Restart and go back"}
             if await self._go_back(kept["snapshot"], again):
@@ -5414,6 +5434,20 @@ class AgentD:
         elif offer == "anyway":
             await self._drop_steps()
             await self._queue_update(updates.news_args(["all"]))
+
+    async def _restart_bombadil(self) -> bool:
+        """"Restart Bombadil": after an update that changed only what its services read, they start again. A task that
+        runs or waits would be lost with the daemon, so it waits for them; coding sessions and jobs keep running."""
+        if self._installing():
+            ok, text = False, update_turn.INSTALLING
+        elif self._anything_runs() or self.running or self.pending:
+            ok, text = False, "Something is still running or waiting. Press Restart Bombadil again when it is done."
+        else:
+            ok, text = await asyncio.to_thread(self.launcher.restart_bombadil)
+        await self.event("local", turn=None, action="reload", phase="done", ok=ok, text=text, teaches=False)
+        self._log_line({"t": time.time(), "kind": "local", "prompt": "restart bombadil", "action": "reload",
+                        "result": text, "ok": ok})
+        return ok
 
     async def _go_back(self, snapshot: int, again: dict) -> bool:
         """"Restart and go back": the files as they were before the update, whatever has run since, then a restart.
@@ -7299,7 +7333,7 @@ def main(argv: list[str] | None = None) -> int:
     chosen = cfg.configured or bool(os.environ.get("BOMBADIL_PROVIDER"))
     files = homeundo.HomeUndo() if cfg.snapshots else None
     daemon = AgentD(provider, snaps, explain=cfg.explain, chosen=chosen, auto_signin=True, loop_service=True,
-                    files=files, stay_awake=True, tasks_at_once=cfg.tasks_at_once)
+                    files=files, stay_awake=True, tasks_at_once=cfg.tasks_at_once, warn_battery=True)
     print(f"agentd: {provider.name} on {daemon.socket_path}", file=sys.stderr)
 
     async def run():

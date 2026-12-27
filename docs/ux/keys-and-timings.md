@@ -471,6 +471,8 @@ A tip plays once when it comes in front, from its start, and holds its last fram
 | `2.0` s (`LINGER`) | When a turn, a job or a coding session ends, agentd keeps the computer awake this much longer: work often follows work, and a gap could let the computer sleep in between, a closed plugged-in one too where the person's own settings say that such a lid sleeps | `src/bombadil/awake.py` |
 | `5.0` s (`POWER_POLL`) | How often agentd looks at the power while something works, since it holds the lid on external power only. With nothing at work it does not look | `src/bombadil/awake.py` |
 | `3600` s (`TIMER_SOON`) | A timer of the jobs table keeps the computer awake for its last hour only | `src/bombadil/awake.py` |
+| `30.0` s (`POLL`), `600.0` s (`NONE_POLL`) | How often agentd reads the battery for the low-battery line, and how often where it finds none | `src/bombadil/lowbattery.py` |
+| `10`, `5` %, `15` % (`LEVELS`, `REARM`) | The levels the line is said at on battery, and the charge above which they may be said again | `src/bombadil/lowbattery.py` |
 | `5.0` s (`TAKE_SECONDS`), `3` (`TRIES`) | How long one `systemd-inhibit` may need to say it holds, and how many refusals in one stretch of work end the trying | `src/bombadil/awake.py` |
 
 ### The compositor

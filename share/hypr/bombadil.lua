@@ -123,6 +123,12 @@ hl.on("hyprland.start", function()
     -- session bus, and a second owner (mako, dunst) would take web pages' notifications away from the line.
     -- One foot server for the coding sessions' windows, so a session's window rises at once.
     hl.exec_cmd("foot --server")
+    -- The desktop's portals (screen sharing, the file chooser) pick which of them to use once, from what they see when
+    -- they start. Something that starts before this hook can bring xdg-desktop-portal up with no XDG_CURRENT_DESKTOP,
+    -- and then the one for Hyprland is never started: screen sharing is not there until it starts again. So with the
+    -- session's environment in, the ones that run start again, and one that gave up may try again. One unit a call:
+    -- systemd does nothing for any of a list when one of them is not installed.
+    hl.exec_cmd("systemctl --user import-environment; systemctl --user reset-failed 'xdg-desktop-portal*'; systemctl --user try-restart xdg-desktop-portal-gtk.service; systemctl --user try-restart xdg-desktop-portal-hyprland.service; systemctl --user try-restart xdg-desktop-portal.service")
     -- Mail's service is a user unit that starts at login, before this session has a screen, and
     -- Thunderbird, which it keeps unseen, needs one: hand the unit this session's and start it again.
     hl.exec_cmd("systemctl --user import-environment WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE XDG_CURRENT_DESKTOP"

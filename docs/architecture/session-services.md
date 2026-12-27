@@ -27,6 +27,7 @@ flowchart LR
     ONE -->|"not the first desktop of the boot"| LOCK
     HYPR --> FOOT["start foot --server for the coding sessions' windows, a plain process"]
     HYPR --> TWO["import three variables, then restart bombadil-mail, and again for bombadil-browserd"]
+    HYPR --> PORTAL["import the environment, then start the desktop portals that run again"]
     ONE --> RUN["agentd and the bar run as units"]
     TWO --> MAIL["Mail and the browser service restart with a screen"]
     RUN -->|"a process dies"| AGAIN["systemd starts it again after 1 s"]
@@ -104,7 +105,7 @@ The rest of the unit has the shape of the others: `Restart=on-failure`, `Restart
 
 ### Units of other packages, and logind
 
-Four more names in `enable.system` are not Bombadil's. Their packages leave them off on Arch, and Bombadil's scriptlet turns each on once, by the same rule and in the same ledger as its own units ([the package](installed-os.md#units-and-the-enable-once-ledger)).
+Seven more names in `enable.system` are not Bombadil's. Their packages leave them off on Arch, and Bombadil's scriptlet turns each on once, by the same rule and in the same ledger as its own units ([the package](installed-os.md#units-and-the-enable-once-ledger)).
 
 | Unit | What it is for |
 |---|---|
@@ -112,20 +113,25 @@ Four more names in `enable.system` are not Bombadil's. Their packages leave them
 | `power-profiles-daemon.service` | the words `power saver`, `balanced` and `full power` |
 | `cups.socket` | printing. It is the socket, so `cups` itself runs only while something prints |
 | `linux-modules-cleanup.service` | `kernel-modules-hook`'s: at the next start it clears the modules kept for the old kernel after an update ([updates](updates.md)) |
+| `upower.service` | turns a laptop off when its battery is nearly empty. It only does that while it runs, and on Arch only a program that asks it something starts it ([hardware](hardware.md#the-battery-and-the-disks)) |
+| `smartd.service` | watches what the disks report about their own health |
+| `btrfs-scrub@-.timer` | once a month, reads the whole disk to find damage |
 
-Three drop-ins change units and settings that belong to other packages:
+Five drop-ins change units and settings that belong to other packages:
 
 | File | What it does |
 |---|---|
 | `usr/lib/systemd/logind.conf.d/50-bombadil.conf` | the lid and the power button. A closed lid sleeps on battery and not on external power, and never with another screen connected. A short press of the power button sleeps, and five seconds power off. A file in `/etc/systemd/logind.conf.d` with a later name wins |
 | `usr/lib/systemd/system/systemd-logind.service.d/50-bombadil.conf` | in a virtual machine, writes `HandlePowerKey=poweroff` to `/run/systemd/logind.conf.d/60-bombadil-vm.conf` before logind starts, because there the power button is the host's "shut down" |
+| `usr/lib/systemd/system/smartd.service.d/50-bombadil.conf` | a computer whose disks keep no health report (eMMC only, say) has nothing for `smartd` to watch: it ends without calling that a failure (`-q nodev0`). smartmontools' own unit does not start it in a virtual machine |
+| `usr/lib/systemd/system/btrfs-scrub@-.service.d/50-bombadil.conf` | the monthly scrub runs only where `/` is btrfs, so not on the USB stick |
 | `usr/lib/systemd/system/greetd.service.d/bombadil.conf` | greetd starts the desktop from the package's own config, and before that `wait-for-graphics` holds it back until the graphics driver has the screen, 8 seconds at most ([the way to a picture on the screen](hardware.md#the-way-to-a-picture-on-the-screen)). The line begins with `-`, so greetd starts whatever comes of the wait |
 
 With the first of them goes the udev rule `usr/lib/udev/rules.d/80-bombadil-lid-power.rules`, which has logind look at a closed lid again at a change of power, so that an unplugged laptop sleeps, once the lid grace has let go. What the lid and the button do on battery, on external power and with another screen is one table in [hardware](hardware.md#the-keys-the-lid-and-the-power-button).
 
 ### Who starts them
 
-The `hyprland.start` handler in Bombadil's part of the Hyprland config, `share/hypr/bombadil.lua` (`/usr/share/bombadil/share/hypr/bombadil.lua` on a machine), runs six commands. Comments are left out here:
+The `hyprland.start` handler in Bombadil's part of the Hyprland config, `share/hypr/bombadil.lua` (`/usr/share/bombadil/share/hypr/bombadil.lua` on a machine), runs seven commands. Comments are left out here:
 
 ```lua
 hl.on("hyprland.start", function()
@@ -133,6 +139,7 @@ hl.on("hyprland.start", function()
     hl.exec_cmd("systemctl --user import-environment && systemctl --user restart bombadil-idle.service")
     hl.exec_cmd("systemctl --user import-environment && systemctl --user restart bombadil-clipboard.service")
     hl.exec_cmd("foot --server")
+    hl.exec_cmd("systemctl --user import-environment; systemctl --user reset-failed 'xdg-desktop-portal*'; systemctl --user try-restart xdg-desktop-portal-gtk.service; systemctl --user try-restart xdg-desktop-portal-hyprland.service; systemctl --user try-restart xdg-desktop-portal.service")
     hl.exec_cmd("systemctl --user import-environment WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE XDG_CURRENT_DESKTOP"
         .. " && systemctl --user restart bombadil-mail.service")
     hl.exec_cmd("systemctl --user import-environment WAYLAND_DISPLAY HYPRLAND_INSTANCE_SIGNATURE XDG_CURRENT_DESKTOP"
@@ -166,7 +173,9 @@ The first command imports the environment with no names and then restarts the ba
 
 The fourth command starts `foot --server`, one terminal server for the coding sessions' windows, "so a session's window rises at once" (the file's comment). It is not a unit: no unit runs it and nothing restarts it if it dies, and as a client of the compositor it goes when the compositor does (foot's behaviour, not shown by a file here). `Dev._viewer` opens a session's window through `footclient` only when the server's socket, `$XDG_RUNTIME_DIR/foot-$WAYLAND_DISPLAY.sock`, exists (`foot_server()`, `dev.py:908-911`) and `footclient` is installed; otherwise, or when `footclient` fails, it starts a plain `foot` for that window (`dev.py:522-540`).
 
-The fifth and sixth commands are the same two lines for two units: each imports three variables by name and restarts a unit that starts with the user manager, `bombadil-mail.service` and `bombadil-browserd.service`. Mail's unit starts before the session has a screen, and the Thunderbird it keeps unseen needs one (the file's comment, which says "at login"; [Mail](mail.md)). The browser service starts before the session has a screen too, and opening a page needs this session's Wayland display to start Chromium on and its Hyprland instance to slide the panel in and to ask where the mouse is, which is how a hand on it is told from a page that moved under it (the file's comment names the first two; [the browser service](browser-and-signin.md#the-browser-service)). The hook does not touch `bombadil-brain.service`, and it starts no notification daemon: the file's comment says the bar's `NotificationServer` owns `org.freedesktop.Notifications` and a second owner would take web pages' notifications away from the line. Nor does it touch the connection service, a system unit.
+The fifth command starts the desktop portals again. `xdg-desktop-portal` (screen sharing, the file chooser, the colour scheme) picks which portal to use for Hyprland once, when it starts, from `XDG_CURRENT_DESKTOP`. Arch's unit lets D-Bus start it before the session is ready, and something that starts before this hook (a service in `default.target`) can do that: it then has no desktop name, the one for Hyprland is never started, the GTK one fails for lack of a display until systemd gives up on it, and apps cannot share the screen until the portal starts again. So once the environment is imported the hook clears what failed (`reset-failed`, which also clears the start limit) and runs `try-restart` on the three, which starts again only the ones that run; one that does not is started on demand with the environment in. Each unit is its own call, because systemd does nothing for any of a list when one of them is not installed. A line of the person's own that restarts the portal too does no harm: two starts stay well under the limit.
+
+The sixth and seventh commands are the same two lines for two units: each imports three variables by name and restarts a unit that starts with the user manager, `bombadil-mail.service` and `bombadil-browserd.service`. Mail's unit starts before the session has a screen, and the Thunderbird it keeps unseen needs one (the file's comment, which says "at login"; [Mail](mail.md)). The browser service starts before the session has a screen too, and opening a page needs this session's Wayland display to start Chromium on and its Hyprland instance to slide the panel in and to ask where the mouse is, which is how a hand on it is told from a page that moved under it (the file's comment names the first two; [the browser service](browser-and-signin.md#the-browser-service)). The hook does not touch `bombadil-brain.service`, and it starts no notification daemon: the file's comment says the bar's `NotificationServer` owns `org.freedesktop.Notifications` and a second owner would take web pages' notifications away from the line. Nor does it touch the connection service, a system unit.
 
 That file is the package's, so an update replaces it, and Hyprland reads it at its next start; the hook itself runs only at `hyprland.start`, so a changed hook takes effect at the next sign-in. The home's own `~/.config/hypr/hyprland.lua` is a short stub that loads that file and then holds the person's own lines. If the file is missing (a restore point from before the package), the stub runs the old whole config kept beside it as `hyprland.lua.before-split` and stops there, and with none of that it has a `systemctl` line of its own that imports the environment and restarts the daemon and the bar, with no lock, so the pill and the bar still start ([the Hyprland config](installed-os.md#the-hyprland-config)).
 
@@ -321,7 +330,7 @@ A change to a unit, the hook or the coding tools' settings therefore reaches a m
 3. **Files in the home.** What a new release adds to a home that exists is a homefix step's job, and only when it is missing: the skel step adds files under `.config` and the skill links that `/etc/skel` has and the home lacks, once each. A file the person has is never rewritten, with the one exception of the whole old `hyprland.lua`, which is kept before it is replaced.
 4. **The account and the lingering.** The connection service's account file is `usr/lib/sysusers.d/bombadil-connect.conf` in the package (`systemd-sysusers` makes the account, which the `systemd` package's pacman hook is meant to run when a package ships such a file; no file here shows that), and the lingering file is made by the package's `tmpfiles.d` line. Both come with the package, so no step is needed.
 
-The package restarts one program. Its hook, `bombadil-desktop-reload`, has logind read its settings again (`systemctl reload systemd-logind`), which keeps every session and every hold, has systemd read the unit files again (`systemctl daemon-reload`), and, where `bombadil-lid-grace.service` is turned on, restarts it, or starts it for the first time (`restart --no-block`). `bombadil-agentd` and `bombadil-shell` keep the code they loaded until the next sign-in, when the start hook above restarts them (or until `systemctl --user restart bombadil-agentd bombadil-shell`); the brain, the connection service, the brain's watcher and the prober start the new version at the next boot or when someone restarts the unit (agentd's start of the prober does nothing to one that runs). agentd's status carries the version it started on and the version installed now, and they differ after an update until it restarts. [Packages and updates](installed-os.md#what-an-update-does-to-running-programs) says what old and new code can do to each other in that time.
+The package restarts one program. Its hook, `bombadil-desktop-reload`, has logind read its settings again (`systemctl reload systemd-logind`), which keeps every session and every hold, has systemd read the unit files again (`systemctl daemon-reload`), and, where `bombadil-lid-grace.service` is turned on, restarts it, or starts it for the first time (`restart --no-block`). `bombadil-agentd` and `bombadil-shell` keep the code they loaded until the next sign-in, when the start hook above restarts them (or until `systemctl --user restart bombadil-agentd bombadil-shell`); the brain, the connection service, the brain's watcher and the prober start the new version at the next boot or when someone restarts the unit (agentd's start of the prober does nothing to one that runs). After an update that changed only what those services read, the closing line offers **Restart Bombadil**, which starts them again and leaves the computer on ([updates](updates.md#restarting-bombadil-and-not-the-computer)). agentd's status carries the version it started on and the version installed now, and they differ after an update until it restarts. [Packages and updates](installed-os.md#what-an-update-does-to-running-programs) says what old and new code can do to each other in that time.
 
 A machine installed before Bombadil was a package has no `bombadil` package and files in `/usr/local/bin`, `/etc/systemd` and a copy of the tree that the package would meet at "exists in filesystem". It moves onto the package by one refresh (`bombadil-install --refresh`), which builds a new root from an image that has the package and keeps the home ([An install from before the package](installed-os.md#an-install-from-before-the-package)). A refresh sets the retention again (`bombadil-install:691`, [The installer](#the-installer)) and keeps the old system's lingering file, and the first agentd start on the new root runs the homefix steps.
 
@@ -330,7 +339,7 @@ A machine installed before Bombadil was a package has no `bombadil` package and 
 | Name | Kind | What it is |
 |---|---|---|
 | `bombadil-agentd.service`, `bombadil-shell.service`, `bombadil-brain.service`, `bombadil-mail.service`, `bombadil-browserd.service`, `bombadil-lock.service`, `bombadil-idle.service`, `bombadil-clipboard.service`, `bombadil-probe.service` | user units | the nine units above, in `/usr/lib/systemd/user/` |
-| `bluetooth.service`, `power-profiles-daemon.service`, `cups.socket`, `linux-modules-cleanup.service` | system units of other packages | turned on once by the scriptlet ([above](#units-of-other-packages-and-logind)) |
+| `bluetooth.service`, `power-profiles-daemon.service`, `cups.socket`, `linux-modules-cleanup.service`, `upower.service`, `smartd.service`, `btrfs-scrub@-.timer` | system units of other packages | turned on once by the scriptlet ([above](#units-of-other-packages-and-logind)) |
 | `bombadil-lock --again`, `bombadil-lock --came-back`, `bombadil-lock --screen` | command options | what the hook, the idle unit and the lock's unit run. `bombadil-lock` with nothing after it is for everybody else ([hardware](hardware.md#interfaces-other-pieces-depend-on) has its exit codes) |
 | `bombadil-connect.service`, the account `bombadil-connect` | a system unit and a system user | [the connection service](#the-connection-service-a-system-unit); the unit is `/usr/lib/systemd/system/bombadil-connect.service` and the account comes from `/usr/lib/sysusers.d/bombadil-connect.conf`, both the package's |
 | `bombadil-lid-grace.service` | a system unit | [the lid grace](#the-lid-grace-a-system-unit); `BOMBADIL_LID_GRACE` is the seconds a charger may be gone |
