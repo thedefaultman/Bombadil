@@ -720,7 +720,8 @@ def test_nobody_there_puts_the_card_away(app, idle, up, away):
 def test_a_socket_that_drops_or_comes_back_forgets_what_was_out(app, up):
     stubs = f"""var connected = {up}, root = {{}}, deskState = {{ lost: said("desk") }}
         var pillState = {{ lost: said("pill") }}, devState = {{ lost: said("dev") }}
-        var conversation = {{ lost: said("conversation") }}, settingsState = {{ lost: said("settings") }}"""
+        var conversation = {{ lost: said("conversation") }}, settingsState = {{ lost: said("settings") }}
+        var talkState = {{ lost: said("talk") }}"""
     assert "settings" in run_js(app, stubs, braced(shell_qml(), "onConnectionStateChanged:"))
 
 

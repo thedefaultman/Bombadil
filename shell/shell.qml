@@ -855,8 +855,7 @@ ShellRoot {
                 wait: pillState.composing ? 120000 : (input.text === "" ? 20000 : 60000)
                 // Not while a card is up: the Widgets card and the Noticed card are read at the person's pace, and
                 // the persona card is waiting for an answer that is slow to type; the keyboard stays.
-                running: win.summoned && !widgetsCard.shown && !personaCard.shown && !noticedCard.shown && !settingsCard.shown
-                         && !talkState.taking
+                running: win.summoned && !widgetsCard.shown && !personaCard.shown && !noticedCard.shown && !settingsCard.shown && !talkState.taking
                 onOver: root.release()
             }
 
