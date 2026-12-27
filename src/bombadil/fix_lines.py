@@ -252,8 +252,9 @@ class FixLines:
             self._post(("event", name), f"The fix did not work ({why}), so it was taken out: {title}", "error", [])
         elif what == "waiting":
             self._post(("event", name), f"The fix is in and starts at your next sign-in: {title}", "step", [], ttl=120)
-        else:
-            self._post(("event", name), f"The fix could not be taken out: {why}. Ask me to undo it.", "error", [])
+        else:           # (no "undo" in the words: the pill's own Undo takes the whole system back to a restore point)
+            self._post(("event", name), f"The fix did not work and could not be taken out: {why}", "error",
+                       [{"id": "undo", "label": "Take it out"}], handler=lambda action: self._undo(name, action))
 
     async def _undo(self, name: str, action: str) -> bool:
         if action != "undo":

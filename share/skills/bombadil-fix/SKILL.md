@@ -29,6 +29,8 @@ nothing could take it out again. `bombadil fix` is the only way in.
    check and send (that one is only for the project).
 
 `bombadil fix list` says what is in, `bombadil fix show <name>` the change and `bombadil fix undo <name>` takes it out.
+When the user says to undo a fix, that is the command: never rollback or `bombadil undo`, which take the whole system
+back to a restore point.
 
 ## What cannot be put in here
 

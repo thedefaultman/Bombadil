@@ -72,6 +72,8 @@ PRESS = (
     "src/bombadil/agenda.py", "src/bombadil/autopilot.py", "src/bombadil/holding.py",
     "src/bombadil/notifications.py", "src/bombadil/running.py", "src/bombadil/today.py",
     "src/bombadil/loop/offers.py", "src/bombadil/offers.py", "src/bombadil/commands.py", "bin/bombadil-shell",
+    # What starts a process of the agent's: the scope it gets is how a press is told from the agent's.
+    "src/bombadil/jobs.py", "src/bombadil/dev.py", "src/bombadil/standing.py", "src/bombadil/remote.py",
 )
 # The long-running programs, and the script each one starts from: a unit restarts when a changed file is one that its
 # script imports. The system ones restart with sudo.

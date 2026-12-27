@@ -92,7 +92,7 @@ flowchart TB
 | Group | What is in it | Why |
 |---|---|---|
 | never (only through the project) | the fixer, snapshots, recovery, undo, updates, the installer's probes, the connection service and everything that anything run as root imports, its recipes (which say where the stored keys are sent), the policy files, the Hyprland bindings, the lock screen | a mistake there takes away the way back, runs as root, sends a key somewhere else, or cannot be undone once written |
-| press (put in on the person's press) | agentd, the bar and the script that starts it, the apps, the command line and the launcher, the notices and the reading view, cards, the browser service, the mail service, its drafts, its store, its engine and its Thunderbird add-on, `mcp_server.py`, `fix_lines.py`, the loop's service, offers and reports, the check on the buttons offered under a reply (`offers.py`), and every other file that puts a button on screen (the day and the calendar, Autopilot, notifications, what is held, what runs, the card of what can be typed) | it shows the person what they press, checks that the press was theirs, or sends |
+| press (put in on the person's press) | agentd, the bar and the script that starts it, the apps, the command line and the launcher, the notices and the reading view, cards, the browser service, the mail service, its drafts, its store, its engine and its Thunderbird add-on, `mcp_server.py`, `fix_lines.py`, the loop's service, offers and reports, the check on the buttons offered under a reply (`offers.py`), and every other file that puts a button on screen (the day and the calendar, Autopilot, notifications, what is held, what runs, the card of what can be typed), and the files that start the agent's jobs, coding sessions, promises and remote control | it shows the person what they press, checks that the press was theirs, or sends; the scope a process is started in is how a press is told from the agent's |
 | free | everything else under `bin/`, `src/`, `shell/`, `share/` | |
 
 The person's account has passwordless `sudo`, so these lists are a rule with a check, not a wall (the same is true of
@@ -124,7 +124,7 @@ A kept fix is **unproven** until the watch has seen it up.
 | `{"type": "fault", "id"}` | The poke agentd gets for a fault. Refused from inside a turn. |
 | `{"type": "fix", "op": "offer", "id", "kind": "use" \| "send"}` | `bombadil fix` asks for a button. Anyone may ask; only the person can press. |
 | `{"type": "fix", "op": "events"}` | The guard saying there is news in `fix-events.jsonl`. |
-| `bombadil fix logs\|start [--newest]\|check [--title]\|apply [--untested]\|list\|show\|undo\|send` | The agent's commands. `deliver` and `use` have none: they run only from agentd's press handler. |
+| `bombadil fix logs\|start [--newest]\|check [--title]\|apply [--untested]\|list\|show\|undo\|send` | The agent's commands. `deliver` and `use` have none: agentd calls them from its press handler. A process that imports them can still call them, so the press is a rule here and not a wall. |
 | `bombadil-fixes install\|revert\|reapply\|proven\|guard\|watch\|restart\|list` | The root helper and the watch. |
 | `BOMBADIL_ROOT`, `BOMBADIL_SOURCE_URL`, `BOMBADIL_REPO`, `BOMBADIL_CHANNEL` | For tests and forks: the tree's prefix, where the source is, `OWNER/NAME` of the project, the channel file. The project is read from `/etc/pacman.d/bombadil-channel`, so a fork's computers send to the fork. |
 
@@ -171,6 +171,10 @@ turn's scope as its own.
   covered only with stand-ins (`tests/test_fixes.py`).
 - The press list is a list of files. A new file that shows, checks or sends has to be added to it, and the test that
   looks for one only knows the common shapes.
+- Whether a press is the person's is judged as for every button (`_persons` in agentd), by the scope the process is in:
+  one that has left an agent's scope is taken for the person.
+- The fix's own Undo and the take-back after a failed restart put the saved files back and use no restore point. The
+  pill's Undo, the word `undo` and `rollback` are another thing: they take the system back to a restore point.
 - Only the mail service calls `faults.report`: when Thunderbird cannot be set up and when an account stops working
   (`src/bombadil/mail/service.py`, `_report_fault` and `_stuck`). Other parts do not yet.
 - A new file cannot be put in here: it arrives with an update (`bin/bombadil-fixes`, `install`).

@@ -351,7 +351,8 @@ def test_what_shows_or_checks_the_press_is_put_in_only_on_the_press():
                  "src/bombadil/loop/report.py", "src/bombadil/cardtools.py", "src/bombadil/agenda.py",
                  "src/bombadil/autopilot.py", "src/bombadil/holding.py", "src/bombadil/notifications.py",
                  "src/bombadil/running.py", "src/bombadil/today.py", "src/bombadil/loop/offers.py",
-                 "src/bombadil/offers.py", "src/bombadil/commands.py", "bin/bombadil-shell"):
+                 "src/bombadil/offers.py", "src/bombadil/commands.py", "bin/bombadil-shell", "src/bombadil/jobs.py",
+                 "src/bombadil/dev.py", "src/bombadil/standing.py", "src/bombadil/remote.py"):
         assert real("tier", path) == "press", path
     for path in ("src/bombadil/mail/accounts.py", "src/bombadil/narrate.py", "bin/bombadil-mail",
                  "share/skills/bombadil-fix/SKILL.md"):
@@ -363,6 +364,15 @@ def test_every_file_with_a_peer_or_press_check_is_guarded():
     for path in (ROOT / "src/bombadil").rglob("*.py"):
         text = path.read_text(errors="replace")
         if any(mark in text for mark in ("SO_PEERCRED", "def _persons(", "from_agent(")):
+            name = str(path.relative_to(ROOT))
+            assert real("tier", name) in ("never", "press"), name
+
+
+def test_every_file_that_starts_a_unit_or_a_scope_is_guarded():
+    """A press is told from the agent's by the scope the process is in (procs.AGENT_SCOPES), so a file that starts one
+    must not lose its name without the person's press."""
+    for path in (ROOT / "src/bombadil").rglob("*.py"):
+        if re.search(r"--unit=|in_scope\(|procs\.SCOPE", path.read_text(errors="replace")):
             name = str(path.relative_to(ROOT))
             assert real("tier", name) in ("never", "press"), name
 
@@ -1523,6 +1533,34 @@ def test_a_fix_that_was_taken_out_is_no_longer_offered(offered):
     assert fixes.pending() == []
     with pytest.raises(fixes.Problem):
         fixes.offer("mail-add", "send")
+
+
+def test_a_take_back_that_failed_offers_to_try_again_and_never_says_undo(home, monkeypatch):
+    took, waits = [], fixes.Problem("an update or an install is running; try again when it is done")
+
+    def undo(name):
+        took.append(name)
+        if len(took) == 1:
+            raise waits
+        return "Taken out."
+
+    monkeypatch.setattr(fixes, "undo", undo)
+    monkeypatch.setattr(fixes, "withdraw", lambda name: None)
+
+    async def scenario():
+        t = Lines()
+        events = Path(os.environ["BOMBADIL_STATE"]) / "fix-events.jsonl"
+        events.parent.mkdir(parents=True, exist_ok=True)
+        events.write_text(json.dumps({"t": 1, "id": "mail-add", "what": "stuck", "why": "the bar"}) + "\n")
+        await t.lines.events()
+        line = t.live[-1]["line"]
+        assert "could not be taken out: the bar" in line and "undo" not in line.lower()
+        assert [a["label"] for a in t.live[-1]["actions"]] == ["Take it out"]
+        with pytest.raises(fixes.Problem):
+            await t.press("undo")
+        await t.press("undo")
+        assert took == ["mail-add", "mail-add"] and t.live[-1]["line"] == "Taken out."
+    run(scenario())
 
 
 def test_a_fix_that_did_not_work_here_is_not_offered_to_the_project(home, monkeypatch):
