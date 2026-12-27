@@ -43,6 +43,17 @@ def not_this_desktops_bombadil(monkeypatch):
         monkeypatch.delenv(name, raising=False)
 
 
+@pytest.fixture(autouse=True)
+def not_the_scope_of_whoever_runs_the_tests(monkeypatch):
+    """A run that a turn of the agent's started by hand shares the turn's scope (`bombadil fix check` keeps its own apart).
+    The tests must not read that scope as theirs: a test of Stop would end the turn, and a test of the person's press
+    would take itself for the agent."""
+    from bombadil import procs
+    if (mine := procs.cgroup_of(os.getpid())) is not None:
+        read = procs.cgroup_of
+        monkeypatch.setattr(procs, "cgroup_of", lambda pid: None if (found := read(pid)) == mine else found)
+
+
 @pytest.fixture
 def home(tmp_path, monkeypatch):
     """Point every Bombadil path at a temp dir so tests never touch the real system."""

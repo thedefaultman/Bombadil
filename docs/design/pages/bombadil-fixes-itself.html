@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+</head>
+<body>
+<title>Bombadil fixes itself</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;600;700;800&family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;600;700&display=swap">
+<style>
+/* One reading column; the machine's own bits are drawn live in HTML on dark stages, with the tokens of the earlier Bombadil pages. */
+:root {
+  color-scheme: light;
+  --bg: #f1f2f3; --surface: #ffffff; --line: #d7dbe0; --fg: #15181b; --soft: #3a4047; --muted: #5f6873; --accent: #b4532f; --ui-bg: #e6e8eb;
+  --os-bg: #101214; --os-panel: #1a1d21; --os-raised: #22262b; --os-edge: #2a2f36; --os-fg: #e6e8eb; --os-muted: #8b939c; --os-faint: #5c636b;
+  --os-accent: #d97757; --os-ok: #5fb36b; --os-amber: #e0a93b; --os-red: #d05555;
+  --sans: "Hanken Grotesk", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --os: "Inter", "Segoe UI", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { color-scheme: dark; --bg: #0d0f11; --surface: #16191c; --line: #2a2f36; --fg: #e6e8eb; --soft: #c3c8ce; --muted: #8b939c; --accent: #e08462; --ui-bg: #22262b; }
+}
+:root[data-theme="dark"] { color-scheme: dark; --bg: #0d0f11; --surface: #16191c; --line: #2a2f36; --fg: #e6e8eb; --soft: #c3c8ce; --muted: #8b939c; --accent: #e08462; --ui-bg: #22262b; }
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--bg); color: var(--fg); font-family: var(--sans); font-size: 16.5px; line-height: 1.6; padding-inline: 18px; padding-block: 0 72px; }
+.wrap { max-width: 940px; margin: 0 auto; }
+h1, h2, h3 { text-wrap: balance; line-height: 1.2; margin: 0; }
+p { margin: 0; }
+code { font-family: var(--mono); font-size: .86em; background: var(--ui-bg); padding: .08em .35em; border-radius: 4px; overflow-wrap: anywhere; }
+header { padding-block: 48px 20px; display: grid; gap: 16px; }
+header h1 { font-size: clamp(36px, 6vw, 56px); font-weight: 800; letter-spacing: -.025em; }
+header p { font-size: 18px; color: var(--soft); max-width: 66ch; }
+header .note { font-size: 14.5px; color: var(--muted); }
+section { padding-block: 36px 4px; }
+section > h2 { font-size: 26px; font-weight: 750; letter-spacing: -.015em; margin-bottom: 8px; }
+section > p { color: var(--soft); max-width: 70ch; margin-bottom: 18px; }
+ul.plain { padding-left: 20px; margin: 0; display: grid; gap: 6px; color: var(--soft); max-width: 72ch; }
+ul.plain b { color: var(--fg); }
+
+.stages { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 18px; }
+figure { margin: 0; display: grid; gap: 8px; min-width: 0; }
+figcaption { font-size: 14.5px; color: var(--muted); }
+figcaption b { color: var(--fg); }
+.stage { font-family: var(--os); color: var(--os-fg); background:
+    radial-gradient(70% 90% at 18% 0%, #1e2a34 0%, transparent 70%),
+    radial-gradient(55% 80% at 92% 100%, #34241d 0%, transparent 70%), var(--os-bg);
+  border: 1px solid var(--os-edge); border-radius: 16px; padding: 56px 14px 14px; display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; align-content: end; gap: 10px; min-height: 180px; }
+.os-line { background: var(--os-panel); border: 1px solid var(--os-edge); border-radius: 11px; padding: 9px 14px 9px 20px; font-size: 14px; line-height: 1.55; color: var(--os-fg); max-width: 100%; position: relative; }
+.os-line::before { content: ""; position: absolute; left: 8px; top: 10px; bottom: 10px; width: 3px; border-radius: 2px; background: var(--os-ok); }
+.os-line.work::before { background: var(--os-accent); }
+.os-line.ask::before { background: var(--os-amber); }
+.os-line.err::before { background: var(--os-red); }
+.os-btn { display: inline-block; font-size: 12.5px; font-weight: 600; line-height: 1.7; color: var(--os-fg); background: var(--os-raised); border: 1px solid var(--os-edge); border-radius: 7px; padding: 0 9px; margin-left: 6px; white-space: nowrap; }
+.os-btn.p { background: var(--os-accent); border-color: var(--os-accent); color: #ffffff; }
+.os-pill { width: 100%; max-width: 440px; height: 40px; border-radius: 20px; background: var(--os-panel); border: 1.5px solid var(--os-edge); display: flex; align-items: center; gap: 12px; padding: 0 16px; font-size: 14px; color: var(--os-muted); }
+.os-pill .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--os-ok); flex: none; }
+.os-pill.busy .dot { background: var(--os-accent); }
+.os-pill .ph { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tbl { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 15px; }
+th, td { text-align: left; vertical-align: top; padding: 8px 12px; border-top: 1px solid var(--line); }
+th { font-weight: 700; }
+</style>
+
+<div class="wrap">
+<header>
+  <h1>Bombadil fixes itself</h1>
+  <p>When something of Bombadil's own breaks, it says so once and offers to fix it. The fix goes into this computer, and the same change can go to the project so the next update carries it for everyone.</p>
+  <p class="note">Drawings made on 2026-12-26 of the lines above the pill, for <a href="../self-fix-brief.md">the brief</a>. They are not screenshots, and nothing here has run on an installed computer.</p>
+</header>
+
+<section>
+  <h2>From a fault to the project</h2>
+  <div class="stages">
+    <figure>
+      <div class="stage">
+        <div class="os-line ask">Mail hit a problem of its own. Want me to fix it? <span class="os-btn p">Fix it</span><span class="os-btn">Not now</span></div>
+        <div class="os-pill"><span class="dot"></span><span class="ph">Ask for anything</span></div>
+      </div>
+      <figcaption><b>1. The fault.</b> Said once, in words from a fixed table, never from the error itself.</figcaption>
+    </figure>
+    <figure>
+      <div class="stage">
+        <div class="os-line work">Testing the fix</div>
+        <div class="os-pill busy"><span class="dot"></span><span class="ph">Fix what went wrong with Mail.</span></div>
+      </div>
+      <figcaption><b>2. The turn.</b> An ordinary turn, with Stop and a restore point. The line says what step it is on.</figcaption>
+    </figure>
+    <figure>
+      <div class="stage">
+        <div class="os-line">The fix is in: Mail keeps the server it found. Try it again. <span class="os-btn">Undo</span></div>
+        <div class="os-pill"><span class="dot"></span><span class="ph">Ask for anything</span></div>
+      </div>
+      <figcaption><b>3. In.</b> What changed restarts and is watched. If it does not come up, the old files go back.</figcaption>
+    </figure>
+    <figure>
+      <div class="stage">
+        <div class="os-line ask">A fix is ready to send to the project: Mail keeps the server it found <span class="os-btn p">Show it</span><span class="os-btn">Not now</span></div>
+        <div class="os-pill"><span class="dot"></span><span class="ph">Ask for anything</span></div>
+      </div>
+      <figcaption><b>4. Offered.</b> Nothing has left the computer.</figcaption>
+    </figure>
+    <figure>
+      <div class="stage">
+        <div class="os-line ask">Send it to github.com/OWNER/REPO as a public pull request under your account? <span class="os-btn p">Send</span><span class="os-btn">Not now</span></div>
+        <div class="os-pill"><span class="dot"></span><span class="ph">Ask for anything</span></div>
+      </div>
+      <figcaption><b>5. Sent on your press,</b> after you opened the exact change. Not signed in to GitHub: <code>Open report</code>, and you submit it.</figcaption>
+    </figure>
+    <figure>
+      <div class="stage">
+        <div class="os-line ask">A fix is ready: keep the bar on the right screen <span class="os-btn p">Use it</span><span class="os-btn">Not now</span></div>
+        <div class="os-pill"><span class="dot"></span><span class="ph">Ask for anything</span></div>
+      </div>
+      <figcaption><b>A guarded part</b> (what shows you a button, checks your press or sends) goes in only on your press, after Show it.</figcaption>
+    </figure>
+    <figure>
+      <div class="stage">
+        <div class="os-line ask">An update set your fix aside: Mail keeps the server it found <span class="os-btn p">Redo it</span><span class="os-btn">Not now</span></div>
+        <div class="os-pill"><span class="dot"></span><span class="ph">Ask for anything</span></div>
+      </div>
+      <figcaption><b>An update wins.</b> A new package that changed the same file sets the fix aside and says so.</figcaption>
+    </figure>
+    <figure>
+      <div class="stage">
+        <div class="os-line err">The fix did not work (the bar did not come up), so it was taken out: keep the bar on the right screen</div>
+        <div class="os-pill"><span class="dot"></span><span class="ph">Ask for anything</span></div>
+      </div>
+      <figcaption><b>Put back.</b> Said plainly, with what went wrong.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section>
+  <h2>What a fix may not touch</h2>
+  <div class="tbl"><table>
+    <tr><th>Never here</th><td>The fixer, snapshots, recovery, undo, updates, the installer, the connection service and anything run as root, the lock screen. It goes to the project only.</td></tr>
+    <tr><th>On your press</th><td>The bar and apps, the daemon that checks your press, the browser service, mail. <code>Show it</code>, then <code>Use it</code>.</td></tr>
+    <tr><th>The rest</th><td>Goes in when the turn asks, with Undo.</td></tr>
+  </table></div>
+</section>
+
+<section>
+  <h2>The rules</h2>
+  <ul class="plain">
+    <li><b>A fault of Bombadil's own is Bombadil's to fix,</b> not a list of commands for you.</li>
+    <li><b>Nothing is put in unproven:</b> it parses, and no test that passed before fails after.</li>
+    <li><b>Recovery never goes through the part that broke.</b></li>
+    <li><b>Nothing leaves without your press on what you saw,</b> and nothing personal leaves at all.</li>
+  </ul>
+</section>
+</div>
+</body>
+</html>

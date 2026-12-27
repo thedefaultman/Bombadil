@@ -1,0 +1,13 @@
+# An upgrade of bombadil writes its own files over the ones a local fix changed. This puts each kept fix back onto the
+# new files, or retires it when the new package already has it, or sets it aside when the package changed the same
+# lines (bin/bombadil-fixes, docs/architecture/self-fix.md). It never fails the transaction.
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Package
+Target = bombadil
+
+[Action]
+Description = Bombadil: putting your local fixes back
+When = PostTransaction
+Exec = /usr/bin/bombadil-fixes reapply

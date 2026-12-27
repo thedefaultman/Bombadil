@@ -2,6 +2,9 @@
 Description=Bombadil agent daemon
 # A daemon that keeps failing is still better than none: never give up on it.
 StartLimitIntervalSec=0
+# A fix of Bombadil's own that has not yet come up and stayed up is watched at every start of the daemon, so a sign-in
+# that is not a new start of the computer is watched too. The watch does nothing when no fix waits.
+Wants=bombadil-fixes-watch.service
 
 [Service]
 ExecStart=/usr/bin/agentd

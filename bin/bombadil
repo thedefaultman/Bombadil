@@ -58,6 +58,8 @@
   bombadil loop forget --yes           forget what you asked (what you said no to and your words stay)
   bombadil loop probe [ID...]          look at Bombadil itself now, one line per check (also: bombadil probe)
   bombadil doctor [--live]             what the idle doctor last saw, or look now (up to a minute)
+  bombadil fix logs|start|check|apply|list|show|undo|send
+                                       fix a fault of Bombadil's own (the bombadil-fix skill; `bombadil fix -h`)
 """
 import json
 import os
@@ -1040,6 +1042,9 @@ def main() -> int:
         return 0
     elif cmd == "view":
         return pager.view(args)
+    elif cmd == "fix":
+        from bombadil import fixes
+        return fixes.main(args)
     elif cmd in ("undo", "redo"):
         # Through agentd when it listens: it ends a running turn before it undoes (a redo waits for it), and keeps
         # Autopilot in step. A turn that asks for it itself does it here: agentd would stop that very turn.
