@@ -20,6 +20,8 @@ QtObject {
     property bool bare: false         // no field to show the words in (a full-screen window): Super+Esc, not Esc
     property string screen: ""        // where the take being started is shown, set as it starts
     property var _screens: ({})       // ... and where each was: its words go back there
+    property var aimAt: null          // the task the take being started is about (PillState.aim), set as it starts
+    property var _aims: ({})          // ... and what each was: its words are about that one
 
     readonly property bool listening: state === "listening"
     readonly property bool busy: state !== "off"
@@ -40,7 +42,7 @@ QtObject {
 
     signal outgoing(var msg)
     signal starting()                 // the pill takes the keyboard, so that Esc and Enter reach it
-    signal heard(string words, bool send, string line, string screen)    // put these words in that pill
+    signal heard(string words, bool send, string line, string screen, var on)    // put these words in that pill
     signal said(string line)          // a sentence for the line, when a take came to nothing
 
     // Where said words go in the pill's field, whether they go on from there, and what the line says if not.
@@ -72,6 +74,7 @@ QtObject {
         _down = clock()
         starting()                    // (which says where this one is, and whether that is a bare one)
         _screens[_n] = screen
+        _aims[_n] = aimAt
         outgoing({ type: "talk", op: "start", n: _n, bare: bare })
     }
 
@@ -131,7 +134,8 @@ QtObject {
         if (ev.state === "heard") {
             // (an earlier take, written down while the next one is being heard, still goes)
             if (n === _n) _off()
-            heard(String(ev.text || ""), ev.send === true, String(ev.line || ""), _screens[n] || "")
+            heard(String(ev.text || ""), ev.send === true, String(ev.line || ""), _screens[n] || "",
+                  _aims[n] === undefined ? null : _aims[n])
             if (n === _n) _tellMissed("")      // (not said when `place` held the words: that line comes first)
             return
         }

@@ -33,7 +33,7 @@ Rectangle {
     // drawn, and the exact command of a marked step.
     readonly property var copyActions: {
         if (!said || levelTop || talkTop) return []
-        if (pill.flash !== "") return [{ label: "Copy", text: pill.flash }]
+        if (over !== "") return [{ label: "Copy", text: over }]
         if (notice) return [{ label: "Copy", text: notice.line }]
         const out = [{ label: pill.mode === "closing" || pill.mode === "local" ? "Copy answer" : "Copy",
                        text: pill.line }]
@@ -47,7 +47,12 @@ Rectangle {
                                  || notice !== null
     readonly property bool levelOn: level !== null && level.on && levelHere
     readonly property bool shown: said || levelOn || talkLine !== ""
-    readonly property bool talkTop: talkLine !== "" && !levelTop && !(talkQuiet && said)
+    // A step that cannot be undone is never covered: what is said of the take goes under its command instead.
+    readonly property bool warns: pill.mode === "working" && pill.risk === "irreversible"
+    readonly property bool talkTop: talkLine !== "" && !levelTop && !warns && !(talkQuiet && said)
+    readonly property bool talkBeside: talkLine !== "" && !levelTop && warns && !talkQuiet
+    // Nor is it covered by passing words (the answer to "why", what a take came to): they go under it too.
+    readonly property string over: warns ? "" : pill.flash          // the passing words that stand in the line's place
     // The level is what is drawn: while it is up, and while the line fades after it when there is nothing under it.
     property bool levelTop: false
     // (a level that has ended stays drawn while the line fades, but never over what is being said)
@@ -76,6 +81,8 @@ Rectangle {
     // turn runs, so that the window stays one height as steps come and go.
     readonly property real tallest: 20 + Math.ceil(lineMetrics.height) + 2 * Math.ceil(smallMetrics.lineSpacing)
                                     + 2 * Math.ceil(captionMetrics.height) + 3 * content.spacing
+                                    // (and the two that go under a step that cannot be undone: passing, talkBeside)
+                                    + (warns ? 4 * Math.ceil(captionMetrics.height) + 2 * content.spacing : 0)
     FontMetrics { id: smallMetrics; font.family: Kit.Theme.fontFamily; font.pixelSize: Kit.Theme.smallSize }
     FontMetrics { id: captionMetrics; font.family: Kit.Theme.monoFamily; font.pixelSize: Kit.Theme.captionSize }
 
@@ -167,6 +174,7 @@ Rectangle {
                  && !(bar.pill.pictureStays && bar.pill.mode !== "working" && bar.pill.flash === "" && !waits)))
         onTriggered: {
             bar.now = Date.now()
+            if (bar.talkTop) { bar.pill.holdLine(bar.now); return }     // (covered by a take: nothing is read)
             if (unread) bar.pill.readNotice(bar.now)
             // What is being read stays while the mouse is on the line. But a flash covers the step under it: once a
             // step touches the system, the line and its command come back, pointer or not (one with an Undo still waits).
@@ -314,24 +322,24 @@ Rectangle {
                 id: lineText
                 objectName: "line"
                 // (while it works it draws only the newest end: what it says is all of it)
-                property string copyText: bar.pill.flash === "" && !bar.notice ? bar.pill.line : text
+                property string copyText: bar.over === "" && !bar.notice ? bar.pill.line : text
                 font.family: Kit.Theme.fontFamily
                 Layout.fillWidth: true
                 // Nothing until the row has placed it. Unplaced, an item is as wide as its own text, and the
                 // agent's words below are cut to this width: a loop on itself. A bar (re)started while the
                 // screen is off or locked gets no frames, so nothing is placed until it is drawn.
                 width: 0
-                text: bar.pill.flash !== "" ? bar.pill.flash
+                text: bar.over !== "" ? bar.over
                     : bar.notice ? bar.notice.line
                     : bar.pill.mode === "working" && bar.pill.source === "agent" ? bar.newest(bar.pill.line, lineText.width)
                     : bar.pill.line
-                color: bar.errored && bar.pill.flash === "" ? Kit.Theme.badInk : Kit.Theme.fg
+                color: bar.errored && bar.over === "" ? Kit.Theme.badInk : Kit.Theme.fg
                 font.pixelSize: Kit.Theme.lineSize
                 textFormat: Text.PlainText
                 // Working: one line. The agent's own words show their newest end.
-                wrapMode: bar.pill.mode === "working" && bar.pill.flash === "" ? Text.NoWrap : Text.Wrap
+                wrapMode: bar.pill.mode === "working" && bar.over === "" ? Text.NoWrap : Text.Wrap
                 // A flash (the answer to "why") may take two lines; the working line is one.
-                maximumLineCount: bar.pill.flash !== "" ? 2 : bar.pill.mode === "working" ? 1 : bar.pill.isAccount ? 14 : 4
+                maximumLineCount: bar.over !== "" ? 2 : bar.pill.mode === "working" ? 1 : bar.pill.isAccount ? 14 : 4
                 elide: bar.pill.mode === "working" && bar.pill.source === "agent" ? Text.ElideLeft : Text.ElideRight
             }
 
@@ -375,7 +383,7 @@ Rectangle {
         Text {
             objectName: "command"
             Layout.fillWidth: true
-            visible: bar.pill.mode === "working" && bar.pill.command !== "" && bar.pill.flash === ""
+            visible: bar.pill.mode === "working" && bar.pill.command !== "" && bar.over === ""
             text: bar.pill.command
             color: bar.pill.risk === "irreversible" ? Kit.Theme.badInk : Kit.Theme.warnInk
             font.family: Kit.Theme.monoFamily
@@ -391,7 +399,7 @@ Rectangle {
         Text {
             objectName: "because"
             Layout.fillWidth: true
-            visible: bar.pill.mode === "working" && bar.pill.flash === "" && bar.pill.because !== ""
+            visible: bar.pill.mode === "working" && bar.over === "" && bar.pill.because !== ""
                      && bar.pill.risk !== ""
             text: bar.pill.because
             font.family: Kit.Theme.fontFamily
@@ -408,7 +416,7 @@ Rectangle {
         Text {
             objectName: "after"
             Layout.fillWidth: true
-            visible: bar.pill.mode === "working" && bar.pill.flash === "" && bar.pill.after !== "" && bar.pill.risk !== ""
+            visible: bar.pill.mode === "working" && bar.over === "" && bar.pill.after !== "" && bar.pill.risk !== ""
             text: bar.pill.after
             font.family: Kit.Theme.fontFamily
             color: Kit.Theme.warnInk
@@ -417,6 +425,21 @@ Rectangle {
             textFormat: Text.PlainText
             elide: Text.ElideRight
             maximumLineCount: 1
+        }
+
+        // Passing words under a step that cannot be undone, above the Undo where they are a note's receipt.
+        Text {
+            objectName: "passing"
+            Layout.fillWidth: true
+            visible: bar.warns && bar.pill.flash !== ""
+            text: bar.pill.flash
+            color: Kit.Theme.fg
+            font.family: Kit.Theme.fontFamily
+            font.pixelSize: Kit.Theme.captionSize
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            maximumLineCount: 2
+            elide: Text.ElideRight
         }
 
         // A turn that changed something: take it back, or see exactly what ran. A receipt that
@@ -449,7 +472,7 @@ Rectangle {
                     model: bar.pill.mode === "closing" ? bar.pill.kept : []
                     KeptChip {
                         pill: bar.pill
-                        held: bar.pill.hovers > 0
+                        held: bar.pill.hovers > 0 || bar.talkTop     // (nor leaving unseen under a take)
                         Layout.maximumWidth: ((closingRow.apart ? bar.width - 34 : closingRow.room)
                                               - 8 * (keptChips.count - 1)) / Math.max(1, keptChips.count)
                     }
@@ -563,6 +586,21 @@ Rectangle {
                     }
                 }
             }
+        }
+
+        // What is said of a take, under a step that cannot be undone (which the take's own line never covers).
+        Text {
+            objectName: "talkBeside"
+            Layout.fillWidth: true
+            visible: bar.talkBeside
+            text: bar.talkLine
+            color: Kit.Theme.muted
+            font.family: Kit.Theme.fontFamily
+            font.pixelSize: Kit.Theme.captionSize
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            maximumLineCount: 2
+            elide: Text.ElideRight
         }
     }
 

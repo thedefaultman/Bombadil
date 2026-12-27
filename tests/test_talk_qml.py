@@ -31,11 +31,12 @@ HARNESS = test_pill_qml.HARNESS.replace(
         clock: () => w.now
         onOutgoing: msg => w.sent = w.sent.concat([msg])
         onStarting: w.starts += 1
-        onHeard: (words, send, line, screen) => w.heard = w.heard.concat([{ words: words, send: send, line: line,
-                                                                           screen: screen }])
+        onHeard: (words, send, line, screen, on) => w.heard = w.heard.concat([{ words: words, send: send, line: line,
+                                                                               screen: screen, on: on }])
         onSaid: line => pillState.say(line)
     }
     function feedTalk(line) { talkState.handle(JSON.parse(line)) }
+    function sendAimed(text, about) { pillState.sendAbout(text, null, about === 0 ? null : about) }   // 0: null
     LevelState { id: levelState; objectName: "level" }
     function volume(value) { levelState.show("volume", value, false, "") }
     // A delegate, like the bar's PanelWindow""").replace(
@@ -134,7 +135,7 @@ def test_a_press_held_and_let_go_is_one_take_that_is_sent(bar):
     assert bar.state() == "writing"
     bar.tell(state="heard", n=1, text="install ffmpeg", send=True, line="")
     assert bar.state() == "off" and bar.heard == [{"words": "install ffmpeg", "send": True, "line": "",
-                                                   "screen": ""}]
+                                                   "screen": "", "on": None}]
     assert not bar.shown("talkLine")
     assert bar.warnings == []
 
@@ -357,12 +358,131 @@ def test_a_click_on_the_mic_is_a_tap(bar):
     assert bar.warnings == []
 
 
+def test_a_take_is_about_the_task_that_was_on_the_line_when_it_began(bar):
+    ready(bar)
+    bar.talk.setProperty("aimAt", 1)            # (the shell asks PillState.aim as the take starts)
+    bar.act("press")
+    bar.talk.setProperty("aimAt", None)         # the line moved on under the take
+    bar.later(900)
+    bar.act("release")
+    bar.tell(state="heard", n=1, text="only the ones from June", send=True, line="")
+    assert bar.heard[0]["on"] == 1
+
+
+def test_words_are_sent_about_the_task_they_were_aimed_at(bar):
+    def send(text, aimed):
+        QtCore.QMetaObject.invokeMethod(bar.win, "sendAimed", QtCore.Qt.DirectConnection,
+                                        QtCore.Q_ARG("QVariant", text), QtCore.Q_ARG("QVariant", aimed))
+        bar.pump()
+        return [m for m in bar.sent if m.get("type") == "prompt"][-1]
+
+    bar.send(kind="turn_start", turn=1, prompt="write a letter")
+    bar.send(kind="turn_start", turn=2, prompt="download the photos")
+    assert send("sign it from Alex", 1)["on"] == 1
+    assert "on" not in send("and another thing", 0)
+
+
+def test_a_step_that_cannot_be_undone_is_never_covered_by_a_take(bar):
+    ready(bar)
+    bar.send(kind="turn_start", turn=1, prompt="wipe it")
+    bar.send(kind="status", turn=1, text="Erasing the disk", risk="irreversible", command="wipefs -a /dev/sdz",
+             source="step")
+    bar.act("press")
+    bar.pump(0.4)
+    assert not bar.shown("talkLine") and bar.item("line").parentItem().parentItem().opacity() == 1
+    assert bar.shown("talkBeside") and bar.text("talkBeside").startswith("Listening.")
+    assert bar.text("line") == "Erasing the disk"
+    bar.snap("talk-6-under-a-warning")
+    bar.act("cancel")
+    bar.pump(0.4)
+    assert not bar.shown("talkBeside") and bar.warnings == []
+
+
+def test_the_lines_time_does_not_run_while_a_take_covers_it(bar):
+    ready(bar)
+    bar.send(kind="turn_start", turn=1, prompt="how much space is free")
+    bar.send(kind="result", turn=1, ok=True, text="212 GB are free.")
+    bar.send(kind="turn_end", turn=1, seconds=2, changed=False)
+    bar.act("press")
+    bar.pill.setProperty("lineAt", 0)
+    bar.pump(0.8)
+    assert bar.pill.property("lineAt") > 0 and bar.text("line") == "212 GB are free."
+    bar.act("cancel")
+
+
+def test_an_only_task_is_named_for_words_that_are_sent_later(bar):
+    bar.send(kind="turn_start", turn=1, prompt="write a letter")
+    assert bar.call("aim", True) == 1
+    assert bar.call("aim", False) is None          # typed and sent at once: nothing to tell apart
+    bar.send(kind="turn_end", turn=1, seconds=2, changed=False)
+    assert bar.call("aim", True) is None           # over, and its words are its line: nothing is singled out
+
+
+def test_passing_words_never_cover_a_step_that_cannot_be_undone(bar):
+    ready(bar)
+    bar.send(kind="turn_start", turn=1, prompt="wipe it")
+    bar.send(kind="status", turn=1, text="Erasing the disk", risk="irreversible", command="wipefs -a /dev/sdz",
+             source="step")
+    bar.send(kind="local", action="why", phase="done", ok=True, text="The disk has to be empty first.")
+    assert bar.text("line") == "Erasing the disk" and bar.shown("command")
+    assert bar.shown("passing") and bar.text("passing") == "The disk has to be empty first."
+    bar.act("press")                                                   # ... and both are read during a take
+    assert bar.shown("passing") and bar.shown("talkBeside")
+    bar.tell(state="off", n=1, line="I didn't hear anything.")
+    assert bar.text("line") == "Erasing the disk" and bar.shown("command")
+    assert bar.text("passing") == "I didn't hear anything." and not bar.shown("talkBeside") and bar.warnings == []
+
+
+def test_a_notes_undo_stays_under_its_own_words_while_a_step_cannot_be_undone(bar):
+    ready(bar)
+    bar.send(kind="turn_start", turn=1, prompt="wipe it")
+    bar.send(kind="status", turn=1, text="Erasing the disk", risk="irreversible", command="wipefs -a /dev/sdz",
+             source="step")
+    bar.send(kind="local", action="note", phase="done", ok=True, text="Noted in Inbox.",
+             undo_msg={"type": "note", "op": "undo"})
+    bar.act("press")
+    bar.pump(0.4)
+    line = bar.item("statusLine")
+    top = lambda name: bar.item(name).mapToItem(line, QtCore.QPointF(0, 0)).y()
+    assert bar.shown("undoButton") and bar.text("passing") == "Noted in Inbox."
+    assert top("command") < top("passing") < top("undoButton") < top("talkBeside")
+    assert line.property("tallest") >= line.property("implicitHeight")
+    bar.snap("talk-7-a-note-under-a-warning")
+
+
+def test_what_a_take_says_keeps_a_finished_tasks_words_and_what_the_next_ask_is_about(bar):
+    bar.send(kind="turn_start", turn=1, prompt="how much space is free")
+    bar.send(kind="turn_start", turn=2, prompt="download the photos")
+    bar.send(kind="result", turn=1, ok=True, text="212 GB are free.")
+    bar.send(kind="turn_end", turn=1, seconds=2, changed=False)
+    bar.call("say", "I didn't hear anything.")
+    bar.call("say", "Press Enter to send.")                            # (the newer sentence only, not both)
+    assert bar.text("line") == "Press Enter to send.\n212 GB are free."
+    assert bar.call("aim", False) == 1
+    bar.send(kind="turn_end", turn=2, seconds=4, changed=False)        # the last one over: its line comes, but
+    assert bar.text("line") == "Press Enter to send."                  # the sentence has its own time
+
+def test_a_kept_chip_does_not_leave_while_a_take_covers_it(bar):
+    ready(bar)
+    bar.send(kind="turn_start", turn=1, prompt="clear them every night")
+    bar.send(kind="turn_end", turn=1, seconds=2, changed=False,
+             kept=[{"name": "n", "title": "Clear old installers", "when": "Every night at 22:00"}])
+    bar.pill.setProperty("hovers", 0)
+    assert bar.item("keptChip").property("held") is False
+    bar.act("press")
+    assert bar.item("keptChip").property("held") is True
+    bar.act("cancel")
+    assert bar.item("keptChip").property("held") is False
+
+
 def test_the_shell_hands_what_was_heard_to_the_pills_field():
     qml = (SHELL / "shell.qml").read_text()
     # What was heard goes where TalkState.place says, and on from there only when it says so.
-    assert re.search(r"function onHeard\(words, send, line, screen\) \{.*?talkState\.place\(input\.text, words, send, line, "
-                     r"win\.capsule, win\.summoned\).*?input\.text = to\.text.*?if \(to\.send\) \{ input\.enter\(\)",
+    assert re.search(r"function onHeard\(words, send, line, screen, on\) \{.*?talkState\.place\(input\.text, words, send, "
+                     r"line, win\.capsule, win\.summoned\).*?input\.text = to\.text.*?if \(to\.send\) \{ input\.enter\(on\)",
                      qml, re.DOTALL)
+    # The words are about the task that was on the line before the take covered it.
+    assert "talkState.aimAt = pillState.aim(true)" in qml and "pillState.sendAbout(text, conversation.extra(), aimed)" in qml
     # Esc throws the words away before it does anything else, and Enter while talking ends the take.
     escape = qml.index("Keys.onEscapePressed")
     assert qml.index("if (talkState.taking && talkState.cancel())", escape) < qml.index("widgetsCard.shown", escape)

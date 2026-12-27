@@ -58,6 +58,7 @@ ShellRoot {
     function talkStarts() {
         root.talkScreen = root.focusedScreenName()
         talkState.screen = root.talkScreen
+        talkState.aimAt = pillState.aim(true)     // (before the take covers the line)
         talkState.bare = deskState.capsule && root.talkScreen === root.deskScreen
         if (!talkState.bare) root.takeKeyboard()
     }
@@ -622,13 +623,13 @@ ShellRoot {
                     if (root.talkScreen === win.modelData.name && win.summoned) input.forceActiveFocus()
                 }
                 // What was said goes after what was typed; TalkState.place says whether it is sent from there.
-                function onHeard(words, send, line, screen) {
+                function onHeard(words, send, line, screen, on) {
                     // (the pill the take was said to; one that has been unplugged since hands them on)
                     if ((root.hasScreen(screen) ? screen : root.talkScreen) !== win.modelData.name) return
                     const to = talkState.place(input.text, words, send, line, win.capsule, win.summoned)
                     input.text = to.text
                     input.cursorPosition = input.text.length
-                    if (to.send) { input.enter(); return }
+                    if (to.send) { input.enter(on); return }
                     if (win.summoned && !win.capsule) input.forceActiveFocus()
                     pillState.say(to.say)
                 }
@@ -1186,10 +1187,10 @@ ShellRoot {
                                 // The field takes the press itself, so the pill's own handler never sees it.
                                 TapHandler { onTapped: win.focusPill() }
                                 // Enter, and what was said when a take ends.
-                                function enter() {
+                                function enter(aimed) {
                                     // (a launcher word and a "!command" go to no answer: "to: …" stays for the next)
                                     const answering = pillState.exact(text) === "" && !text.trim().startsWith("!")
-                                    if (pillState.send(text, conversation.extra())) {
+                                    if (pillState.sendAbout(text, conversation.extra(), aimed)) {
                                         conversation.sent(answering)
                                         text = ""
                                         // (an earlier take's words are sent while the next one is being heard)

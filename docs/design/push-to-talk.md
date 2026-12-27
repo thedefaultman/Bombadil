@@ -35,6 +35,9 @@ left the computer to turn your voice into words.
 - **Grey words.** While you speak, the pill shows what has been heard so far in grey. They are looks at a growing
   recording, so the last word can change; the whole recording is read once more after you let go.
 - **What you had typed stays.** Spoken words are added after it, and the whole line waits for your Enter.
+- **While something is running.** The line about your take is drawn over the line's own words, and what you say is
+  about the task that was there when you began. A step that cannot be undone is never covered: its command stays,
+  and "Listening", or what came of your take, goes under it.
 - **What can I say?** The words on the [card of what can be typed](what-you-can-type.md) can be said too, except
   the ones only a terminal takes. Open it with `?`, or say `commands`, and it stays up while you talk, so you can
   read a word off it as you say it.

@@ -65,6 +65,21 @@ sequenceDiagram
    takes are answered in the order they were spoken, a take let go goes on to be written down while the next is
    heard, and its words go back to the pill they were said to.
 
+### The line during a take
+
+The take's words for the line are drawn over whatever it says, which goes on underneath (`StatusLine.talkTop`).
+Three rules keep that from hiding what matters:
+
+- **A step that cannot be undone is never covered.** While one is on the line, its command and red edge stay, and
+  what is said of the take goes under them (`StatusLine.beside`). Passing words go there too, whether they come
+  from a take or not: the answer to "why", or what a take came to.
+- **Covered is not read.** The line's clocks stand still while a take covers it (`PillState.holdLine`), and a kept
+  chip does not leave, so an answer or a warning that arrived meanwhile is still there afterwards. What the shell
+  says when a take ends goes over a finished task's words, not in place of them (`PillState.say`).
+- **A take is about the task that was on the line when it began.** As a take starts the shell asks
+  `PillState.aim`, which then names an only task too, since another may have taken the line by the time the words
+  are sent (`sendAbout`). Words that wait for Enter are aimed when Enter is pressed, like typed ones.
+
 ### Words that wait for Enter
 
 `talk.needs_enter`, by the launcher's action: `restart`, `shut down`, `new recovery key`, `update`, closing
