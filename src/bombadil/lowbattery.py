@@ -22,7 +22,7 @@ class Line(NamedTuple):
 
 
 _LINES = {
-    10: Line("Battery at {percent}%. Plug in the charger soon.", "error"),
+    10: Line("Battery at {percent}%. Plug in the charger soon.", "step"),
     5: Line("Battery at {percent}%. Plug in now: the computer turns off when it is nearly empty.", "error"),
 }
 

@@ -10,6 +10,7 @@ import sys
 import time
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from test_agentd import RecordingSnaps, _ask, _events_until, _start
@@ -1179,6 +1180,20 @@ def test_an_update_of_bombadil_alone_asks_for_bombadil_to_restart_and_not_the_co
     assert [b["id"] for b in turn.offers(u, False, True, False, True)] == ["reload"]
 
 
+def test_an_update_stopped_among_its_apps_keeps_the_restart_it_owes(world, monkeypatch):
+    fakes = Path(os.environ["PATH"].split(":")[0])
+    (fakes / "flatpak").write_text('#!/bin/sh\n[ "$1" = remote-ls ] && echo Acme && exit 0\nkill -TERM $PPID\nsleep 1\n')
+    (fakes / "flatpak").chmod(0o755)
+    world.updates("linux 6.17.1-1 -> 6.17.2-1")
+    assert update().returncode < 0                     # ended where it was, before its closing line
+    assert json.loads((world.root / "updated.json").read_text())["restart_due"] == run.boot_id()
+    (fakes / "flatpak").unlink()
+    bombadil_world(world, monkeypatch)                # Bombadil alone, later in the same start
+    r = update(records=True)
+    receipt = next(x["receipt"] for x in records_of(r.stdout) if "receipt" in x)
+    assert receipt["reload"] is False and "Restart Bombadil" not in plain(r.stdout)[-1]
+
+
 @pytest.mark.parametrize("how", ["a unit", "another reason"])
 def test_an_update_of_bombadil_that_needs_more_still_asks_for_a_restart(world, monkeypatch, how):
     bombadil_world(world, monkeypatch, changes_a_unit=how == "a unit",
@@ -1187,6 +1202,31 @@ def test_an_update_of_bombadil_that_needs_more_still_asks_for_a_restart(world, m
     receipt = next(x["receipt"] for x in records_of(r.stdout) if "receipt" in x)
     assert receipt["reload"] is False and "Bombadil's new version" in receipt["restart"]
     assert "Restart to finish: " in plain(r.stdout)[-1] and "Restart Bombadil" not in plain(r.stdout)[-1]
+
+
+def test_the_unit_that_installs_is_told_who_asked(tmp_path, monkeypatch):
+    # undo tells a task's own packages from others' by the unit that asked pacman, and pacman runs in the
+    # installing unit here.
+    cgroup = tmp_path / "cgroup"
+    cgroup.write_text("0::/user.slice/user-1000.slice/user@1000.service/app.slice/bombadil-turn-9-1-5.scope\n")
+    monkeypatch.setenv("BOMBADIL_CGROUP", str(cgroup))
+    started: list = []
+
+    class Ran:
+        returncode, stderr = 0, None
+
+        def poll(self):
+            return 0
+
+    monkeypatch.setattr(run, "use_unit", lambda: True)
+    monkeypatch.setattr(run, "capture", lambda *a, **k: None)
+    monkeypatch.setattr(run.subprocess, "Popen", lambda cmd, **k: started.append(cmd) or Ran())
+    me = SimpleNamespace(follow=lambda alive: "", ended=lambda: 0)
+    assert run.Update.install(me, ["-Syu"]) == (0, "")
+    assert "--setenv=BOMBADIL_ASKED_BY=bombadil-turn-9-1-5.scope" in started[0]
+    cgroup.write_text("")                       # nothing to tell: the variable is left out
+    run.Update.install(me, ["-Syu"])
+    assert not any(a.startswith("--setenv=BOMBADIL_ASKED_BY") for a in started[1])
 
 
 SERVICES = [["sudo", "-n", "systemctl", "--no-block", "try-restart", "bombadil-connect.service",

@@ -565,6 +565,18 @@ def test_what_was_put_in_usr_local_and_opt_and_flatpak_apps_since_are_named(mach
     assert "what was put in /usr/local and /opt since" in text and "the Flatpak app org.example.App" in text
 
 
+def test_what_was_unpacked_or_moved_there_counts_though_it_is_old(home, monkeypatch):
+    monkeypatch.setattr(changes, "ROOT", home / "root")
+    since = time.time() - 5
+    file = home / "root/opt/thing/run"
+    file.parent.mkdir(parents=True)
+    file.write_text("x")
+    os.utime(file, (since - 3600, since - 3600))      # unpacked from an archive made an hour ago
+    os.utime(file.parent, (since - 3600, since - 3600))
+    assert changes.folders(since) == ["/opt"]
+    assert changes.folders(time.time() + 5) == []
+
+
 def test_going_back_an_update_that_was_cut_off_is_asked_for_twice(machine):
     points, lx = machine
     point = points.create("turn:1: Update")

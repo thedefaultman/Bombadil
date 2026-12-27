@@ -180,6 +180,15 @@ def use_unit() -> bool:
     return os.environ.get("BOMBADIL_UPDATE_NO_UNIT") != "1" and Path("/run/systemd/system").exists()
 
 
+def own_unit() -> str:
+    """The unit this runs in (the scope of the task that asked for the update), "" when it cannot be told."""
+    try:
+        text = Path(os.environ.get("BOMBADIL_CGROUP") or "/proc/self/cgroup").read_text()
+    except OSError:
+        return ""
+    return next((line.rsplit("/", 1)[-1] for line in text.splitlines() if line.startswith("0::")), "")
+
+
 def status_file() -> Path:
     return log_dir() / "update.status"
 
@@ -437,6 +446,8 @@ class Update:
                # A shutdown that gets past the inhibitor waits for pacman rather than stopping it.
                "--property=KillSignal=SIGCONT", "--property=TimeoutStopSec=20min",
                "--setenv=LC_ALL=C", "--setenv=SNAP_PAC_SKIP=y",
+               # pacman runs in that unit, which no task's restore point names: its hook is told who asked.
+               *([f"--setenv=BOMBADIL_ASKED_BY={unit}"] if (unit := own_unit()) else []),
                "--", "sh", "-c", INSTALL_SCRIPT, "sh", str(status_file()), *pacman]
         p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
                              text=True, errors="replace")
@@ -539,7 +550,7 @@ class Update:
         emit({"phase": "done"})
         if code != 0:
             return self.failed(code, output)
-        mark({"updated": now()})
+        self.packages_in()
         return 0
 
     def install_keys(self, keys: list[str]) -> int:
@@ -566,6 +577,12 @@ class Update:
         if reasons == ONLY_BOMBADIL and not self.owed and self.at_boot is not None and at_boot_files() == self.at_boot:
             return [], True
         return reasons, False
+
+    def packages_in(self):
+        """The packages are in: written down at once, with the restart they owe, because a Stop in what comes after
+        (the Flatpak apps) ends this before finish() can say so."""
+        restart, _ = self.restarts(set(self.changed_packages()))
+        mark({"updated": now(), **({"restart_due": boot_id()} if restart or self.owed else {})})
 
     def changed_packages(self) -> list[str]:
         return [package for _, package in [*self.keys, *self.progress.steps]]
@@ -646,7 +663,7 @@ class Update:
         if code not in (0, None):
             return self.failed(code, output)
         if code == 0:
-            mark({"updated": now()})
+            self.packages_in()
         self.aur = waiting.from_aur()
         return self.finish([], [])
 

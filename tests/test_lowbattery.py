@@ -27,7 +27,7 @@ def test_it_is_said_at_ten_and_again_at_five_and_no_more():
 
 
 def test_the_line_says_how_full_it_is():
-    assert said(Warner(), 8) == [Line("Battery at 8%. Plug in the charger soon.", "error")]
+    assert said(Warner(), 8) == [Line("Battery at 8%. Plug in the charger soon.", "step")]
     [line] = said(Warner(), 3)
     assert line.tone == "error" and line.line.startswith("Battery at 3%. Plug in now:")
 
@@ -76,7 +76,7 @@ async def test_agentd_puts_the_line_above_the_pill_and_takes_it_down(home, tmp_p
 
     (supplies / "AC/online").write_text("0\n")      # the charger comes out, with 9% left
     shown = await until(lambda m: m.get("type") == "notice" and m.get("source") == "battery")
-    assert shown["line"] == "Battery at 9%. Plug in the charger soon." and shown["tone"] == "error"
+    assert shown["line"] == "Battery at 9%. Plug in the charger soon." and shown["tone"] == "step"
     assert shown["keep"] is True and not shown["actions"]      # said over a turn too, with nothing to press
     (supplies / "AC/online").write_text("1\n")
     await until(lambda m: m.get("type") == "notice_end" and m.get("id") == shown["id"])

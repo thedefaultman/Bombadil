@@ -36,7 +36,7 @@ def _inside(at: float, taken: tuple[float, float] | None) -> bool:
 
 def transactions_log() -> Path:
     """Which unit asked pacman for each change (bombadil-note-transaction, run by pacman)."""
-    return Path(os.environ.get("BOMBADIL_TRANSACTIONS") or "/var/log/bombadil/transactions.log")
+    return Path(os.environ.get("BOMBADIL_TRANSACTIONS") or "/var/log/bombadil-transactions.log")
 
 
 def _log_tail(path: Path | None = None) -> list[str] | None:
@@ -81,12 +81,13 @@ def outside(since: float, until: float, units: set[str], taken: tuple[float, flo
 
 
 def folders(since: float, taken: tuple[float, float] | None = None) -> list[str]:
-    """Which of FOLDERS has a file written after `since` and not within `taken`. A package's own files keep the
-    time they were built at, so an install by pacman does not count here."""
+    """Which of FOLDERS has something written, moved in or unpacked after `since` and not within `taken`. A file
+    that was unpacked or moved keeps the time it was last written, so its change time counts too (and what
+    pacman installs there is named here as well as by its package)."""
     found = []
     for folder in FOLDERS:
-        for where, _dirs, names in os.walk(ROOT / folder.lstrip("/")):
-            if any(_written(Path(where) / name, since, taken) for name in names):
+        for where, dirs, names in os.walk(ROOT / folder.lstrip("/")):
+            if any(_written(Path(where) / name, since, taken, moved=True) for name in [*dirs, *names]):
                 found.append(folder)
                 break
     return found
@@ -98,11 +99,12 @@ def flatpaks(since: float, taken: tuple[float, float] | None = None) -> list[str
     return sorted({deployed.parts[-4] for deployed in apps.glob("*/*/*/active") if _written(deployed, since, taken)})
 
 
-def _written(path: Path, since: float, taken: tuple[float, float] | None) -> bool:
+def _written(path: Path, since: float, taken: tuple[float, float] | None, moved: bool = False) -> bool:
     try:
-        at = path.lstat().st_mtime
+        s = path.lstat()
     except OSError:
         return False
+    at = max(s.st_mtime, s.st_ctime) if moved else s.st_mtime
     return at > since + 1 and not _inside(at, taken)
 
 

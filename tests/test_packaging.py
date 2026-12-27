@@ -669,11 +669,24 @@ def test_the_noted_lines_are_the_ones_undo_reads(tmp_path, monkeypatch):
     log.write_text("1 old.scope x\n" * 100_000)
     subprocess.run(["bash", NOTE], input="nano\n", env=env, text=True, check=True)
     assert len(log.read_text().splitlines()) == 5000 and log.read_text().endswith(" bombadil-turn-9-1-5.scope nano\n")
-    # In a chroot or an image being built there is no one's undo: nothing is written.
+    # An update's pacman runs in its own unit: the line names the one the updater was asked from.
+    subprocess.run(["bash", NOTE], input="linux\n", env={**env, "BOMBADIL_ASKED_BY": "bombadil-turn-1-1-1.scope"},
+                   text=True, check=True)
+    assert log.read_text().endswith(" bombadil-turn-1-1-1.scope linux\n")
+    # In a chroot or an image being built there is no one's undo: nothing is written, and the names are all read,
+    # so pacman never finds the pipe closed.
     log.unlink()
-    subprocess.run(["bash", NOTE], input="vim\n", env={**env, "BOMBADIL_SYSTEMD": str(tmp_path / "no")}, text=True,
-                   check=True)
-    assert not log.exists()
+    p = subprocess.Popen(["bash", NOTE], stdin=subprocess.PIPE, env={**env, "BOMBADIL_SYSTEMD": str(tmp_path / "no")})
+    p.stdin.write(b"vim\n" * 200_000)          # more than a pipe holds
+    p.stdin.close()
+    assert p.wait(timeout=30) == 0 and not log.exists()
+
+
+def test_the_noted_log_is_one_agentd_can_read(monkeypatch):
+    # /var/log/bombadil is root's alone on an encrypted disk (the recovery key is in it).
+    monkeypatch.delenv("BOMBADIL_TRANSACTIONS", raising=False)
+    path = str(changes.transactions_log())
+    assert Path(path).parent == Path("/var/log") and f"${{BOMBADIL_TRANSACTIONS:-{path}}}" in NOTE.read_text()
 
 
 # -- the desktop after an update -----------------------------------------------------------------------------------------

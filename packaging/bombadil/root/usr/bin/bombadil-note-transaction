@@ -2,11 +2,14 @@
 # Run by pacman after each install, upgrade or removal (usr/share/libalpm/hooks/bombadil-note-transaction.hook),
 # with the names of the packages on stdin. It notes the unit that asked pacman for them, so "undo" can tell what a
 # task did from what a terminal or a remote session did while that task ran (src/bombadil/changes.py, outside()).
-# It never fails: pacman's work is done by now.
-[[ -d ${BOMBADIL_SYSTEMD:-/run/systemd/system} ]] || exit 0   # a chroot or an image being built: no one's undo
+# An update's pacman runs in a unit of its own, so the updater says who asked (BOMBADIL_ASKED_BY).
+# It never fails: pacman's work is done by now. In a chroot or an image being built there is no one's undo; the
+# names are still read, or pacman would find the pipe closed.
+[[ -d ${BOMBADIL_SYSTEMD:-/run/systemd/system} ]] || { cat >/dev/null; exit 0; }
 
-log=${BOMBADIL_TRANSACTIONS:-/var/log/bombadil/transactions.log}
-unit=$(sed -n 's|^0::.*/||p' "${BOMBADIL_CGROUP:-/proc/self/cgroup}" 2>/dev/null)
+# Not in /var/log/bombadil: on an encrypted disk only root may open that folder, and agentd reads this.
+log=${BOMBADIL_TRANSACTIONS:-/var/log/bombadil-transactions.log}
+unit=${BOMBADIL_ASKED_BY:-$(sed -n 's|^0::.*/||p' "${BOMBADIL_CGROUP:-/proc/self/cgroup}" 2>/dev/null)}
 mkdir -p "${log%/*}" 2>/dev/null
 printf -v now '%(%s)T' -1
 while IFS= read -r name; do
