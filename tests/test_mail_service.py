@@ -31,7 +31,7 @@ from pathlib import Path
 import pytest
 import pytest_asyncio
 
-from bombadil import paths, procs
+from bombadil import faults, paths, procs
 from bombadil.mail import accounts as accts
 from bombadil.mail import bridge, drafts, fake, protocol, service, store
 from bombadil.mail.service import Service
@@ -506,10 +506,21 @@ async def test_what_is_not_an_email_address_is_not_added(person, bad):
 
 async def test_adding_one_that_thunderbird_cannot_be_set_up_for_says_so_and_keeps_the_account(mail, person):
     def boom(account, provider):
-        raise OSError("read-only profile")
+        raise OSError("read-only profile of jo@family.example")
     mail.process.seed_account = boom
     await person.fails("add_account", "engine_error", email="jo@family.example")
     assert "jo@family.example" in [a["email"] for a in (await person.call("accounts"))["accounts"]]
+    [row] = faults.read()          # our own fault, so the line can offer to fix it; the address is not kept
+    assert row["part"] == "mail" and "read-only profile" in row["detail"] and "jo@" not in row["detail"]
+
+
+async def test_an_account_that_stops_working_is_offered_a_fix(mail, person):
+    await person.call("add_account", email="jo@family.example", provider="google")
+    mail.engine.complete_signin(await until(lambda: mail.engine._find_account("jo@family.example")["engine_id"]))
+    mail.engine.set_state("jo@family.example", "error", "Thunderbird has not got this account's folders.")
+    await until(lambda: any(r["what"] == "A mail account stopped working." for r in faults.read()))
+    [row] = [r for r in faults.read() if r["what"] == "A mail account stopped working."]
+    assert row["part"] == "mail" and "folders" in row["detail"] and "jo@" not in row["detail"]
 
 
 async def test_a_provider_lookup_that_hangs_does_not_hang_adding_and_guesses_nothing(started, monkeypatch):
@@ -541,6 +552,8 @@ async def test_a_guess_at_a_server_that_does_not_exist_is_not_made(mail, person)
     said = await person.fails("add_account", "no_server", email="jo@family.example")
     assert "imap.family.example" in str(said)
     assert len((await person.call("accounts"))["accounts"]) == 3
+    # No row says the domain is theirs, so it is kept apart, on this computer: a fix is never sent with it.
+    assert paths.mail_tried_file().read_text() == "family.example\n"
 
 
 @pytest.mark.parametrize("provider, state", [("google", "signin"), ("microsoft", "signin"), ("icloud", "syncing")])

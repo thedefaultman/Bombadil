@@ -979,6 +979,9 @@ def _goes_too(lost: dict) -> str:
                      "installed, updated or removed since")
     if lost["settings"]:
         parts.append(f"settings changed since ({_listed(lost['settings'])})")
+    if lost["fixes"]:
+        titles = [f"“{t if len(t) <= 60 else t[:59] + '…'}”" for t in lost["fixes"]]
+        parts.append(f"Bombadil's own fix{'es' if len(titles) > 1 else ''} {_listed(titles, 2)}")
     return _listed(parts, len(parts)) if parts else ""
 
 
@@ -1017,9 +1020,9 @@ def _and_the_rest(target, goes: str = "went") -> str:
 
 def _one_thing(lost: dict) -> bool:
     """Is what _goes_too names one thing, for "goes" rather than "go"?"""
-    kinds = [k for k in ("ran", "remote", "packages", "settings") if lost[k]]
+    kinds = [k for k in ("ran", "remote", "packages", "settings", "fixes") if lost[k]]
     return len(kinds) == 1 and (kinds[0] in ("ran", "remote")
-                                or kinds[0] == "packages" and len(lost["packages"]) == 1)
+                                or kinds[0] in ("packages", "fixes") and len(lost[kinds[0]]) == 1)
 
 
 def _snapshot_prompt(desc: str) -> str:
@@ -1728,11 +1731,14 @@ class Launcher:
     def _lost(self, target, snaps: list, m: dict | None) -> dict:
         """What going back to `target` takes with it besides what was done right after it: a remote session's later
         asks, and the packages and settings changed since that was over. What an earlier undo went back over, from its
-        restore point to when it was asked, was that undo's own, or was said then."""
+        restore point to when it was asked, was that undo's own, or was said then. A fix of Bombadil's own put in
+        since is named too: it lives on the system's disk."""
         below = int(m["snapshot"]) if m else None
         later = [s for s in snaps if s.number > target.number and _remote_point(s.description)
                  and (below is None or s.number < below)]
         at = target.at if _remote_point(target.description) else snapshots.ended(target.number)
+        # A point that no turn made has no end: a fix put in after it was taken goes back with it all the same.
+        since = at or (target.at if _snapshot_turn(target.description) is None else None)
         taken = None
         if m is not None and m.get("what") and m.get("t"):   # a marker with no words went back over nothing
             back = next((s.at for s in self.snaps.list(limit=200) if s.number == below), None)
@@ -1740,7 +1746,8 @@ class Launcher:
         return {"ran": [], "ran_ids": [], "remote": [s.number for s in later],
                 "asks": [_remote_ask(s.description) for s in later],
                 "packages": changes.packages(at, taken) if at else [],
-                "settings": changes.settings(at, taken) if at else []}
+                "settings": changes.settings(at, taken) if at else [],
+                "fixes": changes.fixes(since, taken) if since else []}
 
     @staticmethod
     def _told(ask: dict | None, target, lost: dict, current: int | None) -> bool:
@@ -1748,7 +1755,7 @@ class Launcher:
         to the person."""
         if not ask or ask["target"] != target.number or current is None and ask.get("by_turn"):
             return False
-        return all(set(lost[k]) <= set(ask.get(k) or []) for k in ("ran_ids", "remote", "packages", "settings"))
+        return all(set(lost[k]) <= set(ask.get(k) or []) for k in ("ran_ids", "remote", "packages", "settings", "fixes"))
 
     def _warn(self, ask: dict | None, target, lost: dict, text: str, current: int | None) -> tuple[bool, str]:
         """Say what "undo" would take with it, and keep it: asked again, it does it. `current` is the turn that was
@@ -1756,7 +1763,7 @@ class Launcher:
         asked_in = set((ask or {}).get("asked_in") or []) | ({current} if current else set())
         _write_whole(self._ask_path(), {"target": target.number, "asked_in": sorted(asked_in), "boot": _boot_id(),
                                         "t": time.time(), "by_turn": current is not None,
-                                        **{k: lost[k] for k in ("ran_ids", "remote", "packages", "settings")}})
+                                        **{k: lost[k] for k in ("ran_ids", "remote", "packages", "settings", "fixes")}})
         self.confirm_point = target.number
         return False, text
 

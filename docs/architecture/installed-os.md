@@ -380,7 +380,7 @@ Server = http://10.0.2.2:8123
 The package turns on the units named in two lists, and ships the rest as they are:
 
 - `usr/share/bombadil/enable.system`: `bombadil-brain-watch`, `bombadil-connect`, `bombadil-lid-grace` ([hardware](hardware.md#the-keys-the-lid-and-the-power-button)), `bombadil-smoke`, `bombadil-boot-snapshot`, `bombadil-boot-ok` ([recovery](recovery.md#the-half-that-runs-on-the-started-system)), `bombadil-updates-check.timer` ([updates](updates.md#the-quiet-look)), and four units of other packages: `bluetooth.service`, `power-profiles-daemon.service` and `cups.socket`, which Arch leaves off (`cups` itself runs only while something prints), and `linux-modules-cleanup.service` (the `kernel-modules-hook` package's).
-- `usr/share/bombadil/enable.user`: `bombadil-brain`, `bombadil-browserd`, `bombadil-mail`, for every user (`systemctl --global enable`).
+- `usr/share/bombadil/enable.user`: `bombadil-brain`, `bombadil-browserd`, `bombadil-mail` and `bombadil-fixes-watch`, for every user (`systemctl --global enable`). The last runs only while a local fix is unproven ([self-fix](self-fix.md)).
 - `bombadil-agentd`, `bombadil-shell`, `bombadil-idle` and `bombadil-clipboard` have no `[Install]` section; Hyprland's start hook starts them ([the session stays alive](session-services.md)). `bombadil-probe` has none either: agentd starts it ([the prober](session-services.md#the-prober)). `bombadil-lock.service` is the last, and `bombadil-lock` starts it.
 - `bombadil-restore-points.path` and `.service` are in no list: `bombadil-boot-ok.service` pulls the path in with `Wants=`.
 - `etc/mkinitcpio.conf.d/zz-bombadil-recovery.conf` adds the hook `bombadil-recovery` to the initramfs, and `usr/share/libalpm/hooks/bombadil-boot-menu.hook` writes `grub.cfg` again after an update ([the swap](recovery.md#the-swap)).
@@ -434,6 +434,14 @@ pacman finishes ──> 00-bombadil-desktop.hook ──> systemctl reload system
                                               ──> hyprctl reload ──> keys, rules and the lid's lock are back
                                               ──> bombadil-key lid-check      ──> with the lid closed: docked, its screen is off again; else locked
 ```
+
+### Local fixes
+
+`bombadil fix` may change files the package owns ([self-fix](self-fix.md)). An upgrade overwrites them, so the hook
+`90-bombadil-fixes.hook` runs `bombadil-fixes reapply` after an install or upgrade of `bombadil`: a fix goes back only
+onto files that are byte for byte the ones it was made from (or that already hold what a later fix made of them), and is set aside otherwise. A fix never adds a file, because
+pacman refuses a package that brings a file already on the disk. `git` is a dependency of the package, for the source a
+fix is made from.
 
 ### An install from before the package
 

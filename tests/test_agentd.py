@@ -892,7 +892,8 @@ async def test_a_turn_that_only_heard_an_undo_warning_is_marked_when_it_ends(hom
     server, r, w = await _start(d)
     await _ask(w, "!sleep 1")
     await _events_until(r, lambda m: m.get("kind") == "snapshot" and m.get("number") == 1)
-    d.launcher._warn(None, snaps.made[0], {"ran_ids": [], "remote": [], "packages": [], "settings": []}, "", 1)
+    d.launcher._warn(None, snaps.made[0], {"ran_ids": [], "remote": [], "packages": [], "settings": [], "fixes": []},
+                    "", 1)
     await _read_until(r, "turn_end")
     assert snapshots.warned() == {1}
     w.close()

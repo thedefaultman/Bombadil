@@ -1,0 +1,14 @@
+# While a fix of Bombadil's own has not yet come up and stayed up: watch the daemon and the bar, and take the fix out
+# if they do not. It is started with the daemon (Wants= there), which every sign-in restarts, and with default.target.
+# docs/architecture/self-fix.md says why. The marker file is written by bombadil-fixes and is there only while such a
+# fix waits.
+[Unit]
+Description=Watch a fix of Bombadil's own after a start
+ConditionPathExists=/var/lib/bombadil/fixes/unproven
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/bombadil-fixes watch
+
+[Install]
+WantedBy=default.target
