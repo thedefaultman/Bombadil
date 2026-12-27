@@ -1027,7 +1027,8 @@ def _ran_beside(current: int | None) -> bool:
 
 def _and_the_rest(target, goes: str = "went") -> str:
     """What an undo's line says of the other tasks that ran on the same restore point."""
-    others = len(set(snapshots.stretch_of(target.number)) - {_snapshot_turn(target.description)})
+    others = len(set(snapshots.stretch_of(target.number)) - {_snapshot_turn(target.description)}
+                 - snapshots.put_off(target.number))
     if not others:
         return ""
     one = others == 1
@@ -1781,7 +1782,8 @@ class Launcher:
         if not remote and number not in running and not (told and told[0] == number
                                                         and time.monotonic() - told[1] < ASK_STAYS):
             asks = {t.get("n"): t.get("ask") or "" for t in snapshots.turns_on(number)}
-            beside = [asks.get(n, "") for n in snapshots.stretch_of(number) if n != _snapshot_turn(target.description)]
+            but = {_snapshot_turn(target.description), *snapshots.put_off(number)}
+            beside = [asks.get(n, "") for n in snapshots.stretch_of(number) if n not in but]
         return {"ran": [], "ran_ids": [], "beside": beside, "remote": [s.number for s in later],
                 "asks": [_remote_ask(s.description) for s in later],
                 "busy": [number] if not remote and snapshots.remote_busy(number) else [],

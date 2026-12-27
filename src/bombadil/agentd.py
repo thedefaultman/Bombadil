@@ -779,7 +779,8 @@ class AgentD:
         self._roots: dict[int, int] = {}            # a follow-up -> the first task of what it is about, also once over
         self._needs: set[int] = set()               # queued turns that do not run if what they wait for did not work
         self._latered: set[int] = set()             # turns that already handed their ask back once (`later`)
-        self._undo_asked: _Stretch | None = None    # "undo" said once while tasks of this stretch still run
+        # "undo" said once while tasks of a stretch still run: which stretch, and when.
+        self._undo_asked: tuple[_Stretch, float] | None = None
         # a task beside the conversation -> (its own, what it read, whether it read mail)
         self._threads: dict[int, tuple[str, str, bool]] = {}
         self._beside_told: list[tuple[str, str, bool]] = []  # what the conversation is told: (line, read, mail)
@@ -3950,11 +3951,11 @@ class AgentD:
                              text="Something else is working now, so nothing was undone. Say stop, or undo to take back "
                                   "what is running.")
             return
-        if action.kind == "undo" and (stretch := self._stretch) is not None and self._undo_asked is not stretch \
-                and len(stretch.members) > 1 and self._anything_runs():
+        if action.kind == "undo" and (stretch := self._stretch) is not None and self._anything_runs() \
+                and self._did_something(stretch) > 1 and not self._warned_of(stretch):
             # A task that is stopped does not come back, and undo takes back more here than the last thing: said
             # once first. The next "undo" does it.
-            self._undo_asked = stretch
+            self._undo_asked = (stretch, time.monotonic())
             if stretch.snap is not None:
                 self.launcher.told_beside(stretch.snap.number)
             names = " and ".join(self._quoted(self._shown(t.id, t.prompt), 40) for t in self._live())
@@ -3970,6 +3971,9 @@ class AgentD:
             self._hold += 1
             try:
                 async with self._exclusive:
+                    if action.kind == "undo":
+                        async with self._opening:
+                            pass    # a task just stopped may still be writing down when it ended
                     # What else going back would take is said before anything stops: a stopped task does not
                     # come back. The button confirms as the word does, with no restore point of its own.
                     said, again = None, {}
@@ -3990,6 +3994,8 @@ class AgentD:
                                         **_local_keys(action, action.kind, via)})
                         return
                     if self._anything_runs() or self.running:
+                        stopped = self._stretch
+                        warned = stopped is not None and self._warned_of(stopped)
                         self._undoing = True
                         try:
                             await self.stop()
@@ -3997,6 +4003,10 @@ class AgentD:
                                 await asyncio.sleep(0.05)
                         finally:
                             self._undoing = False
+                        # They were told of the tasks beside, and said it again: that holds, however long the
+                        # stopping took.
+                        if action.kind == "undo" and warned and stopped.snap is not None:
+                            self.launcher.told_beside(stopped.snap.number)
                     if await asyncio.to_thread(_pacman_installing):
                         await self.event("local", turn=None, action=action.kind, phase="done", ok=False,
                                          text=update_turn.BUSY)
@@ -5456,8 +5466,12 @@ class AgentD:
             ok, text = False, "Something is still running or waiting. Restart Bombadil once it is done."
         elif queued and self._reload_warned != queued:
             self._reload_warned = queued
-            ok, text = False, (f"A step waits until {self._until_ready()}, and restarting Bombadil drops it. "
-                               "Press Restart Bombadil again to restart without it.")
+            # A step that goes with the update, or something the person asked: it is called what it is.
+            n, steps = len(queued), all(t in self._chain for t in queued)
+            what = "A step waits" if steps else "Your ask waits" if n == 1 else f"{n} asks wait"
+            them = "it" if steps or n == 1 else "them"
+            ok, text = False, (f"{what} until {self._until_ready()}, and restarting Bombadil drops {them}. "
+                               f"Press Restart Bombadil again to restart without {them}.")
         else:
             ok, text = await asyncio.to_thread(self.launcher.restart_bombadil)
         again = {"type": "offer", "turn": turn, "id": "reload", "label": "Restart Bombadil"}
@@ -5497,6 +5511,8 @@ class AgentD:
         self._hold += 1
         try:
             async with self._exclusive:
+                async with self._opening:
+                    pass    # a task just stopped may still be writing down when it ended
                 said = None
                 try:
                     if self._anything_runs() or self.running:
@@ -6315,6 +6331,9 @@ class AgentD:
             # It handed the ask back (`later`): it runs again once what it waits for is done.
             if mine.later and not stopped and "requeued" not in ends and result["ok"] is True:
                 ends = {**ends, "requeued": True, "later": True}
+                if mine.stretch is not None and mine.stretch.snap is not None and not self._was_done(narrator):
+                    # It did nothing this time, so "undo" says nothing of it beside what did.
+                    await asyncio.to_thread(snapshots.note_put_off, mine.stretch.snap.number, mine.n)
                 line = f"I'll do that when {mine.later} is done."
                 self._keep_asker(self.current)
                 self._give_back(mine)
@@ -6384,6 +6403,16 @@ class AgentD:
         self._new_talk()
         self._save_state()
         return f"{said} (the previous conversation is gone; the next prompt starts a new one)"
+
+    def _did_something(self, stretch: _Stretch) -> int:
+        """How many of the tasks that ran together did more than put themselves off (`later`)."""
+        put_off = snapshots.put_off(stretch.snap.number) if stretch.snap is not None else set()
+        return len(set(stretch.members) - put_off)
+
+    def _warned_of(self, stretch: _Stretch) -> bool:
+        """Has "undo" just said that it takes back every task of this stretch?"""
+        asked = self._undo_asked
+        return asked is not None and asked[0] is stretch and time.monotonic() - asked[1] < launcher.ASK_STAYS
 
     def _remote_busy(self) -> bool:
         """Is a remote session at work now? What it changes goes back with what runs beside it."""

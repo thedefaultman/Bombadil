@@ -965,7 +965,7 @@ Notes go out from a thread, in order (each waits for the one before it), and no 
 | Claude's MCP config | `<state dir>/claude-mcp.json` | written again at each Claude turn |
 | Shared restore points | `<state dir>/stretches.json` | `{restore point: [turn numbers]}` for the points that more than one turn ran on, the last 100 (`snapshots.note_stretch`); read by `undo`, `rollback` and the recovery card |
 | Undo marker | `<state dir>/undo.json` | written by the `undo` word and by going back to a restore point by number, put back as it was or removed by `redo`, else kept until a turn after the restart that applies it |
-| Tasks of restore points | `<state dir>/on.json` | the scope and ask of each task on a point, and whether a remote session was working then, the last 100 (`snapshots.note_turn`, `note_remote_busy`); `undo` tells with it what somebody else did meanwhile |
+| Tasks of restore points | `<state dir>/on.json` | the scope and ask of each task on a point, which of them only put themselves off, and whether a remote session was working then, the last 100 (`snapshots.note_turn`, `note_put_off`, `note_remote_busy`); `undo` tells with it what somebody else did meanwhile |
 | Ends of restore points | `<state dir>/ends.json` | `{restore point: time}` for when the last turn on it ended, the last 100 (`snapshots.note_end`); what changes after it is named before an undo takes it |
 | Undo's warning | `<state dir>/undo_ask.json` | what `undo` said it would also take, for ten minutes and this boot; asked again, it goes back |
 | Warned turns | `<state dir>/warned.json` | `{restore point: time}` of turns that only heard that warning and changed nothing, the last 100 (`Launcher.turn_over`, called as the turns on a point end); no `undo` is about them |

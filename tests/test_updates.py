@@ -1282,13 +1282,20 @@ async def test_restart_bombadil_waits_for_what_runs_and_the_button_comes_back(ho
 
 
 @pytest.mark.asyncio
-async def test_restart_bombadil_says_what_it_drops_when_a_step_waits_for_the_ai(home, monkeypatch):
-    """Signed out, what was left after the update waits for good: it is said once, and the next press restarts."""
+@pytest.mark.parametrize("asks, step, says", [
+    (1, True, ("A step waits until", "drops it.", "restart without it.")),
+    (1, False, ("Your ask waits until", "drops it.", "restart without it.")),
+    (2, False, ("2 asks wait until", "drops them.", "restart without them."))])
+async def test_restart_bombadil_says_what_it_drops_when_something_waits_for_the_ai(home, monkeypatch, asks, step, says):
+    """Signed out, what waits does so for good: it is said once, by what it is, and the next press restarts."""
     d, _r, _w, ran, press, close = await _reload_daemon(monkeypatch)
     d.access = "signed_out"
-    d.pending.append((99, "merge the new default settings"))
+    for i in range(asks):
+        d.pending.append((99 + i, "merge the new default settings" if step else "find my tax return"))
+    if step:
+        d._chain[99] = SimpleNamespace()     # it goes with the update
     msgs = await press()
-    assert not ran and "restarting Bombadil drops it" in msgs[-1]["text"] and "signed in" in msgs[-1]["text"]
+    assert not ran and all(part in msgs[-1]["text"] for part in says) and "signed in" in msgs[-1]["text"]
     assert msgs[-1]["undo_msg"] == {"type": "offer", "turn": 7, "id": "reload", "label": "Restart Bombadil"}
     msgs = await press()
     assert msgs[-1]["text"] == "Restarting Bombadil." and ran == SERVICES and "undo_msg" not in msgs[-1]

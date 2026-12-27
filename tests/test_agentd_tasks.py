@@ -6,12 +6,13 @@ import json
 import os
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from browserd_stub import browserd_paths, browserd_service  # noqa: F401 - they are fixtures
 from test_agentd import RecordingSnaps, Scripted, _another, _ask, _events_until, _say, _start
 
-from bombadil import agentd, launcher, paths, procs, snapshots
+from bombadil import agentd, dev, launcher, paths, procs, snapshots
 
 # A CLI that says it started, waits for the file end-<turn>, and ends; fail-<turn> makes it fail, and do-<turn> is a
 # shell command it "runs" first (the event of the tool call, and the command itself).
@@ -104,6 +105,10 @@ async def _close(server, *writers):
         w.close()
     server.cancel()
     await asyncio.gather(server, return_exceptions=True)
+
+
+def _undone(m):
+    return m.get("kind") == "local" and m.get("action") == "undo" and m.get("phase") == "done"
 
 
 async def _two(d, first="alpha", second="beta"):
@@ -283,14 +288,72 @@ async def test_undo_while_two_run_is_said_once_before_it_stops_them(home):
     said = (await _events_until(r, lambda m: m.get("kind") == "local" and m.get("action") == "undo"))[-1]
     assert not said["ok"] and "still working" in said["text"] and "Say undo again" in said["text"]
     assert [t.id for t in d._live()] == [1, 2]
+    d.launcher._beside_told = None            # as when ten minutes run out while they are being stopped
     await _ask(w, "undo")
-    await _events_until(r, lambda m: _ended(1)(m) or _ended(2)(m))
-    for _ in range(200):
-        if not d.running:
-            break
-        await asyncio.sleep(0.02)
-    assert not d.running
+    done = (await _events_until(r, _undone))[-1]
+    # It was told of both tasks, so the second word does it: nothing is asked again once they are stopped.
+    assert done["ok"] and ("rollback", 1) in d.snaps.log and not d.running
     await _close(server, w)
+
+
+@pytest.mark.asyncio
+async def test_an_old_warning_is_given_again_before_anything_stops(home, monkeypatch):
+    d = _daemon(snaps=RecordingSnaps())
+    server, r, w = await _two(d)
+    await _ask(w, "undo")
+    await _events_until(r, lambda m: m.get("kind") == "local" and m.get("action") == "undo")
+    stretch, at = d._undo_asked
+    d._undo_asked = (stretch, at - launcher.ASK_STAYS - 1)
+    await _ask(w, "undo")
+    said = (await _events_until(r, lambda m: m.get("kind") == "local" and m.get("action") == "undo"))[-1]
+    assert not said["ok"] and "still working" in said["text"] and [t.id for t in d._live()] == [1, 2]
+    _end(1, 2)
+    await _events_until(r, _all_ended(1, 2))
+    await _close(server, w)
+
+
+@pytest.mark.asyncio
+async def test_undo_right_after_stop_waits_until_the_end_is_noted(home, monkeypatch):
+    noted = snapshots.note_end
+
+    def slow(number, at):
+        time.sleep(0.5)
+        noted(number, at)
+    monkeypatch.setattr(agentd.snapshots, "note_end", slow)
+    d = _daemon(snaps=RecordingSnaps())
+    server, r, w = await _start(d)
+    await _ask(w, "alpha")
+    await _events_until(r, _started(1))
+    await _ask(w, "stop")
+    while d._stretch is not None:
+        await asyncio.sleep(0.01)
+    await _ask(w, "undo")
+    said = (await _events_until(r, _undone))[-1]
+    assert said["ok"] and "no record" not in said["text"] and ("rollback", 1) in d.snaps.log
+    await _close(server, w)
+
+
+@pytest.mark.asyncio
+async def test_a_task_that_put_itself_off_is_not_what_undo_takes_back_beside(home):
+    d = _daemon(snaps=RecordingSnaps())
+    server, r, w = await _two(d)
+    tool_r, tool_w = await _another(d)
+    await _say(tool_w, {"type": "later-tool", "id": "x", "turn": 2})
+    while (m := json.loads(await asyncio.wait_for(tool_r.readline(), 5))).get("type") != "later-result":
+        pass
+    assert m["ok"]
+    _end(2)
+    await _events_until(r, _ended(2))
+    point = d._stretch.snap.number
+    assert snapshots.put_off(point) == {2} and d._did_something(d._stretch) == 1
+    await _ask(w, "undo")                      # one task has done anything: no word about several
+    said = (await _events_until(r, _undone))[-1]
+    assert said["ok"] and ("rollback", point) in d.snaps.log
+    assert "still working" not in said["text"] and "ran with it" not in said["text"]
+    await _events_until(r, _started(2))        # what it waited for is over: it runs now
+    _end(2)
+    await _events_until(r, _ended(2))
+    await _close(server, w, tool_w)
 
 
 @pytest.mark.asyncio
@@ -941,4 +1004,22 @@ async def test_each_task_is_noted_on_its_restore_point_and_a_working_remote_sess
     assert snapshots.units_on(point) is None and snapshots.remote_busy(point)
     _end(1, 2)
     await _events_until(r, _ended(2))
+    await _close(server, w)
+
+
+@pytest.mark.asyncio
+async def test_the_scope_noted_is_the_one_the_task_runs_in_and_a_remote_session_at_work_is_seen(home, monkeypatch):
+    units: list = []
+    monkeypatch.setattr(procs, "scope_supported", lambda: True)
+    monkeypatch.setattr(procs, "in_scope", lambda cmd, unit: units.append(unit) or cmd)
+    d = _daemon(snaps=RecordingSnaps())
+    server, r, w = await _start(d)
+    d.dev.sessions["myapp/remote"] = dev.Session(project="myapp", role="remote", tool="claude", folder=str(home),
+                                                 remote=True, alive=True, state="working")
+    await _ask(w, "alpha")
+    await _events_until(r, _started(1))
+    point = d._stretch.snap.number
+    assert snapshots.units_on(point) == {units[0]} and snapshots.remote_busy(point)
+    _end(1)
+    await _events_until(r, _ended(1))
     await _close(server, w)

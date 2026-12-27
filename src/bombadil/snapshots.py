@@ -146,6 +146,18 @@ def note_turn(number: int, turn: int, unit: str | None, ask: str) -> None:
     _note_on(number, add)
 
 
+def note_put_off(number: int, turn: int) -> None:
+    """Task `turn` on restore point `number` changed nothing and put itself off (`later`): no undo names it."""
+    def mark(entry: dict) -> None:
+        entry["turns"] = [{**t, "put_off": True} if t.get("n") == turn else t for t in entry.get("turns") or []]
+    _note_on(number, mark)
+
+
+def put_off(number: int) -> set[int]:
+    """The tasks on restore point `number` that only put themselves off."""
+    return {t.get("n") for t in turns_on(number) if t.get("put_off")}
+
+
 def note_remote_busy(number: int) -> None:
     """A remote session was working while the tasks on restore point `number` ran: what it changed then goes back
     with them."""
