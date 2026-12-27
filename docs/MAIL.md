@@ -362,7 +362,8 @@ travels on this line as `mail` (the tool's `id` argument); ops are `search`, `re
   password and every Allow press stay the person's, which is why the agent may do the rest. A turn that
   has read other people's words, or that nobody typed (an app's ask, a routine's), may add only an address
   the person typed in this conversation, and give a `provider` only when they said it, so that a mail cannot
-  have an account added or changed.
+  have an account added or changed. A turn that a next-step button started counts what the person typed for the
+  ask the button answers, so that "try adding it again" works.
 - `mail_fix {account?, provider?}`: `repair_account` for one account, or for every one in `error`, then
   the Mail window. One in `signin` is set up again only when it is named: the restart drops a sign-in under
   way. It removes nothing, and the server names come only from the address's own domain or the fixed

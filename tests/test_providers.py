@@ -513,17 +513,21 @@ def test_claude_forwards_the_parent_of_a_subagents_tools_and_only_then():
     for extra in ({"parent_tool_use_id": None}, {}):
         main = list(p.parse(_claude_line(type="assistant", message={"content": [call]}, **extra)))
         assert "parent" not in main[0]
-    # Words are not tool calls: nothing reads a subagent's text as plan.
-    text = list(p.parse(_claude_line(type="assistant", parent_tool_use_id="toolu_A",
-                                     message={"content": [{"type": "text", "text": "hi"}]})))
-    assert text == [{"kind": "text", "text": "hi"}]
+    # A subagent's words are not the turn's: they are dropped, so that they are never read as plan or shown as the
+    # answer. The turn's own words still come through.
+    words = {"content": [{"type": "text", "text": "hi"}]}
+    assert list(p.parse(_claude_line(type="assistant", parent_tool_use_id="toolu_A", message=words))) == []
+    assert list(p.parse(_claude_line(type="assistant", message=words))) == [{"kind": "text", "text": "hi"}]
 
 
-def test_the_plan_tools_are_switched_on_for_the_machines_own_turns(tmp_path):
+def test_the_plan_tools_are_switched_on_for_the_machines_own_turns(tmp_path, monkeypatch):
     # Claude Code offers TodoWrite/TaskCreate on some models only when asked, and the way to ask is
     # the CLI's environment (agentd merges this over its own).
+    monkeypatch.delenv("CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS", raising=False)
     assert providers.Claude("x").env() == {"CLAUDE_CODE_ENABLE_TODO_TOOLS": "1",
-                                           "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"}
+                                           "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
+                                           "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS": str(providers.BG_WAIT_CEILING * 1000),
+                                           "CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH": "1"}
     for other in (providers.Codex("x"), providers.Shell(), providers.Fake("x")):
         assert other.env() == {}
     # Codex registers update_plan only when its config says so: on a fresh and on a resumed turn alike.

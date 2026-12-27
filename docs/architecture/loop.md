@@ -111,7 +111,7 @@ The wire formats are in [LOOP.md](../LOOP.md#agentd--clients).
 |---|---|---|
 | Ledger v2 in `turns.jsonl` | On a model row `v`, `id`, `seconds`, `origin`, `tools`, `cost`, `usage`, `rate_limit`, `drift` and `model`. On a `local` row `v`, `verb`, `via`, `word`, `of`, `of_snapshot`. A row for `stop`. The brief also names `undone_by`; a reader works it out from the undo rows | Shipped |
 | `kind: "improve"` rows | The trail of what the loop changed: `t`, `v`, `id`, `what`, `title`, `group`, `undo` (an op: `remove_word`, `trash_app` or `bring_back_word`), `undone`, and `of`, the `id` of the change that an undo or a bring back row answers | Shipped; Away and Time do not show them yet (Designed) |
-| `origin` on a `prompt` message | `typed`, `button`, `app`, `session`, `routine`, `loop`, `retry`, `cli` | Shipped |
+| `origin` on a `prompt` message | `typed`, `button`, `app`, `session`, `routine`, `loop`, `retry`, `cli`, `offer` | Shipped |
 | Bar to agentd | `hello`, `alive`, `rects`, `summoned`, `focus_ack`, `focus_cancel`, `friction` | Shipped |
 | Any client to agentd | `ping`, answered by `pong` | Shipped |
 | Agentd to the bar | `summon` carries an `id`; a `local` event may carry `undo_msg`, the message the line's Undo sends in place of the machine's undo | Shipped |

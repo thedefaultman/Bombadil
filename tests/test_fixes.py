@@ -351,7 +351,7 @@ def test_what_shows_or_checks_the_press_is_put_in_only_on_the_press():
                  "src/bombadil/loop/report.py", "src/bombadil/cardtools.py", "src/bombadil/agenda.py",
                  "src/bombadil/autopilot.py", "src/bombadil/holding.py", "src/bombadil/notifications.py",
                  "src/bombadil/running.py", "src/bombadil/today.py", "src/bombadil/loop/offers.py",
-                 "src/bombadil/commands.py", "bin/bombadil-shell"):
+                 "src/bombadil/offers.py", "src/bombadil/commands.py", "bin/bombadil-shell"):
         assert real("tier", path) == "press", path
     for path in ("src/bombadil/mail/accounts.py", "src/bombadil/narrate.py", "bin/bombadil-mail",
                  "share/skills/bombadil-fix/SKILL.md"):

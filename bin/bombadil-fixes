@@ -71,7 +71,7 @@ PRESS = (
     "src/bombadil/mail/protocol.py", "src/bombadil/loop/service.py", "src/bombadil/loop/report.py",
     "src/bombadil/agenda.py", "src/bombadil/autopilot.py", "src/bombadil/holding.py",
     "src/bombadil/notifications.py", "src/bombadil/running.py", "src/bombadil/today.py",
-    "src/bombadil/loop/offers.py", "src/bombadil/commands.py", "bin/bombadil-shell",
+    "src/bombadil/loop/offers.py", "src/bombadil/offers.py", "src/bombadil/commands.py", "bin/bombadil-shell",
 )
 # The long-running programs, and the script each one starts from: a unit restarts when a changed file is one that its
 # script imports. The system ones restart with sudo.

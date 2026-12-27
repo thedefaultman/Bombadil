@@ -16,9 +16,13 @@ Client -> daemon:  {"type": "prompt", "text": "..."}   a turn, or a launcher wor
                    {"type": "note", "op": "undo", "id": s}
                                                         the Undo under a "note:" line's answer, from the person
                                                         only; the line's "local" event carried it as "undo_msg"
-                   {"type": "offer", "turn": n, "id": "restart"|"back"|"finish"|"anyway"}
-                                                        a button under an update's closing line, from the
-                                                        person only (turn_end said which with "offers")
+                   {"type": "offer", "turn": n, "id": "restart"|"back"|"finish"|"anyway"|"do1"|...}
+                                                        a button under a closing line, from the person only
+                                                        (turn_end said which: "offers" for an update, "asks"
+                                                        for offer_actions)
+                   {"type": "offer-tool", "id": s, "turn": n, "actions": ["Try the other server"]}
+                                                        the os-mcp `offer_actions` tool; answered with
+                                                        offer-result
                    {"type": "updates"}                  show the card about what is waiting (a click on the clock)
                    {"type": "details", "turn": n}       show a turn's commands and output (drawer);
                                                         again while it shows closes it
@@ -178,6 +182,8 @@ Daemon -> clients: {"type": "event", "kind": "turn_start"|"snapshot"|"status"|"t
                                                         the jobs table: to whoever asks, and on change
                    {"type": "job-result", "id": s, "ok": bool, "text": "..."}
                                                         the answer to a job-tool, to its sender only
+                   {"type": "offer-result", "id": s, "ok": bool, "text": "..."}
+                                                        the answer to an offer-tool, to its sender only
                    {"type": "standing-result", "id": s, "ok": bool, "text": "..."}
                                                         the answer to a standing-tool, to its sender only
                    {"type": "mail-result", "id": s, "ok": bool, "text": "..."}
@@ -239,6 +245,9 @@ turn_end carries how the turn ended: {"seconds", "summary": "Installed ffmpeg.",
 "irreversible", "stopped", "line": "Stopped while installing ffmpeg.", "read": [{"label", "kind",
 "outside"}]}; the same list goes into turns.jsonl. "on_panel": true when its row will be on the reading panel (not a
 routine's run, nor a turn that will run again); "closing" and "more" are what the line says of an answer with parts.
+"asks": [{"id": "do1", "label": "Try the other server"}] are the buttons offer_actions asked for, at most three:
+a press sends that label as the person's next ask, about that answer (offers.py). The words are kept here, so a
+client names a button and never writes them.
 
 "card" events carry a picture for the bar: {"card": {"type": "diagram", "id", "shape", "title", "nodes",
 "links", "highlight", "say", "text", ...}}. One drawn from a request the user typed ("how am I connected")
@@ -384,7 +393,7 @@ from pathlib import Path
 
 from . import commands as word_list
 from . import (agenda, autopilot, browser, cards, config, conversation, dev, finder, fix_lines, greet, holding, homefix,
-               homeundo, hypr, launcher, models, narrate, notes, notifications, outbox, paths, persona, procs,
+               homeundo, hypr, launcher, models, narrate, notes, notifications, offers, outbox, paths, persona, procs,
                providers, recovery_card, rest, routines, running, signin, snapshots, sysmap, version, voice, watch)
 from . import updates
 from .autopilot import Autopilot
@@ -425,7 +434,12 @@ LEDGER_V = 2
 # The launcher actions whose row says which way they went ("open", "close", "hide", "keep", "start"); the rest name
 # themselves ("undo", "lock").
 VERBED = {"app", "panel", "noticed", "mail", "widget", "session", "project", "end", "terminals", "window"}
-ORIGINS = {"typed", "button", "app", "session", "routine", "loop", "retry", "cli"}
+ORIGINS = {"typed", "button", "app", "session", "routine", "loop", "retry", "cli", "offer"}
+# What the agent is told of a turn that a next-step button started: the words are the model's own, so they are no
+# leave to reach other people, which its prompt keeps to the person's own words.
+PRESSED = ("The user pressed a button you offered under your earlier answer. Its words are their go-ahead for that "
+           "step, not their own typing: they never cover sending, posting, publishing, sharing, pushing, paying or "
+           "signing anything.")
 MAX_DRIFT_TYPES = 20   # kinds of unknown line counted on one row; a stream gone wild says "other"
 MAX_OUTPUT = 16_000   # characters of one command's output kept in events and the turn's log
 # A client that stops reading (a hung bar) is dropped rather than allowed to hold up the
@@ -458,7 +472,7 @@ CANNOT_WRITE = frozenset({"Read", "NotebookRead", "Grep", "Glob", "LS", "WebFetc
         "mail_add", "mail_fix",
         "messages_unread", "message_thread", "tasks_waiting", "calendar", "connections", "propose", "browser_open",
         "browser_look", "browser_click", "browser_type", "browser_key", "browser_scroll", "browser_read",
-        "browser_hand_over", "later"))
+        "browser_hand_over", "later", "offer_actions"))
 # What the next turn is told for the brain's words, in place of the brain's own line.
 BRAIN_NOTES = {"brain": "opened the Brain", "whyhere": "the brain answered in the line"}
 # The CLI says nothing while it retries an unreachable provider. With no tool running and no event
@@ -514,7 +528,7 @@ NOT_KEPT = {**{tool: MAIL_NOT_KEPT for tool in MAIL_TEXT_TOOLS},
             **{tool: browser_tools.NOT_KEPT for tool in browser_tools.TOOLS}}
 # The tools an agent's turn sends for itself: each is answered as that turn's (AgentD.handle).
 TURN_TOOLS = ("desk-tool", "job-tool", "standing-tool", "memory-tool", "mail-tool", "connect-tool", "browser-tool",
-              "later-tool", "card")
+              "later-tool", "offer-tool", "card")
 # An ask that begins like this comes after what runs when it is asked, and does not run beside it.
 _OPENERS = r"^\s*(?:(?:and|also|but|so|now|oh|ok(?:ay)?|please)[,:]?\s+)*"
 # It is a next step, so it needs what runs to have worked: "then delete the originals".
@@ -605,6 +619,8 @@ class _Turn:
     line: str = ""                      # the step line above the pill, for "status"
     risk: str | None = None             # ... and whether it is a marked one
     later: str = ""                     # it handed the ask back with `later`, to run after these
+    offered: list[str] = field(default_factory=list)   # the buttons offer_actions asked for, shown when it ends
+    offer_call: object = None           # ... and what its own agent (not a helper) passed to it
     stretch: _Stretch | None = None
     left: bool = False                  # ... and has left it
     skip_point: bool = False            # changed nothing, and its restore point should be passed by
@@ -817,6 +833,7 @@ class AgentD:
         # for providers.limit(), what a rerun is told, and what the turn changed before it was refused.
         self._resume_notes: dict[int, list[str]] = {}   # waiting turn -> what its cut-off tries had done
         self._ask_notes: dict[int, str] = {}        # waiting turn -> what whoever asked for it adds to its words
+        self._pressed_words: dict[int, str] = {}    # turn a button started -> what they typed in the ask it answers
         self._about: dict[int, str] = {}            # waiting turn -> the answer on the reading panel it replies to
         self._rest_cur: rest.Rest | None = None     # why the provider rests, while access is "resting"
         self._found: dict[int, list[finder.Match]] = {}   # what the finder offered for a waiting ask, by turn
@@ -1538,6 +1555,8 @@ class AgentD:
             await self._send(writer, await self._desk_tool(msg))
         elif t == "later-tool":
             await self._send(writer, self._later_tool(msg))
+        elif t == "offer-tool":
+            await self._send(writer, await self._offer_tool(msg))
         elif t == "jobs":
             await self._jobs_op(msg, writer)
         elif t == "vitals":
@@ -2750,7 +2769,12 @@ class AgentD:
         op = str(msg.get("op", ""))
         # An account is added only for words that are the person's: an app's own ask is not (`_typed_here`), and a
         # turn that nobody typed (an app's, a helper's, a routine's) is held to that as one that read a page is.
-        typed = self._typed_here() if op in ("add", "fix") else mail_tools.typed_words(self.turn_prompt or "")
+        # A pressed button's turn is held so too, with what they typed for the ask the button answers: the address
+        # in it can be tried again, and one that only the button or the model wrote cannot.
+        if op in ("add", "fix"):
+            typed = self._typed_here() or self._pressed_words.get(turn, "")
+        else:
+            typed = mail_tools.typed_words(self.turn_prompt or "")
         nobody = self.turn_prompt is None or _app_of(self.turn_prompt) is not None
 
         def alive() -> bool:
@@ -5043,6 +5067,41 @@ class AgentD:
         for old in sorted(self._offers)[:-5]:
             self._offers.pop(old, None)
 
+    def _keep_asks(self, labels: list[str], entry: str) -> list[dict]:
+        """The buttons `offer_actions` asked for, as turn_end sends them. What a press on one sends is kept here, so
+        a client names a button and can never write the words. `entry` is the answer on the reading panel they
+        belong to. So are the words the person typed for the ask that answer replies to (`_mail_tool`); a pressed
+        turn's own buttons hand them on."""
+        asks = [{"id": f"do{i}", "label": label} for i, label in enumerate(labels, 1)]
+        self._offers[self.current] = {"ids": [a["id"] for a in asks], "snapshot": None, "entry": entry,
+                                      "asks": {a["id"]: a["label"] for a in asks},
+                                      "words": self._typed_here() or self._pressed_words.get(self.current, "")}
+        for old in sorted(self._offers)[:-5]:
+            self._offers.pop(old, None)
+        return asks
+
+    async def _press_ask(self, label: str, entry: str, words: str = ""):
+        """A button offered under an answer, pressed by the person: its words are their next ask, about that
+        answer, queued as a typed one is. `words` is what they typed for the ask that answer replies to."""
+        self.next_id += 1
+        turn_id = self.next_id
+        self._about[turn_id] = entry
+        self._origins[turn_id] = "offer"
+        self._ask_notes[turn_id] = PRESSED
+        self._pressed_words[turn_id] = words
+        self._order(turn_id, label, None, None)
+        waits = not self._runnable(label)
+        if waits:
+            self._inline.add(turn_id)
+        if (reason := self._wait_reason(turn_id, label)) is not None:
+            await self.broadcast({"type": "event", "kind": "queued", "turn": turn_id, "prompt": label,
+                                  **({"wait": reason} if reason else {})})
+        self.pending.append((turn_id, label))
+        self._wake.set()
+        await self.broadcast(self._status())
+        if waits and self.access == "signed_out":
+            self._background(self.start_signin())
+
     async def _queue_update(self, prompt: str = ""):
         """A press or a word asked for the update. Only one runs or waits at a time."""
         if self._update_queued():
@@ -5171,12 +5230,18 @@ class AgentD:
         return (line if stopped else narrator.summary()), narrator.summary(), ends
 
     async def _offer(self, turn, offer: str):
-        """A button under an update's closing line, pressed by the person."""
+        """A button under a closing line, pressed by the person: an update's, or one `offer_actions` asked for."""
         kept = self._offers.get(turn) if isinstance(turn, int) else None
         if kept is None or offer not in kept["ids"]:
+            if offer.startswith("do"):
+                # (Pressed twice, or after the daemon started again: say so, or the press seems to do nothing.)
+                await self.event("local", turn=None, action="offer", phase="done", ok=False, teaches=False,
+                                 text="That button is old, so nothing was done.")
             return
         self._offers.pop(turn, None)
-        if offer == "restart":
+        if offer in kept.get("asks", {}):
+            await self._press_ask(kept["asks"][offer], kept["entry"], kept.get("words", ""))
+        elif offer == "restart":
             await self.local(launcher.Action("restart"), "restart", via="button")
         elif offer == "back" and kept["snapshot"] is not None:
             await self._go_back(kept["snapshot"])
@@ -5481,8 +5546,9 @@ class AgentD:
                 and prompt[:1] != "!" and self._origins.get(turn_id) not in finder.NOT_THEIRS
             self._asked_before = typed and self.hands.wheel["on"] and turn_id <= self._wheel_at
             persons = typed and not self._asked_before
-            (self.hands.join if turn.beside else self.hands.begin)(
-                turn_id, talk, mail_tools.typed_words(prompt) if typed else "", persons, watched=not alone)
+            # (A button's press is theirs to take the browser back with, and its words are not typed ones.)
+            words = mail_tools.typed_words(prompt) if typed and self._origins.get(turn_id) != "offer" else ""
+            (self.hands.join if turn.beside else self.hands.begin)(turn_id, talk, words, persons, watched=not alone)
             longest = routines.LONGEST * (4 if updates.is_update_prompt(prompt) else 1)   # a slow link, a big update
             limit = asyncio.get_running_loop().call_later(longest, self._routine_overran, turn_id) \
                 if routine is not None else None
@@ -5528,6 +5594,7 @@ class AgentD:
             if not any(i == turn_id for i, _ in self.pending):     # not one that runs again, in the same place
                 self._resume_notes.pop(turn_id, None)
                 self._ask_notes.pop(turn_id, None)
+                self._pressed_words.pop(turn_id, None)
                 if self._chain_kind.get(turn_id) == "news" and not self._chain[turn_id].done:
                     await self._drop_after(turn_id)     # however it ended, short of doing the step
                 self._chain.pop(turn_id, None)
@@ -5597,8 +5664,9 @@ class AgentD:
         origin = self._origins.pop(self.current, "typed")
         shown = self._shown_now = self._shown(self.current, prompt)
         # What the person typed. A turn a coding session asked for has none, nor has one the loop wrote for a tap
-        # on an offer (it only quotes them): the desk stays as it is.
-        self.turn_prompt = None if asked_by or origin == "loop" else prompt
+        # on an offer (it only quotes them), nor one a button under an answer started (the model wrote its words):
+        # nothing that asks for their own words accepts those, so the desk stays as it is.
+        self.turn_prompt = None if asked_by or origin in ("loop", "offer") else prompt
         started = time.time()
         self.narrator = narrator = narrate.Narrator()
         narrator.folder_unsaid = not shell and ai.name == "codex"
@@ -5617,6 +5685,7 @@ class AgentD:
         self._origins = {i: who for i, who in self._origins.items() if i > self.current or i in waiting}
         self._mends = {i: name for i, name in self._mends.items() if i >= self.current or i in waiting}
         self._ask_notes = {i: note for i, note in self._ask_notes.items() if i >= self.current or i in waiting}
+        self._pressed_words = {i: w for i, w in self._pressed_words.items() if i >= self.current or i in waiting}
         self._about = {i: entry for i, entry in self._about.items()
                        if i >= self.current or i in waiting or i in self.running}
         self._facts = _Facts(log.stem, self.current, started,
@@ -5825,7 +5894,9 @@ class AgentD:
         # "busy"/"retrying": the CLI said it is retrying (a busy API, or anything else); "offline": since when it
         # has done nothing but wait for the network, "noticed": when it last said so; "gave_up": this turn was
         # ended for that.
+        # "background": what the CLI says still works behind the reply (a helper, a workflow, a long command).
         state = {"session": None, "error": False, "last": time.monotonic(), "tools": set(), "quiet": False,
+                 "background": set(), "cut": False,
                  "busy": False, "retrying": False, "offline": None, "noticed": 0.0, "gave_up": False}
 
         def no_network():
@@ -5870,13 +5941,18 @@ class AgentD:
                         state["tools"].discard(ev.get("id"))
                     elif ev["kind"] == "result":
                         state["tools"].clear()
+                    elif ev["kind"] == "background":
+                        state["background"] = set(ev["ids"])
+                    elif ev["kind"] == "workflow" and state["tools"]:
+                        continue    # a running step keeps the line, with its warning and its exact command
                     state["session"], state["error"] = await self._on_event(
                         ev, turn, result, state["session"], state["error"])
 
         async def watchdog():
             while True:
                 await asyncio.sleep(WATCHDOG_TICK)
-                if state["tools"] or self.stopping:
+                # (A helper or a command it waits for in the background is work too, unless the line is down.)
+                if state["tools"] or (state["background"] and not state["retrying"]) or self.stopping:
                     continue
                 # A CLI that says it is retrying needs no longer wait to be believed.
                 factor = 1.0 if state["retrying"] else ai.quiet_factor
@@ -5914,6 +5990,7 @@ class AgentD:
                 if proc.stderr is not None:
                     self._background(_drain(proc.stderr))
             err = err.decode(errors="replace").strip()[-2000:]
+            state["cut"] = not shell and source.cut_off_work(err)
             if state["gave_up"] and result["ok"] is not True:
                 went_wrong = f"{self._turn_provider.title} could not reach its server; check the connection"
                 reported_error = True
@@ -6004,10 +6081,22 @@ class AgentD:
             if done_by_all is not None:
                 # Its Undo takes back all of them, so it is offered when any of them changed something.
                 ends = {**ends, "together": len(done_by_all.members)}
+            if state["cut"] and not stopped and "closing" not in ends:
+                ends = {**ends, "closing": "I waited as long as I can, so what was still running behind my answer "
+                                           "was stopped and did not finish."}
             if (result["ok"] is True and not stopped and not shell and routine is None
                     and "requeued" not in ends and "closing" not in ends):
                 # The line says the answer's first words without its marks, and offers the rest on the panel.
                 ends = {**ends, **conversation.line_for(result["text"])}
+            if (mine.offered and result["ok"] is True and not stopped and routine is None
+                    and "requeued" not in ends and not rerun):
+                try:        # what the agent itself passed: a helper's call may have come after it
+                    call = mine.offer_call if isinstance(mine.offer_call, dict) else {}
+                    labels = await asyncio.to_thread(offers.clean, call.get("actions"), self._taken)
+                except offers.Refused:
+                    labels = []
+                if labels:
+                    ends = {**ends, "asks": self._keep_asks(labels, log.stem)}
             if routine is None and "requeued" not in ends and not rerun:
                 # Its row will be on the reading panel: Read and Details on the line may open it there.
                 ends = {**ends, "on_panel": True}
@@ -6240,12 +6329,51 @@ class AgentD:
         self._waits[mine.id] = {t.id for t in others}
         return result(True, "It runs again once that is done. Say so in one short sentence and stop.")
 
+    def _may_offer(self, mine: _Turn) -> bool:
+        """Buttons go under a turn the person asked for themselves (typed, pressed, or a retry of one): a press
+        starts a turn of theirs, so an app's, a coding session's, a job's or a routine's turn must not raise it."""
+        f = mine._facts
+        return (not mine.shell and mine.app is None and not mine._turn_asked_by and mine.id not in self._routines
+                and mine.id not in self._chain and f is not None and f.asked_by is None
+                and f.origin in ("typed", "button", "cli", "retry", "offer"))
+
+    def _taken(self, label: str) -> bool:
+        """Does the pill answer these words itself? A button never says them, so typing and pressing never differ."""
+        return launcher.match(label, None, self.dev, False, self.autopilot.names) is not None
+
+    async def _offer_tool(self, msg: dict) -> dict:
+        """The os-mcp `offer_actions` tool: one to three buttons under this turn's closing line, each a next ask of
+        the person's."""
+        def result(ok: bool, text: str) -> dict:
+            return {"type": "offer-result", "id": msg.get("id"), "ok": ok, "text": text}
+        mine = self._find_turn(msg.get("turn"))
+        if mine is None or mine.current is None or mine.stopping:
+            return result(False, "That turn is over, so no button is shown.")
+        if not self._may_offer(mine):
+            return result(False, "The user did not ask for this turn, so its line gets no buttons. Say what is left.")
+        try:
+            labels = await asyncio.to_thread(offers.clean, msg.get("actions"), self._taken)
+        except offers.Refused as e:
+            return result(False, str(e))
+        mine.offered = labels
+        listed = " ".join(f"{i}. {label}" for i, label in enumerate(labels, 1))
+        return result(True, f"These show under your closing line when you finish: {listed} Do not list them again in "
+                            "your reply.")
+
     async def _on_event(self, ev, turn, result, pending_session, reported_error):
         kind = ev["kind"]
         if self._limit is not None and kind in ("error", "result"):
             # The turn was ended for the account's limit (a CLI that waits it out was put away): what the
             # CLI says on its way out ("cancelled") is not how the turn ended.
             return pending_session, True
+        if kind == "tool" and ev.get("name") == "mcp__bombadil-os__offer_actions" and not ev.get("parent"):
+            self._mine().offer_call = ev.get("input")     # (a helper reaches the tool too: its buttons are not shown)
+        if kind == "background":
+            return pending_session, reported_error    # (the pump counts them: they are not the turn's words)
+        if kind == "workflow":
+            if not self.stopping and time.monotonic() >= self._quiet_until:
+                await self._step_line(ev["text"])
+            return pending_session, reported_error
         if kind == "update":
             if self._update is not None:
                 record = ev.get("record") or {}
@@ -6534,8 +6662,14 @@ class AgentD:
                 label = "other"
             f.drift[label] = f.drift.get(label, 0) + 1
         for key in ("model", "cost", "usage", "rate_limit"):
-            if ev.get(key) is not None:
-                f.meta[key] = ev[key]
+            if ev.get(key) is None:
+                continue
+            value = ev[key]
+            if key == "usage" and f.meta.get(key):
+                # A turn has one result for each time the CLI went on after its reply (a helper reporting back),
+                # and each counts its own stretch. The cost is the running total, so the last one stands.
+                value = {k: n + f.meta[key].get(k, 0) for k, n in value.items()}
+            f.meta[key] = value
         model = ev.get("model")
         if model and model != self._answered and self._turn_provider is self.provider:
             self._answered = model
