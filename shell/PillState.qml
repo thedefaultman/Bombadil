@@ -1632,7 +1632,7 @@ QtObject {
     }
     function closeCommands() { if (commandsUp) dismissCard() }
 
-    // A click on the clock: the card about what is waiting to be updated. Again, it goes.
+    // The card about what is waiting to be updated (Show on quick settings). Again, it goes.
     function toggleUpdates() {
         if (card && card.type === "list" && card.id === "updates") { dismissCard(); return }
         if (_offline()) return

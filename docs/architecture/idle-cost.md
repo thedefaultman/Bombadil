@@ -88,6 +88,7 @@ The lock, the keys and the radios added programs to the session that neither wat
 | `bombadil-key` | nothing: one process for each press, and each press that waits more than 0.3 s behind a held key is dropped |
 | `bombadil-lock`, `hyprlock` | nothing while the screen is unlocked. While it is locked `hyprlock` draws its clock, with animations off (`share/lock/hyprlock.conf`), and the screen goes dark after a minute |
 | `hypridle` | waits for the compositor to say that nobody is there. It also wakes every 5 s by its own design, which cannot be set. After 20 minutes alone `bombadil-sleep --due` is asked once a minute, while the computer is one that may sleep and it is not yet time |
+| `bombadil-lid-grace` | only on a computer with a battery: it waits for `udevadm monitor` to say that the power supply or a screen changed, and keeps one `systemd-inhibit` child while on a charger, two for the minute after it goes. Each change asks logind with `busctl`, and its one timer runs only for that minute. What it costs was not measured |
 | `bluetooth.service`, `power-profiles-daemon.service` | daemons of other packages that wait for a request; what they cost was not measured |
 | `cups` | not running: only its socket is on, so it starts when something prints |
 

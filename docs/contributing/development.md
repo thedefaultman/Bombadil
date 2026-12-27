@@ -966,8 +966,9 @@ boot entries `03` to `06` write `/dev/vda` without asking.
   of the sign-in ones: it does not test sign-in. The refusal stays as a first guard. On a VM with no provider
   chosen, a second run of `vmsmoke` in the same guest fails `no-persona-before-voice`: the name card writes
   `~/.config/bombadil/persona.toml` and nothing in the smoke removes it ([the traps](vm-testing.md#traps)).
-- **An update replaces the package's files and restarts nothing.** It runs the package's migrate steps, and a
-  running agentd, bar, Mail and browser service keep the old code until the next sign-in: sign out and in, or run
+- **An update replaces the package's files and restarts only the lid grace**
+  (`bombadil-lid-grace.service`). It runs the package's migrate steps, and a running agentd, bar, Mail and
+  browser service keep the old code until the next sign-in: sign out and in, or run
   `systemctl --user restart bombadil-agentd bombadil-shell` (the Hyprland start hook restarts the units at every
   sign-in). GRUB's menu is not made again: after a change to the defaults in `/etc/default/grub`, run
   `sudo bombadil-grub-config`, which runs `grub-mkconfig` the way the installer does, in the C locale and with the

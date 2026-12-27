@@ -11,6 +11,7 @@ import pytest
 import test_pill_qml
 from qml_theme import THEME
 from test_pill_qml import Bar
+from test_settings_card_qml import braced, run_js
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("QT_QUICK_BACKEND", "software")
@@ -491,6 +492,33 @@ def test_a_kept_chip_does_not_leave_while_a_take_covers_it(bar):
     assert bar.item("keptChip").property("held") is False
 
 
+def test_a_take_does_not_start_while_a_password_box_is_open(bar):
+    ready(bar)
+    bar.talk.setProperty("barred", "Not listening while a password box is open.")
+    bar.win.setProperty("sent", [])
+    bar.act("press")
+    bar.act("release")
+    assert bar.talk.property("state") == "off" and bar.win.property("starts") == 0
+    assert [m for m in bar.sent if m.get("type") == "talk"] == []
+    assert bar.text("line") == "Not listening while a password box is open."
+    bar.talk.setProperty("barred", "")
+    bar.act("press")
+    assert bar.talk.property("state") == "listening" and bar.win.property("starts") == 1
+
+
+@pytest.mark.parametrize("typing, placed", [("true", False), ("false", True)])
+def test_heard_words_leave_a_password_box_that_has_the_keys_alone(app, typing, placed):
+    qml = (SHELL / "shell.qml").read_text()
+    body = braced(qml, "function onHeard(words, send, line, screen, on)")
+    stubs = f"""var settingsState = {{ typing: {typing} }}, screen = "A", words = "hello", send = true, line = "", on = null
+        var win = {{ modelData: {{ name: "A" }}, capsule: false, summoned: true }}
+        var root = {{ hasScreen: function () {{ return true }}, talkScreen: "A" }}
+        var talkState = {{ place: function () {{ log.push("place"); return {{ text: words, send: false, say: "" }} }} }}
+        var input = {{ text: "", forceActiveFocus: said("focus") }}, pillState = {{ say: said("say") }}"""
+    did = run_js(app, stubs, body)
+    assert did == (["place", "focus", "say"] if placed else ["say"])
+
+
 def test_the_shell_hands_what_was_heard_to_the_pills_field():
     qml = (SHELL / "shell.qml").read_text()
     # What was heard goes where TalkState.place says, and on from there only when it says so.
@@ -515,6 +543,10 @@ def test_the_shell_hands_what_was_heard_to_the_pills_field():
     assert re.search(r"onAccepted: \{[^}]*?if \(win\.talking\) talkState\.finish\(\)", qml, re.DOTALL)
     # The pill keeps the keyboard through a take, and an earlier take's words going do not give it back.
     assert re.search(r"running: win\.summoned .*&& !talkState\.taking", qml)
+    # A password box and a take never share the keys: no take starts while one is open, and one that is asked
+    # for during a take waits for it to end.
+    assert re.search(r"barred: settingsState\.open && settingsState\.askFor !== \"\" && !talkState\.taking", qml)
+    assert "talking: talkState.taking" in qml
     assert "if (!talkState.taking) root.release()" in qml
     assert "talk: talkState" in qml and "talkState.handle(ev)" in qml and "talkState.lost()" in qml
     # Nothing but agentd says what was said: an injected message would be sent as the person's.

@@ -1017,7 +1017,10 @@ LINK = "https://calendar.example.com/ical/maya%40acme.test/private-0123456789abc
 
 
 def day_of_one_meeting(connect):
-    start = (int(time.time()) // 3600 + 1) * 3600
+    now = int(time.time())
+    start = (now // 3600 + 1) * 3600
+    if time.localtime(start).tm_mday != time.localtime(now).tm_mday:
+        start = now // 60 * 60      # after 23:00 the next full hour is tomorrow's: then one that starts now, today
     event = {"ref": "calendar:c1/00000000000000aa", "connection": "calendar:c1", "calendar": "Work",
              "title": "Design review", "start": start, "end": start + 1800, "all_day": False, "first_day": None,
              "last_day": None, "due": False, "place": "", "people": ["Priya Shah"], "guests": 1, "answer": "yes",

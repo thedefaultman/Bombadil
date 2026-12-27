@@ -3,7 +3,7 @@
 > **Status:** Shipped
 > **Code:** `src/bombadil/updates/`, `bin/bombadil-update`, `bin/bombadil-updates-check`, `packaging/bombadil/root/usr/lib/systemd/system/bombadil-updates-check.service` and `.timer`, the update's parts of `src/bombadil/agentd.py`, `providers.py` (`Update`), `narrate.py`, `launcher.py`, `procs.py`, `cards.py`, `shell/PillState.qml`, `StatusLine.qml`, `shell.qml`, `tests/test_updates.py`
 > **Design:** [Passenger brief, piece 6](../design/passenger-brief.md#6-updates-you-can-watch) and [Bombadil, installed: a life with it](../design/installed-os-brief.md#a-life-with-an-installed-bombadil); decisions [D-1126](../decisions/installed-os-and-updates.md#d-1126) to [D-1138](../decisions/installed-os-and-updates.md#d-1138) and [D-1810](../decisions/installed-os-and-updates.md#d-1810) to [D-1813](../decisions/installed-os-and-updates.md#d-1813)
-> **Verified:** 2026-12-25 against the branch that made it. `tests/test_updates.py` runs the program and `agentd` against stand-ins for `pacman`, `checkupdates` and the rest. Real runs in Arch containers, with the packages of an older day and a current mirror, updated 72 and 107 packages from the pill, pressed Esc during the download, during the keys and during the install, and picked up an install whose follower had been killed. Not run: an installed Bombadil computer updating itself from a published channel, and a restart into the updated system. On 2026-12-25 that an update runs with nothing beside it was added from `agentd.py`, and the second `pacman` in `procs.installing` from `tests/test_procs.py`, which was run.
+> **Verified:** 2026-12-25 against the branch that made it. `tests/test_updates.py` runs the program and `agentd` against stand-ins for `pacman`, `checkupdates` and the rest. Real runs in Arch containers, with the packages of an older day and a current mirror, updated 72 and 107 packages from the pill, pressed Esc during the download, during the keys and during the install, and picked up an install whose follower had been killed. Not run: an installed Bombadil computer updating itself from a published channel, and a restart into the updated system. On 2026-12-25 that an update runs with nothing beside it was added from `agentd.py`, and the second `pacman` in `procs.installing` from `tests/test_procs.py`, which was run. On 2026-12-26 the lines that say how the card of updates is opened were changed for [quick settings](quick-settings.md).
 
 Typing "update" updates the computer and shows it happening as one plain line: what it is downloading, what it is installing, and at the end what changed and whether to restart. The same restore point covers all of it, so one Undo takes it back. A passenger should never have to do upkeep, and upkeep should never happen behind their back.
 
@@ -11,7 +11,7 @@ Typing "update" updates the computer and shows it happening as one plain line: w
 
 | When | The line, or the buttons |
 |---|---|
-| "update", "update now", "update everything", "update all", or Update now on the clock's card | A turn called "Update", with "Saving a restore point" first |
+| "update", "update now", "update everything", "update all", or Update now on the card of updates | A turn called "Update", with "Saving a restore point" first |
 | The same while something else runs, and an ask typed after it | The update waits until what runs has ended. The ask waits behind it, and its chip says "after the update" |
 | Looking and downloading | "Looking for updates", "Downloading Chromium, 12 of 214" |
 | Installing | "Updating the kernel, 103 of 107", "Finishing up, 3 of 23" |
@@ -27,7 +27,7 @@ Typing "update" updates the computer and shows it happening as one plain line: w
 | The battery is under 20% and nothing is plugged in | "The battery is at 6%. Plug this computer in, then update." The system's packages are not installed |
 | Arch asks for a step | "... Doing it.", then a turn for the step, then the update, which ends "Arch's step was done first." |
 | The AI is resting, signed out or offline and there is a step or something left for it | "... waits until Claude is signed in.", with [Update anyway] for a step |
-| A click on the clock, or "updates" | A card: "214 updates, 4 of them security fixes", what is ready downloaded, Arch's notes, programs from the AUR and [Update now]. Typed words look again first when the last look is over an hour old, and say how old the answer is when they cannot |
+| **Show** beside the count on the [quick settings](quick-settings.md) card, which a click on the clock opens, or "updates" | A card: "214 updates, 4 of them security fixes", what is ready downloaded, Arch's notes, programs from the AUR and [Update now]. Typed words look again first when the last look is over an hour old, and say how old the answer is when they cannot |
 | The same on the live stick | "This is the live system. Install Bombadil to disk to get updates.", and no card |
 | "keep it updated every Sunday night" | A routine that runs `bombadil-update` ([Autopilot](autopilot.md)) |
 
@@ -115,7 +115,7 @@ Firmware is never part of an update. The agent runs `fwupdmgr` only when asked f
 
 ### The quiet look
 
-`bombadil-updates-check.timer` runs a few minutes after a start and every six hours. It does not run on battery or on the live stick; on a metered link it counts without downloading. It downloads ahead into `pacman`'s cache with private lists (root's are in `/var/cache/bombadil/checkup-db`, the person's in `~/.cache/bombadil/checkup-db`, never under a name in `/tmp` that another account could make first), counts packages, security fixes (`arch-audit`), Flatpaks, AUR programs and Arch notes, and writes `/var/lib/bombadil/updates.json`. A look that a sleeping laptop missed runs as it wakes, so it first waits up to a minute for the network (`nm-online`). A look that cannot reach the servers leaves the last answer. It installs nothing. The clock's card and the welcome line read the file; "hold everything" stops the timer with the others ([Autopilot](autopilot.md)).
+`bombadil-updates-check.timer` runs a few minutes after a start and every six hours. It does not run on battery or on the live stick; on a metered link it counts without downloading. It downloads ahead into `pacman`'s cache with private lists (root's are in `/var/cache/bombadil/checkup-db`, the person's in `~/.cache/bombadil/checkup-db`, never under a name in `/tmp` that another account could make first), counts packages, security fixes (`arch-audit`), Flatpaks, AUR programs and Arch notes, and writes `/var/lib/bombadil/updates.json`. A look that a sleeping laptop missed runs as it wakes, so it first waits up to a minute for the network (`nm-online`). A look that cannot reach the servers leaves the last answer. It installs nothing. The count on the quick settings card, the card of updates and the welcome line read the file; "hold everything" stops the timer with the others ([Autopilot](autopilot.md)).
 
 ## Interfaces other pieces depend on
 
@@ -125,7 +125,7 @@ Firmware is never part of an update. The agent runs `fwupdmgr` only when asked f
 | `bombadil-updates-check [--no-download]` | The quiet look |
 | Records on stdout, when `BOMBADIL_UPDATE_RECORDS=1` | `{"phase": "look"\|"download"\|"install"\|"done"\|"apps", "restart": [...]}`, `{"changed": true}`, `{"detail": "..."}`, `{"news": [...], "args": "!bombadil-update --news-done ..."}`, `{"receipt": {...}}`, `{"aur": [...]}`, `{"nothing": true}`, each a line that begins with `\x1e` + `rec ` |
 | Prompts | `!bombadil-update`, `!bombadil-update --news-done all` and `--news-done` with 16-digit hashes are update turns; anything else that only starts that way is an ordinary command |
-| Messages to `agentd` | `{"type": "updates"}` (the clock was clicked); `{"type": "offer", "turn": n, "id": "restart"\|"back"\|"finish"\|"anyway"}` (a button under a closing line; only the person's) |
+| Messages to `agentd` | `{"type": "updates"}` (**Show** was pressed on the quick settings card); `{"type": "offer", "turn": n, "id": "restart"\|"back"\|"finish"\|"anyway"}` (a button under a closing line; only the person's) |
 | `turn_end` | Gains `offers`: up to two `{id, label, primary}` |
 | The card | A `list` card with `id` "updates" and `source` "updates"; its row button sends `card_action` with `action` "update" |
 | Launcher words | "update", "update now", "update everything", "update all"; "updates", "check for updates", "check updates", "show updates", "any updates" |
@@ -161,7 +161,7 @@ The variables `BOMBADIL_UPDATE_LOG_DIR`, `BOMBADIL_PACMAN_LOG`, `BOMBADIL_PACMAN
 
 ## Tests
 
-`tests/test_updates.py` covers the reading of `pacman`'s lines, Arch's news, the card, the closing line, the narrator's words, the battery, a driver that does not build, the program end to end against stand-in `pacman`, `checkupdates`, `arch-audit`, `sudo`, `systemctl`, `busctl` and `vercmp`, the quiet look, the AUR diff and build, and `agentd`: the turn, Stop at each phase, the news chain, the follow-up, "Restart and go back" and the clock card. `tests/test_pill_qml.py` covers the buttons and the clock, `tests/test_procs.py` when `pacman` counts as installing, and `tests/test_packaging.py` and `tests/test_vm_harness.py` the units.
+`tests/test_updates.py` covers the reading of `pacman`'s lines, Arch's news, the card, the closing line, the narrator's words, the battery, a driver that does not build, the program end to end against stand-in `pacman`, `checkupdates`, `arch-audit`, `sudo`, `systemctl`, `busctl` and `vercmp`, the quiet look, the AUR diff and build, and `agentd`: the turn, Stop at each phase, the news chain, the follow-up, "Restart and go back" and the card of updates. `tests/test_pill_qml.py` covers the buttons and the clock, `tests/test_procs.py` when `pacman` counts as installing, and `tests/test_packaging.py` and `tests/test_vm_harness.py` the units.
 
 ```sh
 pytest tests/test_updates.py tests/test_procs.py
