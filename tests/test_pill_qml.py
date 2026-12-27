@@ -465,6 +465,7 @@ def test_a_warning_from_restart_and_go_back_says_so_on_its_button(bar):
              text="Going back to before “Update” also takes back what ran since (“install git”). "
                   "Press Restart and go back again. The computer restarts then.")
     assert bar.shown("undoButton") and bar.item("undoButton").property("label") == "Restart and go back"
+    bar.pump(0.3)                       # the line grows to two lines, and its button moves down
     bar.click("undoButton")
     assert bar.sent[-1] == again
 
