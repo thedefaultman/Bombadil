@@ -360,6 +360,7 @@ thread, never waited for, and a brain that is slow, down or broken costs the tur
 
 import asyncio
 import contextvars
+import fcntl
 import functools
 import json
 import os
@@ -661,6 +662,14 @@ def _per_turn(name: str) -> property:
                     lambda self, value: setattr(self._mine(), name, value))
 
 
+# How long a start waits for an agentd that is on its way out to let go of the socket, before it refuses to serve.
+LOCK_WAIT = 3.0
+
+
+class AlreadyRunning(RuntimeError):
+    """Another agentd holds this socket."""
+
+
 class AgentD:
     current = _per_turn("current")
     proc = _per_turn("proc")
@@ -741,6 +750,9 @@ class AgentD:
         self.explain = explain                      # brief | normal | teach: at brief no receipts
         self.snaps = snaps or snapshots.Snapshots()
         self.socket_path = socket_path or paths.socket_path()
+        self._lock_fd: int | None = None             # agentd.sock.lock, held for as long as this one serves
+        self._first = self._server = None            # the server serve() waits on, and the one on the path now
+        self._sock_id: tuple[int, int] | None = None  # the socket file that one made
         # One desk: the launcher's words, the shell and the agent's tool all change this one.
         self.desk = desk or getattr(launch, "desk_state", None) or Desk().load()
         # Coding sessions (dev.py): their dots, and the words that bring them back.
@@ -1158,8 +1170,71 @@ class AgentD:
 
     # -- socket --
 
+    def _take_lock(self) -> bool:
+        """Hold `agentd.sock.lock` for as long as this one serves (the kernel lets go when the process dies, however
+        it dies), taking it again when the file under it was deleted. False when another agentd holds it."""
+        path = Path(f"{self.socket_path}.lock")
+        if self._lock_fd is not None:
+            try:
+                if os.stat(path).st_ino == os.fstat(self._lock_fd).st_ino:
+                    return True
+            except FileNotFoundError:
+                pass
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)   # apps it starts must not hold it on
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            os.close(fd)
+            return False
+        self._unlock()
+        self._lock_fd = fd
+        return True
+
+    def _unlock(self):
+        if self._lock_fd is not None:
+            os.close(self._lock_fd)
+            self._lock_fd = None
+
+    async def _claim_socket(self):
+        """The lock, before the socket is touched. A second agentd would otherwise take the path from the first,
+        which would run on with the bar's old connection and nobody new able to reach it."""
+        deadline = time.monotonic() + LOCK_WAIT
+        while not self._take_lock():
+            if time.monotonic() >= deadline:
+                raise AlreadyRunning(f"another agentd is already running on {self.socket_path}")
+            await asyncio.sleep(0.05)
+
+    async def _listen(self):
+        server = await asyncio.start_unix_server(self._client, path=str(self.socket_path), limit=LINE_LIMIT)
+        made = os.stat(self.socket_path)
+        self._sock_id = (made.st_dev, made.st_ino)
+        return server
+
+    async def _keep_socket(self):
+        """The socket file is how anybody new finds agentd, and anything may delete it (a test, an rm). The bar's
+        open connection outlives that, so nothing else would notice: listen on the path again."""
+        if self._first is None or not self._first.is_serving() or not self._take_lock():
+            return      # stopping, or another agentd holds the lock now
+        try:
+            found = os.stat(self.socket_path)
+        except FileNotFoundError:
+            found = None
+        if found is not None and (found.st_dev, found.st_ino) == self._sock_id:
+            return
+        self.socket_path.parent.mkdir(parents=True, exist_ok=True)
+        self.socket_path.unlink(missing_ok=True)      # a plain file in the way would stop the bind
+        old, self._server = self._server, await self._listen()
+        # serve() waits on the first server: closing that one would end it and hang up on the bar. It stays open,
+        # unreachable, which also keeps its inode from being taken for the next socket file's.
+        if old is not self._first:
+            old.close()
+        print(f"agentd: {self.socket_path} was {'gone' if found is None else 'replaced'}; listening on it again",
+              file=sys.stderr, flush=True)
+
     async def serve(self):
         self.socket_path.parent.mkdir(parents=True, exist_ok=True)
+        await self._claim_socket()
         if self.socket_path.exists():
             self.socket_path.unlink()
         self._load_state()
@@ -1175,7 +1250,7 @@ class AgentD:
         # anybody is here to hear it and before any routine's time is looked at.
         await self.recovered.hold_back()
         self.recovered.say()
-        server = await asyncio.start_unix_server(self._client, path=str(self.socket_path), limit=LINE_LIMIT)
+        server = self._first = self._server = await self._listen()
         tasks = [asyncio.create_task(t) for t in (self._worker(), self._watch_apps(), self._mail_watch.run(),
                                                   self._connect_watch.run(), self._dev_signals(), self._dev_watch(),
                                                   self._follow_focus())]
@@ -1189,6 +1264,12 @@ class AgentD:
             try:
                 await server.serve_forever()
             finally:
+                if self._server is not server:    # a socket made again: its server goes too
+                    self._server.close()
+                    for w in list(self.clients):
+                        w.close()
+                self._first = self._server = None
+                self._unlock()
                 self.awake.close()
                 self.connect_says.close()
                 for task in (*tasks, self._jobs_task, self._notices_task, self._rest_task, self._vitals_task,
@@ -1715,7 +1796,8 @@ class AgentD:
 
     async def _watch_apps(self):
         """Tell the bar when an app, a project or a session name appears or goes, so it can
-        complete the new name. The clock is looked at as often: what was planned by a wrong one is planned anew."""
+        complete the new name. The clock is looked at as often: what was planned by a wrong one is planned anew.
+        So is the socket, which something may have deleted."""
         while True:
             await asyncio.sleep(APPS_POLL)
             try:
@@ -1731,6 +1813,10 @@ class AgentD:
             except Exception as e:  # noqa: BLE001 - keep watching whatever one look found
                 print(f"agentd: watching apps: {type(e).__name__}: {e}", file=sys.stderr)
             self.signals.tick()   # never raises, and writes a few bytes at most
+            try:
+                await self._keep_socket()     # three stats when all is well
+            except Exception as e:  # noqa: BLE001 - tried again at the next look
+                print(f"agentd: listening again: {type(e).__name__}: {e}", file=sys.stderr)
 
     def _clock_moved(self) -> bool:
         """Was the clock set, or did the machine sleep, since this was last so? The machine's own clock does neither."""
@@ -6952,6 +7038,9 @@ def main(argv: list[str] | None = None) -> int:
         asyncio.run(run())
     except KeyboardInterrupt:
         daemon.end_signin_now()
+    except AlreadyRunning as e:
+        print(f"agentd: {e}", file=sys.stderr)
+        return 1
     return 0
 
 

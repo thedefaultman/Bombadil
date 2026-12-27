@@ -327,7 +327,7 @@ def test_agentd_has_to_answer_ping():
     down = one("agentd-ping", Observation(agentd={"connected": False, "error": "[Errno 111] Connection refused"}))
     hung = one("agentd-ping", Observation(agentd={"connected": True, "ponged": False}))
     assert down.ok is False and hung.ok is False and down.observed != hung.observed
-    assert down.retry_after == 0.5
+    assert down.retry_after == probes.AGENTD_AGAIN > 1.5   # longer than a restart
     assert one("agentd-ping", Observation()).ok is None
 
 

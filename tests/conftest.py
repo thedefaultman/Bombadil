@@ -37,7 +37,8 @@ def no_timers_of_this_machine(monkeypatch):
 @pytest.fixture(autouse=True)
 def not_this_desktops_bombadil(monkeypatch):
     """A terminal or a turn that Bombadil started carries the running desktop's own settings. A test that starts agentd
-    with BOMBADIL_SOCKET still set takes the socket away from the running agent, and removes it on the way out."""
+    with BOMBADIL_SOCKET still set aims at the running agent's socket: it is refused while that agent holds the lock,
+    and where nothing holds it, it deletes what is at the path."""
     for name in ("BOMBADIL_SOCKET", "BOMBADIL_BRAIN_SOCKET", "BOMBADIL_MAIL_SOCKET", "BOMBADIL_BROWSERD_SOCKET",
                  "BOMBADIL_CONNECT_SOCKET", "BOMBADIL_TURN", "BOMBADIL_TURN_SNAPSHOT", "BOMBADIL_OS"):
         monkeypatch.delenv(name, raising=False)

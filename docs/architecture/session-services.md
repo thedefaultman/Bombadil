@@ -172,7 +172,7 @@ On the installed system the hook is the only thing in this repository that start
 - `scripts/dev-session.sh` starts `bin/agentd` and `bombadil-shell` by hand on a development desktop ([development](../contributing/development.md#run-a-dev-session-against-a-checkout)).
 - The smoke stops the daemon's unit, starts its own `agentd` with `setsid -f agentd` (another provider, a fake sign-in) and starts the unit again afterwards (`restart_agentd`, `agentd_unit_again` in `bombadil-smoke`).
 
-A second `agentd` takes over the socket path and leaves the first running with no socket: `AgentD.serve` removes whatever file is at that path. That is why the smoke stops the unit first.
+A second `agentd` on the same socket is refused: `agentd` holds a lock on `agentd.sock.lock` while it serves, and a second one exits 1 after 3 s ([the socket](agentd.md#the-socket)). That is why the smoke stops the unit first.
 
 ### The keys
 

@@ -368,7 +368,8 @@ Folders are named by the function that finds them. `<config dir>`, `<state dir>`
 | `<state dir>/dev/<slug of key>.last` | The last screen of a session whose tool exited with an error (`myapp-claude.last` for `myapp/claude`; never for a `shell` session), from `zellij dump-screen`. | `bombadil dev run`; `bombadil dev why` reads it | [coding sessions](architecture/coding-sessions.md) |
 | `<projects dir>/<project>/` | One folder for each project a coding session can start in (`~/Projects` unless `BOMBADIL_PROJECTS` says otherwise). A name that starts with a dot, or that is not ASCII letters, digits, spaces, dashes and underscores, is not a project. | The person | [coding sessions](architecture/coding-sessions.md) |
 | `<projects dir>/.work/<repo>/<role>` | A git worktree on the branch `bombadil/<role>`, for a session (never a `shell` one) started while another holds the checkout of a git repository. Kept when the session ends. | `dev.Dev._make_copy` (`git worktree add`) | [coding sessions](architecture/coding-sessions.md) |
-| `<runtime dir>/agentd.sock` | The agentd socket. | agentd | [the socket](architecture/agentd.md#the-socket) |
+| `<runtime dir>/agentd.sock` | The agentd socket, listened on again if something deletes it. | agentd | [the socket](architecture/agentd.md#the-socket) |
+| `<runtime dir>/agentd.sock.lock` | Held by the running agentd, so that a second one is refused. | agentd | [the socket](architecture/agentd.md#the-socket) |
 | `<runtime dir>/brain.sock` | The brain's socket. | `bombadil-brain` | [brain](architecture/brain.md) |
 | `<runtime dir>/mail.sock`, `mail.sock.lock` | The mail service's socket, mode 0600, and its lock. | `bombadil-mail` | [mail](architecture/mail.md#where-state-lives) |
 | `<runtime dir>/browserd.sock`, `browserd.sock.lock` | The browser service's socket, mode 0600, and its lock. | `bombadil-browserd` | [Messages and connections](CONNECT.md) |
@@ -521,7 +522,7 @@ flowchart TB
 
 | Name | Kind | Where or how it starts | Detail in |
 |---|---|---|---|
-| agentd socket | Unix socket, one JSON object per line | `$BOMBADIL_SOCKET`, else `<runtime dir>/agentd.sock`, which is `/run/user/<uid>/bombadil/agentd.sock` by default. agentd removes and recreates it at each start. | [the socket](architecture/agentd.md#the-socket) |
+| agentd socket | Unix socket, one JSON object per line | `$BOMBADIL_SOCKET`, else `<runtime dir>/agentd.sock`, which is `/run/user/<uid>/bombadil/agentd.sock` by default. agentd removes and recreates it at each start, and again when something deleted it. | [the socket](architecture/agentd.md#the-socket) |
 | brain socket | Unix socket, JSON lines of `{"id", "op", ...}` | `$BOMBADIL_BRAIN_SOCKET`, else `<runtime dir>/brain.sock`. Served by `bombadil-brain`. | [brain](architecture/brain.md) |
 | watcher socket | Unix socket, JSON lines | `/run/bombadil-brain/watch.sock`. Served by `bombadil-brain-watch`; each user's brain connects. | [brain](architecture/brain.md) |
 | mail socket | Unix socket, JSON lines of `{"id", "op", ...}`, mode 0600 | `$BOMBADIL_MAIL_SOCKET`, else `<runtime dir>/mail.sock`. Served by `bombadil-mail`; agentd, the Mail window, `bombadil mail` and `bin/bombadil-mail-host` connect to it. | [the socket](architecture/mail.md#the-socket-mailsock) |

@@ -104,6 +104,7 @@ Run the Python parts anywhere:
 ```sh
 python3 -m pip install -e '.[dev]'
 pytest
+export BOMBADIL_SOCKET=/tmp/bombadil-dev.sock   # a socket of its own, in case Bombadil runs on this computer
 BOMBADIL_PROVIDER=fake bin/agentd &        # echo provider, no snapshots needed
 bin/bombadil ask "hello"
 ```

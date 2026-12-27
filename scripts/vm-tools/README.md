@@ -47,11 +47,12 @@ empty line; the script does it).
 
 - **Never run a model turn on a copy of the disk.** It carries the real Claude login; the copy's CLI
   refreshes the OAuth token, tokens rotate, and the real VM can be left with a dead refresh token.
-  On a scratch copy use launcher words and `!` commands, or start agentd with
-  `ANTHROPIC_BASE_URL=http://10.0.2.2:18555 ANTHROPIC_API_KEY=sk-ant-fake` against `scratch_api.py`.
+  On a scratch copy use launcher words and `!` commands, or stop the unit (`systemctl --user stop bombadil-agentd`)
+  and start agentd by hand with `ANTHROPIC_BASE_URL=http://10.0.2.2:18555 ANTHROPIC_API_KEY=sk-ant-fake` against
+  `scratch_api.py` ([the recipe](../../docs/contributing/development.md)).
   (A launcher phrase it does not know, such as "volume up", goes to the model.)
-- **Restart agentd** (nothing else does) with `hyprctl dispatch 'hl.dsp.exec_cmd("agentd")'`; the old
-  `hyprctl dispatch exec agentd` is a Lua error on Hyprland 0.56.
+- **Restart agentd** with `systemctl --user restart bombadil-agentd`. An `agentd` started beside the running one
+  is refused, because the first holds the socket's lock.
 - **The serial pump's XON keeps GRUB's menu waiting** on an install that still has the menu style
   (press Enter with `vmin keys ret`). With the hidden menu it boots by itself.
 - **What an update does not do**: it replaces the package's files and runs its migrate steps, and nothing
