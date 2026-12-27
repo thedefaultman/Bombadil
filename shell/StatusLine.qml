@@ -25,6 +25,7 @@ Rectangle {
     property Item field: null        // the pill's: the keyboard comes from it to a notice's chips, and goes back to it
     property var level: null         // a LevelState, where there is one
     property bool levelHere: true    // this is the screen that shows it
+    property bool overApp: false     // an app's window is on this screen: the line may not grow down over it
     // What a right-click on the line can copy (Kit.Pointed): the whole answer, not only the lines that are
     // drawn, and the exact command of a marked step.
     readonly property var copyActions: {
@@ -307,7 +308,10 @@ Rectangle {
                 // Working: one line. The agent's own words show their newest end.
                 wrapMode: bar.pill.mode === "working" && bar.pill.flash === "" ? Text.NoWrap : Text.Wrap
                 // A flash (the answer to "why") may take two lines; the working line is one.
-                maximumLineCount: bar.pill.flash !== "" ? 2 : bar.pill.mode === "working" ? 1 : bar.pill.isAccount ? 14 : 4
+                // Over an app, a finished answer keeps to two lines: an app ends where four lines of text do (placement.py
+                // LINE_ROOM), and the buttons under them would reach into it. Read and Details have the rest.
+                maximumLineCount: bar.pill.flash !== "" ? 2 : bar.pill.mode === "working" ? 1 : bar.pill.isAccount ? 14
+                                  : bar.overApp && !bar.notice && bar.pill.mode === "closing" && bar.pill.source === "agent" ? 2 : 4
                 elide: bar.pill.mode === "working" && bar.pill.source === "agent" ? Text.ElideLeft : Text.ElideRight
             }
 

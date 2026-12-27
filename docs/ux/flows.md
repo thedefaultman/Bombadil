@@ -391,7 +391,7 @@ sequenceDiagram
 
    *The line while the scripted `create_app` call streams its QML.*
 
-2. The app is written to `~/Apps/<name>/`, where the name is the title in kebab-case (`Password Manager` becomes `password-manager`). The window slides in from its own special workspace, `special:app-<name>`, floating and centred in a slot sized for a 540 by 660 card (the next app opens a step down and to the right, so a second never hides the first's heading), before the check has finished. A chip for the app appears above the pill: a click slides the window in or out, and `×` runs `bombadil-app close <name>`.
+2. The app is written to `~/Apps/<name>/`, where the name is the title in kebab-case (`Password Manager` becomes `password-manager`). The window slides in from its own special workspace, `special:app-<name>`, floating, centred or a little higher so that it ends above the line ([where an app window goes](../architecture/app-kit.md#where-an-app-window-goes)), before the check has finished. A chip for the app appears above the pill: a click slides the window in or out, and `×` runs `bombadil-app close <name>`.
 3. The check loads the app offscreen and gives the agent the errors with file and line, the warnings, the console output and a screenshot. The agent looks at the picture and calls `create_app` again with the complete files if something is off. An app that is already running reloads in place and keeps its saved state.
 4. The turn ends with the agent's reply and `Undo` and `Details`.
 

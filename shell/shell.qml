@@ -492,6 +492,12 @@ ShellRoot {
             // screen it lives on; the pill on another screen is as it always was.
             readonly property bool onDesk: modelData.name === root.deskScreen
             readonly property bool capsule: onDesk && deskState.capsule
+            // An app's window is up on this screen.
+            readonly property bool appShown: {
+                const here = root.specials[modelData.name]
+                const focused = Hyprland.focusedMonitor && Hyprland.focusedMonitor.name === modelData.name
+                return String(here !== undefined ? here : focused ? root.activeSpecial : "").startsWith("special:app-")
+            }
             onCapsuleChanged: if (capsule && loopState.cardScreen === modelData.name) {
                 const held = loopState.kept && summoned   // the pill had the keyboard for the card, and has no field now
                 loopState.closeCard()
@@ -855,6 +861,7 @@ ShellRoot {
                     id: statusLine
                     pill: pillState
                     here: win.welcomeHere
+                    overApp: win.appShown
                     field: input
                     level: levelState
                     // (a screen unplugged meanwhile: show it everywhere, not nowhere)

@@ -453,6 +453,30 @@ def test_an_undo_that_can_be_taken_back_has_a_redo_button(bar):
     assert bar.text() == "Redone." and not bar.shown("redoButton") and not bar.shown("closingRow")
 
 
+def test_over_an_app_a_finished_answer_keeps_to_two_lines_and_offers_the_rest(bar):
+    answer = "Installed ffmpeg 7.1, with the hardware decoders for this computer's graphics. " * 6
+    bar.call("submit", "install ffmpeg")
+    bar.send(kind="turn_start", turn=1, prompt="install ffmpeg")
+    bar.send(kind="result", turn=1, ok=True, text=answer)
+    bar.send(kind="turn_end", turn=1, seconds=9, changed=True, summary="Installed ffmpeg.", stopped=False)
+    for over, lines in ((False, 4), (True, 2)):
+        bar.item("statusLine").setProperty("overApp", over)
+        bar.pump(0.3)
+        assert bar.item("line").property("maximumLineCount") == lines
+        assert bar.item("line").property("lineCount") == lines and bar.item("line").property("truncated")
+        assert bar.shown("detailsButton")
+    # A notice that takes the line over the answer is nothing Read could show, so it is not cut.
+    feed(bar, type="notice", id=1, source="mail", line="The disk is almost full. " * 8, tone="error", ttl=0, at=1.0,
+         actions=[])
+    bar.pump(0.3)
+    assert bar.text().startswith("The disk is almost full.")
+    assert bar.item("line").property("maximumLineCount") == 4
+    feed(bar, type="notice_end", id=1)
+    # What an undo or a word answers has no Read to go to, so it stays whole.
+    bar.send(kind="local", turn=None, action="undo", phase="done", ok=True, text="Left alone: changed since. " * 12)
+    assert bar.item("line").property("maximumLineCount") != 2
+
+
 def test_what_undo_says_is_never_cut_short(bar):
     text = ("Undone: Documents/plan.txt, notes.md, budget.ods and 4 more are as they were before “tidy the folders”. "
             "System files follow when you restart. Left draft.txt alone: changed since. Left a.db and b.db alone: "
