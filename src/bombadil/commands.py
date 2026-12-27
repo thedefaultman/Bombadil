@@ -18,7 +18,7 @@ CARD_ID = "commands"
 SOURCE = "commands"
 TITLE = "What you can type"
 SAID = "Here is what you can type."              # the line above the pill, when the card was asked for in words
-FOOT = "Press a line to put it in the pill. Enter runs it. Scroll for more."
+FOOT = "Press a line, then Enter. Or hold Super+Space and say it. Scroll for more."
 MAX_YOURS = 30                                  # apps, projects or made words listed by name before "and more"
 SAY_WIDTH = 30                                  # the words' column in a terminal, at its widest
 TAKEN = "A folder or an app of yours has this word."        # a word of Bombadil's that something of theirs took
@@ -345,7 +345,8 @@ def text(app_list: list | None = None, dev_names=None, live: bool | None = None)
     found = [(title, [(_printable(r["say"]), _printable(r["does"])) for r in rows])
              for title, rows in groups(app_list, dev_names, live)]
     width = min(max(len(say) for _, rows in found for say, _ in rows), SAY_WIDTH) + 2
-    out = ["Except for the last group, type these in the pill and press Enter. None of them needs the AI."]
+    out = ["Except for the last group, type these in the pill and press Enter. Or hold Super+Space and say one. "
+           "None of them needs the AI."]
     for title, rows in found:
         # (a name longer than the column keeps two spaces and does not push every other line out)
         out += ["", title] + [f"  {say.ljust(max(width, len(say) + 2))}{does}" for say, does in rows]

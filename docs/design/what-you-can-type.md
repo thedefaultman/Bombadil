@@ -12,7 +12,9 @@ from your phone, open and close, and on down to your own words and apps and what
 the word and one plain sentence on what it does. You press `remote status`: the word goes into the pill
 and nothing else happens. You press Enter, and the line says whether remote control is on. Typing puts the
 card away, and so does Esc. Typing `?`, `commands` or `what can I type` and pressing Enter opens the same
-card.
+card. Its words can be said too, except the ones only a terminal takes: hold Super+Space, or
+press the mic in the pill ([push to talk](push-to-talk.md)). A word with no way back, such as `restart`, waits for
+your Enter.
 
 ## The rules
 
@@ -42,7 +44,7 @@ card.
 | The pill | A `?` beside the clock while the field is empty and there is room |
 | The pill's field | `?`, `commands`, `all commands`, `what can i type`, `what can i say` or `bombadil help`, then Enter |
 | The line above the pill | `Here is what you can type.` when the card was asked for in words |
-| The card | Titled **What you can type**, scrolling, with the foot `Press a line to put it in the pill. Enter runs it. Scroll for more.` |
+| The card | Titled **What you can type**, scrolling, with the foot `Press a line, then Enter. Or hold Super+Space and say it. Scroll for more.` |
 | A line | The word on the left, what it does on the right. A line for what only a terminal does is set in the terminal's type and cannot be pressed |
 | A terminal | `bombadil commands` prints the same list |
 

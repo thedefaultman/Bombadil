@@ -316,7 +316,7 @@ shot picture
 # still starting can make the handover to the pill take longer than the test waits. Wait for calm.
 # The Super tap and Alt+Space fire the bar's global shortcuts (shell/PillKeys.qml), and Hyprland does nothing, and
 # says nothing, for one the bar has not registered: ask Hyprland for the list before a key depends on it.
-pill_shortcuts() { local o; o=$(as_user hyprctl globalshortcuts) && grep -q 'bombadil:pill-release' <<<"$o" && grep -q 'bombadil:pill-press' <<<"$o"; }
+pill_shortcuts() { local o; o=$(as_user hyprctl globalshortcuts) && grep -q 'bombadil:pill-release' <<<"$o" && grep -q 'bombadil:pill-press' <<<"$o" && grep -q 'bombadil:talk' <<<"$o"; }
 check pill-shortcuts-registered wait_for 60 pill_shortcuts
 wait_for 240 calm || say "NOTE the machine was still busy when the keys went in"
 before=$(launcher_done browser "Opened the browser")

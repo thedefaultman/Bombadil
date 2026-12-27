@@ -155,6 +155,7 @@ The current state is in [the roadmap](roadmap.md) and the plan is in the design 
 ### 2026-12-26
 
 - Right-click and copy, asked for by the owner: one menu at the pointer in the bar, on the desk and in the kit's apps that copies what is under it, a terminal that copies what is selected and pastes on a right-click, and a clipboard that outlives the window copied from. See [right-click and copy](architecture/copy-and-paste.md).
+- Push to talk, asked for by the owner: hold `Super+Space` or press the mic in the pill, talk and let go. The words are read on the computer by whisper.cpp, shown in grey as they come and sent as if typed; the words with no way back wait for Enter. It has not been tried with a real microphone. See [talk](architecture/talk.md) and [push to talk](design/push-to-talk.md).
 - What you can type, asked for by the owner: a `?` on the pill and the words `commands` and `?` open a card of every word the pill answers itself, a press puts a word in the pill, and `bombadil commands` prints the same list. See [what you can type](architecture/commands.md).
 
 ## In flight
