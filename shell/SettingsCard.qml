@@ -568,6 +568,7 @@ Rectangle {
                             if (n.active) { open = !open; return }
                             if (n.known) card.settings.connect(n.ssid)
                             else if (n.enterprise) card.settings.note = "This network signs in with a name and a password: use the Wi-Fi settings."
+                            else if (n.secure && card.talking) card.settings.note = "Finish talking, then press it again."
                             else if (n.secure) card.settings.askPassword(n.ssid)
                             else card.settings.connect(n.ssid)
                         }

@@ -154,7 +154,12 @@ QtObject {
         }
         // A slider whose own sets are still out keeps what the hand set.
         const held = k => (counts[k] || 0) > 0
-        if (ev.wifi !== undefined && !held("wifi")) {
+        // A box being typed in stays until the person is done with it: taken away by a radio that goes off or a read
+        // that fails, it would hand the rest of the password to the pill.
+        const gone = ev.wifi !== undefined && (ev.wifi.available === false || !ev.wifi.on)
+        if (gone && askFor !== "" && ev.did === undefined) {
+            if (ev.wifi.available !== false) note = "Wi-Fi is off. Esc closes the box."
+        } else if (ev.wifi !== undefined && !held("wifi")) {
             // Keep the list as it was where the answer has none, and while a password is being typed: a list that sorts
             // itself again would take the box out from under the hand. Set once: a list in a new order for a moment
             // would do the same.
@@ -189,7 +194,7 @@ QtObject {
             if (ev.ok) {
                 if (askFor === ev.ssid) askFor = ""
                 refresh(false)
-            } else if (ev.need_password && (askFor === "" || askFor === ev.ssid)) askFor = ev.ssid || ""
+            } else if (ev.need_password && section === "wifi" && (askFor === "" || askFor === ev.ssid)) askFor = ev.ssid || ""
         } else if (ev.did === "disconnect" || ev.did === "forget") refresh(false)
         else if (ev.did === "terminal" && ev.ok && open) {
             close()

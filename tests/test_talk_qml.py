@@ -529,7 +529,7 @@ def test_the_shell_hands_what_was_heard_to_the_pills_field():
     assert re.search(r"running: win\.summoned .*&& !talkState\.taking", qml)
     # A password box and a take never share the keys: no take starts while one is open, and one that is asked
     # for during a take waits for it to end.
-    assert re.search(r"barred: settingsState\.open && settingsState\.askFor !== \"\"", qml)
+    assert re.search(r"barred: settingsState\.open && settingsState\.askFor !== \"\" && !talkState\.taking", qml)
     assert "talking: talkState.taking" in qml
     assert "if (!talkState.taking) root.release()" in qml
     assert "talk: talkState" in qml and "talkState.handle(ev)" in qml and "talkState.lost()" in qml

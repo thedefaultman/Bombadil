@@ -52,7 +52,7 @@ ShellRoot {
         onStarting: root.talkStarts()
         onSaid: line => pillState.say(line)
         // Nothing is said into a password box: heard words go to the pill, and from there to the agent.
-        barred: settingsState.open && settingsState.askFor !== ""
+        barred: settingsState.open && settingsState.askFor !== "" && !talkState.taking     // (a box that is up)
                 ? "Not listening while a password box is open." : ""
     }
     property string talkScreen: ""

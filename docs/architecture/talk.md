@@ -92,9 +92,9 @@ wait is not kept, and the line says to say it again.
 ### Not into a password box
 
 The [quick settings card](quick-settings.md) asks for a Wi-Fi password in a box of its own, and said words go to
-the pill and from there to the agent, so the two never share the keys. No take starts while the box is open, a
-box asked for during a take waits for it to end, and words that arrive while the box has the keys are dropped
-with a line that says to say them again.
+the pill and from there to the agent, so the two never share the keys. No take starts while the box is up, a
+box that would open during a take waits for it to end, and words that arrive while the box has the keys are
+dropped with a line that says to say them again.
 
 ### Stopping
 

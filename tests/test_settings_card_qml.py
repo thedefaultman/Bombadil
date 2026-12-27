@@ -411,9 +411,13 @@ def ask_for_the_password(card):
 def test_a_password_box_waits_for_a_take_to_end(card):
     card.open("wifi")
     card.win.setProperty("talking", True)
-    card.click("network-<b>Cafe</b>")                    # or the answer that says a password is wanted
+    card.click("network-<b>Cafe</b>")
     card.pump(0.1)
-    assert card.items("passwordField", visible_only=True) == []
+    assert card.items("passwordField", visible_only=True) == [] and card.prop("askFor") == ""
+    assert card.item("settingsNote").property("text") == "Finish talking, then press it again."
+    card.state("wifi", did="connect", ok=False, need_password=True, ssid="<b>Cafe</b>", text="It did not work.")
+    card.pump(0.1)                                        # an answer that wants a password waits
+    assert card.items("passwordField", visible_only=True) == [] and card.prop("askFor") == "<b>Cafe</b>"
     assert card.prop("typing") is False and card.items("input")[0].property("activeFocus")
     card.win.setProperty("talking", False)
     card.pump(0.1)
@@ -421,6 +425,13 @@ def test_a_password_box_waits_for_a_take_to_end(card):
     card.call("close")
     card.pump(0.1)
     assert card.prop("typing") is False
+
+
+def test_a_late_answer_on_another_tab_asks_for_no_password(card):
+    card.open("wifi")
+    card.click("section-sound")
+    card.state("sound", did="connect", ok=False, need_password=True, ssid="<b>Cafe</b>", text="It did not work.")
+    assert card.prop("askFor") == ""                      # (no box is showing, so nothing may bar talking)
 
 
 def assert_the_next_line_is_the_pills(card):
@@ -455,15 +466,11 @@ def test_another_tab_takes_the_keyboard_from_the_password_box(card):
     assert_the_next_line_is_the_pills(card)
 
 
-@pytest.mark.parametrize("how", ["the switch", "a key on the computer"])
-def test_wifi_switched_off_takes_the_keyboard_from_the_password_box(card, how):
+def test_wifi_switched_off_on_the_card_takes_the_keyboard_from_the_password_box(card):
     ask_for_the_password(card)
     card.type("half-typed")
     off = {**WIFI, "on": False, "connected": "", "networks": []}
-    if how == "the switch":
-        card.click("wifiSwitch")
-    else:
-        card.state("wifi", wifi={**off, "hard": True})
+    card.click("wifiSwitch")
     assert card.items("passwordField") == [] and card.win.property("typed") == 1
     assert_the_next_line_is_the_pills(card)
     # And no box is left over to hold the old list when the Wi-Fi is on again.
@@ -471,6 +478,27 @@ def test_wifi_switched_off_takes_the_keyboard_from_the_password_box(card, how):
     card.state("wifi", wifi={**WIFI, "networks": WIFI["networks"][:1]})
     card.pump(0.1)
     assert card.prop("askFor") == "" and card.items("network-<b>Cafe</b>") == []
+
+
+@pytest.mark.parametrize("answer, note", [
+    ({"on": False, "hard": True, "connected": "", "networks": []}, "Wi-Fi is off. Esc closes the box."),
+    ({"available": False, "why": "NetworkManager does not answer."}, ""),
+])
+def test_a_password_box_is_not_taken_from_under_the_hands(card, answer, note):
+    # Taken away by the machine, the rest of the password would be typed into the pill, and Enter sends that.
+    ask_for_the_password(card)
+    card.type("half-")
+    card.state("wifi", wifi={**WIFI, **answer} if answer.get("available", True) else answer)
+    card.pump(0.1)
+    field = card.item("passwordField")
+    assert field.property("activeFocus") and field.property("text") == "half-" and card.win.property("typed") == 0
+    assert card.prop("note") == note
+    card.key(QtCore.Qt.Key_Escape)                        # the person puts it away, and the next answer is taken
+    card.pump(0.1)
+    assert card.items("passwordField", visible_only=True) == [] and card.win.property("typed") == 1
+    card.state("wifi", wifi={**WIFI, "on": False, "connected": "", "networks": []})
+    card.pump(0.1)
+    assert card.items("network-<b>Cafe</b>") == []
 
 
 def test_a_closed_card_does_not_give_the_keyboard_back_to_its_password_box(card):

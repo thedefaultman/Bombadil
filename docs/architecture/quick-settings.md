@@ -54,11 +54,13 @@ first idle monitor (`BOMBADIL_IDLE_SECONDS`, 300) closes it, and a video that is
 there.
 
 A password box and [push to talk](talk.md) never share the keys, so that a password is neither spoken into
-the pill nor typed there by mistake. While the box is open no take starts, and the line says so
-(`TalkState.barred`). A box asked for during a take, by a press on a network or by an answer that says a
-password is wanted, waits for the take to end (`SettingsCard.talking`), so that Esc stays the take's. Words of
+the pill nor typed there by mistake. While the box is up no take starts, and the line says so
+(`TalkState.barred`). A press on a network during a take says to finish talking first, and an answer that says
+a password is wanted waits for the take to end (`SettingsCard.talking`), so that Esc stays the take's. Words of
 an earlier take that arrive while the box has the keys are not put anywhere (`SettingsState.typing`), and the
-line says to say them again.
+line says to say them again. Only the person puts the box away: a radio that goes off, or a read that fails,
+leaves it and what is typed in it where they are, because a box taken from under the hands would hand the rest
+of the password to the pill (`SettingsState.handle`).
 
 The tabs and the **×** are at the foot of the card, by the pill, and the body hangs from its foot, so they
 stay under the pointer while the card grows or shrinks. The sentence that says why a change did not take is
