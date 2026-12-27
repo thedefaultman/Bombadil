@@ -73,6 +73,7 @@ PRESS = (
     "src/bombadil/mail/store.py", "src/bombadil/mail/engine.py", "src/bombadil/mail/bridge.py",
     "src/bombadil/mail/protocol.py", "src/bombadil/loop/service.py", "src/bombadil/loop/report.py",
     "src/bombadil/agenda.py", "src/bombadil/autopilot.py", "src/bombadil/holding.py",
+    "src/bombadil/away.py", "src/bombadil/finder.py",
     "src/bombadil/notifications.py", "src/bombadil/running.py", "src/bombadil/today.py",
     "src/bombadil/loop/offers.py", "src/bombadil/offers.py", "src/bombadil/commands.py", "bin/bombadil-shell",
     # What starts a process of the agent's: the scope it gets is how a press is told from the agent's.

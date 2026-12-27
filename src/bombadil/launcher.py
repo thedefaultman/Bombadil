@@ -1737,6 +1737,8 @@ class Launcher:
         later = [s for s in snaps if s.number > target.number and _remote_point(s.description)
                  and (below is None or s.number < below)]
         at = target.at if _remote_point(target.description) else snapshots.ended(target.number)
+        # A point that no turn made has no end: a fix put in after it was taken goes back with it all the same.
+        since = at or (target.at if _snapshot_turn(target.description) is None else None)
         taken = None
         if m is not None and m.get("what") and m.get("t"):   # a marker with no words went back over nothing
             back = next((s.at for s in self.snaps.list(limit=200) if s.number == below), None)
@@ -1745,7 +1747,7 @@ class Launcher:
                 "asks": [_remote_ask(s.description) for s in later],
                 "packages": changes.packages(at, taken) if at else [],
                 "settings": changes.settings(at, taken) if at else [],
-                "fixes": changes.fixes(at, taken) if at else []}
+                "fixes": changes.fixes(since, taken) if since else []}
 
     @staticmethod
     def _told(ask: dict | None, target, lost: dict, current: int | None) -> bool:

@@ -368,6 +368,7 @@ def test_what_shows_or_checks_the_press_is_put_in_only_on_the_press():
     for path in ("src/bombadil/agentd.py", "shell/PillState.qml", "share/apps/mail/app.py",
                  "src/bombadil/mail/service.py", "src/bombadil/fix_lines.py", "src/bombadil/browserd/hands.py",
                  "src/bombadil/notices.py", "src/bombadil/pager.py", "bin/bombadil", "src/bombadil/launcher.py",
+                 "src/bombadil/away.py", "src/bombadil/finder.py",
                  "src/bombadil/mail/drafts.py", "src/bombadil/mail/store.py", "share/mail/extension/sending.js",
                  "src/bombadil/loop/report.py", "src/bombadil/cardtools.py", "src/bombadil/agenda.py",
                  "src/bombadil/autopilot.py", "src/bombadil/holding.py", "src/bombadil/notifications.py",
@@ -400,8 +401,10 @@ def test_every_file_that_starts_a_unit_or_a_scope_is_guarded():
 
 
 def test_every_file_that_puts_a_button_on_screen_is_guarded():
+    # finder.py picks a found chip's label and the words a press on it runs, which no pattern below can see.
+    assert real("tier", "src/bombadil/finder.py") == "press"
     for path in (ROOT / "src/bombadil").rglob("*.py"):
-        if re.search(r'"actions"|\bactions=|"acts"|\bacts=', path.read_text(errors="replace")):
+        if re.search(r'"actions"|\bactions=|"acts"|\bacts=|\["button"\]|"button":', path.read_text(errors="replace")):
             name = str(path.relative_to(ROOT))
             assert real("tier", name) in ("never", "press"), name
 

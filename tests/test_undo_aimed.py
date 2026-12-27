@@ -171,6 +171,19 @@ def test_a_fix_of_bombadils_own_put_in_since_is_named_before_it_is_lost(machine,
     assert ok and points.rolled == [1] and "goes back too." in text
 
 
+def test_going_back_to_a_point_no_turn_made_names_a_fix_put_in_since(machine, home, monkeypatch):
+    points, lx = machine
+    monkeypatch.setenv("BOMBADIL_ROOT", str(home / "root"))
+    point = points.create("turn: by hand")             # `bombadil snapshot`: no turn, so no end is noted
+    folder = home / "root/var/lib/bombadil/fixes/mail"
+    folder.mkdir(parents=True)
+    made = datetime.fromtimestamp(time.time() + 30).astimezone().strftime("%Y-%m-%dT%H:%M:%S%z")
+    (folder / "meta.json").write_text(json.dumps({"id": "mail", "title": "t" * 80, "status": "kept", "made": made}))
+    ok, text = lx.go_back(point.number)
+    assert not ok and points.rolled == []
+    assert f"Bombadil's own fix “{'t' * 59}…”" in text
+
+
 def test_what_changed_before_the_turn_was_over_is_the_turns(machine, home):
     points, lx = machine
     before = time.time() - 60

@@ -91,8 +91,8 @@ flowchart TB
 
 | Group | What is in it | Why |
 |---|---|---|
-| never (only through the project) | the fixer, snapshots, recovery, undo and what it says it takes with it, updates, the installer's probes, the connection service and everything that anything run as root imports, its recipes (which say where the stored keys are sent), the policy files, the Hyprland bindings, the lock screen | a mistake there takes away the way back, runs as root, sends a key somewhere else, or cannot be undone once written |
-| press (put in on the person's press) | agentd, the bar and the script that starts it, the apps, the command line and the launcher, the notices and the reading view, cards, the browser service, the mail service, its drafts, its store, its engine and its Thunderbird add-on, `mcp_server.py`, `fix_lines.py`, the loop's service, offers and reports, the check on the buttons offered under a reply (`offers.py`), and every other file that puts a button on screen (the day and the calendar, Autopilot, notifications, what is held, what runs, the card of what can be typed), the files that start the agent's jobs, coding sessions, promises and remote control, push to talk (what is heard is taken as typed) and what the settings card does | it shows the person what they press, checks that the press was theirs, or sends; the scope a process is started in is how a press is told from the agent's |
+| never (only through the project) | the fixer, snapshots, recovery, undo, what reads which other things an undo would take back (`changes.py`), updates, the installer's probes, the connection service and everything that anything run as root imports, its recipes (which say where the stored keys are sent), the policy files, the Hyprland bindings, the lock screen | a mistake there takes away the way back, runs as root, sends a key somewhere else, or cannot be undone once written |
+| press (put in on the person's press) | agentd, the bar and the script that starts it, the apps, the command line and the launcher, the notices and the reading view, cards, the browser service, the mail service, its drafts, its store, its engine and its Thunderbird add-on, `mcp_server.py`, `fix_lines.py`, the loop's service, offers and reports, the check on the buttons offered under a reply (`offers.py`), and every other file that puts a button on screen (the day and the calendar, Autopilot, notifications, what is held, what runs, the Away card's rows, the card of what can be typed), what a found chip runs (`finder.py`), the files that start the agent's jobs, coding sessions, promises and remote control, push to talk (what is heard is taken as typed) and what the settings card does | it shows the person what they press, checks that the press was theirs, or sends; the scope a process is started in is how a press is told from the agent's |
 | free | everything else under `bin/`, `src/`, `shell/`, `share/` | |
 
 The person's account has passwordless `sudo`, so these lists are a rule with a check, not a wall (the same is true of
@@ -175,8 +175,9 @@ turn's scope as its own.
   one that has left an agent's scope is taken for the person.
 - The fix's own Undo and the take-back after a failed restart put the saved files back and use no restore point. The
   pill's Undo, the word `undo` and `rollback` are another thing: they take the system back to a restore point, and a
-  fix put in after that point goes with it. They name it and ask first (`changes.py`, `fixes`); a fix that was taken out
-  after the point comes back with it, which they do not say.
+  fix put in after that turn was over goes with it. They name it and ask first (`changes.py`, `fixes`). They do not say
+  that a fix taken out since comes back, and a fix put in while an undo waits for its restart is taken out by that
+  restart with nothing said.
 - Only the mail service calls `faults.report`: when Thunderbird cannot be set up and when an account stops working
   (`src/bombadil/mail/service.py`, `_report_fault` and `_stuck`). Other parts do not yet.
 - A new file cannot be put in here: it arrives with an update (`bin/bombadil-fixes`, `install`).
