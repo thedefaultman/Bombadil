@@ -356,6 +356,30 @@ async def test_a_task_that_put_itself_off_is_not_what_undo_takes_back_beside(hom
 
 
 @pytest.mark.asyncio
+async def test_when_the_first_task_puts_itself_off_one_undo_takes_back_the_one_that_did_the_work(home):
+    # The restore point is named after the first, which did nothing: the second is not "beside" anything, so the
+    # word stops it and takes it back at once, without asking after it was already stopped.
+    d = _daemon(snaps=RecordingSnaps())
+    server, r, w = await _two(d)
+    tool_r, tool_w = await _another(d)
+    await _say(tool_w, {"type": "later-tool", "id": "x", "turn": 1})
+    while (m := json.loads(await asyncio.wait_for(tool_r.readline(), 5))).get("type") != "later-result":
+        pass
+    assert m["ok"]
+    _end(1)
+    await _events_until(r, _ended(1))
+    point = d._stretch.snap.number
+    assert snapshots.put_off(point) == {1}
+    await _ask(w, "undo")
+    said = (await _events_until(r, _undone))[-1]
+    assert said["ok"] and ("rollback", point) in d.snaps.log and "did at the same time" not in said["text"]
+    await _events_until(r, _started(1))        # what it waited for is over: it runs now
+    _end(1)
+    await _events_until(r, _ended(1))
+    await _close(server, w, tool_w)
+
+
+@pytest.mark.asyncio
 async def test_later_puts_a_task_off_until_the_others_are_done_and_only_once(home):
     d = _daemon()
     server, r, w = await _two(d)

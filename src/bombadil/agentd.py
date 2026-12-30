@@ -5497,10 +5497,17 @@ class AgentD:
             ok, text = False, "Something is still running or waiting. Restart Bombadil once it is done."
         elif queued and self._reload_warned != queued:
             self._reload_warned = queued
-            # A step that goes with the update, or something the person asked: it is called what it is.
-            n, steps = len(queued), all(t in self._chain for t in queued)
-            what = "A step waits" if steps else "Your ask waits" if n == 1 else f"{n} asks wait"
-            them = "it" if steps or n == 1 else "them"
+            # Steps that go with the update and things the person asked: each is called what it is.
+            steps = sum(t in self._chain for t in queued)
+            asks, them = len(queued) - steps, "it" if len(queued) == 1 else "them"
+            step = "a step" if steps == 1 else f"{steps} steps"
+            ask = "Your ask" if asks == 1 else f"{asks} asks"
+            if not steps:
+                what = f"{ask} wait{'s' if asks == 1 else ''}"
+            elif not asks:
+                what = f"{step[0].upper()}{step[1:]} wait{'s' if steps == 1 else ''}"
+            else:
+                what = f"{ask} and {step} of the update wait"
             ok, text = False, (f"{what} until {self._until_ready()}, and restarting Bombadil drops {them}. "
                                f"Press Restart Bombadil again to restart without {them}.")
         else:

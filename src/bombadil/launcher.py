@@ -1787,8 +1787,10 @@ class Launcher:
         if not remote and number not in running and not (told and told[0] == number
                                                         and time.monotonic() - told[1] < ASK_STAYS):
             asks = {t.get("n"): t.get("ask") or "" for t in snapshots.turns_on(number)}
-            but = {_snapshot_turn(target.description), *snapshots.put_off(number)}
-            beside = [asks.get(n, "") for n in snapshots.stretch_of(number) if n not in but]
+            put_off = snapshots.put_off(number)        # ... did nothing: it is beside nothing, and nothing is beside it
+            did = [n for n in snapshots.stretch_of(number) if n not in put_off]
+            if len(did) > 1:
+                beside = [asks.get(n, "") for n in did if n != _snapshot_turn(target.description)]
         return {"ran": [], "ran_ids": [], "beside": beside, "remote": [s.number for s in later],
                 "asks": [_remote_ask(s.description) for s in later],
                 "busy": [number] if not remote and snapshots.remote_busy(number) else [],

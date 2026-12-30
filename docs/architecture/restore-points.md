@@ -108,7 +108,7 @@ Undo swaps the whole root for a restore point, so it takes back everything that 
 | Flatpak apps installed or updated since then | the `active` link of each app under `/var/lib/flatpak/app` (`changes.flatpaks`) |
 | Packages changed while it ran that none of its tasks asked pacman for: a terminal, a remote session, another program | `/var/log/bombadil-transactions.log` against the scopes noted on the point (`changes.outside`) |
 | A remote session that was working while it ran | `agentd` notes it on the point when a task joins it and when the last one ends (`snapshots.note_remote_busy`) |
-| The tasks that ran at the same time | `stretches.json`, with what each was asked from `on.json`. A task that only put itself off with `later` did nothing and is not named (`snapshots.note_put_off`) |
+| The tasks that ran at the same time | `stretches.json`, with what each was asked from `on.json`. A task that only put itself off with `later` did nothing: it is not named, and when it leaves just one task that did something, nothing is named beside that one (`snapshots.note_put_off`) |
 
 The rest of `/var` (databases, what services remember) goes back with the root as well and is not named: nothing keeps a list of it.
 
