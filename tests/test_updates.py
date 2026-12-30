@@ -10,6 +10,7 @@ import sys
 import time
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from test_agentd import RecordingSnaps, _ask, _events_until, _start
@@ -1143,3 +1144,232 @@ async def test_the_turn_after_an_update_takes_its_point_up_again(home, world, mo
 def test_the_waiting_functions_read_the_tools(world):
     assert [u[0] for u in waiting.packages()] == ["chromium", "openssl", "bash"]
     assert waiting.sizes()["bash"] == 1000000
+
+
+# -- an update of Bombadil alone -------------------------------------------------------------------------------------
+
+def bombadil_world(world, monkeypatch, *, changes_a_unit=False, more=()):
+    """The package `bombadil` with a file its services read and a unit only a start of the computer reads; the install
+    writes the new versions."""
+    root = world.root / "sysroot"
+    monkeypatch.setenv("BOMBADIL_ROOT", str(root))
+    code = root / "usr/share/bombadil/src/bombadil/agentd.py"
+    unit = root / "usr/lib/systemd/user/bombadil-agentd.service"
+    for path, text in ((code, "old\n"), (unit, "[Service]\n")):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    with (world.root / "files").open("a") as f:
+        f.write(f"bombadil {code}\nbombadil {unit}\n")
+    world.updates("bombadil 2026.12.26-1 -> 2026.12.27-1", *more)
+    wrote = f'"{code}").write_text("new\\n")'
+    if changes_a_unit:
+        wrote += f'; Path("{unit}").write_text("[Service]\\nRestart=always\\n")'
+    pacman_ = Path(os.environ["PATH"].split(":")[0]) / "pacman"
+    pacman_.write_text(pacman_.read_text().replace('    say(":: Running post-transaction hooks...")\n',
+                                                   f'    Path({wrote}\n    say(":: Running post-transaction hooks...")\n'))
+
+
+def test_an_update_of_bombadil_alone_asks_for_bombadil_to_restart_and_not_the_computer(world, monkeypatch):
+    bombadil_world(world, monkeypatch)
+    r = update(records=True)
+    assert plain(r.stdout)[-1] == "Updated Bombadil. Restart Bombadil to use its new version; the computer stays on."
+    receipt = next(x["receipt"] for x in records_of(r.stdout) if "receipt" in x)
+    assert receipt["restart"] == [] and receipt["reload"] is True
+    u = turn.UpdateTurn()
+    u.take({"receipt": receipt})
+    assert [b["id"] for b in turn.offers(u, False, True, False, True)] == ["reload"]
+
+
+def test_an_update_stopped_among_its_apps_keeps_the_restart_it_owes(world, monkeypatch):
+    fakes = Path(os.environ["PATH"].split(":")[0])
+    (fakes / "flatpak").write_text('#!/bin/sh\n[ "$1" = remote-ls ] && echo Acme && exit 0\nkill -TERM $PPID\nsleep 1\n')
+    (fakes / "flatpak").chmod(0o755)
+    world.updates("linux 6.17.1-1 -> 6.17.2-1")
+    assert update().returncode < 0                     # ended where it was, before its closing line
+    assert json.loads((world.root / "updated.json").read_text())["restart_due"] == run.boot_id()
+    (fakes / "flatpak").unlink()
+    bombadil_world(world, monkeypatch)                # Bombadil alone, later in the same start
+    r = update(records=True)
+    receipt = next(x["receipt"] for x in records_of(r.stdout) if "receipt" in x)
+    assert receipt["reload"] is False and "Restart Bombadil" not in plain(r.stdout)[-1]
+
+
+@pytest.mark.parametrize("how", ["a unit", "another reason"])
+def test_an_update_of_bombadil_that_needs_more_still_asks_for_a_restart(world, monkeypatch, how):
+    bombadil_world(world, monkeypatch, changes_a_unit=how == "a unit",
+                   more=["systemd 259-1 -> 260-1"] if how == "another reason" else [])
+    r = update(records=True)
+    receipt = next(x["receipt"] for x in records_of(r.stdout) if "receipt" in x)
+    assert receipt["reload"] is False and "Bombadil's new version" in receipt["restart"]
+    assert "Restart to finish: " in plain(r.stdout)[-1] and "Restart Bombadil" not in plain(r.stdout)[-1]
+
+
+def test_the_unit_that_installs_is_told_who_asked(tmp_path, monkeypatch):
+    # undo tells a task's own packages from others' by the unit that asked pacman, and pacman runs in the
+    # installing unit here.
+    cgroup = tmp_path / "cgroup"
+    cgroup.write_text("0::/user.slice/user-1000.slice/user@1000.service/app.slice/bombadil-turn-9-1-5.scope\n")
+    monkeypatch.setenv("BOMBADIL_CGROUP", str(cgroup))
+    started: list = []
+
+    class Ran:
+        returncode, stderr = 0, None
+
+        def poll(self):
+            return 0
+
+    monkeypatch.setattr(run, "use_unit", lambda: True)
+    monkeypatch.setattr(run, "capture", lambda *a, **k: None)
+    monkeypatch.setattr(run.subprocess, "Popen", lambda cmd, **k: started.append(cmd) or Ran())
+    me = SimpleNamespace(follow=lambda alive: "", ended=lambda: 0)
+    assert run.Update.install(me, ["-Syu"]) == (0, "")
+    assert "--setenv=BOMBADIL_ASKED_BY=bombadil-turn-9-1-5.scope" in started[0]
+    cgroup.write_text("")                       # nothing to tell: the variable is left out
+    run.Update.install(me, ["-Syu"])
+    assert not any(a.startswith("--setenv=BOMBADIL_ASKED_BY") for a in started[1])
+
+
+SERVICES = [["sudo", "-n", "systemctl", "--no-block", "try-restart", "bombadil-connect.service",
+             "bombadil-brain-watch.service"],
+            ["systemctl", "--user", "--no-block", "try-restart", "bombadil-brain.service", "bombadil-browserd.service",
+             "bombadil-mail.service", "bombadil-idle.service", "bombadil-probe.service", "bombadil-shell.service",
+             "bombadil-agentd.service"]]
+
+
+async def _reload_daemon(monkeypatch):
+    """agentd with the closing line of turn 7 offering Restart Bombadil, and what it would run."""
+    d, server, r, w = await _daemon()
+    ran: list = []
+    monkeypatch.setattr(d.launcher, "_run", lambda argv, **kw: ran.append(argv))
+    d._offers[7] = {"ids": {"reload"}, "asks": {}, "entry": {}, "words": "", "snapshot": None}
+
+    async def press(msg: bytes = b'{"type": "offer", "turn": 7, "id": "reload"}\n'):
+        w.write(msg)
+        await w.drain()
+        return await _events_until(r, lambda m: m.get("action") == "reload")
+
+    async def close():
+        w.close()
+        server.cancel()
+
+    return d, r, w, ran, press, close
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("what", ["a turn that runs", "a step that is about to"])
+async def test_restart_bombadil_waits_for_what_runs_and_the_button_comes_back(home, monkeypatch, what):
+    d, r, _w, ran, press, close = await _reload_daemon(monkeypatch)
+    monkeypatch.setattr(d, "_hold", 1)          # nothing starts what waits: the test says what runs
+    if what == "a turn that runs":
+        d._idle.current = 5
+    else:
+        d.pending.append((99, "something that waits"))
+    msgs = await press()
+    assert not ran and "still running or waiting" in msgs[-1]["text"] and "undo_msg" not in msgs[-1]
+    assert 7 in d._offers
+    # The line that had the button is gone by the time it has run, so a line with the button on it waits.
+    notice = next(n for n in d.notices.live() if n["source"] == "update")
+    assert notice["keep"] is True and [a["label"] for a in notice["actions"]] == ["Restart Bombadil"]
+    chip = json.dumps({"type": "notice_action", "id": notice["id"], "action": "reload"}).encode() + b"\n"
+    await press(chip)                            # pressed too soon: it stays, and there is not a second one
+    assert not ran and [n["id"] for n in d.notices.live()] == [notice["id"]]
+    d._idle.current = None
+    d.pending.clear()
+    msgs = await press(chip)
+    assert msgs[-1]["text"] == "Restarting Bombadil." and ran == SERVICES
+    await _events_until(r, lambda m: m.get("type") == "notice_end" and m.get("id") == notice["id"])
+    await close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("asks, steps, says", [
+    (0, 1, ("A step waits until", "drops it.", "restart without it.")),
+    (0, 2, ("2 steps wait until", "drops them.", "restart without them.")),
+    (1, 0, ("Your ask waits until", "drops it.", "restart without it.")),
+    (2, 0, ("2 asks wait until", "drops them.", "restart without them.")),
+    (1, 1, ("Your ask and a step of the update wait until", "drops them.", "restart without them."))])
+async def test_restart_bombadil_says_what_it_drops_when_something_waits_for_the_ai(home, monkeypatch, asks, steps,
+                                                                               says):
+    """Signed out, what waits does so for good: it is said once, by what it is, and the next press restarts."""
+    d, _r, _w, ran, press, close = await _reload_daemon(monkeypatch)
+    d.access = "signed_out"
+    for i in range(asks):
+        d.pending.append((90 + i, "find my tax return"))
+    for i in range(steps):
+        d.pending.append((99 + i, "merge the new default settings"))
+        d._chain[99 + i] = SimpleNamespace()     # it goes with the update
+    msgs = await press()
+    assert not ran and all(part in msgs[-1]["text"] for part in says) and "signed in" in msgs[-1]["text"]
+    assert msgs[-1]["undo_msg"] == {"type": "offer", "turn": 7, "id": "reload", "label": "Restart Bombadil"}
+    msgs = await press()
+    assert msgs[-1]["text"] == "Restarting Bombadil." and ran == SERVICES and "undo_msg" not in msgs[-1]
+    assert not d.notices.live()
+    await close()
+
+
+@pytest.mark.asyncio
+async def test_a_restart_that_does_not_work_keeps_its_button(home, monkeypatch):
+    d, _r, _w, _ran, press, close = await _reload_daemon(monkeypatch)
+
+    def fail(argv, **kw):
+        raise OSError("no systemd here")
+
+    monkeypatch.setattr(d.launcher, "_run", fail)
+    msgs = await press()
+    assert msgs[-1]["text"].startswith("Could not restart Bombadil") and msgs[-1]["undo_msg"]["id"] == "reload"
+    await close()
+
+
+def test_a_restart_asked_for_is_still_owed_at_the_next_update_of_bombadil(world, monkeypatch):
+    """The person did not restart: an update that changes only the services' code does not say the computer stays on."""
+    bombadil_world(world, monkeypatch)
+    boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    marker = world.root / "updated.json"
+    marker.write_text(json.dumps({"restart_due": boot}))
+    r = update(records=True)
+    assert plain(r.stdout)[-1] == "Updated Bombadil. Restart to finish: Bombadil's new version."
+    assert json.loads(marker.read_text())["restart_due"] == boot
+
+
+@pytest.mark.parametrize(("marker", "owed"), [
+    ({"restart_due": "another boot"}, False), ({"restart_due": ""}, False), ({}, False),
+    ({"updated": 1.0}, False),                  # an older version's record, from before this start
+    ({"updated": 9e12}, True),                  # and one from since it: that version asked for the restart
+])
+def test_what_says_a_restart_is_still_owed(world, marker, owed):
+    (world.root / "updated.json").write_text(json.dumps(marker))
+    assert run.restart_owed() is owed
+
+
+def test_an_update_that_asks_for_no_restart_says_none_is_owed(world, monkeypatch):
+    bombadil_world(world, monkeypatch)
+    update()
+    assert json.loads((world.root / "updated.json").read_text())["restart_due"] == ""
+
+
+def test_every_part_that_only_a_start_of_the_computer_reads_is_a_part_the_package_ships():
+    top = Path(__file__).resolve().parents[1]
+    shipped = ["/" + str(p.relative_to(top / "packaging/bombadil/root")) for p in
+               (top / "packaging/bombadil/root").rglob("*") if p.is_file() or p.is_symlink()]
+    shipped += ["/usr/share/bombadil/share/" + str(p.relative_to(top / "share"))
+                for p in (top / "share").rglob("*") if p.is_file()]
+    assert [prefix for prefix in run.AT_BOOT if not any(f.startswith(prefix) for f in shipped)] == []
+
+
+def test_a_failed_setup_step_still_offers_to_restart_bombadil():
+    u = turn.UpdateTurn()
+    u.take({"receipt": {"restart": [], "reload": True, "broken": ["Updating linux initcpios"]}})
+    assert [(b["id"], b["primary"]) for b in turn.offers(u, False, True, False, True)] == [("back", True),
+                                                                                           ("reload", False)]
+
+
+@pytest.mark.parametrize(("phase", "record", "want"), [
+    ("apps", {"reload": True, "restart": []}, ["reload", "finish"]),
+    ("apps", {"reload": False, "restart": ["new kernel"]}, ["restart", "finish"]),
+    ("install", {"reload": True, "restart": []}, ["finish"]),
+])
+def test_what_a_stopped_update_offers(phase, record, want):
+    u = turn.UpdateTurn()
+    u.take({"phase": phase})
+    u.take(record)
+    assert [b["id"] for b in turn.offers(u, True, True, False, True)] == want

@@ -192,7 +192,8 @@ except `words.toml` (`paths.words_file()`, `~/.config/bombadil/words.toml`).
   what they said no to, what was offered and what was forgotten are lost.
 - `signals.jsonl`: what agentd heard from the bar, append only: `{"t", "kind": "hello"|"summon"|"focus_ack"|"focus_cancel"|"focus_timeout"|"friction"|"restart", …}`.
 - `bar.json`: the bar's last report, rewritten atomically at most every 2 s:
-  `{"pid", "connected_at", "alive_at", "build", "screens": {"<name>": {"w", "h", "rects": [{"name", "x", "y", "w", "h"}]}}}`.
+  `{"pid", "connected_at", "alive_at", "build", "screens": {"<name>": {"w", "h", "rects": [{"name", "x", "y", "w", "h"}]}}}`,
+  with `gone_at` once the bar's connection has ended.
 - `agentd.json`: `{"pid", "started", "build", "socket"}`, written when agentd starts.
 - `findings/<fp>/`: evidence bundles (`evidence.json` and the files it names). `reports/<fp>.md`: the report held for sending, and `findings/<fp>/report.json`, the fields it was made of, which the `send` op uses so that what is sent is what they read.
 - `config.toml` (optional): numbers that may be retuned, never the model's to change (`[offers] asks = 3, days = 2, window_days = 21`, …).

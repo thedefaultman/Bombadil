@@ -3,6 +3,7 @@ fixture so the format and the code cannot drift apart unseen."""
 
 import asyncio
 import json
+import time
 from pathlib import Path
 
 import pytest
@@ -319,6 +320,7 @@ async def test_a_failed_undo_links_nothing_and_an_unknown_turn_leaves_of_empty(h
     # A restore point from before this agentd started is known by its number only.
     d.snaps = d.launcher.snaps = snaps = RecordingSnaps()
     snaps.made.append(snapshots.Snapshot(9, "turn:9: something from yesterday"))
+    snapshots.note_end(9, time.time())        # it was over
     await _send(w, type="prompt", text="undo")
     await _until(r, lambda m: m.get("kind") == "local" and m.get("phase") == "done" and m.get("ok"))
     row = (await _ledger(2))[1]

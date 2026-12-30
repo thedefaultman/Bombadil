@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from bombadil import procs
+from bombadil import procs, remote
 
 REMOTE = procs.under_remote_control      # conftest stands in for it; the tests here are of the real one
 
@@ -225,6 +225,27 @@ def test_a_process_in_a_turn_or_a_coding_session_is_the_agents(tmp_path, monkeyp
         assert procs.cgroup_of(77) == root / where
     with pytest.raises(OSError):   # a process whose cgroup cannot be read is not told apart, and in_turn_scope says so
         procs.in_turn_scope(78)
+
+
+@pytest.mark.parametrize("cgroup, tmux, remote_one", [
+    # A program that detached from a pane on the remote control's tmux server: no parent and no scope says so.
+    ("app.slice/tmux-spawn-6c1e.scope", "/run/user/1000/tmux-1000/bombadil-remote,4242,0", True),
+    ("app.slice/tmux-spawn-6c1e.scope", "/run/user/1000/tmux-1000/default,4242,0", False),     # a tmux of the person's
+    ("app.slice/app-foot-4242.scope", "/run/user/1000/tmux-1000/bombadil-remote,4242,0", False),   # a TMUX passed on
+    ("app.slice/tmux-spawn-6c1e.scope", "", False),
+])
+def test_a_program_left_behind_by_a_pane_of_the_remote_control_is_still_its(tmp_path, monkeypatch, cgroup, tmux,
+                                                                           remote_one):
+    proc = tmp_path / "proc"
+    (proc / "77").mkdir(parents=True)
+    (proc / "77" / "cgroup").write_text(f"0::/user.slice/user-1000.slice/user@1000.service/{cgroup}\n")
+    (proc / "77" / "environ").write_bytes(b"HOME=/home/user\0" + (f"TMUX={tmux}".encode() + b"\0" if tmux else b""))
+    monkeypatch.setattr(procs, "PROC", proc)
+    assert REMOTE(77) is remote_one      # (its parents cannot be read here, which by itself says nothing)
+
+
+def test_the_remote_controls_tmux_server_has_one_name():
+    assert procs.REMOTE_TMUX == remote.SESSION
 
 
 @pytest.mark.parametrize("cmdline, log_lines, at, expected", [

@@ -451,8 +451,10 @@ def _workflow_words(progress: list) -> str:
     # (The model wrote these words and they go on the line as Bombadil's: nothing unseen in them.)
     label, phase = (" ".join("".join(c for c in plaintext.strip(running[-1].get(key)) if c.isprintable()
                                      or c.isspace()).split()) for key in ("label", "phaseTitle"))
-    label = " ".join(label.replace("-", " ").replace("_", " ").split())[:40]
-    phase = phase[:30]
+    label, said = (" ".join(words.replace("-", " ").replace("_", " ").split()) for words in (label, phase))
+    if said and label.lower().startswith(said.lower()) and label[len(said):].lstrip()[:1] in ("", ":"):
+        label = label[len(said):].lstrip(" :")   # "check:safety" under the phase "Check" says the phase once
+    label, phase = label[:40], phase[:30]
     head = f"{phase}: {label}" if phase and label else phase or label or "Working on it"
     return f"{head} ({done} of {len(agents)} done)" if len(agents) > 1 else head
 

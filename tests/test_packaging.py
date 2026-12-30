@@ -11,10 +11,13 @@ import shutil
 import socket
 import stat
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
 from payload import PAYLOAD, ROOT
+
+from bombadil import changes
 
 PKG = ROOT / "packaging/bombadil"
 PKGBUILD = PKG / "PKGBUILD"
@@ -369,8 +372,8 @@ def test_the_image_pacman_conf_gets_the_repository_above_core_and_the_source_fil
 
 # -- the enable lists and the units -----------------------------------------------------------------------------------
 
-# Units of other packages that Bombadil turns on, and the package each is from (looked up on Arch, 2026-12-25: all three
-# have an [Install] section and are off by default there).
+# Units of other packages that Bombadil turns on, and the package each is from (looked up on Arch, 2026-12-25 and
+# 2026-12-27: each has an [Install] section and is off by default there).
 def test_networkmanager_asks_nothing_of_broadcoms_own_driver_that_it_cannot_do():
     c = configparser.ConfigParser()
     c.read(PAYLOAD / "usr/lib/NetworkManager/conf.d/31-bombadil-broadcom-wl.conf")
@@ -381,7 +384,8 @@ def test_networkmanager_asks_nothing_of_broadcoms_own_driver_that_it_cannot_do()
 
 
 FOREIGN_UNITS = {"bluetooth.service": "bluez", "power-profiles-daemon.service": "power-profiles-daemon",
-                 "cups.socket": "cups", "linux-modules-cleanup.service": "kernel-modules-hook"}
+                 "cups.socket": "cups", "linux-modules-cleanup.service": "kernel-modules-hook",
+                 "upower.service": "upower", "smartd.service": "smartmontools", "btrfs-scrub@-.timer": "btrfs-progs"}
 
 
 def test_the_enable_lists_name_units_that_exist_have_an_install_section_and_leave_out_the_ones_started_elsewhere():
@@ -414,9 +418,9 @@ def test_the_enable_lists_name_units_that_exist_have_an_install_section_and_leav
 
 def test_every_unit_starts_a_command_the_package_links_or_ships():
     commands = {p.name for p in (ROOT / "bin").iterdir() if p.is_file()} | {p.name for p in (PAYLOAD / "usr/bin").iterdir()}
-    # greetd's own command, started by the drop-in, hypridle's and wl-clip-persist's: other packages', which this one
-    # depends on.
-    foreign = {"greetd": "greetd", "hypridle": "hypridle", "wl-clip-persist": "wl-clip-persist"}
+    # greetd's own command, started by the drop-in, hypridle's, wl-clip-persist's and smartd's: other packages', which
+    # this one depends on.
+    foreign = {"greetd": "greetd", "hypridle": "hypridle", "wl-clip-persist": "wl-clip-persist", "smartd": "smartmontools"}
     depends = set(pkgbuild_depends())
     seen = []
     for unit in [*UNITS.rglob("*.service"), *UNITS.rglob("*.conf")]:
@@ -445,6 +449,17 @@ def test_the_greetd_drop_in_runs_greetd_with_the_packages_config_after_clearing_
     assert (PAYLOAD / "usr/share/bombadil/greetd/config.toml").is_file()
     assert not (AIROOTFS / "etc/greetd").exists() and not (PAYLOAD / "etc/greetd").exists()
 
+
+def test_the_disk_drop_ins_leave_no_failed_unit_where_there_is_nothing_to_watch_or_scrub():
+    def lines(path):
+        return [ln for ln in (UNITS / path).read_text().splitlines() if ln.strip() and not ln.startswith("#")]
+
+    # smartd ends well, and says so, where no disk keeps a health report: -q nodev0.
+    assert lines("system/smartd.service.d/50-bombadil.conf") == [
+        "[Service]", "ExecStart=", "ExecStart=/usr/bin/smartd -n -q nodev0 $SMARTD_ARGS"]
+    # The stick's root is not btrfs, so there is nothing to scrub and the unit is skipped.
+    assert lines("system/btrfs-scrub@-.service.d/50-bombadil.conf") == [
+        "[Service]", "ExecCondition=/usr/bin/findmnt --noheadings --types btrfs --mountpoint /"]
 
 def test_tmpfiles_makes_the_linger_file_and_sysusers_the_connection_account():
     lines = [ln for ln in (PAYLOAD / "usr/lib/tmpfiles.d/bombadil.conf").read_text().splitlines()
@@ -620,6 +635,58 @@ def test_the_hook_runs_the_migrate_steps_after_any_transaction_so_a_repository_t
     assert action["When"] == ["PostTransaction"] and action["Exec"] == ["/usr/share/bombadil/migrate/run"]
     assert action["Description"][0]
     assert (MIGRATE / "run").is_file() and git_mode(MIGRATE / "run") == "100755"
+
+
+# -- who asked pacman for a change ---------------------------------------------------------------------------------------
+
+NOTE = PAYLOAD / "usr/bin/bombadil-note-transaction"
+
+
+def test_the_hook_notes_who_asked_pacman_for_each_change():
+    text = (PAYLOAD / "usr/share/libalpm/hooks/bombadil-note-transaction.hook").read_text()
+    hook = configparser.ConfigParser(strict=False, allow_no_value=True, comment_prefixes=("#",))
+    hook.optionxform = str
+    hook.read_string(text)
+    assert re.findall(r"^Operation = (\w+)$", text, re.MULTILINE) == ["Install", "Upgrade", "Remove"]
+    assert hook["Trigger"]["Type"] == "Package" and hook["Trigger"]["Target"] == "*"
+    assert hook["Action"]["When"] == "PostTransaction" and hook["Action"]["Exec"] == "/usr/bin/bombadil-note-transaction"
+    assert "NeedsTargets" in hook["Action"] and git_mode(NOTE) == "100755"
+
+
+def test_the_noted_lines_are_the_ones_undo_reads(tmp_path, monkeypatch):
+    cgroup = tmp_path / "cgroup"
+    cgroup.write_text("0::/user.slice/user-1000.slice/user@1000.service/app.slice/bombadil-turn-9-1-5.scope\n")
+    log = tmp_path / "var/log/bombadil/transactions.log"
+    env = {**os.environ, "BOMBADIL_SYSTEMD": str(tmp_path), "BOMBADIL_TRANSACTIONS": str(log),
+           "BOMBADIL_CGROUP": str(cgroup)}
+    subprocess.run(["bash", NOTE], input="vim\nhtop\n", env=env, text=True, check=True)
+    monkeypatch.setenv("BOMBADIL_TRANSACTIONS", str(log))
+    now = time.time()
+    assert changes.outside(now - 60, now + 60, {"bombadil-turn-1-1-1"}) == ["vim", "htop"]
+    assert changes.outside(now - 60, now + 60, {"bombadil-turn-9-1-5"}) == []
+    assert log.stat().st_mode & 0o777 == 0o644
+    # Past about a megabyte only the newest lines are kept.
+    log.write_text("1 old.scope x\n" * 100_000)
+    subprocess.run(["bash", NOTE], input="nano\n", env=env, text=True, check=True)
+    assert len(log.read_text().splitlines()) == 5000 and log.read_text().endswith(" bombadil-turn-9-1-5.scope nano\n")
+    # An update's pacman runs in its own unit: the line names the one the updater was asked from.
+    subprocess.run(["bash", NOTE], input="linux\n", env={**env, "BOMBADIL_ASKED_BY": "bombadil-turn-1-1-1.scope"},
+                   text=True, check=True)
+    assert log.read_text().endswith(" bombadil-turn-1-1-1.scope linux\n")
+    # In a chroot or an image being built there is no one's undo: nothing is written, and the names are all read,
+    # so pacman never finds the pipe closed.
+    log.unlink()
+    p = subprocess.Popen(["bash", NOTE], stdin=subprocess.PIPE, env={**env, "BOMBADIL_SYSTEMD": str(tmp_path / "no")})
+    p.stdin.write(b"vim\n" * 200_000)          # more than a pipe holds
+    p.stdin.close()
+    assert p.wait(timeout=30) == 0 and not log.exists()
+
+
+def test_the_noted_log_is_one_agentd_can_read(monkeypatch):
+    # /var/log/bombadil is root's alone on an encrypted disk (the recovery key is in it).
+    monkeypatch.delenv("BOMBADIL_TRANSACTIONS", raising=False)
+    path = str(changes.transactions_log())
+    assert Path(path).parent == Path("/var/log") and f"${{BOMBADIL_TRANSACTIONS:-{path}}}" in NOTE.read_text()
 
 
 # -- the desktop after an update -----------------------------------------------------------------------------------------

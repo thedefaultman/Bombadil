@@ -76,6 +76,7 @@ OS_TOOLS = "mcp__bombadil-os__"
 OWN_UNITS = frozenset(f"bombadil-{n}.service" for n in ("agentd", "shell", "brain", "browserd", "mail", "probe"))
 
 PERIOD = 60.0            # seconds between runs while they are away
+START_GRACE = 30.0       # the prober's first run waits this long: it is often restarted along with the bar and agentd
 PRESENCE_EVERY = 60.0    # and they are not asked about more often than this: with nothing going on, the prober
                          # wakes once a minute (docs/IDLE-COST.md)
 WAIT_MIN = 0.1           # the shortest wait for an event, so that nothing here can spin
@@ -87,6 +88,7 @@ DRAWER_CHECK = DRAWER_GRACE + 0.1    # the drawer is judged when its two seconds
 
 WINDOW_PROBES = ("drawer-focus", "apps-stacked", "window-oversize", "window-under-bar")
 WINDOW_EVENTS = ("openwindow", "closewindow", "activespecial")
+SCREEN_EVENTS = ("monitoradded", "monitoraddedv2", "monitorremoved", "monitorremovedv2")
 COLLECTED = ("clients", "monitors", "layers", "activewindow", "configerrors", "bar", "events", "agentd",
              "coredumps", "ledger", "tool_results", "turn_errors", "groups", "medians", "apps")
 ALWAYS = ("bar", "events")           # files a few KB long: every run may as well have them
@@ -894,16 +896,19 @@ class Runner:
 
     def __init__(self, collectors=None, store: FindingsStore | None = None, versions=None, *,
                  clock: Callable[[], float] = time.time, sleep: Callable[[float], None] = time.sleep,
-                 presence: Presence | None = None, offset: Callable[[], float] | None = None):
+                 presence: Presence | None = None, offset: Callable[[], float] | None = None,
+                 monotonic: Callable[[], float] = time.monotonic):
         self.collectors = collectors if collectors is not None else Collectors(clock=clock)
         self._store_arg, self._own_store = store, store is None
         self._versions_arg = versions
         self._clock, self._sleep = clock, sleep
         self.presence = presence if presence is not None else _PRESENCE
         self.details_at: float | None = None        # when the drawer last opened, from Hyprland's events
+        self._monotonic, self._quiet_until = monotonic, 0.0     # no runs while they are away until then (`settle`)
         self._offset = offset if offset is not None else _clock_offset
         self._offset_was = self._offset()
         self.woke_at: float | None = None           # when the clock was last seen to have jumped
+        self.screens_at: float | None = None        # when a screen last came or went, from Hyprland's events
         self._due: list[tuple[float, tuple]] = []
         self._last_run = 0.0
         self._asked, self._away = float("-inf"), False    # when presence was last asked, and what it said
@@ -966,6 +971,7 @@ class Runner:
             begin()
         values = {f: self._collect(f) for f in (COLLECTED if fields is None else fields) if f in COLLECTED}
         return Observation(**values, now=now, details_at=self.details_at, woke_at=self.woke_at,
+                           screens_at=self.screens_at,
                            agentd_started=_num(self._collect("agentd_started")))
 
     def _note_jump(self, now: float) -> None:
@@ -1021,8 +1027,10 @@ class Runner:
         first = {r.id: r for r in results if r.ok is False and r.retry_after is not None}
         if not first:
             return {}, None
-        self._sleep(max(r.retry_after for r in first.values()))
-        fresh = self.observe(self._fields(first), now)
+        wait = max(r.retry_after for r in first.values())
+        self._sleep(wait)
+        # (by its own time: what excuses a red one may have happened since the first look)
+        fresh = self.observe(self._fields(first), max(now + wait, self._clock()))
         return {pid: run_probe(pid, fresh, retried=True) for pid in first}, fresh
 
     # keeping
@@ -1125,8 +1133,11 @@ class Runner:
     def run_event(self, name: str, data: str = "", now: float | None = None) -> list[Finding]:
         """A Hyprland event. A window that opens, closes or moves a panel schedules the layout checks
         a second on, when it has been placed; the drawer opening schedules its own check two seconds on,
-        when its grace is over. Returns what `tick` finds that is due by now."""
+        when its grace is over. A screen that comes or goes is remembered: the bar takes a moment to be on it.
+        Returns what `tick` finds that is due by now."""
         now = self._now(now)
+        if name in SCREEN_EVENTS:
+            self.screens_at = now
         if name not in WINDOW_EVENTS:
             return []
         fields = data.split(",", 3)
@@ -1150,13 +1161,23 @@ class Runner:
         changed: list[Finding] = []
         if due:
             changed += self.run_once({i for _, ids in due for i in ids}, now, fresh=False)
-        if self._is_away(now):
+        if not self._settling() and self._is_away(now):
             if now - self._last_run >= PERIOD:
                 self._last_run = now
                 changed += self.run_once(None, now, fresh=False)
             if now - self._last_doctor >= DOCTOR_EVERY:
                 changed += self.doctor(now)
         return _unique(changed)
+
+    def settle(self) -> None:
+        """The prober has just started, most likely with the bar and agentd after an update or at login, and neither
+        may be there yet: the runs while they are away begin START_GRACE from now. By the time the machine has run,
+        so that a sleep in the middle of those starts does not use the wait up."""
+        self._quiet_until = self._monotonic() + START_GRACE
+
+    def _settling(self) -> float:
+        """How much of that wait is left, in seconds."""
+        return max(0.0, self._quiet_until - self._monotonic())
 
     def _is_away(self, now: float) -> bool:
         """Presence costs a few reads and a process: asked when a run could be due, not every second."""
@@ -1173,7 +1194,7 @@ class Runner:
         """How long `serve` may wait for an event: until a check is due, else until it is time to ask again
         whether they are away. So a machine nobody touches wakes this process once a minute, not every second."""
         now = self._now(now)
-        ask = max(self._last_run + PERIOD, self._asked + PRESENCE_EVERY)
+        ask = max(self._last_run + PERIOD, self._asked + PRESENCE_EVERY, now + self._settling())
         due = self.next_due()
         return min(max(WAIT_MIN, min(ask, due if due is not None else ask) - now), PERIOD)
 
@@ -1208,6 +1229,7 @@ class Runner:
         never the loop."""
         stop = stop or threading.Event()
         stream = stream or EventStream()
+        self.settle()
         while not stop.is_set():
             try:
                 for name, data in stream.poll(self.wait()):

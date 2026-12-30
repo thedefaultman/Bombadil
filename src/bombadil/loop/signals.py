@@ -139,6 +139,7 @@ class Signals:
         self._pid: int | None = None
         self._build = ""
         self._connected_at: float | None = None
+        self._gone_at: float | None = None   # when its connection last ended
         self._alive_at: float | None = None
         self._screens: dict[str, dict] = {}
         self._connected = False   # a hello came and the bar has not gone since
@@ -198,8 +199,9 @@ class Signals:
     def bar_gone(self) -> None:
         """The bar's connection ended. Its last report stays as it was; alive_at goes stale."""
         self._connected, self._gone = False, True
+        self._gone_at = self._clock()
         self._dirty = True
-        self._flush(self._clock(), force=True)
+        self._flush(self._gone_at, force=True)
 
     @_quiet
     def friction(self, msg: dict) -> None:
@@ -333,7 +335,8 @@ class Signals:
         self._bar_written = now
         if self._write_json(self._file("bar.json"), {
                 "pid": self._pid, "connected_at": _t(self._connected_at), "alive_at": _t(self._alive_at),
-                "build": self._build, "screens": self._screens}):
+                "build": self._build, "screens": self._screens,
+                **({"gone_at": _t(self._gone_at)} if self._gone_at is not None else {})}):
             self._dirty = False
 
     def _write_json(self, path: Path, obj: dict) -> bool:

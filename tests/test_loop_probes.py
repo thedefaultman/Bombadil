@@ -262,6 +262,18 @@ def test_the_bar_layer_has_to_be_somewhere():
     assert one("bar-layer", Observation(layers={"Virtual-1": {"levels": {}}})).ok is False
 
 
+@pytest.mark.parametrize("just", ["woke_at", "screens_at", "agentd_started", "connected_at", "gone_at"])
+def test_a_bar_that_may_still_be_on_its_way_to_the_screen_is_not_judged(just):
+    def seen(ago, *namespaces):
+        at = T0 - ago
+        more = {"bar": {just: at}} if just in ("connected_at", "gone_at") else {just: at}
+        return one("bar-layer", Observation(layers=layers(*namespaces), now=T0, **more)).ok
+    assert seen(2) is None and seen(29) is None
+    assert seen(31) is False                     # and then it is not on the screen after all
+    assert seen(-60) is False                    # a time still to come (a clock put back) excuses nothing
+    assert seen(2, "bombadil-bar") is True       # a bar that is there is there
+
+
 # -- the bar, agentd --
 
 def summon(t, sid=1, **kw):

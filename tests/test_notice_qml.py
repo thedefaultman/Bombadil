@@ -806,6 +806,17 @@ def test_an_answer_to_what_a_turn_wants_to_keep_leaves_a_meetings_join_on_the_li
     assert bar.text() == MEETING and bar.labels() == ["Join", "Brief me"] and bar.warnings == []
 
 
+def test_the_ten_percent_battery_line_leaves_a_finished_turn_its_answer_and_undo(bar):
+    changed_turn(bar)
+    bar.feed(type="notice", id=1, source="battery", line="Battery at 9%. Plug in the charger soon.", tone="step",
+             keep=True, actions=[], ttl=0, at=1001.0)
+    assert not shown(bar) and bar.text() == "Installed ffmpeg." and len(bar.items("undoButton")) == 1
+    # The 5% one is a warning: it takes the line at once, as any warning does.
+    bar.feed(type="notice", id=1, source="battery", line="Battery at 5%. Plug in now.", tone="error", keep=True,
+             actions=[], ttl=0, at=1002.0)
+    assert shown(bar) and bar.text() == "Battery at 5%. Plug in now."
+
+
 def test_news_waits_behind_a_sticky_line_and_comes_when_it_gives_way(bar):
     changed_turn(bar)
     bar.notice(1, "Priya Shah: Launch date", actions=REPLY)

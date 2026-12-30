@@ -1017,6 +1017,60 @@ def test_a_restart_does_not_run_the_doctor_again_at_once(store, monkeypatch):
     assert len(ran) == 1 and b._last_doctor == NOW
 
 
+def test_the_prober_looks_at_nothing_in_its_first_half_minute(store, monkeypatch):
+    """After an update it is restarted with the bar and agentd, and looking at once it found neither. Time in a sleep
+    does not count: a laptop closed in the middle of those starts wakes to the same race."""
+    c, p, ran = Counting(), Counting(), []
+    monkeypatch.setattr(runner, "doctor_live", lambda collectors=None: ran.append(1) or [])
+    wall, run = [NOW], [500.0]
+    r = runner.Runner({"ledger": c.ledger}, store, VERSIONS, clock=lambda: wall[0], sleep=lambda s: None, presence=p,
+                      monotonic=lambda: run[0])
+    r.settle()
+    r.tick()
+    assert c.looks == 0 and not ran and p.asked == 0
+    assert r.wait() == runner.START_GRACE                        # and it does not spin meanwhile
+    wall[0] += 3600                                               # the lid was closed: the machine did not run
+    run[0] += 2
+    r.tick()
+    assert c.looks == 0 and not ran
+    run[0] += runner.START_GRACE
+    r.tick()
+    assert c.looks == 1 and ran == [1]
+
+
+def test_serving_begins_with_that_wait(store):
+    r = runner.Runner({}, store, VERSIONS, clock=lambda: NOW, sleep=lambda s: None, presence=Counting(),
+                      monotonic=lambda: 0.0)
+    stop, waits = threading.Event(), []
+
+    class Stream:
+        def poll(self, timeout):
+            waits.append(timeout)
+            stop.set()
+            return []
+
+        def close(self):
+            pass
+    r.serve(stop, Stream())
+    assert waits == [runner.START_GRACE]
+
+
+@pytest.mark.parametrize("hello", [True, False])
+def test_the_second_look_excuses_what_happened_since_the_first(store, hello):
+    """The new bar says hello between the two looks, and has not drawn yet: that is no bar that is missing."""
+    clock, bar = [NOW], [{"connected_at": NOW - 9000}]
+
+    def nap(seconds):
+        clock[0] += seconds
+        if hello:
+            bar[0] = {"connected_at": clock[0] - 0.1}
+
+    r = runner.Runner({"layers": lambda: {"eDP-1": {"levels": {}}}, "bar": lambda: bar[0],
+                       "agentd_started": lambda: NOW - 9000}, store, VERSIONS, clock=lambda: clock[0], sleep=nap,
+                      offset=lambda: 0.0)
+    assert bool(r.run_once(["bar-layer"])) is not hello
+
+
 def test_serve_handles_events_ticks_and_survives_a_bad_one(store):
     r, _ = runner_for("apps-stacked-bad", store)
 
@@ -1291,3 +1345,32 @@ def test_a_finding_is_a_report_and_a_held_copy_the_store_clears(store):
     assert store.clear_found() == 1 and not held.exists()
     [again] = r.run_once(now=NOW + 3 * 86400)
     assert again.fp == found.fp and again.n == 1                    # found again: the problem is still there
+
+
+@pytest.mark.parametrize("how", ["a sleep", "a screen change"])
+def test_a_bar_that_is_on_its_way_to_the_screen_does_not_make_the_check_flip(store, how):
+    """It was on no screen for a moment and there half a second later, three times in a week, and was set aside."""
+    clock, slept, looks = [NOW], [0.0], []
+    empty = {"eDP-1": {"levels": {}}}
+    bar = {"eDP-1": {"levels": {"2": [{"namespace": "bombadil-bar"}]}}}
+
+    def layers_now():
+        looks.append(1)
+        return empty if len(looks) % 2 else bar     # gone at the first look, back at the second
+
+    r = runner.Runner({"layers": layers_now, "agentd_started": lambda: NOW - 9000}, store, VERSIONS,
+                      clock=lambda: clock[0], sleep=lambda s: None, offset=lambda: slept[0])
+    for _ in range(4):
+        clock[0] += 3600
+        if how == "a sleep":
+            slept[0] += 3590
+        else:
+            assert r.run_event("monitoradded", "eDP-1", now=clock[0]) == []
+        assert r.run_once(["bar-layer"]) == []
+    assert "bar-layer" not in store.quarantined(clock[0])
+    r.screens_at = r.woke_at = None
+    for _ in range(3):                             # with nothing to excuse it, a check that does this is set aside
+        looks.clear()
+        clock[0] += 3600
+        r.run_once(["bar-layer"])
+    assert "bar-layer" in store.quarantined(clock[0])

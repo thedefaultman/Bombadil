@@ -944,6 +944,9 @@ def entries(app_list: list | None = None, dev_names=None) -> list[dict]:
 
 # Seconds that a warning's "say undo again" holds.
 ASK_STAYS = 600
+# What "undo" can take with it, as `_lost` names it: a warning is said again when any of them has grown.
+LOST_KINDS = ("ran_ids", "beside", "remote", "busy", "packages", "settings", "folders", "flatpaks", "fixes",
+              "unfixed", "unended")
 
 
 def _remote_point(desc: str) -> bool:
@@ -964,25 +967,49 @@ def _listed(names: list[str], most: int = 3) -> str:
     return " and ".join([", ".join(names[:-1]), names[-1]] if len(names) > 1 else names)
 
 
+def _own_fixes(titles: list[str]) -> str:
+    named = [f"“{t if len(t) <= 60 else t[:59] + '…'}”" for t in titles]
+    return f"Bombadil's own fix{'es' if len(named) > 1 else ''} {_listed(named, 2)}"
+
+
 def _goes_too(lost: dict) -> str:
     """What going back takes with it, in words: "what a remote session was asked (“…”), the packages vim and htop and
     changed settings (NetworkManager)". "" when nothing does."""
     parts = []
     if lost["ran"]:
         parts.append("what ran since (" + _listed([f"“{r}”" for r in lost["ran"]], 2) + ")")
+    if lost["beside"]:
+        asks = [f"“{a}”" for a in lost["beside"] if a]
+        other = f"the other task{'s' if len(lost['beside']) > 1 else ''}"
+        parts.append(f"what {_listed(asks, 2) if asks else other} did at the same time")
     if lost["remote"]:
         asks = [f"“{a}”" for a in lost["asks"] if a]
         parts.append("what a remote session was asked (" + _listed(asks, 2) + ")" if asks else "what a remote session did")
+    if lost["busy"]:
+        parts.append("whatever a remote session changed while it ran")
     if lost["packages"]:
         many = len(lost["packages"]) > 1
         parts.append(f"the package{'s' if many else ''} {_listed(lost['packages'])} {'that were' if many else 'that was'} "
                      "installed, updated or removed since")
     if lost["settings"]:
         parts.append(f"settings changed since ({_listed(lost['settings'])})")
+    if lost["folders"]:
+        parts.append(f"what was put in {_listed(lost['folders'])} since")
+    if lost["flatpaks"]:
+        many = len(lost["flatpaks"]) > 1
+        parts.append(f"the Flatpak app{'s' if many else ''} {_listed(lost['flatpaks'])}")
     if lost["fixes"]:
-        titles = [f"“{t if len(t) <= 60 else t[:59] + '…'}”" for t in lost["fixes"]]
-        parts.append(f"Bombadil's own fix{'es' if len(titles) > 1 else ''} {_listed(titles, 2)}")
+        parts.append(_own_fixes(lost["fixes"]))
+    if lost["unfixed"]:        # (going back puts them in again)
+        parts.append(f"the removal of {_own_fixes(lost['unfixed'])}")
     return _listed(parts, len(parts)) if parts else ""
+
+
+def _unended(what: str, goes: str) -> str:
+    """The warning for a turn whose end was not noted: cut off by a crash or a power-off, or from before Bombadil
+    noted it."""
+    named = f", which includes {goes}" if goes else ""
+    return f"“{what}” has no record of when it ended, so going back takes everything changed since it began{named}."
 
 
 def _snapshot_turn(desc: str) -> int | None:
@@ -1010,7 +1037,8 @@ def _ran_beside(current: int | None) -> bool:
 
 def _and_the_rest(target, goes: str = "went") -> str:
     """What an undo's line says of the other tasks that ran on the same restore point."""
-    others = len(set(snapshots.stretch_of(target.number)) - {_snapshot_turn(target.description)})
+    others = len(set(snapshots.stretch_of(target.number)) - {_snapshot_turn(target.description)}
+                 - snapshots.put_off(target.number))
     if not others:
         return ""
     one = others == 1
@@ -1020,9 +1048,10 @@ def _and_the_rest(target, goes: str = "went") -> str:
 
 def _one_thing(lost: dict) -> bool:
     """Is what _goes_too names one thing, for "goes" rather than "go"?"""
-    kinds = [k for k in ("ran", "remote", "packages", "settings", "fixes") if lost[k]]
-    return len(kinds) == 1 and (kinds[0] in ("ran", "remote")
-                                or kinds[0] in ("packages", "fixes") and len(lost[kinds[0]]) == 1)
+    kinds = [k for k in ("ran", "beside", "remote", "busy", "packages", "settings", "folders", "flatpaks", "fixes",
+                         "unfixed") if lost[k]]
+    return len(kinds) == 1 and (kinds[0] in ("ran", "beside", "remote", "busy", "folders", "unfixed")
+                                or kinds[0] in ("packages", "flatpaks", "fixes") and len(lost[kinds[0]]) == 1)
 
 
 def _snapshot_prompt(desc: str) -> str:
@@ -1202,6 +1231,7 @@ class Launcher:
         self._redone: list[tuple[int, float | None]] = []
         self.offer_redo = True      # whether the last "undo" or "redo" changed anything a Redo button could answer
         self.confirm_point: int | None = None    # the last "undo" only warned: a press on this point does it
+        self._beside_told: tuple[int, float] | None = None   # agentd warned of the tasks that run together
         self.desk_state = desk if desk is not None else Desk().load()
         self.on_chat = None          # agentd: tell the bar to open or close the reading panel
         self.dev = sessions
@@ -1728,26 +1758,55 @@ class Launcher:
             return None
         return ask if ask.get("boot") == _boot_id() and old < ASK_STAYS else None
 
-    def _lost(self, target, snaps: list, m: dict | None) -> dict:
-        """What going back to `target` takes with it besides what was done right after it: a remote session's later
-        asks, and the packages and settings changed since that was over. What an earlier undo went back over, from its
-        restore point to when it was asked, was that undo's own, or was said then. A fix of Bombadil's own put in
-        since is named too: it lives on the system's disk."""
+    def told_beside(self, point: int) -> None:
+        """agentd has said that undo takes back every task that ran together on restore point `point`, and asked
+        for it again: the undo that follows does not say it a second time."""
+        self._beside_told = (point, time.monotonic())
+
+    def _lost(self, target, snaps: list, m: dict | None, running: set) -> dict:
+        """What going back to `target` takes with it besides what it did itself: a remote session's later asks, and
+        the packages, settings, files of /usr/local and /opt and Flatpak apps changed since it was over. Also what
+        somebody else changed while it ran, as far as that can be told: what the tasks beside it did, a remote session
+        that was working, and packages that none of its tasks asked pacman for. A turn whose end was not noted has
+        everything since it began named. `running` holds the restore points of what runs now, which is not over.
+        What an earlier undo went back over, from its restore point to when it was asked, was that undo's own, or was
+        said then. A fix of Bombadil's own put in since is named too: it lives on the system's disk."""
         below = int(m["snapshot"]) if m else None
-        later = [s for s in snaps if s.number > target.number and _remote_point(s.description)
+        number = target.number
+        later = [s for s in snaps if s.number > number and _remote_point(s.description)
                  and (below is None or s.number < below)]
-        at = target.at if _remote_point(target.description) else snapshots.ended(target.number)
-        # A point that no turn made has no end: a fix put in after it was taken goes back with it all the same.
-        since = at or (target.at if _snapshot_turn(target.description) is None else None)
+        remote = _remote_point(target.description)
+        end = None if remote or number in running else snapshots.ended(number)
+        unended = not remote and number not in running and end is None
+        at = target.at if remote or unended else end       # None: it runs now, so nothing is after it yet
         taken = None
         if m is not None and m.get("what") and m.get("t"):   # a marker with no words went back over nothing
             back = next((s.at for s in self.snaps.list(limit=200) if s.number == below), None)
             taken = (back, float(m["t"])) if back else None
-        return {"ran": [], "ran_ids": [], "remote": [s.number for s in later],
+        packages = changes.packages(at, taken) if at else []
+        units = None if remote or target.at is None else snapshots.units_on(number)
+        if units is not None:
+            beside_them = changes.outside(target.at, end or time.time(), units, taken)
+            packages = list(dict.fromkeys([*beside_them, *packages]))
+        beside = []
+        told = self._beside_told
+        if not remote and number not in running and not (told and told[0] == number
+                                                        and time.monotonic() - told[1] < ASK_STAYS):
+            asks = {t.get("n"): t.get("ask") or "" for t in snapshots.turns_on(number)}
+            put_off = snapshots.put_off(number)        # ... did nothing: it is beside nothing, and nothing is beside it
+            did = [n for n in snapshots.stretch_of(number) if n not in put_off]
+            if len(did) > 1:
+                beside = [asks.get(n, "") for n in did if n != _snapshot_turn(target.description)]
+        return {"ran": [], "ran_ids": [], "beside": beside, "remote": [s.number for s in later],
                 "asks": [_remote_ask(s.description) for s in later],
-                "packages": changes.packages(at, taken) if at else [],
+                "busy": [number] if not remote and snapshots.remote_busy(number) else [],
+                "packages": packages,
                 "settings": changes.settings(at, taken) if at else [],
-                "fixes": changes.fixes(since, taken) if since else []}
+                "folders": changes.folders(at, taken) if at else [],
+                "flatpaks": changes.flatpaks(at, taken) if at else [],
+                "fixes": changes.fixes(at, taken) if at else [],
+                "unfixed": changes.unfixed(target.at, at, taken) if at and target.at else [],
+                "unended": [number] if unended else []}
 
     @staticmethod
     def _told(ask: dict | None, target, lost: dict, current: int | None) -> bool:
@@ -1755,7 +1814,7 @@ class Launcher:
         to the person."""
         if not ask or ask["target"] != target.number or current is None and ask.get("by_turn"):
             return False
-        return all(set(lost[k]) <= set(ask.get(k) or []) for k in ("ran_ids", "remote", "packages", "settings", "fixes"))
+        return all(set(lost[k]) <= set(ask.get(k) or []) for k in LOST_KINDS)
 
     def _warn(self, ask: dict | None, target, lost: dict, text: str, current: int | None) -> tuple[bool, str]:
         """Say what "undo" would take with it, and keep it: asked again, it does it. `current` is the turn that was
@@ -1763,7 +1822,7 @@ class Launcher:
         asked_in = set((ask or {}).get("asked_in") or []) | ({current} if current else set())
         _write_whole(self._ask_path(), {"target": target.number, "asked_in": sorted(asked_in), "boot": _boot_id(),
                                         "t": time.time(), "by_turn": current is not None,
-                                        **{k: lost[k] for k in ("ran_ids", "remote", "packages", "settings", "fixes")}})
+                                        **{k: lost[k] for k in LOST_KINDS}})
         self.confirm_point = target.number
         return False, text
 
@@ -1800,8 +1859,10 @@ class Launcher:
             also = f" That also takes back {goes}." if goes else ""
             return (f"Undo would go back to before {asked}, not before something you asked here.{also} "
                     "Say undo again to do it.")
-        return (f"Going back to before “{_snapshot_prompt(target.description)}” also takes back {goes}. "
-                "Say undo again to do it.")
+        what = _snapshot_prompt(target.description)
+        if lost["unended"]:
+            return f"{_unended(what, goes)} Say undo again to do it."
+        return f"Going back to before “{what}” also takes back {goes}. Say undo again to do it."
 
     def _ran_after(self, snaps: list, point: int, m: dict | None):
         """The newest turn asked here after restore point `point` that "undo" has not taken back, None when there is
@@ -1830,13 +1891,13 @@ class Launcher:
         target = next((s for s in snaps if s.number == point), None)
         return target, "" if target is not None else "That restore point is gone, so there is nothing to go back to."
 
-    def undo_would_ask(self, a: Action) -> str | None:
-        """What "undo" would say first, changing nothing, else None. agentd asks before it stops what runs: a task
-        that is stopped does not come back."""
-        _, text = self._undo(a, ask_only=True)
+    def undo_would_ask(self, a: Action, running: int | None = None) -> str | None:
+        """What "undo" would say first, changing nothing, else None. agentd asks before it stops what runs, on
+        restore point `running`: a task that is stopped does not come back."""
+        _, text = self._undo(a, ask_only=True, running=running)
         return text if self.confirm_point is not None else None
 
-    def _undo(self, a: Action, ask_only: bool = False) -> tuple[bool, str]:
+    def _undo(self, a: Action, ask_only: bool = False, running: int | None = None) -> tuple[bool, str]:
         self.offer_redo = False     # until something is changed
         self.confirm_point = None
         if not self.snaps.available:
@@ -1896,9 +1957,10 @@ class Launcher:
                 m.update(filed=sorted(filed))
                 self._write_marker(m)
             return False, "Nothing to undo yet." + _not_put_back(*notes)
-        lost = self._lost(target, snaps, m)
+        lost = self._lost(target, snaps, m, {running, current} - {None})
         goes = _goes_too(lost)
-        if (goes or _remote_point(target.description)) and not self._told(ask, target, lost, current):
+        if (goes or lost["unended"] or _remote_point(target.description)) \
+                and not self._told(ask, target, lost, current):
             return self._warn(ask, target, lost, self._warning(target, lost) + _not_put_back(*notes), current)
         if ask_only:
             return True, ""
@@ -1937,7 +1999,8 @@ class Launcher:
         self._ask_path().unlink(missing_ok=True)
         self.offer_redo = True
         went = f" {goes[0].upper()}{goes[1:]} {'goes' if _one_thing(lost) else 'go'} back too." if goes else ""
-        return True, _undone(what, out) + _and_the_rest(target) + went + _again(out) + _not_put_back(*notes) + unsure
+        rest = "" if lost["beside"] else _and_the_rest(target)     # (`went` names them then)
+        return True, _undone(what, out) + rest + went + _again(out) + _not_put_back(*notes) + unsure
 
     @staticmethod
     def _since(m: dict, snaps: list) -> list:
@@ -2200,13 +2263,13 @@ class Launcher:
         again = " Say redo to try the rest again." if broke else ""
         return True, text + system + (_not_put_back(out) if out else "") + again
 
-    def go_back_would_ask(self, snapshot: int, what: str, again: str) -> str | None:
+    def go_back_would_ask(self, snapshot: int, what: str, again: str, running: int | None = None) -> str | None:
         """What go_back would say first, changing nothing, else None."""
-        _, text = self.go_back(snapshot, what, again, ask_only=True)
+        _, text = self.go_back(snapshot, what, again, ask_only=True, running=running)
         return text if self.confirm_point is not None else None
 
     def go_back(self, snapshot: int, what: str = "", again: str = "Ask again to do it.",
-                ask_only: bool = False) -> tuple[bool, str]:
+                ask_only: bool = False, running: int | None = None) -> tuple[bool, str]:
         """Roll back to the restore point taken before one turn (the update's "Restart and go back", or the agent
         naming one), whatever has run since. The system changes at the next restart, as with undo;
         the files of the home folder are left (a later "undo" puts them back). What else that takes is said first,
@@ -2223,16 +2286,17 @@ class Launcher:
         current = _turn_snapshot()
         snaps = self.snaps.list(limit=200)
         ask, m = self._ask(), self._marker()
-        lost = self._lost(target, snaps, m)
+        lost = self._lost(target, snaps, m, {running, current} - {None})
         mine = snapshots.warned() | set((ask or {}).get("asked_in") or []) | ({current} if current else set())
         ran = [s for s in snaps
                if s.number > target.number and _snapshot_turn(s.description) is not None and s.number not in mine
                and (m is None or s.number < int(m["snapshot"]))]
         lost["ran"] = [_snapshot_prompt(s.description) for s in ran]
         lost["ran_ids"] = [s.number for s in ran]
-        if _goes_too(lost) and not self._told(ask, target, lost, current):
-            return self._warn(ask, target, lost,
-                              f"Going back to before “{what}” also takes back {_goes_too(lost)}. {again}", current)
+        goes = _goes_too(lost)
+        if (goes or lost["unended"]) and not self._told(ask, target, lost, current):
+            said = _unended(what, goes) if lost["unended"] else f"Going back to before “{what}” also takes back {goes}."
+            return self._warn(ask, target, lost, f"{said} {again}", current)
         if ask_only:
             return True, ""
         done = recovery.put_back_already(m, target.number)
@@ -2642,6 +2706,20 @@ class Launcher:
     def _restart(self, _a: Action) -> tuple[bool, str]:
         self._run(["systemctl", "reboot"], capture_output=True, check=True, timeout=10)
         return True, "Restarting."
+
+    def restart_bombadil(self) -> tuple[bool, str]:
+        """The services that run Bombadil's own code start again, after an update that changed only what they read.
+        Not the computer: coding sessions, remote control and what is open keep running. Blocking."""
+        system = ("bombadil-connect", "bombadil-brain-watch")
+        user = ("bombadil-brain", "bombadil-browserd", "bombadil-mail", "bombadil-idle", "bombadil-probe",
+                "bombadil-shell", "bombadil-agentd")     # (agentd last: it is what runs this)
+        try:
+            for argv in (["sudo", "-n", "systemctl", "--no-block", "try-restart", *(f"{u}.service" for u in system)],
+                         ["systemctl", "--user", "--no-block", "try-restart", *(f"{u}.service" for u in user)]):
+                self._run(argv, capture_output=True, check=True, timeout=20)
+        except (OSError, subprocess.SubprocessError) as e:
+            return False, f"Could not restart Bombadil: {_reason(e)}."
+        return True, "Restarting Bombadil."
 
     def _shutdown(self, _a: Action) -> tuple[bool, str]:
         self._run(["systemctl", "poweroff"], capture_output=True, check=True, timeout=10)

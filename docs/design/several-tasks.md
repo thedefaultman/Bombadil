@@ -88,8 +88,8 @@ ahead, the AI rests), because pressing it gives up what "then" protects. Only yo
 The words are a short list in English (`THEN` and `MORE` in `agentd.py`). When an ask gets past them and
 a task that runs beside others finds that it can only be done after one of them, or is about it, it calls
 the `later` tool and stops, and the ask runs again once the others are done. It can do that once, and only
-before it has changed anything. `bombadil ask` goes on waiting through it, and ends with an error when its
-ask is dropped.
+before it has changed anything, so `undo` does not count it among the tasks that ran together and does not
+name it. `bombadil ask` goes on waiting through it, and ends with an error when its ask is dropped.
 
 ### Restore points and undo
 
@@ -105,9 +105,9 @@ tasks learned, promised and left running is taken back with them.
 
 | You say | While | What happens |
 |---|---|---|
-| "undo" | tasks of the stretch still run, and more than one has been in it | The line says once that they are still working and that undo takes back everything they did together. "undo" again stops them and takes it back |
+| "undo" | tasks of the stretch still run, and more than one has done anything in it | The line says once that they are still working and that undo takes back everything they did together. "undo" again stops them and takes it back; said more than ten minutes later, the line is given again first |
 | "undo" | one task runs, alone since it began | It is stopped and taken back, as before |
-| "undo" | nothing runs | The last stretch is taken back, and the line says that the others went back too |
+| "undo" | nothing runs | When more than one task ran, the line first says what the others did (`what “…” did at the same time`) and asks again, unless it has just asked while they ran. Then the last stretch is taken back, and the line says that the others went back too |
 | "redo" | tasks run | It is refused and says so ("Redo waits until the running tasks end"). Say it again when they have |
 | "undo that" to the AI in a task that shares its restore point | it runs | The task does not do it, and says that only your own "undo" can |
 

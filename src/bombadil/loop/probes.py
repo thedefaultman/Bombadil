@@ -45,6 +45,7 @@ MIN_WIDTH = 1024          # logical pixels; narrower is QEMU's 640x480 or a mist
 BAR_FRESH = 75.0          # seconds the bar's alive may be old: it comes every 30 s, so two were missed
 BAR_STALE = BAR_FRESH     # past this the bar's rectangles say nothing about where the bar is now
 AGENTD_SETTLE = 30.0      # seconds after agentd starts that the bar has to say hello again
+BAR_SETTLE = 30.0         # seconds after a sleep, a screen change or a start that the bar may still be coming up
 RESTARTS = 3              # this many bar restarts ...
 RESTART_WINDOW = 600.0    # ... within this many seconds is "keeps restarting"
 COREDUMP_DAYS = 7         # older dumps are history, not news
@@ -86,6 +87,7 @@ class Observation:
     details_at: float | None = None    # when the drawer last opened (Hyprland's activespecial), when seen
     agentd_started: float | None = None  # agentd.json's start: a bar that has not come back yet is no fault
     woke_at: float | None = None       # when the runner last saw the clock jump (a sleep, a clock put right)
+    screens_at: float | None = None    # when a screen last came or went (Hyprland's monitor events), when seen
 
     def missing(self, needs: Iterable[str]) -> list[str]:
         return [n for n in needs if getattr(self, n, None) is None]
@@ -736,8 +738,28 @@ def _bar_layer(obs):
                     seen.add(entry["namespace"][:60])
     if "bombadil-bar" in seen:
         return green()
+    if why := _bar_coming_up(obs):
+        return unchecked(why)
     return red("the bombadil-bar layer is on a screen", "the bar layer (bombadil-bar) is on no screen",
                layers=sorted(seen)[:12])
+
+
+def _bar_coming_up(obs) -> str:
+    """Why a bar that is on no screen just now may only be on its way there: it takes a moment after a sleep, after
+    a screen comes or goes, and as it or agentd starts. "" when nothing of the kind has just happened."""
+    now = _now(obs)
+    if now is None:
+        return ""
+    bar = obs.bar if isinstance(obs.bar, dict) else {}
+    for at, why in ((obs.woke_at, "the machine has only just woken"),
+                    (obs.screens_at, "a screen has only just come or gone"),
+                    (obs.agentd_started, "agentd has only just started"),
+                    (bar.get("connected_at"), "the bar has only just started"),
+                    (bar.get("gone_at"), "the bar went only a moment ago")):
+        at = _num(at)
+        if at is not None and 0 <= now - at < BAR_SETTLE:
+            return why
+    return ""
 
 
 # -- the bar and agentd, from what they say about themselves --

@@ -14,5 +14,10 @@ bombadil-boot-snapshot.service
 bombadil-boot-ok.service
 # Looks for updates and fetches them; installs nothing (docs/architecture/updates.md).
 bombadil-updates-check.timer
+# Looking after the hardware: upower turns a laptop off when its battery is nearly empty (and only while it runs),
+# smartd watches the disks' own health reports, and btrfs reads the whole disk once a month to find damage.
+upower.service
+smartd.service
+btrfs-scrub@-.timer
 # kernel-modules-hook's: clears the modules it keeps for the running kernel after an update, at the next start.
 linux-modules-cleanup.service
