@@ -6,6 +6,7 @@ is stopped, paused or held before it begins, what a turn that nobody typed may d
 import asyncio
 import json
 import os
+import time
 from pathlib import Path
 
 import pytest
@@ -32,7 +33,7 @@ from test_routines import (  # noqa: F401 - fixtures
 )
 from test_signin import FakePanel
 
-from bombadil import agentd, autopilot, paths, procs, providers, rest, routines, standing
+from bombadil import agentd, autopilot, paths, procs, providers, rest, routines, snapshots, standing
 from bombadil.jobs import Jobs
 from bombadil.snapshots import Snapshot, _when
 from bombadil.standing import StandingError
@@ -453,6 +454,7 @@ class Dated(RecordingSnaps):
     def take(self, description, at):
         s = Snapshot(len(self.made) + 1, description, at)
         self.made.append(s)
+        snapshots.note_end(s.number, time.time())       # its turn is over, as agentd notes it
         return s
 
 

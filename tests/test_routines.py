@@ -27,6 +27,7 @@ from bombadil import (
     recovery_card,
     rest,
     routines,
+    snapshots,
     standing,
 )
 from bombadil.standing import Standing, StandingError
@@ -76,6 +77,12 @@ def person(home, monkeypatch):
 
 def nightly(kept, title="Clear old installers", run="echo cleared", **kw):
     return kept.add_routine(title, NIGHTLY, run=run, words="every night, clear old installers", **kw)
+
+
+def past(snaps, description):
+    """The restore point of a turn that is over, with its end noted as agentd notes it (Undo asks first about one
+    that has none)."""
+    snapshots.note_end(snaps.create(description).number, time.time())
 
 
 # -- the units --
@@ -465,7 +472,7 @@ async def test_undoing_a_turn_takes_back_what_it_kept(person, monkeypatch):
     kept, snaps = registry(), RecordingSnaps()
     d, _ = make(kept)
     d.snaps = d.launcher.snaps = snaps
-    snaps.create("turn:7: install docker")
+    past(snaps, "turn:7: install docker")
     nightly(kept, turn=7)
     kept.add("promise", "Tea", "Tea.", at="17:00", turn=6)
     server, r, w = await _start(d)
@@ -481,8 +488,8 @@ async def test_undo_in_the_away_card_takes_back_that_run_or_nothing(person):
     snaps = RecordingSnaps()
     d, _ = make(registry())
     d.snaps = d.launcher.snaps = snaps
-    snaps.create("turn:7: Clear old installers")
-    snaps.create("turn:8: install docker")
+    past(snaps, "turn:7: Clear old installers")
+    past(snaps, "turn:8: install docker")
     server, r, w = await _start(d)
     await _say(w, {"type": "away", "op": "undo", "key": "turn:7"})
     ok, text = await said(r)
