@@ -171,6 +171,32 @@ def test_a_fix_of_bombadils_own_put_in_since_is_named_before_it_is_lost(machine,
     assert ok and points.rolled == [1] and "goes back too." in text
 
 
+def test_a_fix_taken_out_since_is_named_because_going_back_puts_it_in_again(machine, home, monkeypatch):
+    points, lx = machine
+    monkeypatch.setenv("BOMBADIL_ROOT", str(home / "root"))
+    point = turn(points, 1, "install htop")
+
+    def fix(name, title, status, made, ended):
+        def said(t):
+            return datetime.fromtimestamp(t).astimezone().strftime("%Y-%m-%dT%H:%M:%S%z")
+        folder = home / "root/var/lib/bombadil/fixes" / name
+        folder.mkdir(parents=True)
+        (folder / "meta.json").write_text(json.dumps(
+            {"id": name, "title": title, "status": status, "made": said(made), "ended": said(ended)}))
+
+    fix("out", "Mail signs in again", "reverted", point.at - 900, time.time() + 30)
+    fix("aside", "The clock keeps time", "aside", point.at - 900, time.time() + 40)
+    fix("before", "Gone already", "reverted", point.at - 900, point.at - 600)     # out before the point
+    fix("after", "Came and went", "reverted", point.at + 30, time.time() + 40)    # not in at the point
+    ok, text = undo(lx)
+    assert not ok and points.rolled == []
+    assert ("also takes back the removal of Bombadil's own fixes “Mail signs in again” and “The clock keeps time”. "
+            "Say undo again") in text
+    assert "Gone already" not in text and "Came and went" not in text
+    ok, text = undo(lx)
+    assert ok and points.rolled == [point.number] and "goes back too." in text
+
+
 def test_going_back_to_a_point_no_turn_made_names_a_fix_put_in_since(machine, home, monkeypatch):
     points, lx = machine
     monkeypatch.setenv("BOMBADIL_ROOT", str(home / "root"))

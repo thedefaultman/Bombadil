@@ -104,7 +104,7 @@ Undo swaps the whole root for a restore point, so it takes back everything that 
 | Packages installed, updated or removed since the turn was over | `/var/log/pacman.log` (`changes.packages`) |
 | Settings written since then | the modification times under `/etc`, by first name, without what the system rewrites by itself such as `resolv.conf` and `cups/subscriptions.conf` (`changes.settings`, `changes.NOISE`) |
 | What was put in `/usr/local` and `/opt` since then | the modification and change times of what is there (`changes.folders`). A file moved or unpacked there keeps the time it was last written, so the change time is looked at too; what pacman installed there is then named as a folder as well as a package |
-| Fixes of Bombadil's own put in since then, and still in ([self-fix](self-fix.md)) | the records in `/var/lib/bombadil/fixes` (`changes.fixes`) |
+| Fixes of Bombadil's own put in since then, and still in, and those taken out or set aside since, which going back puts in again ([self-fix](self-fix.md)) | the records in `/var/lib/bombadil/fixes` (`changes.fixes`, `changes.unfixed`) |
 | Flatpak apps installed or updated since then | the `active` link of each app under `/var/lib/flatpak/app` (`changes.flatpaks`) |
 | Packages changed while it ran that none of its tasks asked pacman for: a terminal, a remote session, another program | `/var/log/bombadil-transactions.log` against the scopes noted on the point (`changes.outside`) |
 | A remote session that was working while it ran | `agentd` notes it on the point when a task joins it and when the last one ends (`snapshots.note_remote_busy`) |

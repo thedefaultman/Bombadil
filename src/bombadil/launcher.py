@@ -946,7 +946,7 @@ def entries(app_list: list | None = None, dev_names=None) -> list[dict]:
 ASK_STAYS = 600
 # What "undo" can take with it, as `_lost` names it: a warning is said again when any of them has grown.
 LOST_KINDS = ("ran_ids", "beside", "remote", "busy", "packages", "settings", "folders", "flatpaks", "fixes",
-              "unended")
+              "unfixed", "unended")
 
 
 def _remote_point(desc: str) -> bool:
@@ -965,6 +965,11 @@ def _listed(names: list[str], most: int = 3) -> str:
     if len(names) > most:
         return f"{', '.join(names[:most])} and {len(names) - most} more"
     return " and ".join([", ".join(names[:-1]), names[-1]] if len(names) > 1 else names)
+
+
+def _own_fixes(titles: list[str]) -> str:
+    named = [f"“{t if len(t) <= 60 else t[:59] + '…'}”" for t in titles]
+    return f"Bombadil's own fix{'es' if len(named) > 1 else ''} {_listed(named, 2)}"
 
 
 def _goes_too(lost: dict) -> str:
@@ -994,8 +999,9 @@ def _goes_too(lost: dict) -> str:
         many = len(lost["flatpaks"]) > 1
         parts.append(f"the Flatpak app{'s' if many else ''} {_listed(lost['flatpaks'])}")
     if lost["fixes"]:
-        titles = [f"“{t if len(t) <= 60 else t[:59] + '…'}”" for t in lost["fixes"]]
-        parts.append(f"Bombadil's own fix{'es' if len(titles) > 1 else ''} {_listed(titles, 2)}")
+        parts.append(_own_fixes(lost["fixes"]))
+    if lost["unfixed"]:        # (going back puts them in again)
+        parts.append(f"the removal of {_own_fixes(lost['unfixed'])}")
     return _listed(parts, len(parts)) if parts else ""
 
 
@@ -1042,9 +1048,9 @@ def _and_the_rest(target, goes: str = "went") -> str:
 
 def _one_thing(lost: dict) -> bool:
     """Is what _goes_too names one thing, for "goes" rather than "go"?"""
-    kinds = [k for k in ("ran", "beside", "remote", "busy", "packages", "settings", "folders", "flatpaks", "fixes")
-             if lost[k]]
-    return len(kinds) == 1 and (kinds[0] in ("ran", "beside", "remote", "busy", "folders")
+    kinds = [k for k in ("ran", "beside", "remote", "busy", "packages", "settings", "folders", "flatpaks", "fixes",
+                         "unfixed") if lost[k]]
+    return len(kinds) == 1 and (kinds[0] in ("ran", "beside", "remote", "busy", "folders", "unfixed")
                                 or kinds[0] in ("packages", "flatpaks", "fixes") and len(lost[kinds[0]]) == 1)
 
 
@@ -1799,6 +1805,7 @@ class Launcher:
                 "folders": changes.folders(at, taken) if at else [],
                 "flatpaks": changes.flatpaks(at, taken) if at else [],
                 "fixes": changes.fixes(at, taken) if at else [],
+                "unfixed": changes.unfixed(target.at, at, taken) if at and target.at else [],
                 "unended": [number] if unended else []}
 
     @staticmethod

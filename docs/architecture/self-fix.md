@@ -175,9 +175,10 @@ turn's scope as its own.
   one that has left an agent's scope is taken for the person.
 - The fix's own Undo and the take-back after a failed restart put the saved files back and use no restore point. The
   pill's Undo, the word `undo` and `rollback` are another thing: they take the system back to a restore point, and a
-  fix put in after that turn was over goes with it. They name it and ask first (`changes.py`, `fixes`). They do not say
-  that a fix taken out since comes back, and a fix put in while an undo waits for its restart is taken out by that
-  restart with nothing said.
+  fix put in after that turn was over goes with it, while one taken out since is put in again. They name both and ask
+  first (`changes.py`, `fixes` and `unfixed`). A fix that a terminal or a coding session puts in while a task of the
+  pill's runs is not named by that task's undo, and a fix put in while an undo waits for its restart is taken out by
+  that restart with nothing said.
 - Only the mail service calls `faults.report`: when Thunderbird cannot be set up and when an account stops working
   (`src/bombadil/mail/service.py`, `_report_fault` and `_stuck`). Other parts do not yet.
 - A new file cannot be put in here: it arrives with an update (`bin/bombadil-fixes`, `install`).

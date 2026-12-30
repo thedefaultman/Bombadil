@@ -189,16 +189,33 @@ def settings(since: float, taken: tuple[float, float] | None = None) -> list[str
 def fixes(since: float, taken: tuple[float, float] | None = None) -> list[str]:
     """The fixes of Bombadil's own (fixes.py) put in after `since`, not within `taken`, and still in, by their titles,
     oldest first. Their files and records are on the system's disk, so a restore point takes them out with the rest."""
+    # "made" is when it was first put in; "put" moves each time an update has it put back.
+    return _fixes("made", lambda record, made: record["status"] == "kept" and made > since + 1
+                  and not _inside(made, taken))
+
+
+def unfixed(point: float, since: float, taken: tuple[float, float] | None = None) -> list[str]:
+    """The fixes that were in at `point` and have been taken out or set aside after `since`, not within `taken`, by
+    their titles: going back to a restore point taken at `point` puts them in again."""
+    def gone(record: dict, ended: float) -> bool:
+        return (record["status"] in ("reverted", "aside") and ended > since + 1 and not _inside(ended, taken)
+                and _time(record["made"]) <= point + 1)
+    return _fixes("ended", gone)
+
+
+def _time(said: str) -> float:
+    return datetime.strptime(said, "%Y-%m-%dT%H:%M:%S%z").timestamp()
+
+
+def _fixes(key: str, wanted) -> list[str]:
+    """The titles of the fixes' records that `wanted` takes, given the time each has under `key`, in that order."""
     records = Path(os.environ.get("BOMBADIL_ROOT") or "/") / "var/lib/bombadil/fixes"
     found: list[tuple[float, str]] = []
     for path in records.glob("*/meta.json"):
         try:
             record = json.loads(path.read_text(encoding="utf-8"))
-            if record["status"] != "kept":
-                continue        # taken out again, or in Bombadil since an update
-            # "made" is when it was first put in; "put" moves each time an update has it put back.
-            at = datetime.strptime(record["made"], "%Y-%m-%dT%H:%M:%S%z").timestamp()
-            if at > since + 1 and not _inside(at, taken):
+            at = _time(record[key])
+            if wanted(record, at):
                 found.append((at, str(record.get("title") or record["id"])))
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             continue
