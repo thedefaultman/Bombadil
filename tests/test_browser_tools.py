@@ -1357,6 +1357,36 @@ async def test_done_before_the_wait_began_still_gives_the_browser_back(browserd,
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("gone, said", [
+    (lambda browserd: browserd.takes("closed"), "The page your hands were on is closed"),
+    (lambda browserd: browserd.restart(), tools.LOST_PAGE),
+])
+async def test_a_sign_in_page_that_went_before_the_wait_began_is_not_waited_for(browserd, told, quick_wait, gone, said):
+    await told("look")
+    await told("over", why="signin")
+    gone(browserd)
+    await until(lambda: told.row() == "")
+    ok, text = await told("wait")
+    assert ok is False and text.startswith(said) and "browser_wait" not in text
+    ok, text = await told("wait")
+    assert ok is False and "Call browser_wait" not in text
+
+
+@pytest.mark.asyncio
+async def test_an_earlier_done_does_not_answer_a_later_wait(browserd, told, quick_wait):
+    await told("look")
+    await told("over", why="signin")
+    assert told.broker.done()
+    assert await told("wait") == (True, tools.BACK)
+    await told("look")
+    await told("over", why="code")
+    browserd.takes("closed")
+    await until(lambda: told.row() == "")
+    ok, text = await told("wait")
+    assert ok is False and text != tools.BACK and "closed" in text
+
+
+@pytest.mark.asyncio
 async def test_a_browser_service_that_started_again_during_a_wait_is_not_a_closed_page(browserd, told, quick_wait):
     await told("look")
     await told("over", why="signin")

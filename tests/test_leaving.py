@@ -1651,7 +1651,7 @@ def test_a_setup_never_lets_a_press_that_reaches_somebody_or_costs_money_through
 @pytest.mark.parametrize("page, name, service", [
     (SLACK_APPS, "Delete App", "slack"), (SLACK_APPS, "Regenerate", "slack"), (SLACK_APPS, "Yes, Regenerate", "slack"),
     (SLACK_NEW_APPS, "Revoke All OAuth Tokens", "slack"), (SLACK_NEW_APPS, "Uninstall App", "slack"),
-    (SLACK_APPS, "Confirm", "slack"),
+    (SLACK_APPS, "Confirm", "slack"), (SLACK_APPS, "Save Changes", "slack"), (SLACK_NEW_APPS, "Save URLs", "slack"),
     (at("outlook.office.com", PUBLISH_PAGE), "Reset links", "outlook-calendar"),
     (at("outlook.live.com", "/calendar/0" + PUBLISH_PAGE[9:]), "Unpublish", "outlook-calendar"),
     (at("calendar.google.com", "/calendar/u/0/r/settings/calendar/x"), "Reset", "google-calendar"),

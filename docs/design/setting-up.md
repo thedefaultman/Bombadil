@@ -30,11 +30,13 @@ reaches other people, and it does not change who holds the keys.
 4. **The way there has to be Bombadil's own.** A service's settings page counts when `connect_start` opened
    it and every press since was on that setup's own pages. A consent page counts in the same way, or when its
    answer goes back to a program on this computer. A link in a message opens none of this, so it cannot have
-   an app of somebody else's made or let in.
+   an app of somebody else's made or let in. Nor is anything typed over what Bombadil filled in there, such
+   as the app's manifest.
 5. **Keys go from the page to the store.** `connect_key` moves a token or a private link from the page into
    the connection service. The model never sees it, and no picture of the screen is taken while one shows.
 6. **Sending, paying and deleting stay yours.** Nothing here presses Send, Post, Pay, Delete, Revoke,
-   Regenerate, Reset or Unpublish, and asking an administrator to approve an app is yours.
+   Regenerate, Reset or Unpublish, or saves changes to an app's settings, and asking an administrator to
+   approve an app is yours.
 
 ## Build these first
 
@@ -64,7 +66,7 @@ typed it, and the card's Connect button does the same. The walk runs only when n
 
 **What happens when it is connected already?** Nothing is set up twice. For Slack, Bombadil says it is
 connected and only makes a second connection when you ask for another workspace. A connection that stopped
-working is given new keys, or its sign-in again.
+working is given new keys, or its sign-in again, also when another Slack workspace of yours works.
 
 **And a calendar that hides its private link?** As in the walk, `today` then leads to the calendar's own page.
 

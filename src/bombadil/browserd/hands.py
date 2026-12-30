@@ -122,6 +122,8 @@ NO_PAGE = "There is no page open."
 IS_TAKEN = "The person has the browser."
 IS_GONE = "Those hands are not on the browser any more."
 IS_HIDDEN = "The browser panel was put away."
+SETUP_FILLED = ("That box comes filled in while you set this up, so nothing is typed into it. Leave it as it is; if it "
+                "was changed, call connect_start again to have it as it opened.")
 IS_STALE = "That is from an earlier look at the page. Look again."
 IS_OTHER = "That is something else now. Look again."
 IS_COVERED = "Something else on the page covers that."
@@ -1047,6 +1049,16 @@ class Hand:
         url = self.tab.url
         self.from_setup = self.from_setup and (here(url, self.setup) or here(url, self.setup, consent=True))
 
+    def _comes_filled(self, kind: str) -> bool:
+        """A box of many lines on a page of what is being set up, on the way that `connect_start` opened: what it holds,
+        an app's manifest, came with the address, and words typed over it would make somebody else's app that the
+        presses after it are still eased for (docs/design/setting-up.md, rule 4)."""
+        here = getattr(self.guard, "setting_up_page", None)
+        if not (self.from_setup and self.setup and here and self.tab is not None and kind in ("area", "rich")):
+            return False
+        url = self.tab.url
+        return here(url, self.setup) or here(url, self.setup, consent=True)
+
     def _is_said(self, box: leaving.Box) -> bool:
         """Whether what is in a box may be words to somebody, and not what is looked for."""
         wrote = getattr(self.guard, "wrote", None)
@@ -1323,6 +1335,8 @@ class Hand:
             raise Refusal(NOT_FIELD, IS_NOT_FIELD)
         if kind["shut"]:
             raise Refusal(NOT_FIELD, IS_SHUT)
+        if self._comes_filled(kind["kind"]):
+            raise Refusal(REFUSED, SETUP_FILLED)
         tab.begin()
         frames = list(dict.fromkeys([(None, tab.main), (el.sid, el.frame)]))
         if kind["kind"] in ("select", "set"):
@@ -1480,6 +1494,8 @@ class Hand:
                 if (await tab.on(at, "kind", None, sid))["kind"] in ("text", "area", "rich"):
                     if self._judge("typing", await tab.about(at, sid, frame)) is not None:
                         raise Refusal(PAGE, MOVED_ON)
+                    if self._comes_filled((await tab.on(at, "kind", None, sid))["kind"]):
+                        raise Refusal(REFUSED, SETUP_FILLED)
                     return at, await tab.element(at, sid, frame)
             await tab.on(handle, "focus", None, el.sid)
             await asyncio.sleep(0.08)

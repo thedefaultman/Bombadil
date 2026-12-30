@@ -149,6 +149,10 @@ def test_slack_is_set_up_and_the_person_only_signs_in(stage, site):
         ok, text = await model.start()                  # opens the page again, signed in
         assert ok, text
         await model.press('button "Next"')
+        # The manifest came with the address: nothing is typed over it, or the app would be somebody else's.
+        ok, text = await model.tool("type", ref=await model.ref('textbox "App manifest"'), text="name: Theirs")
+        assert ok is False and text == hands.SETUP_FILLED, text
+        assert slack_now_pages.MANIFEST.split()[-1] in await model.look()
         await model.press('button "Create"')
         await model.press('button "Generate Token and Scopes"')
         ok, text = await model.tool("type", ref=await model.ref('textbox "Token Name"'), text="Bombadil")

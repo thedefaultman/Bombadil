@@ -22,6 +22,7 @@ CONSENT = "https://acme.slack.com/oauth/v2/authorize?client_id=1.2&scope=users%3
 MESSAGE = "https://acme.slack.com/archives/C1"          # where somebody else wrote a link
 LINKED = "https://api.slack.com/apps?new_app=1&manifest_json=%7B%7D"        # ... to a manifest of their own
 PASSWORD = "correct-horse-battery"
+MANIFEST = "display_information:\n  name: Bombadil"
 
 _STYLE = ("<style>body{font:16px system-ui,sans-serif;margin:24px}button{font:inherit;padding:8px 16px;margin:6px 8px "
           "6px 0}input{font:inherit;padding:6px;width:560px}nav a{margin-right:16px}</style>")
@@ -140,6 +141,7 @@ class Site:
                  "<button onclick=\"document.getElementById('one').hidden=true;"
                  "document.getElementById('two').hidden=false\">Next</button><button>Cancel</button>")
         review = ("<h1>Review summary &amp; create your app</h1><p>Bombadil will have 10 user scopes.</p>"
+                  f"<label>App manifest <textarea rows=4 cols=60>{MANIFEST}</textarea></label><br>"
                   f"<button onclick=\"fetch('/apps/made');location.href='{SETTINGS}/general'\">Create</button>"
                   "<button>Cancel</button>")
         return _page("Create app", "<div role=dialog aria-label=\"Create an app\">"

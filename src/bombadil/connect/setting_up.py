@@ -164,12 +164,15 @@ class Setups:
         rows = [r for r in await self._rows() if r.get("service") == "slack"]
         before = self._going.get("slack")
         mine = next((r for r in rows if before is not None and before.turn == turn and r.get("id") == before.cid), None)
+        if another and mine is not None and mine.get("state") == "ok":
+            mine = None             # (the one begun in this turn is done, and another is asked for)
         if mine is None and not another:
+            # One that stopped working comes first: another that works does not make it work.
+            mine = next((r for r in rows if r.get("state") in BROKEN and valid_connection_id(r.get("id"))), None)
             working = next((r for r in rows if r.get("state") == "ok"), None)
-            if working is not None:
+            if mine is None and working is not None:
                 name = one_line(working.get("name"), 60)
                 return True, ALREADY_SLACK.format(to=f" to “{name}”" if name else "")
-            mine = next((r for r in rows if r.get("state") in BROKEN and valid_connection_id(r.get("id"))), None)
         if mine is not None and mine.get("state") == "ok":
             return True, "Slack is already connected."
         if mine is None:
@@ -180,14 +183,20 @@ class Setups:
         else:
             cid, row = mine["id"], mine
         same = before if before is not None and before.cid == cid else None
-        redo = same.redo if same is not None else row.get("state") in BROKEN
-        # (What a broken connection holds is what does not work.)
-        held = [] if redo else slack_setup.held_tokens(row)
-        self._going["slack"] = _Going(turn, cid, app=same.app if same else "", redo=redo,
-                                      stored=set(same.stored) if same else set())
+        broken = row.get("state") in BROKEN
+        redo = broken or (same is not None and same.redo)
+        stored = set(same.stored) if same else set()
+        if broken and len(stored) >= 2:
+            stored = set()          # (Slack would not take the two: both are taken again)
+        # What a broken connection holds is what does not work: only what was taken since counts.
+        held = sorted(stored) if redo else slack_setup.held_tokens(row)
+        self._going["slack"] = _Going(turn, cid, app=same.app if same else "", redo=redo, stored=stored)
         steps = SLACK_STEPS
         if held:
             steps = SLACK_MADE + " ".join(SLACK_REST[n] for n in ("app_token", "user_token") if n not in held)
+        name = one_line(row.get("name"), 60)
+        if redo and name and name != title("slack"):
+            steps = f"These are new keys for the workspace “{name}”: pick that one. {steps}"
         url = manifest.apps_url() if held else manifest.creation_url()
         return await self._open(turn, "slack", url, steps, typed, alive, session)
 

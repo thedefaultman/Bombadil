@@ -148,8 +148,8 @@ WAIT_FOR_IT = ("Call browser_wait: it waits until they are done and gives you th
                "not have to say continue. If you do not wait, leave it alone and end with one short line saying what "
                "is left for them, like: ")
 RESTARTED = "The browser service started again. Look at the page again."
-LOST_PAGE = ("The browser service started again while you waited. Look at the page; if it still asks them to sign in, "
-             "hand it over again.")
+LOST_PAGE = ("The browser service started again while they had the browser. Look at the page; if it still asks them to "
+             "sign in, hand it over again.")
 # A browser they took while a setup is on may only be how they began to sign in.
 SIGNING_IN = ("If they are signing in there, call browser_wait: it gives you the browser back by itself when they are "
               "done. If they are not, leave it alone for the rest of this turn and end with one short line saying what "
@@ -1014,9 +1014,12 @@ class Broker:
         if not self._watched:
             raise Refused(UNWATCHED)
         hand, why, turn = self._hand, self._taken, self._turn
-        if hand is None and why in WAITED and self._said_done is not None and self._said_done.turn == turn:
-            self._taken = ""        # (they pressed Done before this call began to wait)
-            return BACK
+        if hand is None and why in WAITED:      # the hands went before this call began to wait
+            done, self._said_done = self._said_done, None
+            self._taken = ""
+            if done is not None and done.turn == turn:
+                return BACK         # (they pressed Done)
+            raise Refused(LOST_PAGE)        # nobody closed anything: a page that closed is told as "closed"
         if hand is None or hand.holder != "person" or hand.kept or why not in (*WAITED, "took"):
             raise Refused(self._theirs() if why else NOTHING_TO_WAIT)
         await self._say_waiting(hand)
@@ -1042,6 +1045,7 @@ class Broker:
                 if got["sure"] is not True:
                     raise Refused(self._theirs(waited=True))      # they took it for something else
             if got.get("closed") is True:
+                self._taken = "closed"
                 raise Refused(CLOSED_PAGE)
             mark = (got.get("url"), str(got.get("cursor")))
             if got.get("signin") is False and mark == clear and time.monotonic() - began >= WAIT_MIN_S:
@@ -1055,6 +1059,8 @@ class Broker:
             self._refresh()
         elif self._said_done is not hand:       # not the row's Done: the page went, or the browser did
             if hand.why == "closed" or self._turn != turn:
+                if self._turn == turn:
+                    self._taken = "closed"
                 raise Refused(CLOSED_PAGE)
             self._taken = ""        # nobody closed anything: the hands were lost with the service
             raise Refused(LOST_PAGE)
@@ -1253,6 +1259,7 @@ class Broker:
             raise Refused(LOOK_FIRST)
         hand = self._hand = Hand(secrets.token_hex(16))   # not the turn's number: agentd starts those again
         hand.turn = self._turn
+        self._said_done = None      # (a Done is about the hand it ended, not about one made after it)
         try:
             await self.ask("hands_begin", BEGIN_S, hand=hand.name, still=bool(self.still()))
         except BaseException as e:
@@ -1403,8 +1410,8 @@ class Broker:
         self._takes += hand.holder != "person"
         hand.holder, hand.why = "person", why
         self._no_limit(hand)
-        if not hand.kept and self._turn is not None and not self._taken:
-            self._taken = why
+        if not hand.kept and self._turn is not None and (not self._taken or why == "closed"):
+            self._taken = why       # (a page they closed is not waited for: there is nothing to sign in on)
 
     def _take(self, hand: Hand, why: str) -> None:
         self._took(hand, why)

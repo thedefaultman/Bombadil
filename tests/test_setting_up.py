@@ -289,6 +289,47 @@ async def test_a_slack_that_stopped_working_is_given_both_keys_again(state):
 
 
 @pytest.mark.asyncio
+async def test_a_workspace_that_stopped_working_is_repaired_while_another_works():
+    setups, hands, says, connect, _ = made()
+    stopped = {**slack_row(state="error"), "id": "slack:w2", "name": "Globex"}
+    connect.rows = [slack_row(state="ok"), stopped]
+    ok, text = await setups.start(1, "slack")
+    assert ok and "new keys for the workspace “Globex”" in text, text
+    assert says.placed == [] and hands.opened == [("slack", manifest.creation_url())]
+    assert setups._going["slack"].cid == "slack:w2"
+
+
+@pytest.mark.asyncio
+async def test_a_second_workspace_can_be_asked_for_in_the_turn_the_first_was_connected_in():
+    setups, hands, says, connect, _ = made()
+    connect.rows = [slack_row()]
+    await setups.start(1, "slack")
+    connect.rows = [slack_row(state="ok")]
+    assert await setups.start(1, "slack") == (True, "Slack is already connected.")
+    says.cids["slack"] = "slack:w2"
+    connect.rows = [slack_row(state="ok"), {"id": "slack:w2", "service": "slack", "state": "setup",
+                                            "steps": [{"id": "create"}]}]
+    ok, text = await setups.start(1, "slack", another=True)
+    assert ok and text.startswith("Set Slack up yourself") and setups._going["slack"].cid == "slack:w2"
+
+
+@pytest.mark.asyncio
+async def test_keys_that_slack_would_not_take_are_both_taken_again():
+    setups, hands, _says, connect, _ = made()
+    connect.rows = [slack_row()]
+    await setups.start(1, "slack")
+    connect.rows = [slack_row("app_token")]
+    assert (await setups.key(1, "app_token"))[0]
+    connect.rows = [slack_row(state="error")]
+    ok, text = await setups.key(1, "user_token")
+    assert ok and "would not take" in text, text
+    ok, text = await setups.start(1, "slack")
+    assert ok and text.startswith("Set Slack up yourself") and hands.opened[-1][1] == manifest.creation_url(), text
+    ok, text = await setups.key(1, "app_token")
+    assert ok and text == f"Stored. {setting_up.SLACK_REST['user_token']}"
+
+
+@pytest.mark.asyncio
 async def test_a_work_tool_whose_sign_in_failed_is_made_afresh():
     setups, hands, _says, connect, _ = made()
     states = [{"id": "mcp:linear", "state": "blocked", "note": "Linear was not allowed in time."},

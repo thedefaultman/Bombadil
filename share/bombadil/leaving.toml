@@ -425,11 +425,13 @@ buttons = ["Confirm", "Start group order"]
 
 # -- what an app or a calendar link depends on --
 
-# Other programs stop working when these go, and setting a connection up never needs one: the person's, set up or not.
+# Other programs stop working when these go, or an app starts doing something else when its settings are saved (its
+# manifest, where it sends what happens): setting a connection up never needs one, so it is the person's, set up or not.
 [[site]]
 hosts = ["api.slack.com", "app.slack.com"]
 paths = ["/apps", "/app-settings"]
-buttons = ["Delete", "Regenerate", "Yes, Regenerate", "Revoke", "Uninstall", "Yes, I'm sure"]
+buttons = ["Delete", "Regenerate", "Yes, Regenerate", "Revoke", "Uninstall", "Yes, I'm sure", "Save Changes",
+           "Save URLs"]
 
 [[site]]
 hosts = ["calendar.google.com"]
