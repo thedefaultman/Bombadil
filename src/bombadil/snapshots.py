@@ -44,6 +44,16 @@ def label_from_hook(text: str, where: str = "remote") -> str:
     return f"turn: {where}: {prompt[:60]}".rstrip(": ") if prompt else f"turn: {where}"
 
 
+def _keep(kept: dict, number: int, value) -> None:
+    """Note `value` for restore point `number`, and let the notes written longest ago make room past
+    STRETCHES_KEPT. Not the lowest numbers: a refresh starts snapper's numbers again while the home folder keeps
+    these files, and a new point's note would be the first to go."""
+    kept.pop(str(number), None)
+    kept[str(number)] = value
+    for old in list(kept)[:-STRETCHES_KEPT]:
+        kept.pop(old)
+
+
 def _stretches() -> dict[str, list[int]]:
     try:
         data = json.loads((paths.state_dir() / "stretches.json").read_text(encoding="utf-8"))
@@ -58,9 +68,7 @@ def note_stretch(number: int, turns: list[int]) -> None:
     """The turns that ran together on restore point `number` (docs/design/several-tasks.md). Its description names
     only the first; undoing it takes back what each of them learned and promised too."""
     kept = _stretches()
-    kept[str(number)] = sorted(set(turns))
-    for old in sorted(kept, key=int)[:-STRETCHES_KEPT]:
-        kept.pop(old)
+    _keep(kept, number, sorted(set(turns)))
     try:
         paths.replace_text(paths.state_dir() / "stretches.json", json.dumps(kept))
     except OSError:
@@ -102,9 +110,7 @@ def note_end(number: int, at: float) -> None:
     """When the turns on restore point `number` were over: what changes after that is not theirs, and going back to
     the point takes it too (changes.py)."""
     kept = _ends()
-    kept[str(number)] = at
-    for old in sorted(kept, key=int)[:-STRETCHES_KEPT]:
-        kept.pop(old)
+    _keep(kept, number, at)
     try:
         paths.replace_text(paths.state_dir() / "ends.json", json.dumps(kept))
     except OSError:
@@ -128,9 +134,9 @@ def _on() -> dict[str, dict]:
 
 def _note_on(number: int, change) -> None:
     kept = _on()
-    change(kept.setdefault(str(number), {}))
-    for old in sorted(kept, key=int)[:-STRETCHES_KEPT]:
-        kept.pop(old)
+    entry = kept.get(str(number), {})
+    change(entry)
+    _keep(kept, number, entry)
     try:
         paths.replace_text(paths.state_dir() / "on.json", json.dumps(kept))
     except OSError:
@@ -291,9 +297,7 @@ def note_warned(number: int) -> None:
     """The turn on restore point `number` asked for an undo, heard what else it would take and changed nothing:
     "undo" is never about it."""
     kept = _warned()
-    kept[str(number)] = time.time()
-    for old in sorted(kept, key=int)[:-STRETCHES_KEPT]:
-        kept.pop(old)
+    _keep(kept, number, time.time())
     try:
         paths.replace_text(paths.state_dir() / "warned.json", json.dumps(kept))
     except OSError:

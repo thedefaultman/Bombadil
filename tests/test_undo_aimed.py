@@ -308,6 +308,26 @@ def test_an_end_is_forgotten_with_its_stretch(home):
     assert snapshots.ended(4) is None
 
 
+def test_a_new_points_notes_outlast_older_ones_with_higher_numbers(home):
+    """A refresh starts snapper's numbers again while the home folder keeps the notes, so the oldest written make room,
+    never the lowest number."""
+    high = range(200, 200 + snapshots.STRETCHES_KEPT)
+    for number in high:
+        snapshots.note_stretch(number, [number, number + 1])
+        snapshots.note_end(number, 100.0)
+        snapshots.note_turn(number, number, "u.scope", "old")
+        snapshots.note_warned(number)
+    snapshots.note_stretch(2, [7, 8])
+    snapshots.note_end(2, 200.0)
+    snapshots.note_turn(2, 7, "n.scope", "new")
+    snapshots.note_warned(2)
+    assert snapshots.stretch_of(2) == [7, 8] and snapshots.ended(2) == 200.0
+    assert snapshots.units_on(2) == {"n.scope"} and 2 in snapshots.warned()
+    first = high[0]
+    assert snapshots.stretch_of(first) == [] and snapshots.ended(first) is None
+    assert snapshots.turns_on(first) == [] and first not in snapshots.warned()
+
+
 def test_changes_read_nothing_where_there_is_nothing_to_read(home):
     assert changes.packages(0) == [] and changes.settings(0) == []
     install(home, "a", at=time.time() - 100)
