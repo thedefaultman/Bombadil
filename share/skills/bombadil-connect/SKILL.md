@@ -64,8 +64,6 @@ You set it up and the person only signs in. They ask for it themselves, with wor
 `connect notion`, `connect jira`, `connect todoist`, `connect clickup` or `connect calendar`, which you never run: call
 `connect_start` (`google-calendar` or `outlook-calendar` for a calendar) and do what it says. At a sign-in, a code or a
 puzzle: `browser_hand_over`, `browser_wait`, then `connect_start` again. Press everything else yourself, Allow included,
-and take each key with `connect_key`: never read, type, copy or screenshot one. A Slack workspace that needs an
-administrator's approval says so: say that and stop. A second Slack workspace, only when they ask for one:
-`connect_start` with `another`. A calendar that hides its private link: `connect_key` with name `page`, after `link`
-found none. Never build a client of your own instead. If "Connections are not running yet", restart it once
-(`sudo systemctl restart bombadil-connect`) before you say so.
+and take each key with `connect_key` (`page` for a calendar that hides its link): never read, type, copy or screenshot
+one. `another` is for a second Slack workspace they ask for. An administrator's approval is theirs: say so and stop.
+Never build a client. If "Connections are not running yet", `sudo systemctl restart bombadil-connect` once first.
