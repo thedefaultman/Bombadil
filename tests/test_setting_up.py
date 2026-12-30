@@ -314,6 +314,24 @@ async def test_a_second_workspace_can_be_asked_for_in_the_turn_the_first_was_con
 
 
 @pytest.mark.asyncio
+async def test_a_second_workspace_is_not_given_the_first_ones_app():
+    setups, hands, says, connect, _ = made()
+    says.cids["slack"] = "slack:w2"
+    connect.rows = [slack_row(state="ok"), {"id": "slack:w2", "service": "slack", "state": "setup",
+                                            "name": "Slack", "steps": [{"id": "create"}]}]
+    ok, text = await setups.start(1, "slack", another=True)
+    assert ok and "“Acme” is connected with an app of its own" in text and "open that one instead" not in text, text
+    connect.rows = [slack_row(state="ok"), {"id": "slack:w2", "service": "slack", "state": "setup", "name": "Slack",
+                                            "steps": [{"id": "install"}, {"id": "user_token"}]}]
+    ok, text = await setups.start(1, "slack")
+    assert ok and hands.opened[-1][1] == manifest.apps_url() and "not the one of “Acme”" in text, text
+    hands.takes = {"stored": True, "url": f"https://app.slack.com/app-settings/T1/{APP}/oauth"}
+    connect.rows = [slack_row(state="ok"), {"id": "slack:w2", "service": "slack", "state": "ok", "name": "Acme"}]
+    ok, text = await setups.key(1, "user_token")
+    assert ok and text == setting_up.SLACK_SAME.format(name="Acme"), text
+
+
+@pytest.mark.asyncio
 async def test_keys_that_slack_would_not_take_are_both_taken_again():
     setups, hands, _says, connect, _ = made()
     connect.rows = [slack_row()]

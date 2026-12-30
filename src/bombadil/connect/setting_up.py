@@ -59,8 +59,7 @@ NOT_THEIR_TURN = ("The user did not ask for this turn, so nothing is set up in i
 NOT_STARTED = "Call connect_start for it first."
 SIGN_IN = ("Signing in is the only thing the user does: at a sign-in, a code or a puzzle call browser_hand_over, then "
            "browser_wait, then connect_start again, which opens this page again.")
-SLACK_STEPS = ("Set Slack up yourself in the panel. Pick the workspace if it asks, then Next and Create. If the list "
-               "already has an app called Bombadil, close the dialog and open that one instead of making a second. On "
+SLACK_STEPS = ("Set Slack up yourself in the panel. Pick the workspace if it asks, then Next and Create. {app} On "
                "the app's page, under App-Level Tokens press Generate Token and Scopes, name it Bombadil, Add Scope "
                "connections:write and press Generate, then call connect_key with name app_token and press Done. Then "
                "Install App in the menu, Install to Workspace and Allow, and call connect_key with name user_token on "
@@ -71,6 +70,15 @@ SLACK_REST = {"app_token": "Still to do: under App-Level Tokens press Generate T
               "user_token": "Still to do: Install App in the menu, Install to Workspace and Allow, then connect_key "
                             "with name user_token on that page."}
 SLACK_MADE = "The app is made already: open the one called Bombadil in the list. "
+# Each workspace has an app of its own, and the list of apps shows those of every workspace signed in to.
+SLACK_ONE = ("If the list already has an app called Bombadil, close the dialog and open that one instead of making a "
+             "second.")
+SLACK_OWN = ("{others} is connected with an app of its own, which is not this one: pick the workspace being set up, and "
+             "open a Bombadil app in the list only if the list shows it in that workspace.")
+SLACK_MADE_OWN = ("The app is made already: open the Bombadil that the list shows in the workspace being set up, not the "
+                  "one of {others}. ")
+SLACK_SAME = ("Stored, but these keys are for “{name}”, which another connection holds already. Tell the user that, and "
+              "do not say another workspace was connected.")
 TOOL_STEPS = ("Let Bombadil in on {name}'s page yourself: choose the workspace or site if it asks, then Allow, "
               "Authorize or Accept. Then check with connections.")
 GOOGLE_STEPS = ("Set it up yourself: under Settings for my calendars choose their main calendar (or the one they "
@@ -191,9 +199,14 @@ class Setups:
         # What a broken connection holds is what does not work: only what was taken since counts.
         held = sorted(stored) if redo else slack_setup.held_tokens(row)
         self._going["slack"] = _Going(turn, cid, app=same.app if same else "", redo=redo, stored=stored)
-        steps = SLACK_STEPS
+        names = (one_line(r.get("name"), 60) for r in rows
+                 if r.get("id") != cid and r.get("state") in ("ok", *BROKEN))
+        # (A connection that was never named after its workspace still says "Slack".)
+        others = " and ".join(f"“{n}”" for n in dict.fromkeys(names) if n and n != title("slack"))
+        steps = SLACK_STEPS.format(app=SLACK_OWN.format(others=others) if others else SLACK_ONE)
         if held:
-            steps = SLACK_MADE + " ".join(SLACK_REST[n] for n in ("app_token", "user_token") if n not in held)
+            made = SLACK_MADE_OWN.format(others=others) if others else SLACK_MADE
+            steps = made + " ".join(SLACK_REST[n] for n in ("app_token", "user_token") if n not in held)
         name = one_line(row.get("name"), 60)
         if redo and name and name != title("slack"):
             steps = f"These are new keys for the workspace “{name}”: pick that one. {steps}"
@@ -277,6 +290,10 @@ class Setups:
             state = row.get("state")
             if state == "ok":
                 name = one_line(row.get("name"), 60)
+                if name and name != title("slack") and any(
+                        r.get("id") != going.cid and r.get("service") == "slack" and r.get("state") == "ok"
+                        and one_line(r.get("name"), 60) == name for r in await self._rows()):
+                    return SLACK_SAME.format(name=name)
                 return f"Stored. Slack is connected to “{name}”." if name else "Stored. Slack is connected."
             if state == "blocked":
                 return f"Stored. {SAY_WALL}"
