@@ -56,11 +56,18 @@ from ..browserd import overlay
 from . import client as connect_client
 from . import manifest, protocol
 
-# The app's own pages: https://api.slack.com/apps/A0123456789/..., and its OAuth & Permissions page.
-APP_PAGE = r"/apps/A[A-Z0-9]+"
-TOKENS_PAGE = r"/apps/A[A-Z0-9]+/oauth"
+# The app's own pages, and its OAuth & Permissions page: https://api.slack.com/apps/A0123456789/..., and since Slack
+# moved them, https://app.slack.com/app-settings/T0123456789/A0123456789/... (a new app is sent there).
+_APPS = r"(?:/apps/|/app-settings/T[A-Z0-9]+/)"
+APP_PAGE = _APPS + r"A[A-Z0-9]+"
+TOKENS_PAGE = APP_PAGE + r"/oauth"
 TOKENS_WORDS = "User OAuth Token"
-_APP_ID = re.compile(r"/apps/(A[A-Z0-9]+)")
+APP_ID = re.compile(_APPS + r"(A[A-Z0-9]+)")
+
+
+def app_page(app: str) -> str:
+    """The pattern of the pages of one app, on either shape of address."""
+    return _APPS + re.escape(app) + r"(?:[/?#]|$)"
 
 APP_TOKEN = ("app_token", manifest.APP_TOKEN_PREFIX)
 USER_TOKEN = ("user_token", manifest.USER_TOKEN_PREFIX)
@@ -142,6 +149,18 @@ def token_pattern(prefix: str) -> str:
     return r"(?<![A-Za-z0-9-])" + re.escape(prefix) + r"(?:[A-Za-z0-9]+-)*[a-z0-9]{20,100}(?![a-z0-9])"
 
 
+def held_tokens(row: dict) -> list[str]:
+    """The tokens a Slack connection holds already, from the steps it says are still to do: all of them when it says
+    there are none, and none when it does not say (or says the app is still to be made)."""
+    steps = row.get("steps")
+    if not isinstance(steps, list):
+        return []
+    todo = {s.get("id") for s in steps if isinstance(s, dict)}
+    if "create" in todo:
+        return []
+    return [name for name, _prefix in (APP_TOKEN, USER_TOKEN) if name not in todo]
+
+
 def _has_wall_words(text: str) -> bool:
     text = text.lower()
     return "request to install" in text or (any(w in text for w in _WALL_ASKS) and any(w in text for w in _WALL_WHO))
@@ -172,7 +191,7 @@ class _Setup:
         if not (isinstance(self.cid, str) and protocol.valid_connection_id(self.cid) and self.cid.startswith("slack:")):
             raise _Stop(False, "That is not a Slack connection.")
         # The connection is there, and the connection service is running, before anything opens.
-        self.stored = self._held(self._connection())
+        self.stored = held_tokens(self._connection())
         if len(self.stored) < 2:
             self._resume() if self.stored else self._begin()
             self._tokens()
@@ -198,21 +217,9 @@ class _Setup:
         self._pin()
         self._say(SAY_APP if APP_TOKEN[0] not in self.stored else SAY_INSTALL_AGAIN)
 
-    @staticmethod
-    def _held(row: dict) -> list[str]:
-        """The tokens the connection holds already, from the steps it says are still to do: all of them when it says
-        there are none, and none when it does not say (or says the app is still to be made)."""
-        steps = row.get("steps")
-        if not isinstance(steps, list):
-            return []
-        todo = {s.get("id") for s in steps if isinstance(s, dict)}
-        if "create" in todo:
-            return []
-        return [name for name, _prefix in (APP_TOKEN, USER_TOKEN) if name not in todo]
-
     def _pin(self) -> None:
         """The app this run is for is the one whose page it arrived on."""
-        found = _APP_ID.search(self._url)
+        found = APP_ID.search(self._url)
         self.app = found.group(1) if found else None
 
     def _phase(self) -> None:
@@ -313,7 +320,7 @@ class _Setup:
         being stored is given a moment to be done."""
         # Only from a page of the app this run is for: a token on another app's page, one the person has gone to by hand,
         # is not taken (the two must come from one app). The browser service looks at the address as it reads the page.
-        where = {"url": rf"/apps/{re.escape(self.app)}(?:[/?#]|$)"} if self.app else {}
+        where = {"url": app_page(self.app)} if self.app else {}
         got = self._call("take", CALL_S, grace=STORE_GRACE_S, pattern=token_pattern(prefix),
                          into={"connection": self.cid, "name": name}, **where)
         if got.get("stored") is True:

@@ -1,7 +1,7 @@
-"""The eight browser tools: what os-mcp gives the agent, and what agentd does for each.
+"""The nine browser tools: what os-mcp gives the agent, and what agentd does for each.
 
 os-mcp side (`register`): browser_open, browser_look, browser_click, browser_type, browser_key,
-browser_scroll, browser_read and browser_hand_over, each one line to agentd ({"type": "browser-tool", "id",
+browser_scroll, browser_read, browser_hand_over and browser_wait, each one line to agentd ({"type": "browser-tool", "id",
 "turn", "op", ...}) for the turn BOMBADIL_TURN names, answered with a "browser-result". Two more ops are no
 tools. hide_panel says `put_away` before the panel goes, so that the machine's own putting away is not taken for
 the person's, and so that a panel with the person in it stays where it is. A tool that puts a window in front of
@@ -22,6 +22,13 @@ Why it is shaped this way:
   the turn is one refusal that says what to do instead, and so is the machine putting its panel away or
   opening a link there (`make_way`). The next turn the person asks for begins with a new hand. An ask they
   made before they had the browser is not one of those, though it runs after (agentd knows which it was).
+- One exception, so that signing in is all the person does: when the browser is theirs for a sign-in, a code
+  or a puzzle, `browser_wait` holds the turn until the page stops asking (the service's `gate`, twice the
+  same with the mouse still, or the row's Done), and then the machine has it again with a new hand. Nothing
+  else gives it back (docs/design/setting-up.md).
+- Setting a connection up (connect/setting_up.py) is the one time the hands press what the guard would hold:
+  the `[[setup]]` entries of leaving.toml, for the services the running turn was asked to set up
+  (`set_up`, `take_key`). The grant is the turn's and goes with it.
 - The hands work only in front of the person. A turn that runs when nobody is there (a routine's) is told so
   and gets none.
 - What had already gone out when they took it is said (`_went`): a click that was made and not answered would
@@ -74,9 +81,9 @@ from ..notices import one_line
 from . import LEFT_FOR_YOU
 from . import client as browserd_client
 
-OPS = ("open", "look", "click", "type", "key", "scroll", "read", "over", "put_away", "hiding")
+OPS = ("open", "look", "click", "type", "key", "scroll", "read", "over", "wait", "put_away", "hiding")
 TOOLS = ("browser_open", "browser_look", "browser_click", "browser_type", "browser_key", "browser_scroll",
-         "browser_read", "browser_hand_over")
+         "browser_read", "browser_hand_over", "browser_wait")
 KEYS = ("Enter", "Tab", "Shift+Tab", "Escape", "Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
         "PageUp", "PageDown", "Home", "End", "Backspace", "Delete")
 PLACES = ("down", "up", "top", "bottom")
@@ -93,6 +100,16 @@ OVER_S = 5.0
 END_S = 5.0
 HEAR_S = 2.0               # how it stands now, asked after an act that ended in somebody else's hands
 WHEEL_S = 1800.0           # how long a button waits after its turn: as long as the person may have it
+# The wait for the person's sign-in. os-mcp allows the whole of it, inside what the CLIs allow a tool (Codex 1200,
+# providers.py; Claude Code 30 minutes of silence).
+WAIT_S = 900.0             # how long browser_wait waits for them
+WAIT_TIMEOUT = WAIT_S + 60.0
+WAIT_POLL_S = 3.0          # between two looks at whether the page still asks them to sign in
+WAIT_MIN_S = 6.0           # never "done" sooner than this: a page takes a moment to say what it wants
+WAITED = ("signin", "code", "puzzle")    # what browser_wait waits out; "took" too, when the page is a sign-in
+GATE_S = 5.0
+TAKE_S = 15.0
+EXPOSED_S = 5.0
 CLOSE_S = 0.3              # what agentd's own end waits for the service to hear that the hand is gone
 PUT_AWAY_S = 3.0           # what hide_panel waits before it hides the panel anyway
 HID_S = 5.0                # a panel that goes this soon after the machine's own act is the machine's doing
@@ -117,10 +134,26 @@ NOT_KEPT = "[page not kept]"
 TYPED_NOT_KEPT = "[typed text not kept]"
 
 OVER = "That turn is over, so the browser stays as it is."
-BUSY = ("Something is being connected in the browser just now (Slack, a calendar), so the hands stay off it. Finish "
-        "anything else, then end with one short line saying what is left for the user, like: Say continue when it is "
-        "connected.")
+BUSY = ("Something is being connected in the browser just now (Slack, a calendar), so the hands stay off it. To do "
+        "that setup yourself, call connect_start for it. Otherwise finish anything else, then end with one short line "
+        "saying what is left for the user, like: Say continue when it is connected.")
+NOTHING_TO_WAIT = ("The user does not have the browser, so there is nothing to wait for. Look at the page: browser_wait "
+                   "is for after a sign-in, a code or a puzzle was handed to them.")
+CLOSED_PAGE = ("They closed the page before the sign-in was done. End with one short line saying what is left, like: "
+               "Say continue when I should open it again.")
+BACK = ("They are done there, and the browser is yours again. Look at the page before anything else; if it still asks "
+        "them to sign in, hand it over again. If it does not and you are setting something up, call connect_start again, "
+        "which opens its page.")
+WAIT_FOR_IT = ("Call browser_wait: it waits until they are done and gives you the browser back by itself, so they do "
+               "not have to say continue. If you do not wait, leave it alone and end with one short line saying what "
+               "is left for them, like: ")
 RESTARTED = "The browser service started again. Look at the page again."
+LOST_PAGE = ("The browser service started again while they had the browser. Look at the page; if it still asks them to "
+             "sign in, hand it over again.")
+# A browser they took while a setup is on may only be how they began to sign in.
+SIGNING_IN = ("If they are signing in there, call browser_wait: it gives you the browser back by itself when they are "
+              "done. If they are not, leave it alone for the rest of this turn and end with one short line saying what "
+              "is left for them, like: ")
 NO_SUCH = "The browser cannot do that. It can open, look, click, type, key, scroll, read and hand over."
 LOOK_FIRST = "Look at the page first: browser_look gives the refs, and browser_open opens a page."
 NOTHING_TO_HAND = ("There is no page of yours in the browser yet. Open it with browser_open or look at it "
@@ -281,12 +314,22 @@ def register(os_tools) -> None:
 
     @t("browser_hand_over",
        "Give the browser to the user: at a sign-in (signin), a code sent to them (code), a picture puzzle "
-       "(puzzle), a payment (pay), or because they want it (asked). From then on, and whenever a browser "
-       "tool says the user has the browser, leave it alone, finish anything else and end with one short line "
-       "saying what is left for them (at a sign-in: Sign in, then say continue).",
+       "(puzzle), a payment (pay), or because they want it (asked). After signin, code or puzzle call "
+       "browser_wait, which waits for them and gives you the browser back, so they never have to say "
+       "continue. Otherwise, and whenever a browser tool says the user has the browser, leave it alone, "
+       "finish anything else and end with one short line saying what is left for them (at a sign-in: Sign "
+       "in, then say continue).",
        {"why": {**text, "enum": list(WHYS)}}, ["why"])
     def browser_hand_over(a):
         return _ask("over", a, ("why",))
+
+    @t("browser_wait",
+       "Wait for the user to finish a sign-in, a code or a picture puzzle, then take the browser back. Use it "
+       "after handing over for one of those, or when they started typing on a sign-in page themselves. It "
+       "returns when the page stops asking (or they press Done), up to 15 minutes, and then you carry on: "
+       "signing in is the only thing they do.", {})
+    def browser_wait(a):
+        return _ask("wait", a, ())
 
 
 def _turn() -> int | None:
@@ -303,8 +346,8 @@ def _ask(op: str, a: dict, names: tuple[str, ...]) -> str:
                                    "not told which.")
     msg = {"type": "browser-tool", "id": uuid.uuid4().hex, "turn": turn, "op": op,
            **{k: a[k] for k in names if a.get(k) is not None}}
-    reply = mcp_server._ask_agentd(msg, "browser-result", BROWSER_TIMEOUT, "the page",
-                                   "look at the page to see what is there now.")
+    reply = mcp_server._ask_agentd(msg, "browser-result", WAIT_TIMEOUT if op == "wait" else BROWSER_TIMEOUT,
+                                   "the page", "look at the page to see what is there now.")
     if not reply.get("ok"):
         raise mcp_server.ToolError(str(reply.get("text") or "The browser did not do that."))
     return str(reply.get("text") or "Done.")
@@ -380,7 +423,7 @@ def kept_error(text) -> str:
     quotes. One that leaves something to the person is LEFT_FOR_YOU: nothing failed there, and what the model
     was told to do about it is nothing to a person who reads the steps."""
     text = str(text or "")
-    if LEAVE_IT.partition(":")[0] in text or THEIRS in text:
+    if LEAVE_IT.partition(":")[0] in text or WAIT_FOR_IT in text or THEIRS in text:
         return LEFT_FOR_YOU
     return NOT_KEPT if "“" in text else text
 
@@ -477,6 +520,7 @@ class Talk:
         self.session = session
         self.hosts: set[tuple[str, str]] = set()     # (host, port) of the addresses typed
         self.names: set[str] = set()                 # the words typed, and two and three of them run together
+        self.pressed: set[str] = set()               # ... and those of the buttons they pressed, which name a service
         self.links: OrderedDict[str, None] = OrderedDict()
 
     def typed(self, text) -> None:
@@ -495,6 +539,15 @@ class Talk:
         words = _WORD.findall(text)[:4_000]
         for n in (1, 2, 3):
             self.names.update("".join(words[i:i + n]) for i in range(len(words) - n + 1))
+
+    def asked(self, label) -> None:
+        """A button they pressed under an answer: its words name what it asks for, and type no address."""
+        words = _WORD.findall(str(label or "")[:2_000].lower())
+        for n in (1, 2, 3):
+            self.pressed.update("".join(words[i:i + n]) for i in range(len(words) - n + 1))
+
+    def named(self, *words: str) -> bool:
+        return any(w in self.names or w in self.pressed for w in words)
 
     def saw(self, urls) -> None:
         for url in urls if isinstance(urls, list | tuple) else ():
@@ -540,6 +593,7 @@ class Hand:
     watch: asyncio.Task | None = None
     noted: str = ""           # what a task that began beside others was already told of it
     turn: int | None = None   # the last turn whose hand it was
+    granted: tuple[str, ...] = ()    # the connections the service was told are being set up with it
 
 
 @dataclass
@@ -583,6 +637,7 @@ class Broker:
         self.acted = False                      # the running turn has pressed or written something on a page
         self._used = False                      # ... and has used the browser, so it is its own until it ends
         self._takes = 0                         # how often the person has taken it
+        self._said_done: Hand | None = None     # the hand that the row's Done ended (browser_wait reads it)
         # What each turn that runs was told at its start: (session, typed, persons, watched, left). `left` is
         # (hand, takes so far) of a browser the person had when a turn that began beside others was asked, which
         # that turn may take back while they have not taken it again.
@@ -591,6 +646,8 @@ class Broker:
         self._hid_until = 0.0                   # ... and until when the panel's going is still their doing
         self._hand: Hand | None = None
         self._talk = Talk()
+        self._setup: set[str] = set()           # the connections the running turn was asked to set up
+        self._labels: dict[int, str] = {}       # the button that a turn's ask was, for one the person pressed
         self._notes: list[tuple[int | None, str]] = []   # (whose hand, what the person's next turn is told)
         self._told: tuple[int, str] | None = None   # ... and the turn of the conversation told it, for its rerun
         self._acting = asyncio.Lock()       # one act at a time: the next looks again at who has the browser
@@ -613,12 +670,15 @@ class Broker:
         self._turn, self._persons, self._watched = turn, persons, watched
         self._taken = ""
         self._said_waits, self.acted, self._used = "", False, False
+        self._setup = set()
         if not claimed:     # (a window on its way is another task's, and its going is still not the person's)
             self._hiding.clear()
             self._hid_until = 0.0
         if session is None or session != self._talk.session:
             self._talk = Talk(session)
         self._talk.typed(typed)
+        self._talk.asked(self._labels.get(turn))
+        self._said_done = None
         if persons and self._hand is not None:
             self._finish(self._hand)
 
@@ -646,6 +706,7 @@ class Broker:
         leaves."""
         self._ledger.end(turn, session)
         self._asks.pop(turn, None)
+        self._labels.pop(turn, None)
         if turn != self._turn:
             return
         self._call_off()
@@ -668,6 +729,7 @@ class Broker:
         person's own is what it was."""
         self._ledger.forget(turn)
         self._asks.pop(turn, None)
+        self._labels.pop(turn, None)
         if turn != self._turn:
             return
         self._call_off()
@@ -703,6 +765,7 @@ class Broker:
         hand = self._hand
         if hand is None or not self.wheel["on"]:
             return False
+        self._said_done = hand
         self._finish(hand)
         return True
 
@@ -836,16 +899,21 @@ class Broker:
         if op == "hiding":      # only says that a window of ours is about to come: heard from any task, claims nothing
             self.hiding(str(args.get("id") or ""))     # agentd says `hid` when that connection closes
             return True, "Noted."
+        return await self._run(turn, op, None, args, typed, alive, session, outside)
+
+    async def _run(self, turn: int, op: str, work: Callable[[Call], Awaitable[str]] | None, args: dict, typed: str,
+                   alive: Callable[[], bool], session: str | None, outside: bool) -> tuple[bool, str]:
+        """One call of the running turn: `work` when it is agentd's own (a setup), else the tool `op`."""
         others = turn != self._turn and self._turn is not None and self._used      # another task's browser
         if others and (op not in LIGHT or (op == "put_away" and self._hand is not None)):
             return False, TASK_BUSY
         if turn != self._turn and (op not in LIGHT or not self._used):
             self._claim(turn, session, typed)   # (agentd says it at the turn's start; this is for others)
-        if op not in OPS:
+        if work is None and op not in OPS:
             return False, NO_SUCH
         if op not in LIGHT and not self.refuses:
             self._used = True       # (a turn that only gets a no keeps nobody else out)
-        call = asyncio.ensure_future(self._answer(op, Call(args, outside, time.monotonic() + CALL_S), alive))
+        call = asyncio.ensure_future(self._answer(op, Call(args, outside, time.monotonic() + CALL_S), alive, work))
         self._calls.add(call)
         call.add_done_callback(self._calls.discard)
         try:
@@ -855,10 +923,18 @@ class Broker:
             raise
         return (False, OVER) if call.cancelled() else call.result()
 
-    async def _answer(self, op: str, call: Call, alive: Callable[[], bool]) -> tuple[bool, str]:
+    async def _answer(self, op: str, call: Call, alive: Callable[[], bool],
+                      work: Callable[[Call], Awaitable[str]] | None = None) -> tuple[bool, str]:
         if op == "put_away":
             theirs = await self.make_way()
             return (False, theirs) if theirs else (True, "The browser is free to be put away.")
+        if op == "wait" and work is None:      # (not under the lock: it may wait for a quarter of an hour)
+            try:
+                return True, await self._wait(alive)
+            except Refused as e:
+                return False, str(e)
+            except (browserd_client.BrowserdUnavailable, browserd_client.BrowserdError) as e:
+                return False, str(e)
         async with self._acting:
             try:
                 if not alive():
@@ -868,13 +944,135 @@ class Broker:
                 self._may()
                 if self.busy():
                     raise Refused(BUSY)
-                return True, await getattr(self, f"_{op}")(call)
+                return True, await (work(call) if work is not None else getattr(self, f"_{op}")(call))
             except Refused as e:
                 return False, str(e)
             except browserd_client.BrowserdUnavailable as e:
                 return False, SLOW if e.asked else str(e)
             except browserd_client.BrowserdError as e:
                 return False, _also(one_line(e, 300), _went(getattr(e, "went", None)))
+
+    # -- setting a connection up (connect/setting_up.py), agentd's own and never a tool's --
+
+    def named(self, turn: int, *words: str) -> bool:
+        """Did the person name one of these in the running turn's conversation (typed, or on a button they pressed)?"""
+        asked = self._asks.get(turn)
+        if turn != self._turn and asked is not None:      # a turn beside others that has not claimed the browser
+            talk = Talk(asked[0])
+            talk.typed(asked[1])
+            talk.asked(self._labels.get(turn))
+            return talk.named(*words)
+        return self._talk.named(*words)
+
+    def asked(self, turn: int, label: str) -> None:
+        """The person pressed a button under an answer and this turn is it."""
+        self._labels[turn] = label
+        if turn == self._turn:
+            self._talk.asked(label)
+
+    async def set_up(self, turn: int, service: str, url: str, typed: str = "",
+                     alive: Callable[[], bool] = lambda: True, session: str | None = None) -> tuple[bool, str]:
+        """Open a service's page to set it up, as the machine's own address, and let the hands press what `[[setup]]`
+        names for it until the turn ends."""
+        async def work(call: Call) -> str:
+            self._setup.add(service)
+            self._talk.saw([url])
+            return self._told_page("open", await self._act(call, "hands_open", url=url, trusted=True))
+        return await self._run(turn, "open", work, {}, typed, alive, session, False)
+
+    async def take_key(self, turn: int, pattern: str, into: dict, url: str, typed: str = "",
+                       alive: Callable[[], bool] = lambda: True,
+                       session: str | None = None) -> tuple[bool, str, dict]:
+        """Take a key off the page the hands are on into the connection service: (ok, the sentence when not, what the
+        browser service answered). The key is never here."""
+        got: dict = {}
+
+        async def work(call: Call) -> str:
+            hand = self._hand
+            if hand is None or not hand.looked:
+                raise Refused(LOOK_FIRST)
+            answer = await self.ask("hands_take", TAKE_S, hand=hand.name, pattern=pattern, into=into, url=url)
+            got.update(answer if isinstance(answer, dict) else {})
+            return ""
+        ok, text = await self._run(turn, "read", work, {}, typed, alive, session, False)
+        return ok, text, got
+
+    async def exposed(self) -> bool:
+        """Is a page with a key in it on the screen, so that no picture of it is to be taken?"""
+        try:
+            got = await self.ask("exposed", EXPOSED_S)
+        except browserd_client.BrowserdUnavailable as e:
+            return bool(e.asked)      # a service that is not running shows nothing; one that went quiet may
+        except browserd_client.BrowserdError:
+            return True
+        return isinstance(got, dict) and got.get("exposed") is True
+
+    # -- waiting for the person's sign-in --
+
+    async def _wait(self, alive: Callable[[], bool]) -> str:
+        """Holds the call until the page stops asking the person to sign in, then gives the machine the browser."""
+        if not self._watched:
+            raise Refused(UNWATCHED)
+        hand, why, turn = self._hand, self._taken, self._turn
+        if hand is None and why in WAITED:      # the hands went before this call began to wait
+            done, self._said_done = self._said_done, None
+            self._taken = ""
+            if done is not None and done.turn == turn:
+                return BACK         # (they pressed Done)
+            raise Refused(LOST_PAGE)        # nobody closed anything: a page that closed is told as "closed"
+        if hand is None or hand.holder != "person" or hand.kept or why not in (*WAITED, "took"):
+            raise Refused(self._theirs() if why else NOTHING_TO_WAIT)
+        await self._say_waiting(hand)
+        began, clear, judged = time.monotonic(), None, why != "took"
+        while self._hand is hand:       # (the row's Done ends the hand, which is their word that they are done)
+            await asyncio.sleep(WAIT_POLL_S)
+            if not alive():
+                raise Refused(OVER)
+            if self._hand is not hand:
+                break
+            try:
+                got = await self.ask("gate", GATE_S, hand=hand.name)
+            except browserd_client.BrowserdError as e:
+                if e.code == "no_hand":
+                    self._lost(hand)
+                    break
+                got = {}                   # not known: never "done", and no reason to take over a browser
+            except browserd_client.BrowserdUnavailable:
+                got = {}
+            got = got if isinstance(got, dict) else {}
+            if not judged and "sure" in got:       # (not said while the page is changing)
+                judged = True
+                if got["sure"] is not True:
+                    raise Refused(self._theirs(waited=True))      # they took it for something else
+            if got.get("closed") is True:
+                self._taken = "closed"
+                raise Refused(CLOSED_PAGE)
+            mark = (got.get("url"), str(got.get("cursor")))
+            if got.get("signin") is False and mark == clear and time.monotonic() - began >= WAIT_MIN_S:
+                break
+            clear = mark if got.get("signin") is False else None
+            if time.monotonic() - began >= WAIT_S:
+                raise Refused(f"They have not finished yet. Leave the browser alone and end with one short line "
+                              f"saying what is left for them, like: {LEFT.get(why, GO_ON)}")
+        if self._hand is hand:
+            self._drop(hand)
+            self._refresh()
+        elif self._said_done is not hand:       # not the row's Done: the page went, or the browser did
+            if hand.why == "closed" or self._turn != turn:
+                if self._turn == turn:
+                    self._taken = "closed"
+                raise Refused(CLOSED_PAGE)
+            self._taken = ""        # nobody closed anything: the hands were lost with the service
+            raise Refused(LOST_PAGE)
+        self._taken = ""
+        return BACK
+
+    async def _say_waiting(self, hand: Hand) -> None:
+        line = f"Waiting for you to sign in{_at(hand.host)}"
+        try:
+            await self.say(line, "Waiting for you to sign in", "browser_wait")
+        except Exception as e:  # noqa: BLE001 - a line that could not be said never costs the wait
+            print(f"agentd: browser hands: {type(e).__name__}", file=sys.stderr)
 
     def _may(self) -> None:
         """Is the browser the machine's? Raises the sentence that says it is not."""
@@ -884,11 +1082,19 @@ class Broker:
         if self._taken:
             raise Refused(self._theirs())
 
-    def _theirs(self) -> str:
+    def _theirs(self, waited: bool = False) -> str:
+        """What a call is told while the person has the browser. `waited`: browser_wait looked, and it is no
+        sign-in."""
         why = self._taken if self._taken in FIRST else "took"
         hand = self._hand
         first = FIRST[why].format(at=_at(hand.host if hand is not None else ""))
-        return _also(first, _went(hand.went) if hand is not None else "", LEAVE_IT + LEFT.get(why, GO_ON))
+        if why in WAITED:
+            rest = WAIT_FOR_IT
+        elif why == "took" and self._setup and hand is not None and not waited:
+            rest = SIGNING_IN
+        else:
+            rest = LEAVE_IT
+        return _also(first, _went(hand.went) if hand is not None else "", rest + LEFT.get(why, GO_ON))
 
     async def _open(self, call: Call) -> str:
         address = _wanted_address(call.args.get("url"))
@@ -951,7 +1157,7 @@ class Broker:
             raise Refused(RESTARTED) from None
         self._learn(hand, state)
         self._take(hand, why)
-        return f"The user has the browser now{_at(hand.host)}. {LEAVE_IT}{LEFT[why]}"
+        return f"The user has the browser now{_at(hand.host)}. {WAIT_FOR_IT if why in WAITED else LEAVE_IT}{LEFT[why]}"
 
     async def make_way(self) -> str:
         """The machine is about to put its own panel away, or to open a link of its own in it. Its hand goes
@@ -993,6 +1199,10 @@ class Broker:
         for again in (False, True):
             hand = await self._out(call, fresh)
             try:
+                grant = tuple(sorted(self._setup))
+                if hand.granted != grant:
+                    await self.ask("hands_setup", BEGIN_S, hand=hand.name, setup=list(grant))
+                    hand.granted = grant
                 left = max(1.0, min(ACT_S, call.until - time.monotonic()))
                 got = await self.ask(op, left, hand=hand.name, **args)
                 break
@@ -1049,6 +1259,7 @@ class Broker:
             raise Refused(LOOK_FIRST)
         hand = self._hand = Hand(secrets.token_hex(16))   # not the turn's number: agentd starts those again
         hand.turn = self._turn
+        self._said_done = None      # (a Done is about the hand it ended, not about one made after it)
         try:
             await self.ask("hands_begin", BEGIN_S, hand=hand.name, still=bool(self.still()))
         except BaseException as e:
@@ -1199,8 +1410,8 @@ class Broker:
         self._takes += hand.holder != "person"
         hand.holder, hand.why = "person", why
         self._no_limit(hand)
-        if not hand.kept and self._turn is not None and not self._taken:
-            self._taken = why
+        if not hand.kept and self._turn is not None and (not self._taken or why == "closed"):
+            self._taken = why       # (a page they closed is not waited for: there is nothing to sign in on)
 
     def _take(self, hand: Hand, why: str) -> None:
         self._took(hand, why)

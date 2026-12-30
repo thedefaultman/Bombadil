@@ -1584,3 +1584,125 @@ def test_the_table_holds_for_what_the_hands_read_off_a_page_in_a_real_chromium(h
     finally:
         stage.close()
         chrome.stop()
+
+
+# -- while a connection is being set up (docs/design/setting-up.md) --
+
+SLACK_APPS = at("api.slack.com", "/apps/A0ACME1234/general")
+SLACK_NEW_APPS = at("app.slack.com", "/app-settings/T1ACME/A0ACME1234/general")
+SLACK_ALLOW = at("acme.slack.com", "/oauth/v2/authorize")
+PUBLISH_PAGE = "/calendar/options/calendar/SharedCalendars"
+
+
+def pressed(page, name, *services, consent=False, typed=True, own_way=True, **more):
+    """What the guard says of a button on that page, in a turn that is setting these services up. `own_way`:
+    connect_start opened the way there."""
+    given = {"setup": services, "own_way": own_way, "consent": consent, "typed": typed}
+    return TABLE.click(button(name, **(page | given | more)))
+
+
+@pytest.mark.parametrize("page, name, service", [
+    (SLACK_APPS, "Create App", "slack"), (SLACK_APPS, "Create New App", "slack"),
+    (SLACK_NEW_APPS, "Create", "slack"), (SLACK_NEW_APPS, "Done", "slack"),
+    (at("outlook.office.com", PUBLISH_PAGE), "Publish", "outlook-calendar"),
+    (at("outlook.live.com", "/calendar/0" + PUBLISH_PAGE[9:]), "Publish", "outlook-calendar"),
+])
+def test_a_button_of_a_setup_is_the_machines_only_while_that_connection_is_set_up(page, name, service):
+    assert pressed(page, name, service) is None
+    assert isinstance(pressed(page, name), Stop), "nothing is being set up"
+    assert isinstance(pressed(page, name, "linear"), Stop), "something else is being set up"
+    elsewhere = at("shop.example.com", "/apps/A0ACME1234")
+    assert isinstance(pressed(elsewhere, name, service), Stop), "the same words on another site"
+
+
+@pytest.mark.parametrize("page, name, service", [
+    (SLACK_ALLOW, "Allow", "slack"),
+    (at("slack.com", "/oauth/v2/authorize"), "Allow", "slack"),
+    (at("linear.app", "/oauth/authorize"), "Authorize", "linear"),
+    (at("api.notion.com", "/v1/oauth/authorize"), "Allow access", "notion"),
+    (at("auth.atlassian.com", "/authorize"), "Accept", "jira"),
+    (at("app.todoist.com", "/oauth/authorize"), "Agree", "todoist"),
+    (at("app.clickup.com", "/api"), "Authorize", "clickup"),
+])
+def test_letting_an_app_in_needs_the_machines_own_way_there(page, name, service):
+    assert pressed(page, name, service, consent=True) is None
+    assert isinstance(pressed(page, name, service), Stop), "a consent page a link or another program opened"
+    assert isinstance(pressed(page, name, consent=True), Stop), "nothing is being set up"
+
+
+@pytest.mark.parametrize("page, name, service", [
+    (SLACK_APPS, "Create", "slack"), (SLACK_APPS, "Create App", "slack"), (SLACK_NEW_APPS, "Create", "slack"),
+    (at("outlook.office.com", PUBLISH_PAGE), "Publish", "outlook-calendar"),
+])
+def test_a_settings_page_reached_by_a_link_is_not_the_machines(page, name, service):
+    # A link in a message can lead to the service's own page with a stranger's app filled in: only the way that
+    # connect_start opened counts there, whatever the address says about where an answer goes.
+    assert isinstance(pressed(page, name, service, own_way=False), Stop)
+    assert isinstance(pressed(page, name, service, own_way=False, consent=True), Stop)
+
+
+@pytest.mark.parametrize("name", ["Send", "Send message", "Invite", "Invite people", "Pay", "Buy", "Publish", "Post",
+                                  "Share", "Subscribe", "Submit"])
+def test_a_setup_never_lets_a_press_that_reaches_somebody_or_costs_money_through(name):
+    for page in (SLACK_APPS, SLACK_NEW_APPS, SLACK_ALLOW):
+        assert isinstance(pressed(page, name, "slack", consent=True), Stop), (page["path"], name)
+
+
+@pytest.mark.parametrize("page, name, service", [
+    (SLACK_APPS, "Delete App", "slack"), (SLACK_APPS, "Regenerate", "slack"), (SLACK_APPS, "Yes, Regenerate", "slack"),
+    (SLACK_NEW_APPS, "Revoke All OAuth Tokens", "slack"), (SLACK_NEW_APPS, "Uninstall App", "slack"),
+    (SLACK_APPS, "Confirm", "slack"), (SLACK_APPS, "Save Changes", "slack"), (SLACK_NEW_APPS, "Save URLs", "slack"),
+    (at("outlook.office.com", PUBLISH_PAGE), "Reset links", "outlook-calendar"),
+    (at("outlook.live.com", "/calendar/0" + PUBLISH_PAGE[9:]), "Unpublish", "outlook-calendar"),
+    (at("calendar.google.com", "/calendar/u/0/r/settings/calendar/x"), "Reset", "google-calendar"),
+])
+def test_what_others_depend_on_is_not_taken_away_by_a_setup(page, name, service):
+    assert isinstance(pressed(page, name, service, consent=True), Stop)
+
+
+def test_a_workspace_is_let_in_only_by_the_machines_own_way():
+    page = at("app.clickup.com", "/api")
+    assert isinstance(pressed(page, "Connect Workspace"), Stop), "a link, with nothing being set up"
+    assert pressed(page, "Connect Workspace", "clickup", consent=True) is None
+
+
+def test_a_setup_is_not_in_a_frame_of_another_site_nor_for_a_button_that_reads_otherwise():
+    assert isinstance(pressed(SLACK_ALLOW, "Allow", "slack", consent=True, host="evil.example"), Stop)
+    assert isinstance(pressed(SLACK_ALLOW, "Allow", "slack", consent=True, shown="Send"), Stop)
+    there = at("outlook.office.com", PUBLISH_PAGE)
+    assert isinstance(pressed(there, "Publish", "outlook-calendar", host="sharepoint.com"), Stop)
+
+
+@pytest.mark.parametrize("url, ours", [
+    ("https://linear.app/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A8765%2Fcb", True),
+    ("https://linear.app/oauth/authorize?redirect_uri=http://127.0.0.1:41234/callback&state=x", True),
+    ("https://linear.app/oauth/authorize?redirect_uri=http%3A%2F%2F%5B%3A%3A1%5D%3A80%2F", True),
+    ("https://linear.app/oauth/authorize?redirect_uri=https%3A%2F%2Fevil.example%2Fcb", False),
+    ("https://linear.app/oauth/authorize?redirect_uri=http%3A%2F%2F127.0.0.1.evil.example%2F", False),
+    ("https://linear.app/oauth/authorize?redirect_uri=https%3A%2F%2Flocalhost%2F", False),
+    ("https://linear.app/oauth/authorize?redirect_uri=myapp%3A%2F%2Fcallback", False),
+    ("https://linear.app/oauth/authorize", False), ("", False), (None, False), ("http://[", False),
+    ("https://linear.app/oauth/authorize?redirect_uri=http%3A%2F%2FLocalHost%3A9%2F", True),
+    # A server may read the last of two, and a browser reads a backslash as a slash.
+    ("https://linear.app/oauth/authorize?redirect_uri=http://127.0.0.1:1/&redirect_uri=https://evil.example/cb", False),
+    ("https://linear.app/oauth/authorize?redirect_uri=https://evil.example/cb&redirect_uri=http://127.0.0.1:1/", False),
+    ("https://linear.app/oauth/authorize?redirect_uri=http://127.0.0.1:1/&redirect_uri=", False),
+    ("https://linear.app/oauth/authorize?redirect_uri=http://evil.example%5C@localhost/cb", False),
+    ("https://linear.app/oauth/authorize?redirect_uri=http://evil.example\\@localhost/cb", False),
+    ("https://linear.app/oauth/authorize?redirect_uri=http://localhost%09.evil.example/", False),
+    ("https://linear.app/oauth/authorize?redirect_uri=%20http://localhost/", False),
+    ("https://linear.app/oauth/authorize?redirect_uri=http://evil.example@localhost/", False),
+])
+def test_a_consent_whose_answer_comes_back_here_is_known_by_its_address(url, ours):
+    assert leaving.loopback_redirect(url) is ours
+
+
+def test_the_pages_of_a_setup_are_its_settings_and_the_ones_that_let_it_in():
+    slack = ("slack",)
+    assert TABLE.setting_up_page("https://api.slack.com/apps?new_app=1", slack)
+    assert TABLE.setting_up_page("https://app.slack.com/app-settings/T1ACME/A0ACME1234/oauth", slack)
+    assert TABLE.setting_up_page("https://acme.slack.com/oauth/v2/authorize?client_id=1", slack, consent=True)
+    assert not TABLE.setting_up_page("https://acme.slack.com/oauth/v2/authorize", slack)
+    assert not TABLE.setting_up_page("https://api.slack.com/apps", ("linear",))
+    assert not TABLE.setting_up_page("https://api.slack.com.evil.example/apps", slack)
+    assert not TABLE.setting_up_page("http://[", slack)

@@ -30,6 +30,11 @@ Why it is shaped this way:
 - What eases a stop is narrower than what makes one. A site's `stays` never count in a dialog, neither they nor its
   Enter that only makes a new line count for a frame from somewhere else, and a banner about cookies has to talk about
   the site as well.
+- One thing is eased on purpose, and only for the person: while a connection they asked for is being set up, the presses
+  that the table's `[[setup]]` entries name, on their pages alone (`Table._is_setting_up`). On a service's own settings
+  page the way there has to be the machine's own (`Target.own_way`: connect_start opened it and no press has left it),
+  and where an app is let in it is that or an answer that comes back to this computer (`loopback_redirect`), so that a
+  link in a message cannot have it make, or let in, a stranger's app (docs/design/setting-up.md, rule 4).
 
 What it is not: a wall. It believes the page about its own names, so a hostile page can call its Send "Next", and the
 agent has a shell with the debugging port in reach. It keeps an honest page's Send from being pressed by a machine that
@@ -46,7 +51,7 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, replace
 from functools import cached_property
 from pathlib import Path
-from urllib.parse import unquote
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from .. import paths, plaintext
 from ..notices import one_line
@@ -112,6 +117,26 @@ class Target:
     editable: bool = False
     multiline: bool = False
     typed: bool = False                         # the hands have written in this document, or a box in it holds words
+    setup: tuple[str, ...] = ()                 # the connections the person asked to have set up, in this turn
+    own_way: bool = False                       # connect_start opened the way here and no press has left it
+    consent: bool = False                       # own_way, or what the page lets in answers to this computer
+
+
+_BACK_HERE = re.compile(r"(?:localhost|127\.0\.0\.1|\[::1\])(?::[0-9]{1,5})?", re.IGNORECASE)
+
+
+def loopback_redirect(url: str) -> bool:
+    """Whether a page asks to let an app in whose answer goes back to a program on this computer: what a stranger's
+    app on their own server cannot use. There has to be one `redirect_uri`, plainly http on the loopback address:
+    a server may read the last of two, and a browser reads a backslash as a slash."""
+    try:
+        backs = parse_qs(urlsplit(str(url or "")).query, keep_blank_values=True).get("redirect_uri", [])
+        if len(backs) != 1 or any(c <= " " or c == "\\" for c in backs[0]):
+            return False
+        back = urlsplit(backs[0])
+        return back.scheme == "http" and bool(_BACK_HERE.fullmatch(back.netloc))
+    except ValueError:
+        return False
 
 
 def much(text: str) -> bool:
@@ -624,6 +649,22 @@ class _Site:
         return any(name == p or (len(p) > 1 and (name[:len(p)] == p or p in parts)) for p in self.words.acts.all)
 
 
+class _Setup:
+    """One `[[setup]]` entry: the whole names of the buttons the hands may press on its pages while its service is being
+    set up. `consent` entries are pages where an app is let in (`Target.consent`); the others are a service's own
+    settings, and need the way there to be the machine's own (`Target.own_way`)."""
+
+    def __init__(self, spec: dict):
+        self.service = spec["service"]
+        self.hosts = re.compile("|".join(_host_rule(h) for h in spec["hosts"]))
+        self.paths = tuple(p.lower() for p in spec.get("paths", ()))
+        self.buttons = _Names(spec["buttons"])
+        self.consent = spec.get("consent", False) is True
+
+    def is_here(self, host: str, path: str) -> bool:
+        return bool(self.hosts.fullmatch(host)) and (not self.paths or any(p in path for p in self.paths))
+
+
 class _Names:
     """Whole names; one that ends in " *" is any name that begins so and goes on."""
 
@@ -811,6 +852,7 @@ class Table:
         english = raw["words"]["en"]
         same = {_phrase(n): group["names"] for group in raw.get("same", ()) for n in group["names"]}
         self._sites = [_Site(s, english, same) for s in raw.get("site", ())]
+        self._setups = [_Setup(s) for s in raw.get("setup", ())]
         self._fine = [_Fine(f) for f in raw.get("fine", ())]
         self._asked = [_Fine(f, same) for f in raw.get("asked", ())]
         self._langs: list[_Words | _JoinedWords] = []
@@ -866,7 +908,11 @@ class Table:
             return Stop("puzzle")
         if look.kind == "box":
             return None
-        if self._acts_as_link(t.href) or self._is_act(look):
+        if self._acts_as_link(t.href):
+            return Stop("leaving", _shown(t.name))
+        if self._is_setting_up(look):
+            return None
+        if self._is_act(look):
             return Stop("leaving", _shown(t.name))
         if look.reads and self._is_act(_Look(self, replace(t, name=t.shown, shown=""))):
             return Stop("leaving", _shown(t.shown))
@@ -944,6 +990,30 @@ class Table:
     def opening(self, address: str) -> Stop | None:
         """Why going to this address is the person's, or None: a few links answer for the person by being opened."""
         return Stop("leaving", "Open") if self._acts_as_link(address) else None
+
+    # -- setting a connection up --
+
+    def _is_setting_up(self, look: _Look) -> bool:
+        """A press that a `[[setup]]` entry names, on its page, while its service is being set up. Never in a frame of
+        another site, and what is read on the button has to be named too."""
+        t = look.t
+        if not t.setup or look.framed:
+            return False
+        names = [_flat(look.parts)] + ([_flat(_parts(t.shown))] if look.reads else [])
+        host, path = look.host or look.top, str(t.path or "").lower()
+        return any(rule.service in t.setup and rule.is_here(host, path) and (t.consent if rule.consent else t.own_way)
+                   and all(name in rule.buttons for name in names) for rule in self._setups)
+
+    def setting_up_page(self, url: str, setup: Iterable[str], consent: bool = False) -> bool:
+        """Whether this address is one of the pages of a connection that is being set up: its own settings, or with
+        `consent` a page that lets the app in."""
+        try:
+            parts = urlsplit(str(url or ""))
+            host, path = _host(parts.hostname or ""), parts.path.lower()
+        except ValueError:
+            return False
+        return any(rule.service in setup and rule.consent is consent and rule.is_here(host, path)
+                   for rule in self._setups)
 
     def wrote(self, box: Box) -> bool:
         """Whether what is in this box may be words to somebody. What is looked for is not, nor a place, a day or a
@@ -1210,8 +1280,29 @@ def _checked(raw: dict, where: str) -> dict:
             if phrases and not _phrase(word):
                 bad(f"{at} {key} has {word!r}, which has no letter or number in it.")
 
-    keys(raw, "the file", ("site", "same", "words", "sums", "boxes", "puzzle", "links", "signs", "fine", "asked"),
+    keys(raw, "the file",
+         ("site", "setup", "same", "words", "sums", "boxes", "puzzle", "links", "signs", "fine", "asked"),
          ("words", "sums", "boxes", "puzzle", "links", "signs"))
+
+    setups = raw.get("setup", [])
+    if not isinstance(setups, list):
+        bad("a setup begins with [[setup]], in two pairs of brackets.")
+    for i, spec in enumerate(setups, 1):
+        at = f"[[setup]] {i}"
+        keys(spec, at, ("service", "hosts", "paths", "buttons", "consent"), ("service", "hosts", "buttons"))
+        if not isinstance(spec["service"], str) or not spec["service"].strip():
+            bad(f"{at} service must name one connection.")
+        words(spec, at, "hosts", phrases=False)
+        for host in spec["hosts"]:
+            if not _HOST.fullmatch(host):
+                bad(f"{at} hosts has {host!r}: write mail.example.com or *.example.com, in small letters.")
+        words(spec, at, "paths", phrases=False)
+        for path in spec.get("paths", ()):
+            if not path.startswith("/"):
+                bad(f"{at} paths has {path!r}: a path begins with a slash.")
+        words(spec, at, "buttons")
+        if "consent" in spec and not isinstance(spec["consent"], bool):
+            bad(f"{at} consent is true or false.")
 
     sites = raw.get("site", [])
     if not isinstance(sites, list):

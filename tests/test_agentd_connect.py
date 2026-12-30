@@ -40,7 +40,7 @@ from test_mail_agentd import _call, _result, _says
 from test_standing import Clock, Systemd
 
 from bombadil import agentd, cards, notifications, paths, procs, providers, standing
-from bombadil.connect import cardmake
+from bombadil.connect import cardmake, setting_up
 from bombadil.connect import tools as connect_tools
 from bombadil.proposals import Proposals
 
@@ -220,6 +220,16 @@ async def test_each_connection_tool_works_in_the_running_turn_and_only_its_asker
     assert (await tool(tool_r, tool_w, 1, "dance"))["ok"] is False
     msgs = await _stop(r, w, server, tool_w)
     assert not [m for m in msgs if m.get("type") == "connect-result"]      # the shell was not told
+
+
+@pytest.mark.asyncio
+async def test_only_a_turn_the_user_asked_for_may_set_a_connection_up(home, connect, person):
+    d, _ = make(Scripted(DESK_TURN))
+    server, r, w, tool_r, tool_w, _ = await _in_a_turn(d, "[from app notes] connect my calendar")
+    got = await tool(tool_r, tool_w, 1, "start", service="google-calendar")
+    assert (got["ok"], got["text"]) == (False, setting_up.NOT_THEIR_TURN)
+    assert not [x for x in connect.requests if x["op"] == "add_connection"]
+    await _stop(r, w, server, tool_w)
 
 
 @pytest.mark.asyncio
@@ -751,6 +761,7 @@ async def test_with_nothing_connected_the_word_says_how_to_start_and_no_card_ope
 async def test_with_no_connection_service_every_word_is_one_plain_sentence(person, word):
     d, _ = make()
     server, r, w = await _start(d)
+    d.access = "resting"      # no AI: "connect linear" is the walk's, not a turn's
     await _ask(w, word)
     msgs = await _events_until(r, is_done)
     assert (msgs[-1]["ok"], msgs[-1]["text"].split(": ")[-1]) == (False, "Connections are not running yet.")
@@ -766,6 +777,7 @@ async def test_connect_linear_opens_its_page_and_says_when_it_is_connected(home,
     d, panel = make()
     server, r, w = await _start(d)
     await watching(connect)
+    d.access = "resting"      # no AI: the walk, which opens the page and leaves the press to the person
     await _ask(w, "connect linear")
     msgs = await _events_until(r, is_done)
     assert (msgs[-1]["ok"], msgs[-1]["text"]) == (True, "Opening Linear's page. Allow Bombadil there.")
@@ -776,6 +788,24 @@ async def test_connect_linear_opens_its_page_and_says_when_it_is_connected(home,
     done = await notice(r, "Linear is connected.")
     assert done["id"] == n["id"] and done["tone"] == "done" and done["actions"] == []   # the same line, now done
     assert d.notes[-1].endswith("started connecting Linear")
+    await _stop_all(r, w, server)
+
+
+@pytest.mark.asyncio
+async def test_with_the_ai_there_connecting_is_a_turn_that_does_it(home, connect, person):
+    """The word and the Connect button: a turn is asked in their words, and nothing is opened or added by agentd."""
+    provider = providers.Fake("x")
+    d, panel = make(provider)
+    server, r, w = await _start(d)
+    await watching(connect)
+    await _ask(w, "connect linear")
+    await _events_until(r, lambda m: m.get("kind") == "turn_end")
+    assert d.turns == 1 and panel.urls == [] and connect.asked("add_connection") == []
+    await _say(w, {"type": "card_action", "card": "connected", "row": "add:linear", "action": "connect"})
+    heard = await _events_until(r, lambda m: m.get("kind") == "turn_end")
+    [start] = [m for m in heard if m.get("kind") == "turn_start"]
+    assert start["prompt"] == "connect Linear" and d.turns == 2
+    assert panel.urls == [] and connect.asked("add_connection") == []
     await _stop_all(r, w, server)
 
 

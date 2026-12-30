@@ -25,6 +25,10 @@
 #   typing    "shared" where others see each letter as it is typed; "signin" where every box is part of signing in;
 #             "private" for a part of a site that is "shared" where nobody does, such as its forms.
 #
+# A [[setup]] entry, further down, is the opposite of a site: presses the general words would hold that the machine may
+# make while it sets one connection up for the person. It is as narrow as it can be: one service, its hosts, pieces of
+# its paths and the buttons by their whole names.
+#
 # A key or a value that is not understood breaks the whole table on purpose: every button is then the person's. After a
 # change, run pytest tests/test_leaving.py, which says what is wrong and where.
 #
@@ -419,6 +423,32 @@ hosts = ["*.ubereats.com", "*.doordash.com", "*.grubhub.com", "*.deliveroo.*", "
 buttons = ["Confirm", "Start group order"]
 
 
+# -- what an app or a calendar link depends on --
+
+# Other programs stop working when these go, or an app starts doing something else when its settings are saved (its
+# manifest, where it sends what happens): setting a connection up never needs one, so it is the person's, set up or not.
+[[site]]
+hosts = ["api.slack.com", "app.slack.com"]
+paths = ["/apps", "/app-settings"]
+buttons = ["Delete", "Regenerate", "Yes, Regenerate", "Revoke", "Uninstall", "Yes, I'm sure", "Save Changes",
+           "Save URLs"]
+
+[[site]]
+hosts = ["calendar.google.com"]
+paths = ["/settings"]
+buttons = ["Reset", "Delete", "Remove calendar", "Unsubscribe"]
+
+[[site]]
+hosts = ["outlook.office.com", "outlook.office365.com", "outlook.live.com", "outlook.cloud.microsoft"]
+paths = ["/options/calendar"]
+buttons = ["Reset links", "Unpublish"]
+
+# A workspace is let into another program by this: the person's, unless the way there is the machine's own.
+[[site]]
+hosts = ["app.clickup.com"]
+buttons = ["Connect Workspace"]
+
+
 # -- where people sign in --
 
 # Every box here is part of signing in, also the one for the address before there is a password on the page.
@@ -426,6 +456,81 @@ buttons = ["Confirm", "Start group order"]
 hosts = ["accounts.google.com", "login.microsoftonline.com", "login.live.com", "appleid.apple.com", "account.apple.com",
          "idmsa.apple.com"]
 typing = "signin"
+
+
+# -- setting a connection up --
+
+# What the hands press themselves while they set up a connection the person asked for (the connect_start tool,
+# docs/design/setting-up.md): only these names, whole, only on these pages, and only while that setup is on. Each
+# entry is for one `service` as connect_start names it. `consent` marks a page where an app is let in: there the press
+# also needs the way there to be the machine's own (it pressed on that service's own settings page, or connect_start
+# opened it) or an answer that goes back to a program on this computer. Nothing that sends, pays, deletes, revokes or
+# asks an administrator belongs here. Nobody has checked these names against the live pages (they are from the
+# services' help pages and general knowledge, in English); a button that is not listed stays the person's.
+[[setup]]
+service = "slack"
+hosts = ["api.slack.com"]
+paths = ["/apps"]
+buttons = ["Create", "Create App", "Create New App", "Create an App", "Create app from manifest", "From a manifest",
+           "Next", "Generate", "Add Scope", "Done", "Install to Workspace", "Install to Slack",
+           "Reinstall to Workspace"]
+
+[[setup]]
+service = "slack"
+hosts = ["app.slack.com"]
+paths = ["/app-settings"]
+buttons = ["Create", "Create App", "Next", "Generate", "Add Scope", "Done", "Install to Workspace",
+           "Install to Slack", "Reinstall to Workspace"]
+
+[[setup]]
+service = "slack"
+hosts = ["slack.com", "*.slack.com"]
+paths = ["/oauth"]
+consent = true
+buttons = ["Allow"]
+
+# The work tools' own pages that ask whether the app may come in.
+[[setup]]
+service = "linear"
+hosts = ["linear.app", "*.linear.app"]
+paths = ["/oauth", "/authorize", "/consent"]
+consent = true
+buttons = ["Authorize", "Allow", "Allow access", "Approve", "Accept"]
+
+[[setup]]
+service = "notion"
+hosts = ["notion.so", "*.notion.so", "notion.com", "*.notion.com"]
+paths = ["/oauth", "/authorize", "/consent", "/install-integration"]
+consent = true
+buttons = ["Allow access", "Allow", "Authorize", "Approve", "Accept", "Select pages", "Continue"]
+
+[[setup]]
+service = "jira"
+hosts = ["atlassian.com", "*.atlassian.com"]
+paths = ["/oauth", "/authorize", "/consent"]
+consent = true
+buttons = ["Accept", "Allow", "Allow access", "Authorize", "Approve", "Agree", "Continue"]
+
+[[setup]]
+service = "todoist"
+hosts = ["todoist.com", "*.todoist.com", "todoist.net", "*.todoist.net"]
+paths = ["/oauth", "/authorize", "/consent"]
+consent = true
+buttons = ["Agree", "Allow", "Allow access", "Authorize", "Approve", "Accept"]
+
+[[setup]]
+service = "clickup"
+hosts = ["clickup.com", "*.clickup.com"]
+paths = ["/oauth", "/authorize", "/consent", "/api"]
+consent = true
+buttons = ["Connect Workspace", "Authorize", "Allow", "Allow access", "Approve", "Accept"]
+
+# Publishing a calendar is what makes its private link: the person asked for the calendar to be connected.
+[[setup]]
+service = "outlook-calendar"
+hosts = ["outlook.live.com", "outlook.office.com", "outlook.office365.com", "outlook.cloud.microsoft"]
+paths = ["/options/calendar"]
+buttons = ["Publish"]
 
 
 # -- the general words, language by language --

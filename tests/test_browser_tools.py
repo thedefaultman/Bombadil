@@ -439,7 +439,8 @@ async def test_what_is_the_persons_to_do_hands_them_the_browser_and_says_why(bro
     browserd.stop_at("hands_type", why)
     ok, text = await told("type", ref="e2", text="hunter2")
     assert ok is False and text.startswith(begins) and text.endswith(f"like: {left}")
-    assert "Leave it alone for the rest of this turn" in text
+    # A sign-in, a code or a puzzle can be waited for; what is theirs for good is left alone.
+    assert (tools.WAIT_FOR_IT if why in tools.WAITED else tools.LEAVE_IT) in text
     assert (await told("look"))[1] == text and told.row() == "You have the browser"
 
 
@@ -1252,6 +1253,202 @@ async def test_what_is_left_to_the_person_is_kept_as_that_and_not_as_a_failure(b
     assert tools.kept_error("Opening that address answers somebody, so it is the user's to open.") == tools.LEFT_FOR_YOU
 
 
+# -- setting a connection up: waiting for a sign-in, and the presses it eases (docs/design/setting-up.md) --
+
+@pytest.fixture
+def quick_wait(monkeypatch):
+    monkeypatch.setattr(tools, "WAIT_POLL_S", 0.02)
+    monkeypatch.setattr(tools, "WAIT_MIN_S", 0.04)
+
+
+async def waiting(told, turn=1):
+    job = asyncio.ensure_future(told("wait", turn=turn))
+    await until(lambda: any(tool == "browser_wait" for _text, _plain, tool in told.lines))
+    return job
+
+
+@pytest.mark.asyncio
+async def test_the_browser_comes_back_by_itself_when_the_sign_in_is_done(browserd, told, quick_wait):
+    await told("look")
+    await told("over", why="signin")
+    job = await waiting(told)
+    await until(lambda: len(browserd.asked("gate")) >= 3)
+    assert not job.done() and told.row() == "You have the browser"      # still asked to sign in
+    browserd.answer("gate", signin=False, url="https://example.com/home")
+    assert await job == (True, tools.BACK)
+    assert told.row() == ""
+    ok, _text = await told("look")
+    assert ok
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("why", ["pay", "file", "shared", "dialog"])
+async def test_what_is_theirs_for_good_is_not_waited_for(browserd, told, quick_wait, why):
+    await told("look")
+    browserd.stop_at("hands_type", why)
+    await told("type", ref="e2", text="x")
+    ok, text = await told("wait")
+    assert ok is False and "browser_wait" not in text and browserd.asked("gate") == []
+
+
+@pytest.mark.asyncio
+async def test_there_is_nothing_to_wait_for_while_the_browser_is_the_machines(browserd, told, quick_wait):
+    assert await told("wait") == (False, tools.NOTHING_TO_WAIT)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("signin", [False, True])
+async def test_a_browser_they_took_for_something_else_is_not_waited_back(browserd, told, quick_wait, signin):
+    # (`signin` without `sure`: a page that only has a button or a link that says Log in.)
+    await told("look")
+    browserd.takes()
+    await until(lambda: told.row() == "You have the browser")
+    browserd.answer("gate", signin=signin, sure=False)
+    ok, text = await told("wait")
+    assert ok is False and text.startswith("The user took the browser") and told.row() == "You have the browser"
+    assert "browser_wait" not in text and "Leave it alone" in text
+
+
+@pytest.mark.asyncio
+async def test_a_browser_they_took_at_a_sign_in_is_waited_back(browserd, told, quick_wait):
+    await told("look")
+    browserd.takes()
+    await until(lambda: told.row() == "You have the browser")
+    job = await waiting(told)
+    await until(lambda: len(browserd.asked("gate")) >= 2)
+    browserd.answer("gate", signin=False)
+    assert await job == (True, tools.BACK)
+
+
+@pytest.mark.asyncio
+async def test_a_browser_they_took_while_a_setup_is_on_may_be_the_sign_in(browserd, told, quick_wait):
+    ok, _text = await told.broker.set_up(1, "slack", "https://api.slack.com/apps")
+    assert ok
+    browserd.takes()
+    await until(lambda: told.row() == "You have the browser")
+    ok, text = await told("look")
+    assert ok is False and "If they are signing in there, call browser_wait" in text and "leave it alone" in text
+    job = await waiting(told)
+    await until(lambda: len(browserd.asked("gate")) >= 1)
+    browserd.answer("gate", signin=False, sure=False)          # they signed in
+    assert await job == (True, tools.BACK)
+
+
+@pytest.mark.asyncio
+async def test_a_button_pressed_while_another_task_runs_names_what_to_connect(browserd, told):
+    await told("look")                                              # turn 1 has the browser
+    told.broker.join(2, None, "", True)
+    told.broker.asked(2, "connect Slack")                           # its ask was that button
+    assert told.broker.named(2, "slack") and not told.broker.named(2, "linear")
+    told.broker.end(1)
+    ok, _text = await told("look", turn=2)                          # it takes the browser up
+    assert ok and told.broker.named(2, "slack")
+    told.broker.end(2)
+
+
+@pytest.mark.asyncio
+async def test_done_before_the_wait_began_still_gives_the_browser_back(browserd, told, quick_wait):
+    await told("look")
+    await told("over", why="signin")
+    assert told.broker.done()
+    assert await told("wait") == (True, tools.BACK)
+    ok, _text = await told("look")
+    assert ok
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("gone, said", [
+    (lambda browserd: browserd.takes("closed"), "The page your hands were on is closed"),
+    (lambda browserd: browserd.restart(), tools.LOST_PAGE),
+])
+async def test_a_sign_in_page_that_went_before_the_wait_began_is_not_waited_for(browserd, told, quick_wait, gone, said):
+    await told("look")
+    await told("over", why="signin")
+    gone(browserd)
+    await until(lambda: told.row() == "")
+    ok, text = await told("wait")
+    assert ok is False and text.startswith(said) and "browser_wait" not in text
+    ok, text = await told("wait")
+    assert ok is False and "Call browser_wait" not in text
+
+
+@pytest.mark.asyncio
+async def test_an_earlier_done_does_not_answer_a_later_wait(browserd, told, quick_wait):
+    await told("look")
+    await told("over", why="signin")
+    assert told.broker.done()
+    assert await told("wait") == (True, tools.BACK)
+    await told("look")
+    await told("over", why="code")
+    browserd.takes("closed")
+    await until(lambda: told.row() == "")
+    ok, text = await told("wait")
+    assert ok is False and text != tools.BACK and "closed" in text
+
+
+@pytest.mark.asyncio
+async def test_a_browser_service_that_started_again_during_a_wait_is_not_a_closed_page(browserd, told, quick_wait):
+    await told("look")
+    await told("over", why="signin")
+    job = await waiting(told)
+    await until(lambda: len(browserd.asked("gate")) >= 1)
+    browserd.restart()
+    assert await job == (False, tools.LOST_PAGE)
+    ok, _text = await told("look")
+    assert ok
+
+
+@pytest.mark.asyncio
+async def test_a_page_closed_before_the_sign_in_was_done_is_not_a_sign_in(browserd, told, quick_wait):
+    await told("look")
+    await told("over", why="signin")
+    browserd.answer("gate", closed=True)
+    ok, text = await told("wait")
+    assert ok is False and text == tools.CLOSED_PAGE
+
+
+@pytest.mark.asyncio
+async def test_a_wait_is_not_forever(browserd, told, quick_wait, monkeypatch):
+    monkeypatch.setattr(tools, "WAIT_S", 0.1)
+    await told("look")
+    await told("over", why="signin")
+    ok, text = await told("wait")
+    assert ok is False and text.startswith("They have not finished yet.") and told.row() == "You have the browser"
+
+
+@pytest.mark.asyncio
+async def test_a_setup_eases_its_presses_only_for_the_turn_it_was_started_in(browserd, told):
+    told.broker.begin(1, typed="connect slack")
+    assert told.broker.named(1, "slack") and not told.broker.named(1, "linear")
+    ok, text = await told.broker.set_up(1, "slack", "https://api.slack.com/apps")
+    assert ok, text
+    assert browserd.hand.page["host"] == "api.slack.com" and browserd.hand.setup == ["slack"]
+    [opened] = browserd.asked("hands_open")
+    assert opened["trusted"] is True                              # the machine's own address
+    told.broker.end(1)
+    await told("look", turn=2)
+    assert not getattr(browserd.hand, "setup", None)              # the next turn's hands ease nothing
+    assert not told.broker.named(2, "linear")
+
+
+@pytest.mark.asyncio
+async def test_a_key_is_taken_only_off_a_page_the_hands_have_looked_at(browserd, told):
+    ok, text, got = await told.broker.take_key(1, "xapp-.*", {"connection": "slack:w1", "name": "app_token"}, "x")
+    assert ok is False and text == tools.LOOK_FIRST and got == {}
+    await told("look")
+    ok, text, got = await told.broker.take_key(1, "xapp-.*", {"connection": "slack:w1", "name": "app_token"}, "x")
+    assert ok and got["stored"] is True
+    [asked] = browserd.asked("hands_take")
+    assert asked["into"] == {"connection": "slack:w1", "name": "app_token"} and "value" not in asked
+
+
+@pytest.mark.asyncio
+async def test_a_picture_is_kept_back_when_a_key_may_be_on_the_screen(browserd, told):
+    assert await told.broker.exposed() is False
+    browserd.answer("exposed", exposed=True)
+    assert await told.broker.exposed() is True
+
+
 # -- os-mcp's side --
 
 class OsTools:
@@ -1281,14 +1478,15 @@ def os_tools(monkeypatch):
     return made, asked, ask
 
 
-def test_the_eight_tools_and_what_each_takes(os_tools):
+def test_the_nine_tools_and_what_each_takes(os_tools):
     made, _, _ = os_tools
     assert tuple(made.tools) == tools.TOOLS
     takes = {name: (sorted(t["properties"]), t["required"]) for name, t in made.tools.items()}
     assert takes == {"browser_open": (["url"], ["url"]), "browser_look": (["find"], []),
                      "browser_click": (["ref"], ["ref"]), "browser_type": (["add", "enter", "ref", "text"], ["ref", "text"]),
                      "browser_key": (["key"], ["key"]), "browser_scroll": (["ref", "to"], ["to"]),
-                     "browser_read": (["start"], []), "browser_hand_over": (["why"], ["why"])}
+                     "browser_read": (["start"], []), "browser_hand_over": (["why"], ["why"]),
+                     "browser_wait": ([], [])}
     for name in tools.TOOLS:                       # (names Claude's permission rules and the send gate watch for)
         assert not re.search("send|forward|post|reply|press|perform", name)
 
@@ -1304,6 +1502,9 @@ def test_each_tool_is_one_line_to_agentd_for_its_turn(os_tools):
         msg, kind, timeout = asked[-1]
         assert {k: v for k, v in msg.items() if k != "id"} == {"type": "browser-tool", "turn": 7, "op": op, **args}
         assert msg["id"] != "mine" and kind == "browser-result" and timeout == tools.BROWSER_TIMEOUT
+    assert made.tools["browser_wait"]["run"]({"url": "x"}) == "fine"     # it takes nothing, and waits long
+    msg, kind, timeout = asked[-1]
+    assert (msg["op"], msg["turn"], timeout) == ("wait", 7, tools.WAIT_TIMEOUT) and "url" not in msg
 
 
 def test_a_refusal_is_a_tool_error_and_no_turn_asks_nobody(os_tools, monkeypatch):
@@ -1407,6 +1608,7 @@ def test_a_no_to_putting_the_panel_away_is_the_tools_answer(os_tools):
 def test_the_limits_are_one_inside_the_other():
     from bombadil import providers
     assert tools.ACT_S < tools.CALL_S < tools.BROWSER_TIMEOUT < providers.TOOL_TIMEOUT_SEC
+    assert tools.WAIT_S < tools.WAIT_TIMEOUT < providers.TOOL_TIMEOUT_SEC      # waiting for a sign-in
     assert tools.WATCH_S < 30
 
 

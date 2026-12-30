@@ -8,7 +8,9 @@ words had gone out before they were stopped (`Hand.went`). It has two halves wit
 - The reading half lets the Slack setup recipe (connect/slack_setup.py) open a page, read it, point at a
   button the person is to press, wait for the next page, and take a token off a page into the connection
   service. Each op is one `_op_<name>` here: status, open, tabs, read, find, point, unpoint, wait, take. It
-  never clicks, types or navigates a page by itself.
+  never clicks, types or navigates a page by itself. Three more serve the agent's setting-up (agentd's
+  connect_start): hands_take (a token from the hands' own page into the connection service), gate (is the page still
+  asking the person to sign in?) and exposed (does a page on the screen show a key, so that no picture is taken?).
 - The hands click, type and scroll for one turn at a time, in the person's sight and until the person reaches
   for the page: the ops that begin with `hands_`, which are in hands.py. They stop at a button that reaches
   other people, and they never touch the tab that the setup of a connection is using (`_setups`).
@@ -85,7 +87,8 @@ NOTHING = "Nothing on the page looks like that."
 # Every argument an op takes. A request with another is refused: callers pass data the service knows what to do with.
 ARGS = {"status": (), "open": ("url",), "tabs": (), "read": ("tab", "selector"), "find": ("tab", "text"),
         "point": ("tab", "text", "selector", "label", "ttl"), "unpoint": ("tab",),
-        "wait": ("tab", "url", "text", "timeout"), "take": ("tab", "pattern", "into", "url"), **hands.ARGS}
+        "wait": ("tab", "url", "text", "timeout"), "take": ("tab", "pattern", "into", "url"),
+        "hands_take": ("hand", "pattern", "into", "url"), "gate": ("hand",), "exposed": (), **hands.ARGS}
 OPS = tuple(ARGS)
 
 LINE_LIMIT = 1 << 20
@@ -114,6 +117,10 @@ _LINK_KEY = re.compile(r"\bprivate-[0-9a-f]{8,}|(?<=owa/calendar/)[^\s\"'<>]{1,6
                        r"|(?<=owa/calendar/)[^\s\"'<>/]{1,300}/[\w-]{16,}[^\s\"'<>]*"
                        r"|(?<=feeds/calendars/)[\w-]{8,}|(?<=authtoken=)\w{8,}|(?<=/public-calendars/)\w{8,}",
                        re.IGNORECASE)
+# The pages where keys are made or shown: no picture of the screen is taken while one is in front.
+_KEY_PAGES = re.compile(r"^https://(?:api\.slack\.com/apps/A|app\.slack\.com/app-settings/"
+                        r"|calendar\.google\.com/calendar/(?:u/\d+/)?r/settings"
+                        r"|outlook\.(?:live\.com|office\.com|office365\.com|cloud\.microsoft)/[^?#]*/options/calendar)")
 _TAB_ID = re.compile(r"[A-Za-z0-9_.-]{1,80}")
 _NAME = re.compile(r"[a-z][a-z_]{0,39}")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
@@ -634,6 +641,89 @@ class Service:
             if left <= 0:
                 return {"matched": False, "url": _address(url)}
             await asyncio.sleep(min(POLL_S, left))
+
+    async def _op_hands_take(self, req) -> dict:
+        """`take` from the page the hands are on, for the agent's setting-up: the value goes to the connection service and
+        no further, and the answer carries the page's address so that the next one is taken from the same app."""
+        tab = self.hands.held(req).tab
+        if tab is None or tab.gone:
+            raise Refusal(NO_TAB, GONE)
+        got = await self._op_take({**{k: req[k] for k in ("pattern", "into", "url") if k in req}, "tab": tab.id})
+        if got.get("stored") is True:
+            got = {**got, "url": _address(tab.url)}
+        return got
+
+    async def _op_gate(self, req) -> dict:
+        """Is the person still being asked to sign in, on the page the hands were on or the one in front of them (a
+        sign-in can open a window of its own)? Yes or no (`signin`), whether the hands' own page is plainly one to sign
+        in on (`sure`), where the mouse is, and whether that page is closed: never a word of a page."""
+        hand = self.hands.named(req)
+        tabs = await self._tabs()
+        looked = [t for t in tabs if hand.tab is not None and t["id"] == hand.tab.id]
+        if hand.tab is not None and not looked:
+            return {"signin": True, "closed": True, "cursor": None, "url": ""}
+        for tab in tabs[:6]:
+            if await self.hands.place(tab) == "front":
+                looked += [tab] if not looked or tab["id"] != looked[0]["id"] else []
+                break
+        signin, sure, url = not looked, False, ""
+        for tab in looked:
+            try:
+                value = await self._run(await self._session(tab), "gate", {})
+            except Refusal:
+                return {"signin": True, "closed": False, "cursor": None, "url": ""}    # it is changing: not yet
+            url = url or str(value.get("url") or "")
+            signin = signin or self._signing_in(value)
+            if hand.tab is not None and tab["id"] == hand.tab.id:
+                sure = self._sign_in_page(value)
+        cursor = await self.hands.where()
+        return {"signin": signin, "sure": sure, "closed": False, "cursor": list(cursor) if cursor else None,
+                "url": _address(url)}
+
+    def _signing_in(self, value: dict) -> bool:
+        """What the `gate` script found, read as "they are still being asked to sign in"."""
+        return (value.get("words") is True or value.get("ready") not in (None, "complete")
+                or self._sign_in_page(value))
+
+    @staticmethod
+    def _sign_in_page(value: dict) -> bool:
+        """The page is plainly one to sign in on: a password, a code or a puzzle is asked for, or its address says so.
+        An address is enough, since many such pages hold only buttons ("Continue with ...", a list of accounts, a
+        link in an email to wait for). A button or a link that says Log in is not: any page can have one."""
+        if any(value.get(k) is True for k in ("password", "code", "captcha")):
+            return True
+        try:
+            parts = urlsplit(str(value.get("url") or ""))
+        except ValueError:
+            return False
+        host, path = (parts.hostname or "").lower(), parts.path.lower()
+        if "/challenge" in path:
+            return True
+        if "consent" in path or "/signin/oauth/" in path:      # that one is the machine's to press
+            return False
+        return host in ("login.microsoftonline.com", "login.live.com") or any(
+            "signin" in p or "sign-in" in p or "sign_in" in p or "accountchooser" in p or "chooseaccount" in p
+            or p in ("login", "log-in", "sso") for p in path.split("/"))
+
+    async def _op_exposed(self, req) -> dict:
+        """Does a page on the screen show a key, or is it one where keys are made? agentd asks before a picture of the
+        screen is taken, which would hand the key to the model."""
+        if await self.hands.shown() is False:
+            return {"exposed": False}
+        for tab in (await self._tabs())[:8]:
+            if await self.hands.place(tab) not in ("front", "apart"):
+                continue
+            if _KEY_PAGES.match(str(tab.get("url") or "")):
+                return {"exposed": True}
+            try:
+                page = await self._run(await self._session(tab), "collect",
+                                       {"max": overlay.MAX_TEXT, "fields": overlay.MAX_FIELDS,
+                                        "field_max": overlay.MAX_FIELD})
+            except Refusal:
+                continue
+            if any(isinstance(c, str) and hide_tokens(c) != c for c in page.get("chunks") or ()):
+                return {"exposed": True}
+        return {"exposed": False}
 
     async def _op_take(self, req) -> dict:
         pattern = _regex(req.get("pattern"), "what to take")

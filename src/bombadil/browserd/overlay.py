@@ -28,6 +28,9 @@ What the scripts do:
 - `collect`: the page's text and the values of the fields a person can see, and the address they are on, for `take`:
   a field the page keeps hidden (a collapsed box, a hidden input) holds nothing the person has been shown, so
   nothing of it is taken. A field that shows dots (a password's) is one they can see, and its value is taken.
+- `gate`: whether the page is asking the person to sign in (a password, a code, a puzzle, a "Sign in" button), for
+  the wait after the hands gave them the browser for it. It answers yes or no for each sign, and never a word of the
+  page.
 
 A target that is wholly outside the window is scrolled into view when it is pointed at: a pointer to something
 nobody can see helps nobody, and a scroll changes nothing in the page.
@@ -278,8 +281,45 @@ _COLLECT = r"""
   return {chunks: out, url: location.href};
 """
 
+_GATE = r"""
+  var got = {url: location.href, password: false, code: false, captcha: false, words: false,
+             ready: document.readyState};
+  var inputs = document.querySelectorAll('input'), singles = 0;
+  for (var i = 0; i < inputs.length && i < MAX; i++) {
+    var f = inputs[i];
+    if (!visibleRect(f)) continue;
+    var type = (f.getAttribute('type') || 'text').toLowerCase();
+    var ac = norm(f.getAttribute('autocomplete'));
+    var label = norm([f.getAttribute('name'), f.id, f.placeholder, f.getAttribute('aria-label')].join(' '));
+    if (type === 'password') got.password = true;
+    else if (ac.indexOf('one-time-code') >= 0) got.code = true;
+    else if (f.maxLength === 1) singles++;
+    else if (/(^|[^a-z])(otp|totp|2fa|mfa)($|[^a-z])|(verification|security|login|sign-?in|auth) ?code/.test(label)) {
+      got.code = true;
+    }
+  }
+  if (singles >= 4) got.code = true;
+  var frames = document.querySelectorAll('iframe');
+  var puzzle = /recaptcha\/(api2|enterprise)\/|hcaptcha\.com|challenges\.cloudflare\.com|arkoselabs\.com|funcaptcha\.com/;
+  for (var j = 0; j < frames.length; j++) {
+    var fr = frames[j];
+    if (!puzzle.test(String(fr.src || '')) || (fr.closest && fr.closest('.grecaptcha-badge'))) continue;
+    var r = visibleRect(fr);
+    if (r && r.width > 50 && r.height > 50) got.captcha = true;
+  }
+  var signs = ['sign in', 'log in', 'login', 'signin', 'sign in to slack', 'sign in to your workspace',
+               'sign in with email', 'log in to continue', 'sign in to continue'];
+  var nodes = document.querySelectorAll('a, button, [role="button"], input[type="submit"]');
+  for (var k = 0; k < nodes.length && k < MAX; k++) {
+    var el = nodes[k];
+    if (!visibleRect(el)) continue;
+    if (labelsOf(el).some(function (l) { return signs.indexOf(l) >= 0; })) { got.words = true; break; }
+  }
+  return got;
+"""
+
 _BODIES = {"read": _READ, "find": _FIND, "point": _POINT, "unpoint": _UNPOINT, "probe": _PROBE,
-           "collect": _COLLECT}
+           "collect": _COLLECT, "gate": _GATE}
 _CONSTANTS = f"  var MAX = {MAX_CANDIDATES};\n"
 
 # name -> the whole function, as sent to the page. The service sends these and nothing else.

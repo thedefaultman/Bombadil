@@ -422,7 +422,7 @@ connects a calendar, answers an invitation or changes an event. What the tool re
 | Days past the window | "The copy of the calendar goes 45 days ahead." |
 | A span that begins before yesterday | The days there are, and "[the copy goes back to yesterday: the days before are not in it, and not known to be empty]" |
 | An event that is gone | "That event is not on the calendar any more." |
-| Anything, with no calendar | "No calendar is connected yet. The person connects one themselves by typing connect calendar in the pill; you cannot do it for them." |
+| Anything, with no calendar | "No calendar is connected yet. To connect one the user asks for, call connect_start; all they do is sign in." |
 | Anything, with only a calendar that could not be read yet | "A calendar was connected and has not been read yet: " and its note |
 | Anything, while no calendar was ever read | "No calendar could be read, so nothing here says that a day is free." in place of empty days |
 | More than an answer holds | It ends with "[there is more than this answer holds: ask for fewer days]", or with the day it stops on and from where to ask again |
@@ -435,8 +435,14 @@ is connected or one of them is in `error`. There is one such question at a time:
 It goes away after 10 minutes, and the line that says the AI is signed out does not cover it. What went wrong with the
 last try is put away by the next one, and of two tries that failed only the last one's error stands.
 
-**Google and Outlook** are a walk through the service's own settings, in the browser panel, with a line for each step
-and Cancel (`calendar_setup.run_setup`). The person presses everything. There is one walk at a time. It gives up after
+**With an AI there**, naming one of the two is a turn that sets it up: the agent presses what it takes and the person
+only signs in ([setting up](architecture/connect.md#setting-up-by-the-agent)). It presses Publish for Outlook and says
+that anyone with the private link can read the calendar, and for a calendar that hides its link it keeps the calendar's
+own page, as below.
+
+**With none** (signed out, resting or offline), Google and Outlook are a walk through the service's own settings, in the
+browser panel, with a line for each step and Cancel (`calendar_setup.run_setup`). The person presses everything. There
+is one walk at a time. It gives up after
 13 minutes without a link (`LINK_WAIT_S`), "I did not see the calendar's private link, so I stopped. Say connect
 calendar to try again.", which is before agentd's own limit of 15 minutes for any setup.
 

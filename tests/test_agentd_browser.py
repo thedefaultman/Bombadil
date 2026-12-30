@@ -209,6 +209,16 @@ async def test_each_browser_tool_works_in_the_running_turn_and_only_its_asker_is
 
 
 @pytest.mark.asyncio
+async def test_no_picture_of_the_screen_is_taken_while_a_key_is_on_it(browserd):
+    browserd.answer("exposed", exposed=True)
+    async with Bar(Scripted(_mcp_turn({}, tool="screenshot"))) as bar:
+        said = json.loads(await bar.ask("look at the screen"))
+        assert said["isError"] and "shows a key" in said["content"][0]["text"]
+        await bar.hears(lambda m: m.get("kind") == "turn_end")
+    assert browserd.asked("exposed")
+
+
+@pytest.mark.asyncio
 async def test_the_tools_work_only_in_the_turn_that_is_running(browserd):
     async with Bar() as bar:
         await bar.ask("look at this page")

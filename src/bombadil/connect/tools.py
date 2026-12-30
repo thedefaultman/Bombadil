@@ -1,10 +1,11 @@
-"""The six connection tools: what os-mcp gives the agent, and what agentd does for each.
+"""The eight connection tools: what os-mcp gives the agent, and what agentd does for each.
 
-os-mcp side (`register`): messages_unread, message_thread, tasks_waiting, calendar, connections and propose, each one line to
-agentd ({"type": "connect-tool", "id", "turn", "op", ...}) for the turn BOMBADIL_TURN names, answered with a
-"connect-result". There is no tool that sends, posts, replies, creates or comments, here or anywhere: `propose` puts a
-draft on a card and performs nothing, and the person's press on the card's button lets it go (docs/CONNECT.md, "agentd:
-proposals, the press and what is said").
+os-mcp side (`register`): messages_unread, message_thread, tasks_waiting, calendar, connections, propose, connect_start and
+connect_key, each one line to agentd ({"type": "connect-tool", "id", "turn", "op", ...}) for the turn BOMBADIL_TURN names,
+answered with a "connect-result". There is no tool that sends, posts, replies, creates or comments, here or anywhere:
+`propose` puts a draft on a card and performs nothing, and the person's press on the card's button lets it go
+(docs/CONNECT.md, "agentd: proposals, the press and what is said"). `connect_start` and `connect_key` set a connection up,
+all but the signing in (setting_up.py, docs/design/setting-up.md).
 
 agentd side (`Broker`): asks the connection service, in a thread and with a short timeout, and answers in text for the
 model. Both halves are in this file because the op names, the argument names and the words of the rules have to agree,
@@ -44,15 +45,17 @@ from .. import greet, outbox, plaintext, today
 from ..mail import tools as mail_tools
 from ..notices import one_line
 from ..proposals import ProposalError, is_empty
-from . import cardmake
+from . import cardmake, setting_up
 from . import client as connect_client
 from .driver import KINDS
 from .protocol import SERVICES, event_connection, valid_ref
 from .watch import Says, Unknown, ask, said
 
-OPS = ("unread", "thread", "tasks", "calendar", "connections", "propose")
+OPS = ("unread", "thread", "tasks", "calendar", "connections", "propose", "start", "key")
+SETUP_OPS = ("start", "key")
 TIMEOUTS = {"unread": 8.0, "thread": 6.0, "tasks": 8.0, "calendar": 5.0, "connections": 4.0}
 CONNECT_TIMEOUT = 30.0     # what os-mcp waits for agentd: a proposal asks the service about its target first
+SETUP_TIMEOUT = 100.0      # ... and for a step of a setup: a browser to start, or a calendar's first read
 ANSWER_CHARS = 60_000      # the most one tool answers with, marks included (agentd cuts anything longer at this)
 BODY_BUDGET = ANSWER_CHARS - 2_000   # what is left for the rows once the marks and the sentences around them are in
 MESSAGE_CUT = 4_000        # characters of one message the model is given (the service cuts at the same number)
@@ -139,7 +142,7 @@ def register(os_tools) -> None:
     @t("connections",
        "What is connected and in what state: Slack, each work tool and each calendar, and the boxes a new task or a comment "
        "takes in each (use those keys with propose). Nothing here is a key or a token: you have "
-       "none, and you never ask for one. Connecting a service is the person's own, in the pill.",
+       "none, and you never ask for one. To connect one the user asks for, use connect_start.",
        {})
     def connections(a):
         return _ask("connections", a, ())
@@ -162,6 +165,28 @@ def register(os_tools) -> None:
     def propose(a):
         return _ask("propose", a, ("kind", "target", "content"))
 
+    @t("connect_start",
+       "Set up a connection the user asked for, yourself: it opens the service's page in the panel, lets your browser "
+       "hands press what setting it up takes (Create, Install, Allow and the like) and tells you the steps. The user "
+       "only signs in: at a sign-in, a code or a puzzle hand the browser over, call browser_wait, then call this "
+       "again. Only for a service the user named in this conversation. Call it too when they say a connection is not "
+       "working.",
+       {"service": {**text, "enum": list(setting_up.SERVICES)},
+        "another": {"type": "boolean", "description": "Slack only: true when they ask for a second workspace"},
+        "gone": {"type": "boolean", "description": "Slack only: true when its app is no longer in the list of apps"}},
+       ["service"])
+    def connect_start(a):
+        return _ask("start", a, ("service", "another", "gone"))
+
+    @t("connect_key",
+       "Take a key off the page your hands are on into the connection, after connect_start: app_token (Slack's "
+       "app-level token), user_token (Slack's user token) or link (a calendar's private link). It goes straight from "
+       "the page to the connection service and you never see it; never read it out, type it or copy it. page is for "
+       "a calendar that hides its link, after link found none: its own page of today is kept instead.",
+       {"name": {**text, "enum": list(setting_up.KEYS)}}, ["name"])
+    def connect_key(a):
+        return _ask("key", a, ("name",))
+
 
 def _ask(op: str, a: dict, names: tuple[str, ...]) -> str:
     """Send one line to agentd and wait for its answer; agentd checks that this turn is the one running."""
@@ -172,7 +197,8 @@ def _ask(op: str, a: dict, names: tuple[str, ...]) -> str:
                                    "was not told which.")
     msg = {"type": "connect-tool", "id": uuid.uuid4().hex, "turn": int(turn), "op": op,
            **{k: a[k] for k in names if a.get(k) is not None}}
-    reply = mcp_server._ask_agentd(msg, "connect-result", CONNECT_TIMEOUT, "the card",
+    wait = SETUP_TIMEOUT if op in SETUP_OPS else CONNECT_TIMEOUT
+    reply = mcp_server._ask_agentd(msg, "connect-result", wait, "the card",
                                    "look at the screen to see what is on it now.")
     if not reply.get("ok"):
         raise mcp_server.ToolError(str(reply.get("text") or "Connections did not do that."))
@@ -186,8 +212,10 @@ class Broker:
     mail broker whose ledger of "this turn has read other people's words" this one shares (agentd builds both)."""
 
     def __init__(self, says: Says, request: Callable = ask, mail: mail_tools.Broker | None = None,
-                 show_day: Callable | None = None, clock: Callable[[], float] = time.time):
+                 show_day: Callable | None = None, clock: Callable[[], float] = time.time,
+                 setups: setting_up.Setups | None = None):
         self.says = says
+        self.setups = setups        # what connect_start and connect_key do; agentd gives it its browser hands
         self._show_day = show_day       # agenda.Agenda.show: puts a day's card on the screen
         self.clock = clock
         self.request = request
@@ -200,9 +228,13 @@ class Broker:
     def end(self, turn: int, session: str | None = None, beside: bool = False) -> None:
         """The turn is over: what it read stays with the conversation it leaves, and with no other."""
         self._ledger.end(turn, session, beside)
+        if self.setups is not None:
+            self.setups.end(turn)
 
     def forget(self, turn: int) -> None:
         self._ledger.forget(turn)
+        if self.setups is not None:
+            self.setups.end(turn)
 
     def tainted(self, turn: int) -> bool:
         """Has this turn, or the conversation it continues, had other people's words put in front of it?"""
@@ -222,15 +254,29 @@ class Broker:
             return False, (f"Connections cannot {op or 'do that'}. They can read unread messages, read a thread, "
                            "list tasks, look at the calendar, list connections and propose.")
         try:
+            if op in SETUP_OPS:
+                return await self._setting_up(op, turn, args, typed, alive, session)
             return True, await getattr(self, f"_{op}")(turn, args, typed, alive, outside)
         except Refused as e:
             return False, str(e)
         except (connect_client.ConnectUnavailable, connect_client.ConnectError) as e:
-            return False, said(e)
+            return False, said(e, wrote=op in SETUP_OPS)
 
     async def _ask(self, op: str, timeout: str | None = None, **args):
         """One request to the service. `timeout` names the tool whose allowance it gets, if not `op`'s."""
         return await self.request(op, TIMEOUTS[timeout or op], **args)
+
+    # -- setting up --
+
+    async def _setting_up(self, op, turn, a, typed, alive, session) -> tuple[bool, str]:
+        if self.setups is None:
+            return False, "Setting a connection up is not available here."
+        if not alive():
+            return False, "That turn is over, so nothing is set up."
+        if op == "start":
+            return await self.setups.start(turn, a.get("service"), typed, alive, session, a.get("another") is True,
+                                           a.get("gone") is True)
+        return await self.setups.key(turn, a.get("name"), typed, alive, session)
 
     # -- reading --
 
@@ -307,8 +353,8 @@ class Broker:
         if not [c for c in calendars if c.get("state") not in ("setup", "off")]:
             waits = next((note for c in calendars if (note := one_line(c.get("note"), 140))), "")
             return (f"A calendar was connected and has not been read yet: {waits}" if waits else
-                    "No calendar is connected yet. The person connects one themselves by typing connect calendar in "
-                    "the pill; you cannot do it for them.")
+                    "No calendar is connected yet. To connect one the user asks for, call connect_start; all they do is "
+                    "sign in.")
         events = _rows(got, "events")
         asked, more = last, bool(got.get("more"))
         if more and events:     # the days after the last event that came are not empty: they were cut off
@@ -330,8 +376,8 @@ class Broker:
     async def _connections(self, _turn, _a, _typed, _alive, _outside) -> str:
         rows = _rows(await self._ask("connections"), "connections")
         if not rows:
-            return ("Nothing is connected yet. The person connects a service themselves by typing, for example, "
-                    "connect slack in the pill; you cannot do it for them.")
+            return ("Nothing is connected yet. To connect one the user asks for, call connect_start; all they do is "
+                    "sign in.")
         return "\n".join([f"{len(rows)} connection{'s' if len(rows) != 1 else ''}.", *map(_connection_line, rows)])
 
     async def _show(self, alive, show, *args) -> str:

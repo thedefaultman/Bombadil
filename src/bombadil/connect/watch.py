@@ -21,9 +21,12 @@ Why it is shaped this way:
   show and a conversation the person has not heard from in two weeks is a warning), or the task. A service that is
   not there never stops a person's own Reply: the card is made from the message that was pushed, and no warning is
   raised that cannot be known. The agent's `propose` is stricter: it must name something the service knows.
-- Setup is the person's. Slack's runs in a thread of its own (slack_setup.run_setup blocks, and walks the person
-  through the pages), says each step as one line that replaces the last, and stops at once on Cancel, on "cancel"
-  and after SETUP_SECONDS. A tool's is a page in the panel and a notice that says what to allow there.
+- Signing in is the person's; the rest of a setup is Bombadil's (docs/design/setting-up.md). With the AI there, a
+  Connect button asks for it as the person's own words and a turn does it (`by_agent`, setting_up.py). Without it,
+  the walk does it: Slack's runs in a thread of its own (slack_setup.run_setup blocks, and walks the person through
+  the pages), says each step as one line that replaces the last, and stops at once on Cancel, on "cancel" and after
+  SETUP_SECONDS. A tool's is a page in the panel and a notice that says what to allow there. A turn that sets a
+  service up takes a walk over (`hand_over`).
 
 What it does not do: send anything (that is the outbox's press), keep a message anywhere (the service holds the ring,
 and a proposal holds only the person's own reply), or read a token.
@@ -258,6 +261,7 @@ class Flow:
     deadline: float = 0.0
     ended: Callable[[str, str, int], Awaitable] | None = None     # told how it ended, see `Says.walk`
     over: bool = False                                # what it was for came about another way: it ends without a word
+    handed: bool = False                              # a turn goes on with its connection (`Says.hand_over`)
 
     async def stop(self, _action_id: str = "") -> bool:
         """What the notice's Cancel does, however many times the notice is drawn again."""
@@ -304,6 +308,9 @@ class Says:
         self.quiet: set[str] = set()        # connections somebody is busy with, who says what is wrong with them
         self._placing = asyncio.Lock()      # two that look for a connection to fill look one after the other
         self._background: set[asyncio.Task] = set()
+        # agentd's: queue a turn that does a setup, as the person's own ask (its words). True when it is queued;
+        # None, or False (the AI is not there), and the walk here does it.
+        self.by_agent: Callable[[str], Awaitable[bool]] | None = None
 
     async def push(self, msg: dict) -> None:
         kind = msg.get("push")
@@ -740,6 +747,8 @@ class Says:
         if service not in SERVICES:
             return False, "I do not know that service."
         title = cardmake.service_title(service)
+        if self.by_agent is not None and await self.by_agent(f"connect {title}"):
+            return True, f"I'll set up {title} now."
         try:
             if service == "slack":
                 return await self._slack(title)
@@ -850,6 +859,8 @@ class Says:
         return True, f"Setting up {title}. I will say each step."
 
     def _progress(self, flow: Flow, sentence) -> None:
+        if flow.handed:
+            return
         text = one_line(sentence, 200)
         if text and not self.notices.replace(flow.notice, line=text, tone="step"):
             # The line was tapped away or pushed out by newer ones: it is drawn again, with a Cancel that still works.
@@ -859,6 +870,8 @@ class Says:
     def _finished(self, flow: Flow, result) -> None:
         if self._flows.get(flow.service) is flow:
             del self._flows[flow.service]
+        if flow.handed:      # its connection is a turn's now, which says what becomes of it
+            return
         result = result if isinstance(result, dict) else {}
         ok, waits = result.get("ok") is True, result.get("waits") is True
         text = one_line(result.get("say"), 200) or f"{flow.service.capitalize()} " + \
@@ -914,6 +927,17 @@ class Says:
         if self._flows.get(service) is flow:
             flow.over = flow.over or not flow.cancel.is_set()
             flow.cancel.set()
+
+    def hand_over(self, service: str) -> str:
+        """A turn goes on with the setup that walks the person: the walk stops without a word, and its connection (the
+        one the turn picks up, "" when none was walking) stays."""
+        flow = self._flows.pop(service, None)
+        if flow is None:
+            return ""
+        flow.handed = True
+        flow.cancel.set()
+        self._dismiss(flow.notice)
+        return flow.connection
 
     def stop_setup(self) -> bool:
         """The person said stop or cancel: a setup that is running stops at its next wait. True when one was."""

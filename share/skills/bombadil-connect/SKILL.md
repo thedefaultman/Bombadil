@@ -1,12 +1,11 @@
 ---
 name: bombadil-connect
-description: Read the Bombadil user's Slack messages, their calendar and the items waiting on them in Linear, Jira, Todoist and ClickUp, and draft replies, tickets and comments with propose in those and Notion (you can never send, post, reply, create or comment, and you hold no token). Use whenever the user asks about Slack, messages, DMs, mentions, "what did I miss", their day, meetings or being briefed for one, tickets or tasks waiting on them, or to reply on Slack, make a ticket, comment on one, or connect a service.
+description: Read the Bombadil user's Slack messages, their calendar and the items waiting on them in Linear, Jira, Todoist and ClickUp, draft replies, tickets and comments with propose in those and Notion, and set any of them up (you can never send, post, reply, create or comment, and you hold no token). Use whenever the user asks about Slack, messages, DMs, mentions, "what did I miss", their day, meetings or being briefed for one, tickets or tasks waiting on them, or to reply on Slack, make a ticket, comment on one, or connect a service.
 ---
 
 # Messages and connections on Bombadil
 
-Slack and the work tools the person connected reach Bombadil through a service that keeps their keys where you cannot
-read them. You have six tools in the `bombadil-os` MCP server: five read, one drafts, none sends.
+Slack and the work tools the person connected reach Bombadil through a service that keeps their keys from you. You have eight `bombadil-os` tools: five read, one drafts, two set a connection up, none sends.
 
 | Tool | Does |
 |---|---|
@@ -16,6 +15,8 @@ read them. You have six tools in the `bombadil-os` MCP server: five read, one dr
 | `calendar {from?, to?, ref?}` | what is on the person's calendars, today or between two dates, with times in their zone; one day also shows as a card. With `ref`, one event and its notes |
 | `connections {}` | what is connected and in what state, and the boxes a ticket has in each tool (`task_fields`) |
 | `propose {kind, target, content}` | a draft on a card, which opens on it. `slack_reply`: target a message ref, content the text. `task_create`: target the service (`linear`), content the boxes. `task_comment`: target a task ref, content the boxes |
+| `connect_start {service}` | sets a service up: opens its page in the panel, lets your browser hands press what that takes, and tells you the steps |
+| `connect_key {name}` | takes a key off the page your hands are on into the connection: `app_token` or `user_token` for Slack, `link` for a calendar. You never see it |
 
 What the first four give back sits between two marks that say it is other people's words. The first two, and `calendar`
 for one day, put their card on the screen themselves, so you never draw one of those. Every line of a message's text
@@ -59,11 +60,10 @@ refusal, say it plainly and stop.
 
 ## Connecting a service
 
-The person does it themselves, by typing in the pill `connect slack`, `connect linear`, `connect notion`, `connect jira`,
-`connect todoist`, `connect clickup` or `connect calendar`; "connections" shows what is connected. You never run it.
-Slack is a small private app in the person's own workspace, made with their own presses: Bombadil opens Slack's page with
-the app described, points at each button, says whose press it is and reads the two keys into the service, never through
-you. A workspace that needs an administrator's approval says so on Slack's page; then Slack reaches Bombadil only as
-notifications. A work tool is a sign-in and an Allow on its own page. You never type a password or a key and never press
-Allow. If "Connections are not running yet", restart it once (`sudo systemctl restart bombadil-connect`) before you say
-so. "Not connected" is theirs: name the pill's word for it, and carry on after.
+You set it up and the person only signs in. They ask for it themselves, with words like `connect slack`, `connect linear`,
+`connect notion`, `connect jira`, `connect todoist`, `connect clickup` or `connect calendar`, which you never run: call
+`connect_start` (`google-calendar` or `outlook-calendar` for a calendar) and do what it says. At a sign-in, a code or a
+puzzle: `browser_hand_over`, `browser_wait`, then `connect_start` again. Press everything else yourself, Allow included,
+and take each key with `connect_key` (`page` for a calendar that hides its link): never read, type, copy or screenshot
+one. `another` is for a second Slack workspace they ask for. An administrator's approval is theirs: say so and stop.
+Never build a client. If "Connections are not running yet", `sudo systemctl restart bombadil-connect` once first.

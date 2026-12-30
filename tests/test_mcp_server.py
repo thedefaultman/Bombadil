@@ -545,14 +545,15 @@ def test_a_mail_tool_that_agentd_never_answers_ends_in_words_not_a_hang(home, mo
 
 # -- the connection tools: messages and tasks to read, one thing to draft, nothing to send --
 
-CONNECT_TOOLS = ("messages_unread", "message_thread", "tasks_waiting", "calendar", "connections", "propose")
+CONNECT_TOOLS = ("messages_unread", "message_thread", "tasks_waiting", "calendar", "connections", "propose",
+                 "connect_start", "connect_key")
 
 
 def _listed():
     return {t["name"]: t for t in rpc(make(), "tools/list")["result"]["tools"]}
 
 
-def test_the_six_connection_tools_are_listed_and_none_of_them_sends():
+def test_the_connection_tools_are_listed_and_none_of_them_sends():
     listed = _listed()
     assert set(CONNECT_TOOLS) <= set(listed)
     assert not [n for n in listed if any(w in n for w in ("send", "forward", "post", "reply", "press", "perform"))]
@@ -663,7 +664,7 @@ def test_a_connection_tool_that_agentd_never_answers_ends_in_words_not_a_hang(ho
 
 # -- the browser tools: a page the person watches the pointer work on --
 
-def test_the_eight_browser_tools_are_listed_before_the_app_kits_and_none_is_named_for_a_press():
+def test_the_browser_tools_are_listed_before_the_app_kits_and_none_is_named_for_a_press():
     names = [t["name"] for t in rpc(make(), "tools/list")["result"]["tools"]]
     assert [n for n in names if n.startswith("browser_")] == list(browser_tools.TOOLS)
     assert max(names.index(n) for n in browser_tools.TOOLS) < names.index("create_app")

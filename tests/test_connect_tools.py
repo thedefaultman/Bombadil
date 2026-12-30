@@ -244,10 +244,10 @@ async def test_what_is_connected_is_listed_in_the_services_words_with_the_boxes_
 
 
 @pytest.mark.asyncio
-async def test_with_nothing_connected_the_model_is_told_it_cannot_connect_for_the_person(room):
+async def test_with_nothing_connected_the_model_is_told_to_set_it_up_itself(room):
     room.results["connections"] = {"connections": []}
     ok, text = await room.call("connections")
-    assert ok and "Nothing is connected yet." in text and "you cannot do it for them" in text
+    assert ok and "Nothing is connected yet." in text and "call connect_start" in text and "sign in" in text
 
 
 # -- the calendar --
@@ -309,10 +309,10 @@ async def test_one_event_comes_with_its_notes_inside_the_marks_and_without_a_cal
 
 
 @pytest.mark.asyncio
-async def test_no_calendar_is_a_sentence_that_leaves_connecting_to_the_person(day):
+async def test_no_calendar_is_a_sentence_that_says_to_set_one_up(day):
     day.results["events"] = {"events": [], "calendars": []}
     ok, text = await day.call("calendar")
-    assert ok and "connect calendar" in text and "cannot do it for them" in text
+    assert ok and "No calendar is connected yet." in text and "call connect_start" in text and "sign in" in text
     assert day.days == [] and not day.broker.tainted(1)
 
 

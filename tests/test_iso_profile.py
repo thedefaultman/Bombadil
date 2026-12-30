@@ -643,7 +643,8 @@ def test_the_connect_skill_reaches_both_clis_and_names_the_tools_the_contract_gi
     contract = (ROOT / "docs/CONNECT.md").read_text()
     start = contract.index("**The agent's tools**")
     tools = re.findall(r"^\| `(\w+)\(", contract[start:contract.index("A turn that has called", start)], re.MULTILINE)
-    assert set(tools) == {"messages_unread", "message_thread", "tasks_waiting", "calendar", "connections", "propose"}
+    assert set(tools) == {"messages_unread", "message_thread", "tasks_waiting", "calendar", "connections", "propose",
+                          "connect_start", "connect_key"}
     for tool in tools:
         assert f"`{tool} " in skill, tool
     for kind in driver.KINDS:

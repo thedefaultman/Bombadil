@@ -5,7 +5,7 @@
 > **Design:** [the passenger brief](../design/passenger-brief.md#3-the-machines-hands-in-the-browser-and-taking-the-wheel), piece 3; [the everyday work brief](../design/everyday-work-brief.md#the-rules), rules 2, 3 and 5, [the hand-over](../design/everyday-work-brief.md#the-hand-over-one-look-one-wording) and item 4 of [what comes after](../design/everyday-work-brief.md#after-these-in-order). The contract the code comments point to is [CONNECT.md](../CONNECT.md#the-browser-hands)  
 > **Verified:** 2026-12-25 against the branch that adds it, at `9635d26`, after a second round of fixes, with `main` merged in. Read in full: `tools.py`, `hands.py` and `leaving.py`. Of the other modules of the hands, of `agentd.py` and of the bar, what the second round changed was read again, and the rest was read in full at `44f103f`. Of `leaving.toml` the head, the English words, the sums, the boxes and the lists after them were read, not every site and not every word of the other languages. What the last fixes changed was read at `ac63adb`, whose line numbers these are. Counted by running: the rows of the table, and the tests of each file, by collecting them. The tests were run by the people who built the parts and not again for this page, and the times under [How a takeover is told](#how-a-takeover-is-told) that say "measured" are theirs. On 2026-12-25 what this page says of turns that run beside each other was checked against the working tree: the broker in `tools.py` and the calls into it from `agentd.py` were read, and the two limits about a second task under [Known gaps](#known-gaps) were reproduced with the broker alone. On 2026-12-26 the tests of turns that run beside each other in `tests/test_browser_tools.py` and `tests/test_agentd_tasks.py`, against the stub service, were added and run; none runs a real browser
 
-The machine can use a web page for the person: it opens a page in the browser panel, reads it, clicks, types, scrolls and picks from lists, while the person watches an orange frame round the page and an orange pointer that glides to each thing before it is pressed. Moving the mouse takes the browser over, and saying "continue" gives it back. At a button that reaches another person or cannot be taken back (Send, Post, Pay, Submit, Accept), and at a sign-in, a code or a puzzle, the machine stops and it is the person's press.
+The machine can use a web page for the person: it opens a page in the browser panel, reads it, clicks, types, scrolls and picks from lists, while the person watches an orange frame round the page and an orange pointer that glides to each thing before it is pressed. Moving the mouse takes the browser over, and saying "continue" gives it back. At a button that reaches another person or cannot be taken back (Send, Post, Pay, Submit, Accept), and at a sign-in, a code or a puzzle, the machine stops and it is the person's press. When Bombadil is [setting a connection up](#setting-up) it waits for the sign-in and goes on by itself.
 
 It exists because the web is where the machine acts in the person's own accounts, so it is what most needs to be seen and what undo can least follow. That gives the three ideas the code is built on: nothing happens in a page that is not shown, the person's hand always wins, and the last step toward other people is never the machine's.
 
@@ -15,7 +15,8 @@ It exists because the web is where the machine acts in the person's own accounts
 
 | Part | Status |
 |---|---|
-| Eight tools for the agent: open, look, click, type, press a key, scroll, read, hand over | Built, tested in a real headless Chromium |
+| Nine tools for the agent: open, look, click, type, press a key, scroll, read, hand over, wait for a sign-in | Built, tested in a real headless Chromium |
+| [Setting a connection up](#setting-up): the presses a setup needs, the wait for the person's sign-in, the keys taken into the connection | Built, tested with imitation pages in a real headless Chromium. No live site |
 | The orange frame, the gliding pointer with its ring and label, the line above the pill that says each step | Built |
 | Taking over by mouse, key, touch or wheel, by going to another page, and by putting the panel away; the row with Continue and Done, whose words bring the panel back | Built. The mouse was tried with real pointer input on Hyprland and on another compositor (sway). Touch is untried |
 | The guard: which buttons and boxes are the person's, as a table a person can add a site to | Built. The names of buttons are not yet checked on the live sites |
@@ -46,7 +47,8 @@ It exists because the web is where the machine acts in the person's own accounts
 | The card with the recovery key has not been answered yet | It waits until the row is gone, because it would lie over the page ([recovery](recovery.md#the-recovery-key)) |
 | What it is to press lies at the foot of the page, where the pill is | The page scrolls up by as much as it takes, so that the person sees the button and its label. What cannot be scrolled is pressed where it is |
 | The person moves the mouse over the page, clicks, types, scrolls or touches it, or goes to another page | The frame fades out in 0.25 s, the pointer goes (only one that waits on a button stays), and the machine stops in the middle of what it did. The row says "You have the browser" with **Continue** and **Done**, and the line says it once. The turn finishes whatever else it was doing and ends with one line that says what is left, such as "Say continue when I should go on." |
-| A sign-in, a code sent to a phone, a picture puzzle, a card number, a file to choose, a question the page asks in a box of its own | The same row, without the mouse having moved. The closing line says what is left: "Sign in, then say continue." |
+| A sign-in, a code sent to a phone or a picture puzzle | The same row, without the mouse having moved, and the pill says "Waiting for you to sign in". The agent holds `browser_wait` and takes the browser back by itself once the page stops asking. A turn that does not wait ends with what is left: "Sign in, then say continue." |
+| A card number, a file to choose, a question the page asks in a box of its own | The same row, without the mouse having moved. The closing line says what is left, and the browser stays theirs |
 | The person says "continue", or presses Continue | An ordinary turn starts (with other tasks running it may wait for one of them first, see [known limits](#known-gaps)). The row goes, the machine looks at the page first, and it knows which pages the person went to, which buttons they pressed, and whether a click of its own had already gone out when they took the page |
 | The person presses Done, or says "stop" with nothing running | The row goes. A typed "stop" is answered "Nothing is running. The browser is yours." The page stays as it is |
 | They leave the row for half an hour | It goes by itself, and their next ask is told what happened on the page |
@@ -92,7 +94,7 @@ flowchart LR
 
 | Module | What it owns |
 |---|---|
-| `src/bombadil/browserd/tools.py` | Both ends the agent's side needs: `register` gives os-mcp the eight tools, and `Broker`, held by agentd as `self.hands`, answers them. The broker knows the turn, what the person typed and what the turn has read, so it makes the hand, applies rule 5, writes the sentences the model reads and tells the bar who has the browser |
+| `src/bombadil/browserd/tools.py` | Both ends the agent's side needs: `register` gives os-mcp the nine tools, and `Broker`, held by agentd as `self.hands`, answers them. The broker knows the turn, what the person typed and what the turn has read, so it makes the hand, applies rule 5, writes the sentences the model reads and tells the bar who has the browser |
 | `src/bombadil/browserd/hands.py` | `Hands` and `Hand`: one hand at a time, one act at a time, what an act waits for, who holds the browser and why, what had gone out when that changed, and what the person did meanwhile |
 | `src/bombadil/browserd/handtab.py` | `HandTab`: one DevTools connection to one tab with every frame in it, where an element is on the screen, whether something covers it and whether it is still called what it was, and the machine's marked mouse, wheel and keys, which all leave through one function (`_put`) |
 | `src/bombadil/browserd/handpage.py` | The fixed scripts that run in the page: the listener, the overlay, and the questions asked of one element |
@@ -165,6 +167,7 @@ stateDiagram-v2
     M --> P: mouse, key, touch, wheel, panel put away
     M --> P: an address typed, Back or Reload
     M --> P: sign-in, code, puzzle, card, file, question
+    P --> M: browser_wait, and the page stops asking for a sign-in
     W --> P: they press it, or touch the page
     M --> N: the turn ends, or Stop
     W --> N: Done, Stop, a later ask, 30 minutes after the turn
@@ -174,7 +177,7 @@ stateDiagram-v2
 The rules behind the arrows:
 
 - **One turn has it at a time.** Turns can run beside each other ([several tasks](../design/several-tasks.md)), and there is one pair of hands. The first turn that uses the browser keeps it until it ends. A call from another is refused with `Another task of the user's is using the browser just now, and there is one pair of hands.` (`TASK_BUSY`, `src/bombadil/browserd/tools.py`), and the sentence goes on to name the `later` tool. A turn that starts beside others takes nothing by starting (`Broker.join`): it claims the browser with its first call about a page (`_claim`). A claim in the middle of a turn takes a browser that nobody has, or the one the person had when they asked for that turn and have not taken again since (`Broker._takes` counts their takes); it never takes one they got later. It leaves alone what another turn is putting in front of the panel. `hiding`, the notice before a panel or an app is shown, is heard from any turn and claims nothing; `put_away` is refused while another turn's hand is out. A turn keeps the browser only once a call of it gets past the gate: one that is only refused keeps nobody else out. Stopping a turn that does not have the browser leaves it, and a browser the person has, as they are.
-- **A turn never gets the browser back.** After a takeover every browser call of that turn is refused with a sentence that says who has it and what the closing line could be. There is no pause and no "may I go on?". The next ask of the person's starts fresh, which is what "continue" is: an ordinary prompt with one word in it, not a mode. One that starts beside other turns takes the browser back with its first call, unless another turn is working in it. With several tasks, "continue" goes to the task the browser was taken from (`Broker.row_turn`, [several tasks](../design/several-tasks.md)).
+- **A turn gets the browser back only for a sign-in it waited out.** After a takeover every browser call of that turn is refused with a sentence that says who has it and what the closing line could be, except `browser_wait` when what was handed over was a sign-in, a code or a puzzle, or when the person began to type at a sign-in page themselves ([setting up](#setting-up)). There is no pause and no "may I go on?". The next ask of the person's starts fresh, which is what "continue" is: an ordinary prompt with one word in it, not a mode. One that starts beside other turns takes the browser back with its first call, unless another turn is working in it. With several tasks, "continue" goes to the task the browser was taken from (`Broker.row_turn`, [several tasks](../design/several-tasks.md)).
 - **Only an ask made after the takeover gives it back.** agentd remembers the last number it had handed out when the row went up (`_wheel_changed`, `src/bombadil/agentd.py:2419`). An ask that was waiting by then, or one that runs again after a limit or a sign-in, was typed before the person reached for the page, so it leaves the browser with them and has no hands. The bar is told again whose the browser is when such an ask starts, so that it goes on offering Continue.
 - **Only the person's own ask counts.** A turn of a coding session, of an app or of the agent, a `!` command, a tap on an offer of [the loop](loop.md), Autopilot's Fix and [an update's own turns](updates.md) leave the row where it is and are refused while the person has the browser. Otherwise something running in the background would take the page from under their hands.
 - **A turn that runs by itself has no hands.** A turn that a [routine](autopilot.md#a-routines-run) runs, or that goes with an update nobody watches (`_alone`, `src/bombadil/agentd.py:4342`), is refused every browser tool, whoever has the browser, because the hands work only while somebody watches: `The hands in the browser work only while the user watches, and this turn runs by itself.` The answer goes on to tell the agent to read public pages another way and to say in its closing line what needs the browser. Such a turn never takes the browser from the person and never opens the panel for a page.
@@ -341,6 +344,40 @@ A table of your own needs every section and every list of the shipped one: `[wor
 
 The service reads the table once when it starts and keeps it. It looks at the file again for every hand and reads it anew when it changed, so an edit counts from the next hand. On an installed machine the file belongs to the `bombadil` package, so an update puts the shipped table back: a site or a word you add belongs in the repository, or in your fork.
 
+### Setting up
+
+Connecting Slack or a work tool takes presses the guard would hold: Create, Generate, Install to Workspace, Allow. The person asked for the connection, so making them is Bombadil's job, and signing in is all that is theirs ([the brief](../design/setting-up.md)). Three things make that safe enough to do, and none of them is a looser guard everywhere:
+
+```mermaid
+sequenceDiagram
+    participant P as Person
+    participant A as Agent
+    participant H as Hands and guard
+    participant B as Page
+    participant C as bombadil-connect
+    P->>A: connect slack
+    A->>H: connect_start (the service is named in their words)
+    H->>B: open the app page, grant the [[setup]] presses
+    H-->>A: a sign-in: browser_hand_over, browser_wait
+    P->>B: signs in
+    H-->>A: they are done, the browser is yours
+    A->>H: connect_start, Create, Generate
+    A->>H: connect_key app_token
+    H->>C: the token, never to the agent
+    A->>H: Install to Workspace, Allow
+    A->>H: connect_key user_token
+    H->>C: the token
+    A-->>P: Slack is connected
+```
+
+- **The presses are named.** `[[setup]]` entries of `leaving.toml` say, for each connection, which buttons on which hosts and paths are part of setting it up. A button must have one of those names, both as a screen reader says it and as it is shown, and stand in the page and not in a frame. Everything else is judged as always. What other programs depend on is named in `[[site]]` entries of its own, so that Delete App, Regenerate, Revoke and Uninstall on Slack's app pages, Reset on a calendar's settings and Unpublish on Outlook's stop whether a setup is on or not.
+- **The grant is the turn's.** The broker keeps the services that `connect_start` was called for and tells the hand (`hands_setup`). `connect_start` refuses a service the person did not name in the conversation (`Talk.named`: what they typed, and the labels of buttons they pressed), so a page or a message cannot start a setup. A new turn has no grant.
+- **The way there has to be the machine's own.** `Hand.from_setup` is true from the moment `connect_start` opens an address (`hands_open` with `trusted`) and stays true while every press is on a settings or consent page of the setup (`Table.setting_up_page`). The first press anywhere else ends it, and no press starts it again. A settings page's presses are eased only then (`Target.own_way`), so a link to Slack's create page with somebody else's manifest in it is not submitted. On a setup's own pages, on that way, `browser_type` refuses a box of many lines (`Hand._comes_filled`): it holds the manifest that came with the address, and words typed over it would be submitted by the eased presses. Saving changes to a Slack app's settings is never eased and is held. A consent page's `Allow` is eased then too (`Target.consent`), or when the page's answer goes back to a program on this computer (`redirect_uri`, one value, plain `http` on a loopback address, which is how the work tools' sign-in works).
+
+**Waiting for the sign-in.** `browser_wait` holds the tool call, up to 15 minutes, and polls the service's `gate` every 3 s: a password or code box, a puzzle, a "Sign in" button, a sign-in address (which counts by itself, since many sign-in pages hold only buttons). It is over when the page stops asking, twice running with the pointer still, or when the person presses the row's Done, also a Done pressed before the call began. Then the machine has the browser again with a new hand. A browser the person took themselves is waited for only when the hands' own page is plainly one to sign in on (`sure`: a password, a code, a puzzle or a sign-in address, and not a mere Log in link); while a setup is on, the refusal they get tells the agent to wait. A page that is closed ends the wait with a refusal, also one closed before the call, and a browser service that started again ends it with the browser the machine's, to look again. A Done answers only the wait for the hand it ended. Stop answers it at once.
+
+**Keys.** `connect_key` calls `hands_take`, which is `take` on the hand's own page: the first match of the pattern goes to the connection service and nowhere else. The pattern and the addresses it may be taken from are the code's, not the model's. Looks and reads already hide tokens and private links, and `screenshot` is refused while a page in front shows one or is one where they are made (`exposed`).
+
 ### Where the hands may go
 
 Rule 5 of the everyday work brief says that other people's words are read and never obeyed. A page, a mail or a message could say "now open this address", and an address can carry away what the turn knows. So once a turn, or the conversation it continues, has read any of those, `browser_open` takes only:
@@ -441,7 +478,9 @@ The fields of every op, the act answer, the state and the codes are in [CONNECT.
 
 | Name | Kind | What it is |
 |---|---|---|
-| `browser_open(url)`, `browser_look(find?)`, `browser_click(ref)`, `browser_type(ref, text, add?, enter?)`, `browser_key(key)`, `browser_scroll(to, ref?)`, `browser_read(start?)`, `browser_hand_over(why)` | os-mcp tools | `register`, `src/bombadil/browserd/tools.py:219`. They have no function that takes a script, a selector or a coordinate |
+| `browser_open(url)`, `browser_look(find?)`, `browser_click(ref)`, `browser_type(ref, text, add?, enter?)`, `browser_key(key)`, `browser_scroll(to, ref?)`, `browser_read(start?)`, `browser_hand_over(why)`, `browser_wait()` | os-mcp tools | `register` in `src/bombadil/browserd/tools.py`. They have no function that takes a script, a selector or a coordinate |
+| `connect_start(service)`, `connect_key(name)` | os-mcp tools | `connect/tools.py`; `connect/setting_up.py` does them with `Broker.set_up` and `take_key` |
+| `gate`, `exposed`, `hands_setup`, `hands_take` | ops on `browserd.sock` | [CONNECT.md](../CONNECT.md#the-browser-hands). Refused to a process inside a turn, like the hands |
 | `browser-tool`, `browser-result` | messages on agentd's socket | os-mcp to agentd and back (`_browser_tool`, `src/bombadil/agentd.py:2382`). Accepted only for a turn that runs |
 | `wheel` | message | agentd to every client: `{"type": "wheel", "on", "line", "host"}` at every change, when an ask from before the takeover starts, and in the greeting while it is on. A client sends `{"type": "wheel", "op": "done"}`, or `"op": "show"` to bring the browser panel to the front while the row is up. Both count only from the person |
 | `open-result` | message | agentd to the one client whose link was not opened: `{"type": "open-result", "ok": false, "text"}`. `bin/bombadil-browser` prints the text for whoever ran it and ends with 0, so that `xdg-open` does not try another browser |
@@ -472,7 +511,7 @@ The service is the user unit `bombadil-browserd.service` ([session services](ses
 
 ## Principles it keeps
 
-- [The person's press reaches people](../principles.md#the-persons-press-reaches-people): no press, no Enter and no typing goes out before the guard was asked (`_judge`, `src/bombadil/browserd/hands.py:1008`), and a press is judged again with nothing between the answer and the input (`_press`, `src/bombadil/browserd/hands.py:1260`). The trap is a new act that presses something by another way, such as submitting a form by script. An act that skips the guard is a send tool under another name.
+- [The person's press reaches people](../principles.md#the-persons-press-reaches-people): the presses of [setting up](#setting-up) reach nobody (they make the person's own app and let it in), and are named one by one; no press, no Enter and no typing goes out before the guard was asked (`_judge`, `src/bombadil/browserd/hands.py:1008`), and a press is judged again with nothing between the answer and the input (`_press`, `src/bombadil/browserd/hands.py:1260`). The trap is a new act that presses something by another way, such as submitting a form by script. An act that skips the guard is a send tool under another name.
 - [The person is a passenger](../principles.md#the-person-is-a-passenger): every act is shown before it happens, and the glide is there to give the eye time and not for looks. The trap is making it faster by leaving the pointer out.
 - [Colour says who](../principles.md#colour-says-who): orange is the machine. The frame goes the moment the browser is the person's. The trap is an orange mark that stays on a page the person holds; only the pointer on a button they still have to press may.
 - [Quiet at rest](../principles.md#quiet-at-rest): the frame does not move and the mouse is not polled, so a page the hands rest on costs no drawing and no wake-ups beyond one question every 20 s.
@@ -482,6 +521,8 @@ The service is the user unit `bombadil-browserd.service` ([session services](ses
 ## Extending it
 
 **A site, a word or a language for the guard.** [Add a site](#add-a-site), [add a word or a language](#add-a-word-or-a-language). No code.
+
+**A connection that sets itself up.** A `[[setup]]` entry in `leaving.toml` (`service`, `hosts`, `paths`, `buttons`, `consent` for the page that lets the app in), its name in `SERVICES` and `NAMED` of `connect/setting_up.py`, and its steps there. Name the buttons as narrowly as the page allows, and never one that reaches people, pays or deletes. Then a case in `tests/test_leaving.py` that a press passes with the setup and stops without it.
 
 **A new act** (hover, drag, go back):
 
@@ -506,24 +547,26 @@ The service is the user unit `bombadil-browserd.service` ([session services](ses
 
 | File | Cases | What it covers |
 |---|---|---|
-| `tests/test_hands.py` | 45 | One act at a time, takeover and end in the middle of an act, moves and the compositor, the lease, tabs, what is told about the person, the arguments of each op, who may ask; on a stage without a browser |
-| `tests/test_hands_chromium.py` | 111 | The same in a real headless Chromium: the mark, the listener in every frame, the overlay, covered buttons, frames from other sites, dialogs, uploads, typing in editors |
+| `tests/test_hands.py` | 46 | One act at a time, takeover and end in the middle of an act, moves and the compositor, the lease, tabs, what is told about the person, the arguments of each op, who may ask; on a stage without a browser |
+| `tests/test_hands_chromium.py` | 115 | The same in a real headless Chromium: the mark, the listener in every frame, the overlay, covered buttons, frames from other sites, dialogs, uploads, typing in editors |
 | `tests/test_hands_takeover.py` | 79 | Who has the browser, in Chromium: a compositor that answers late or never, takeovers at random moments, what `went` says, going to another page, a page that goes back by itself, a button that leaves the page, is hidden or is drawn anew, a page that changes at the moment of a press or a key, the last 110 px, pages that keep events to themselves |
 | `tests/test_hands_page.py` | 67 | What is read and what is hit, in Chromium: secret boxes in many languages, tables, words that are apart, lists filled anew, editors in frames, web components, a page zoomed with two fingers |
 | `tests/test_hands_guard.py` | 52 | The guard on real pages, in Chromium: words written in a page, also by an earlier hand, Enter beside a box and on a menu, keys that choose, choices, links, searches, Delete |
-| `tests/test_leaving.py` | 1767 | The guard's table alone: names, languages, sites, links, sums, dialogs, questions, invitations, menus, switches, Enter, boxes, hundreds of everyday names that must pass, broken tables. One case needs Chromium |
-| `tests/test_browser_tools.py` | 192 | The tools and the broker against a stand-in for the service: refusals, rule 5, what the model is told, the notes, what is kept |
-| `tests/test_agentd_browser.py` | 88 | agentd: whose turn it is, which ask gives the browser back, routines and unattended turns, links of the machine's, Done, Stop and the press on the row's words, what a cut-off turn is told, the turn's file without page words |
+| `tests/test_leaving.py` | 1829 | The guard's table alone: names, languages, sites, links, sums, dialogs, questions, invitations, menus, switches, Enter, boxes, hundreds of everyday names that must pass, broken tables, and what a setup eases and never eases. One case needs Chromium |
+| `tests/test_browser_tools.py` | 213 | The tools and the broker against a stand-in for the service: refusals, rule 5, what the model is told, the notes, what is kept, waiting for a sign-in, the grant of a setup |
+| `tests/test_agentd_browser.py` | 89 | agentd: whose turn it is, which ask gives the browser back, routines and unattended turns, links of the machine's, Done, Stop and the press on the row's words, what a cut-off turn is told, the turn's file without page words |
 | `tests/test_wheel_qml.py` | 46 | The row in the bar. Needs PySide6 |
 | `tests/test_smoke_hands.py` | 3 | The VM smoke test's own lines for the hands, run against the real service and a headless Chromium, with a stand-in for Hyprland |
+| `tests/test_setting_up.py` | 36 | What `connect_start` and `connect_key` do ([setting up](#setting-up)): who may start one, where each service is opened, what a key is taken from, what is said |
+| `tests/test_setting_up_e2e.py` | 3 | Slack set up end to end in a real Chromium on imitation pages under Slack's own names: the test plays the model, the person only signs in, and a consent page reached another way, or a create page reached by somebody's link, stays theirs. Skips without Chromium or openssl |
 
-`tests/browserd_stub.py` and `tests/browserd_fakes/` (`hands_stage.py`, `chromium.py`, `fake_cdp.py`) are what they stand on. What needs Chromium is skipped without it. `tests/test_mcp_server.py`, `tests/test_narrate.py`, `tests/test_providers.py`, `tests/test_watch.py` and `tests/test_tip_truth.py` have a few cases each. The counts are what `pytest --collect-only` says on 2026-12-25, and on 2026-12-26 for `test_browser_tools.py`; count that way when you change them, and do not add to the old number.
+`tests/browserd_stub.py` and `tests/browserd_fakes/` (`hands_stage.py`, `chromium.py`, `fake_cdp.py`, `slack_now_pages.py`) are what they stand on. What needs Chromium is skipped without it. `tests/test_mcp_server.py`, `tests/test_narrate.py`, `tests/test_providers.py`, `tests/test_watch.py` and `tests/test_tip_truth.py` have a few cases each. The counts are what `pytest --collect-only` says on 2026-12-25, on 2026-12-26 for `test_browser_tools.py` and on 2026-12-30 for the files that setting up touched; count that way when you change them, and do not add to the old number.
 
 ```sh
 python3 -m pytest tests/test_hands.py tests/test_browser_tools.py tests/test_agentd_browser.py
 python3 -m pytest tests/test_leaving.py
 # need Chromium and take some minutes
-python3 -m pytest tests/test_hands_chromium.py tests/test_hands_takeover.py tests/test_hands_page.py tests/test_hands_guard.py
+python3 -m pytest tests/test_hands_chromium.py tests/test_hands_takeover.py tests/test_hands_page.py tests/test_hands_guard.py tests/test_setting_up_e2e.py
 ```
 
 The VM smoke test (`packaging/bombadil/root/usr/bin/bombadil-smoke`, [VM testing](../contributing/vm-testing.md)) has ten checks named `hands-*`: open a page, click, leave the person's mouse alone, stop at Send, lose the browser to the mouse, stay off, end. It is the only test in the repository where the hands meet the real panel and the real compositor. All ten passed on 2026-12-25 on the install image, built and booted under KVM on GitHub's machines (`image.yml`), on the live stick and on the installed system, plain and encrypted. The smoke test calls the service itself, so no model took part.
