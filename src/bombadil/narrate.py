@@ -897,6 +897,13 @@ def _command_step(argv: list[str], segment: str, description: str | None) -> Ste
         return Step("Undoing the last change", UNDID_STEP)
     if prog in ("bombadil",) and a0 == "redo":
         return Step("Putting it back", "Took the undo back")
+    if prog in ("bombadil",) and a0 == "fix" and len(args) > 1:
+        steps = {"logs": ("Reading what failed", "Read what failed"), "start": ("Getting Bombadil's source", None),
+                 "check": ("Testing the fix", "Tested the fix"), "apply": ("Putting the fix in", "Got the fix ready"),
+                 "undo": ("Taking the fix out", "Took the fix out"), "send": ("Getting the fix ready to send", None)}
+        if args[1] in steps:
+            now, done = steps[args[1]]
+            return Step(now, done) if done else Step(now)
     if prog in ("bombadil",) and a0 in ("model", "effort"):
         return (Step(f"Changing the {a0}", f"Changed the {a0}") if len(args) > 1
                 else Step(f"Checking the {a0}"))

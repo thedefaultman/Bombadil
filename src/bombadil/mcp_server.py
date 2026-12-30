@@ -141,7 +141,7 @@ class OsTools:
            "changed now and the system at the next restart (say what the result says). With a number, rolls only "
            "the system back to that restore point (takes effect on reboot). If it answers that going back would also "
            "take back other things, tell the person and call it again only when they say so. `bombadil redo` takes an "
-           "undo back.",
+           "undo back. Not for a fix of Bombadil's own: `bombadil fix undo <name>` takes that out.",
            {"number": {"type": "integer"}})
         def rollback(a):
             lx = launcher.Launcher(hyprland=self.hypr, snaps=self.snaps, files=self.files)

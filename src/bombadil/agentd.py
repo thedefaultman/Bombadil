@@ -132,6 +132,11 @@ Client -> daemon:  {"type": "prompt", "text": "..."}   a turn, or a launcher wor
                                                         from the bar's notification server (notifications.py)
                    {"type": "notice_action", "id": n, "action": "open"}  a chip on a notice
                    {"type": "notice_dismiss", "id": n}  put a notice away
+                   {"type": "fix", "op": "offer", "id": s, "kind": "use"|"send"}
+                   {"type": "fix", "op": "events"}      `bombadil fix` asks for a button, or the guard says
+                                                        what became of a fix (fix_lines.py)
+                   {"type": "fault", "id": s}           a service recorded a fault (faults.py); refused
+                                                        from inside a turn or a session
                    {"type": "status"}
                    {"type": "conversation", "before"?: id}  a page of asks and whole answers for the reading panel,
                                                         newest last; "before" is the oldest one already there
@@ -405,10 +410,10 @@ from datetime import datetime
 from pathlib import Path
 
 from . import commands as word_list
-from . import (agenda, autopilot, browser, cards, changes, config, controls, conversation, dev, finder, greet, holding,
-               homefix, homeundo, hypr, launcher, lowbattery, models, narrate, notes, notifications, offers, outbox,
-               paths, persona, procs, providers, recovery_card, rest, routines, running, signin, snapshots, sysmap,
-               talk, version, voice, watch)
+from . import (agenda, autopilot, browser, cards, changes, config, controls, conversation, dev, finder, fix_lines,
+               greet, holding, homefix, homeundo, hypr, launcher, lowbattery, models, narrate, notes, notifications,
+               offers, outbox, paths, persona, procs, providers, recovery_card, rest, routines, running,
+               signin, snapshots, sysmap, talk, version, voice, watch)
 from . import updates
 from .autopilot import Autopilot
 from .awake import Awake, jobs_work, sessions_work
@@ -944,6 +949,9 @@ class AgentD:
             ask=functools.partial(self._ask_as, "autopilot"), open_path=functools.partial(self.open_thing, "path"),
             job=self._autopilot_job, stop_job=self._autopilot_stop_job, view=self._autopilot_view,
             why_job=self._jobs_why, steps=self._routine_steps, due=self._routines_soon)
+        # What a fix of Bombadil's own says above the pill, and what the person's press does with it (fix_lines.py).
+        self.fixlines = fix_lines.FixLines(self.notices, functools.partial(self._ask_as, fix_lines.WHO),
+                                           self._show_file)
         # A time that went by while the lid was closed is brought too: whether its line is still owed, the copy says.
         self.autopilot.own("meetings", "Meeting lines", self._meeting_due, note="before each meeting, no AI", late=True)
         self.agenda.schedule = functools.partial(self.autopilot.schedule, "meetings")
@@ -1350,6 +1358,7 @@ class AgentD:
         self._jobs_kick()   # what a restarted agentd finds still running is counted again
         self.awake.look()   # ... and keeps the machine awake again
         self._background(self.autopilot.start())   # what came true while agentd was not here is said now
+        self._background(self.fixlines.start())     # ... and what a fix came to
         async with server:
             try:
                 await server.serve_forever()
@@ -1659,6 +1668,13 @@ class AgentD:
                 self._background(self.local(action, str(msg.get("action")), via="button", row=row))
         elif t == "note":
             self._background(self._note_press(msg, writer))
+        elif t == "fix":
+            self._background(self.fixlines.message(msg))
+        elif t == "fault":
+            # A service of Bombadil's says something failed. A turn of the agent's may not: its words would come back
+            # as a button.
+            if await self._persons(writer):
+                self._background(self.fixlines.fault(msg.get("id")))
         elif t == "details":
             self._background(self.details(msg.get("turn")))
         elif t == "close_details":
@@ -2906,6 +2922,10 @@ class AgentD:
 
     async def _notice_dismiss(self, notice_id, writer: asyncio.StreamWriter):
         if _is_int(notice_id) and await self._persons(writer):
+            try:
+                self.fixlines.put_away(notice_id)
+            except OSError as e:        # a full disk: the line still closes
+                print(f"agentd: fix line: {e}", file=sys.stderr)
             self.notices.dismiss(notice_id)
 
     async def _notice_action(self, notice_id, action, writer: asyncio.StreamWriter):
@@ -5087,6 +5107,17 @@ class AgentD:
         if said is not None and any(i == turn for i, _ in self.pending):
             await self.broadcast(said)
 
+    async def _show_file(self, path: str) -> bool:
+        """A plain text file in the details drawer: what a press on Send or Use it would send or put in. True when the
+        drawer is up with it, which is when the press that acts is offered."""
+        argv = [launcher._bombadil(), "view", "--file", path]
+        try:
+            return await asyncio.to_thread(self.launcher.details, argv) == "shown"
+        except Exception as e:  # noqa: BLE001
+            await self.event("local", turn=None, action="details", phase="done", ok=False,
+                             text=f"Could not show it: {e}")
+            return False
+
     async def _details_file(self, log: Path):
         argv = [launcher._bombadil(), "watch", "--file", str(log)]
         try:
@@ -5921,6 +5952,8 @@ class AgentD:
         asked_by = self.asked_by.pop(self.current, None)
         # That nobody typed a routine is known by its being one, and by nothing that could get lost on the way.
         asked_by = self._turn_asked_by = routines.WHO if routine is not None else asked_by
+        if asked_by == fix_lines.WHO:
+            self._glimpse = self._glimpse or "an error report"   # a fault's record holds what a program wrote
         origin = self._origins.pop(self.current, "typed")
         shown = self._shown_now = self._shown(self.current, prompt)
         # What the person typed. A turn a coding session asked for has none, nor has one the loop wrote for a tap

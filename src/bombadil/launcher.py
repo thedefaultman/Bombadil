@@ -945,7 +945,8 @@ def entries(app_list: list | None = None, dev_names=None) -> list[dict]:
 # Seconds that a warning's "say undo again" holds.
 ASK_STAYS = 600
 # What "undo" can take with it, as `_lost` names it: a warning is said again when any of them has grown.
-LOST_KINDS = ("ran_ids", "beside", "remote", "busy", "packages", "settings", "folders", "flatpaks", "unended")
+LOST_KINDS = ("ran_ids", "beside", "remote", "busy", "packages", "settings", "folders", "flatpaks", "fixes",
+              "unended")
 
 
 def _remote_point(desc: str) -> bool:
@@ -992,6 +993,9 @@ def _goes_too(lost: dict) -> str:
     if lost["flatpaks"]:
         many = len(lost["flatpaks"]) > 1
         parts.append(f"the Flatpak app{'s' if many else ''} {_listed(lost['flatpaks'])}")
+    if lost["fixes"]:
+        titles = [f"“{t if len(t) <= 60 else t[:59] + '…'}”" for t in lost["fixes"]]
+        parts.append(f"Bombadil's own fix{'es' if len(titles) > 1 else ''} {_listed(titles, 2)}")
     return _listed(parts, len(parts)) if parts else ""
 
 
@@ -1038,9 +1042,10 @@ def _and_the_rest(target, goes: str = "went") -> str:
 
 def _one_thing(lost: dict) -> bool:
     """Is what _goes_too names one thing, for "goes" rather than "go"?"""
-    kinds = [k for k in ("ran", "beside", "remote", "busy", "packages", "settings", "folders", "flatpaks") if lost[k]]
+    kinds = [k for k in ("ran", "beside", "remote", "busy", "packages", "settings", "folders", "flatpaks", "fixes")
+             if lost[k]]
     return len(kinds) == 1 and (kinds[0] in ("ran", "beside", "remote", "busy", "folders")
-                                or kinds[0] in ("packages", "flatpaks") and len(lost[kinds[0]]) == 1)
+                                or kinds[0] in ("packages", "flatpaks", "fixes") and len(lost[kinds[0]]) == 1)
 
 
 def _snapshot_prompt(desc: str) -> str:
@@ -1759,7 +1764,7 @@ class Launcher:
         that was working, and packages that none of its tasks asked pacman for. A turn whose end was not noted has
         everything since it began named. `running` holds the restore points of what runs now, which is not over.
         What an earlier undo went back over, from its restore point to when it was asked, was that undo's own, or was
-        said then."""
+        said then. A fix of Bombadil's own put in since is named too: it lives on the system's disk."""
         below = int(m["snapshot"]) if m else None
         number = target.number
         later = [s for s in snaps if s.number > number and _remote_point(s.description)
@@ -1791,6 +1796,7 @@ class Launcher:
                 "settings": changes.settings(at, taken) if at else [],
                 "folders": changes.folders(at, taken) if at else [],
                 "flatpaks": changes.flatpaks(at, taken) if at else [],
+                "fixes": changes.fixes(at, taken) if at else [],
                 "unended": [number] if unended else []}
 
     @staticmethod

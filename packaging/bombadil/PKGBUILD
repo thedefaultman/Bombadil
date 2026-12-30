@@ -10,7 +10,7 @@ arch=(any)
 license=(MIT)
 # Only names that iso/packages.x86_64 lists, so the image has them all. sudo comes first so /etc/sudoers.d is
 # sudo's own directory (mode 750) before this package's file goes into it.
-depends=(sudo pacman systemd python python-cryptography python-httpx python-mcp pyside6 quickshell
+depends=(sudo pacman systemd python python-cryptography python-httpx python-mcp pyside6 quickshell git
          qt6-declarative qt6-5compat qt6-wayland hyprland greetd foot tmux nodejs chromium thunderbird
          poppler grim slurp wl-clipboard wl-clip-persist libnotify snapper btrfs-progs cryptsetup gptfdisk parted
          dosfstools grub efibootmgr mkinitcpio arch-install-scripts networkmanager smartmontools bombadil-keyring
