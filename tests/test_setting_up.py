@@ -8,6 +8,7 @@ import re
 import pytest
 
 from bombadil.connect import calendar_setup, manifest, setting_up, slack_setup
+from bombadil.connect.client import ConnectError
 from bombadil.connect.protocol import CALENDAR
 
 APP = "A0ACME1234"
@@ -46,15 +47,18 @@ class Says:
     def __init__(self):
         self.quiet: set[str] = set()
         self.handed: list[str] = []
+        self.placed: list[str] = []
         self.cids = {"slack": "slack:w1", CALENDAR: "calendar:c1"}
+        self.begun = True               # `place` picked up one that was begun before
 
     def hand_over(self, service):
         self.handed.append(service)
         return self.cids[service]
 
     async def place(self, service):
+        self.placed.append(service)
         self.quiet.add(self.cids[service])
-        return self.cids[service], True
+        return self.cids[service], self.begun
 
 
 class Service:
@@ -64,9 +68,12 @@ class Service:
         self.asked: list[tuple[str, dict]] = []
         self.rows: list[dict] = []
         self.added: dict = {}
+        self.no = ""                    # what `store_secret` refuses with
 
     async def __call__(self, op, timeout, **args):
         self.asked.append((op, args))
+        if op == "store_secret" and self.no:
+            raise ConnectError(self.no, "refused")
         return {"connections": self.rows} if op == "connections" else self.added
 
 
@@ -95,7 +102,8 @@ def slack_row(*held, state="setup"):
     steps = [{"id": "create"}] if not held else []
     steps += [{"id": "app_token"}] if "app_token" not in held else []
     steps += [{"id": "install"}, {"id": "user_token"}] if "user_token" not in held else []
-    return {"id": "slack:w1", "state": state, "name": "Acme" if state == "ok" else "", "steps": steps}
+    return {"id": "slack:w1", "service": "slack", "state": state, "name": "Acme" if state == "ok" else "",
+            "steps": steps if state == "setup" else []}
 
 
 @pytest.mark.asyncio
@@ -247,6 +255,111 @@ async def test_a_link_that_could_not_be_read_is_said():
     assert ok and "It was not a calendar." in text and agenda.read == []
     setups.end(1)
     assert "calendar:c1" not in says.quiet
+
+
+@pytest.mark.asyncio
+async def test_a_slack_that_works_is_left_alone_unless_another_workspace_is_asked_for():
+    setups, hands, says, connect, _ = made()
+    connect.rows = [slack_row(state="ok")]
+    ok, text = await setups.start(1, "slack")
+    assert ok and text == setting_up.ALREADY_SLACK.format(to=" to “Acme”")
+    assert says.placed == [] and hands.opened == []
+    says.cids["slack"] = "slack:w2"
+    connect.rows = [slack_row(state="ok"), {"id": "slack:w2", "service": "slack", "state": "setup",
+                                            "steps": [{"id": "create"}]}]
+    ok, text = await setups.start(1, "slack", another=True)
+    assert ok and hands.opened == [("slack", manifest.creation_url())] and says.placed == ["slack"]
+    ok, text = await setups.start(1, "slack")                  # asked again after a sign-in: the same one goes on
+    assert ok and len(hands.opened) == 2 and setups._going["slack"].cid == "slack:w2"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("state", setting_up.BROKEN)
+async def test_a_slack_that_stopped_working_is_given_both_keys_again(state):
+    setups, hands, says, connect, _ = made()
+    connect.rows = [slack_row(state=state)]
+    ok, text = await setups.start(1, "slack")
+    assert ok and hands.opened == [("slack", manifest.creation_url())] and "open that one instead" in text
+    assert says.placed == [], "no second connection"
+    ok, text = await setups.key(1, "app_token")
+    assert ok and text == f"Stored. {setting_up.SLACK_REST['user_token']}"
+    connect.rows = [slack_row(state="ok")]
+    ok, text = await setups.key(1, "user_token")
+    assert (ok, text) == (True, "Stored. Slack is connected to “Acme”.")
+
+
+@pytest.mark.asyncio
+async def test_a_work_tool_whose_sign_in_failed_is_made_afresh():
+    setups, hands, _says, connect, _ = made()
+    states = [{"id": "mcp:linear", "state": "blocked", "note": "Linear was not allowed in time."},
+              {"id": "mcp:linear", "state": "signin", "open": "https://linear.test/oauth/authorize?x=2"}]
+
+    async def request(op, timeout, **args):
+        connect.asked.append((op, args))
+        return states.pop(0) if op == "add_connection" else {}
+    setups.request = request
+    ok, _text = await setups.start(1, "linear")
+    assert ok and hands.opened == [("linear", "https://linear.test/oauth/authorize?x=2")]
+    assert [op for op, _args in connect.asked] == ["add_connection", "remove_connection", "add_connection"]
+    assert connect.asked[1][1] == {"id": "mcp:linear"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("service, day", [
+    ("google-calendar", "https://calendar.google.com/calendar/r/day"),
+    ("outlook-calendar", "https://outlook.office.com/calendar/view/day"),
+])
+async def test_a_calendar_that_hides_its_link_keeps_its_own_page(service, day):
+    setups, hands, says, connect, _ = made()
+    await setups.start(1, service)
+    assert await setups.key(1, "page") == (False, setting_up.LINK_FIRST)
+    hands.takes = {"stored": False, "found": False}
+    assert await setups.key(1, "link") == (False, setting_up.NO_KEY["link"])
+    ok, text = await setups.key(1, "page")
+    provider = service.partition("-")[0]
+    assert (ok, text) == (True, calendar_setup.PROVIDERS[provider].say_hidden)
+    assert ("store_secret", {"connection": "calendar:c1", "name": "page", "value": day}) in connect.asked
+    assert "calendar:c1" not in says.quiet and await setups.key(1, "page") == (False, setting_up.NOT_STARTED)
+
+
+@pytest.mark.asyncio
+async def test_a_page_that_is_connected_already_leaves_nothing_behind():
+    setups, hands, says, connect, _ = made()
+    says.begun = False
+    await setups.start(1, "google-calendar")
+    hands.takes = {"stored": False, "found": False}
+    await setups.key(1, "link")
+    connect.no = calendar_setup.ALREADY
+    assert await setups.key(1, "page") == (True, calendar_setup.PROVIDERS["google"].say_held)
+    assert ("remove_connection", {"id": "calendar:c1"}) in connect.asked and "calendar:c1" not in says.quiet
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("begun", [False, True])
+async def test_a_calendar_that_is_connected_already_leaves_no_second_one(begun):
+    setups, hands, says, connect, _ = made()
+    says.begun = begun
+    await setups.start(1, "google-calendar")
+    await setups.start(1, "google-calendar")            # after a sign-in: what it made is still its own
+    hands.takes = {"stored": False, "found": True, "why": calendar_setup.ALREADY}
+    ok, text = await setups.key(1, "link")
+    assert ok and text.startswith(calendar_setup.ALREADY)
+    removed = ("remove_connection", {"id": "calendar:c1"}) in connect.asked
+    assert removed is (not begun), "one that was there before this setup is not taken away"
+    # Another calendar, chosen on the same page, goes in a connection of its own.
+    hands.takes = {"stored": True}
+    connect.rows = [{"id": "calendar:c1", "state": "ok", "name": "Work"}]
+    assert await setups.key(1, "link") == (True, "Your calendar “Work” is connected.")
+
+
+@pytest.mark.asyncio
+async def test_a_published_outlook_calendar_says_who_can_read_it():
+    setups, hands, _says, connect, _ = made()
+    await setups.start(1, "outlook-calendar")
+    hands.takes = {"stored": True}
+    connect.rows = [{"id": "calendar:c1", "state": "ok", "name": "Work"}]
+    ok, text = await setups.key(1, "link")
+    assert ok and "anyone who has the private link can read it" in text
 
 
 @pytest.mark.asyncio

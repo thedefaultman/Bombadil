@@ -1297,13 +1297,16 @@ async def test_there_is_nothing_to_wait_for_while_the_browser_is_the_machines(br
 
 
 @pytest.mark.asyncio
-async def test_a_browser_they_took_for_something_else_is_not_waited_back(browserd, told, quick_wait):
+@pytest.mark.parametrize("signin", [False, True])
+async def test_a_browser_they_took_for_something_else_is_not_waited_back(browserd, told, quick_wait, signin):
+    # (`signin` without `sure`: a page that only has a button or a link that says Log in.)
     await told("look")
     browserd.takes()
     await until(lambda: told.row() == "You have the browser")
-    browserd.answer("gate", signin=False)
+    browserd.answer("gate", signin=signin, sure=False)
     ok, text = await told("wait")
     assert ok is False and text.startswith("The user took the browser") and told.row() == "You have the browser"
+    assert "browser_wait" not in text and "Leave it alone" in text
 
 
 @pytest.mark.asyncio
@@ -1315,6 +1318,54 @@ async def test_a_browser_they_took_at_a_sign_in_is_waited_back(browserd, told, q
     await until(lambda: len(browserd.asked("gate")) >= 2)
     browserd.answer("gate", signin=False)
     assert await job == (True, tools.BACK)
+
+
+@pytest.mark.asyncio
+async def test_a_browser_they_took_while_a_setup_is_on_may_be_the_sign_in(browserd, told, quick_wait):
+    ok, _text = await told.broker.set_up(1, "slack", "https://api.slack.com/apps")
+    assert ok
+    browserd.takes()
+    await until(lambda: told.row() == "You have the browser")
+    ok, text = await told("look")
+    assert ok is False and "If they are signing in there, call browser_wait" in text and "leave it alone" in text
+    job = await waiting(told)
+    await until(lambda: len(browserd.asked("gate")) >= 1)
+    browserd.answer("gate", signin=False, sure=False)          # they signed in
+    assert await job == (True, tools.BACK)
+
+
+@pytest.mark.asyncio
+async def test_a_button_pressed_while_another_task_runs_names_what_to_connect(browserd, told):
+    await told("look")                                              # turn 1 has the browser
+    told.broker.join(2, None, "", True)
+    told.broker.asked(2, "connect Slack")                           # its ask was that button
+    assert told.broker.named(2, "slack") and not told.broker.named(2, "linear")
+    told.broker.end(1)
+    ok, _text = await told("look", turn=2)                          # it takes the browser up
+    assert ok and told.broker.named(2, "slack")
+    told.broker.end(2)
+
+
+@pytest.mark.asyncio
+async def test_done_before_the_wait_began_still_gives_the_browser_back(browserd, told, quick_wait):
+    await told("look")
+    await told("over", why="signin")
+    assert told.broker.done()
+    assert await told("wait") == (True, tools.BACK)
+    ok, _text = await told("look")
+    assert ok
+
+
+@pytest.mark.asyncio
+async def test_a_browser_service_that_started_again_during_a_wait_is_not_a_closed_page(browserd, told, quick_wait):
+    await told("look")
+    await told("over", why="signin")
+    job = await waiting(told)
+    await until(lambda: len(browserd.asked("gate")) >= 1)
+    browserd.restart()
+    assert await job == (False, tools.LOST_PAGE)
+    ok, _text = await told("look")
+    assert ok
 
 
 @pytest.mark.asyncio

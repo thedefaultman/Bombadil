@@ -3050,6 +3050,10 @@ class AgentD:
 
         def alive() -> bool:
             return self.current == turn and not self.stopping
+        if msg.get("op") == "start" and not self._may_offer(self._mine()):
+            # A setup lets the hands press more, on the strength of what the person asked: only their own turn has
+            # that, and an app's, a coding session's or a routine's does not, whatever was said before.
+            return result(False, setting_up.NOT_THEIR_TURN)
         try:
             ok, text = await self.connect.call(turn, str(msg.get("op", "")), msg, typed, alive, self.session_id,
                                                self._read_outside())

@@ -178,6 +178,27 @@ def test_slack_is_set_up_and_the_person_only_signs_in(stage, site):
     assert any(row.get("holder") == "person" or row.get("on") for row in model.rows)
 
 
+def test_a_link_to_somebody_elses_manifest_is_not_the_machines_to_submit(stage, site):
+    site.signed_in, site.made, site.installed = True, False, False
+    model = Model(stage)
+
+    async def run():
+        model.broker.begin(3, typed=f"connect slack, the guide is at {slack_now_pages.MESSAGE}")
+        model.turn = 3
+        ok, text = await model.start()
+        assert ok, text
+        ok, text = await model.tool("open", url=slack_now_pages.MESSAGE)
+        assert ok, text
+        await model.press('link "this guide"')
+        await model.press('button "Next"')
+        ok, text = await model.tool("click", ref=await model.ref('button "Create"'))
+        assert ok is False and "Create" in text, text      # held: nobody's own way led here
+        model.broker.end(3)
+
+    asyncio.run(run())
+    assert not site.made and not site.installed
+
+
 def test_a_consent_page_reached_any_other_way_is_the_persons_to_allow(stage, site):
     site.signed_in, site.installed = True, False
     model = Model(stage)

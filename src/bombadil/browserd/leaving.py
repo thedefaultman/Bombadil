@@ -31,9 +31,10 @@ Why it is shaped this way:
   Enter that only makes a new line count for a frame from somewhere else, and a banner about cookies has to talk about
   the site as well.
 - One thing is eased on purpose, and only for the person: while a connection they asked for is being set up, the presses
-  that the table's `[[setup]]` entries name, on their pages alone (`Table._is_setting_up`). Where an app is let in, the
-  way there has to be the machine's own, or the answer has to come back to this computer (`loopback_redirect`), so that
-  a link in a message cannot have it let a stranger's app in (docs/design/setting-up.md, rule 4).
+  that the table's `[[setup]]` entries name, on their pages alone (`Table._is_setting_up`). On a service's own settings
+  page the way there has to be the machine's own (`Target.own_way`: connect_start opened it and no press has left it),
+  and where an app is let in it is that or an answer that comes back to this computer (`loopback_redirect`), so that a
+  link in a message cannot have it make, or let in, a stranger's app (docs/design/setting-up.md, rule 4).
 
 What it is not: a wall. It believes the page about its own names, so a hostile page can call its Send "Next", and the
 agent has a shell with the debugging port in reach. It keeps an honest page's Send from being pressed by a machine that
@@ -117,19 +118,23 @@ class Target:
     multiline: bool = False
     typed: bool = False                         # the hands have written in this document, or a box in it holds words
     setup: tuple[str, ...] = ()                 # the connections the person asked to have set up, in this turn
-    consent: bool = False                       # the way to this page is the machine's own, or its answer comes here
+    own_way: bool = False                       # connect_start opened the way here and no press has left it
+    consent: bool = False                       # own_way, or what the page lets in answers to this computer
 
 
-LOOPBACK = ("localhost", "127.0.0.1", "::1")
+_BACK_HERE = re.compile(r"(?:localhost|127\.0\.0\.1|\[::1\])(?::[0-9]{1,5})?", re.IGNORECASE)
 
 
 def loopback_redirect(url: str) -> bool:
-    """Whether a page asks to let an app in whose answer goes back to a program on this computer (`redirect_uri` is
-    http on the loopback address): what a stranger's app on their own server cannot use."""
+    """Whether a page asks to let an app in whose answer goes back to a program on this computer: what a stranger's
+    app on their own server cannot use. There has to be one `redirect_uri`, plainly http on the loopback address:
+    a server may read the last of two, and a browser reads a backslash as a slash."""
     try:
-        query = parse_qs(urlsplit(str(url or "")).query)
-        back = urlsplit(query.get("redirect_uri", [""])[0])
-        return back.scheme == "http" and (back.hostname or "") in LOOPBACK
+        backs = parse_qs(urlsplit(str(url or "")).query, keep_blank_values=True).get("redirect_uri", [])
+        if len(backs) != 1 or any(c <= " " or c == "\\" for c in backs[0]):
+            return False
+        back = urlsplit(backs[0])
+        return back.scheme == "http" and bool(_BACK_HERE.fullmatch(back.netloc))
     except ValueError:
         return False
 
@@ -646,7 +651,8 @@ class _Site:
 
 class _Setup:
     """One `[[setup]]` entry: the whole names of the buttons the hands may press on its pages while its service is being
-    set up. `consent` entries are pages where an app is let in, and need the way there to be the machine's own."""
+    set up. `consent` entries are pages where an app is let in (`Target.consent`); the others are a service's own
+    settings, and need the way there to be the machine's own (`Target.own_way`)."""
 
     def __init__(self, spec: dict):
         self.service = spec["service"]
@@ -995,7 +1001,7 @@ class Table:
             return False
         names = [_flat(look.parts)] + ([_flat(_parts(t.shown))] if look.reads else [])
         host, path = look.host or look.top, str(t.path or "").lower()
-        return any(rule.service in t.setup and rule.is_here(host, path) and (t.consent or not rule.consent)
+        return any(rule.service in t.setup and rule.is_here(host, path) and (t.consent if rule.consent else t.own_way)
                    and all(name in rule.buttons for name in names) for rule in self._setups)
 
     def setting_up_page(self, url: str, setup: Iterable[str], consent: bool = False) -> bool:

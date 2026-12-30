@@ -1139,3 +1139,27 @@ def test_real_no_browser_is_a_sentence(home):
         assert (str(e.value), e.value.code) == ("The browser is not running.", "no_browser")
     finally:
         runner.stop()
+
+
+# -- is a page asking them to sign in (the gate, for browser_wait) --
+
+@pytest.mark.parametrize("page, signing, sure", [
+    # An address is enough: these hold only buttons, a list of accounts or a line about an email.
+    ({"url": "https://linear.app/login"}, True, True),
+    ({"url": "https://id.atlassian.com/login/verify"}, True, True),
+    ({"url": "https://accounts.google.com/v3/signin/accountchooser"}, True, True),
+    ({"url": "https://accounts.google.com/o/oauth2/auth/oauthchooseaccount"}, True, True),
+    ({"url": "https://login.microsoftonline.com/common/oauth2/authorize"}, True, True),
+    ({"url": "https://acme.slack.com/checkpoint/challenge"}, True, True),
+    ({"url": "https://shop.example.com/", "password": True}, True, True),
+    # A page that lets an app in is the machine's to press, not a sign-in to wait out.
+    ({"url": "https://accounts.google.com/signin/oauth/consent"}, False, False),
+    ({"url": "https://login.microsoftonline.com/common/Consent/Grant"}, False, False),
+    # A Log in link is on any page, and a page that is still loading says nothing yet.
+    ({"url": "https://shop.example.com/", "words": True}, True, False),
+    ({"url": "https://shop.example.com/", "ready": "loading"}, True, False),
+    ({"url": "https://app.slack.com/app-settings/T1ACME00/A0ACME1234/general"}, False, False),
+])
+def test_the_gate_tells_a_sign_in_from_a_page_that_only_mentions_one(page, signing, sure):
+    assert service.Service._signing_in(service.Service, page) is signing
+    assert service.Service._sign_in_page(page) is sure

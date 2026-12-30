@@ -1341,7 +1341,7 @@ def _os_tool(tool: str, a: dict) -> Step | None:
         name = _SETUP_NAMES.get(str(a.get("service") or ""))
         return Step(f"Setting up {name}" if name else "Setting it up")
     if tool == "connect_key":
-        return Step("Saving the key")
+        return Step("Keeping the calendar's page" if a.get("name") == "page" else "Saving the key")
     if tool == "calendar":
         return Step("Looking at your calendar")
     if tool == "propose":

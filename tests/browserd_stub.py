@@ -263,7 +263,7 @@ class StubBrowserd:
         if hand is None or hand.name != given["hand"]:
             raise No("no_hand", "Those hands are not on the browser any more.")
         if op == "gate":
-            return {"signin": True, "closed": False, "cursor": None, "url": "https://example.com/signin",
+            return {"signin": True, "sure": True, "closed": False, "cursor": None, "url": "https://example.com/signin",
                     **self.results.get(op, {})}
         if op == "hands_take":
             if op in self.errors:

@@ -171,14 +171,17 @@ def register(os_tools) -> None:
        "only signs in: at a sign-in, a code or a puzzle hand the browser over, call browser_wait, then call this "
        "again. Only for a service the user named in this conversation. Call it too when they say a connection is not "
        "working.",
-       {"service": {**text, "enum": list(setting_up.SERVICES)}}, ["service"])
+       {"service": {**text, "enum": list(setting_up.SERVICES)},
+        "another": {"type": "boolean", "description": "Slack only: true when they ask for a second workspace"}},
+       ["service"])
     def connect_start(a):
-        return _ask("start", a, ("service",))
+        return _ask("start", a, ("service", "another"))
 
     @t("connect_key",
        "Take a key off the page your hands are on into the connection, after connect_start: app_token (Slack's "
        "app-level token), user_token (Slack's user token) or link (a calendar's private link). It goes straight from "
-       "the page to the connection service and you never see it; never read it out, type it or copy it.",
+       "the page to the connection service and you never see it; never read it out, type it or copy it. page is for "
+       "a calendar that hides its link, after link found none: its own page of today is kept instead.",
        {"name": {**text, "enum": list(setting_up.KEYS)}}, ["name"])
     def connect_key(a):
         return _ask("key", a, ("name",))
@@ -270,7 +273,7 @@ class Broker:
         if not alive():
             return False, "That turn is over, so nothing is set up."
         if op == "start":
-            return await self.setups.start(turn, a.get("service"), typed, alive, session)
+            return await self.setups.start(turn, a.get("service"), typed, alive, session, a.get("another") is True)
         return await self.setups.key(turn, a.get("name"), typed, alive, session)
 
     # -- reading --

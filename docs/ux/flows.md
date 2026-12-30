@@ -1154,6 +1154,8 @@ Tests: `tests/test_connect_watch.py` (the notices and cards that come of each pu
 
 **The person wants** Bombadil to read what waits for them in Slack or in a work tool, to be the one who allows it, and to be able to take it away again. A calendar is connected in its own way, by its private link ([flow 27](#27-connecting-a-calendar)).
 
+**With an AI there, `connect slack` is a turn that does the setup itself** ([setting up](../architecture/browser-hands.md#setting-up)): the agent presses what it takes and the person only signs in. The walk below is what happens when there is none (signed out, resting or offline).
+
 ```mermaid
 sequenceDiagram
     actor U as person
@@ -1532,6 +1534,8 @@ sequenceDiagram
 ```
 
 A calendar has a private link: whoever holds it can read the calendar, so it is kept as a key is, in the connection service's store ([the connection](../CALENDAR.md#the-connection), [D-1840](../decisions/everyday-work.md#d-1840)). It is in no line, card, log or prompt. This flow is built (#72) and was tried on no real account: the words on Google's and Outlook's pages are from memory, and the walk was run only against pages that imitate them.
+
+With an AI there, choosing Google or Outlook is a turn that does the setup itself: the agent presses what it takes and the person only signs in ([setting up](../architecture/connect.md#setting-up-by-the-agent)). Steps 2 and 3 below are the walk, for when there is none.
 
 1. `connect calendar` asks `Which calendar shall I connect?` in a notice with `Google`, `Outlook` and `Another`, which stays for ten minutes. `Connect` on the row `Calendar` of `Connected here`, and `today` with no calendar, ask the same. The question is on the line at once, with a card open and while the AI rests too, and after the press the first step of the setup is. `connect google calendar` and `connect outlook` skip the question. Each is the person's own act, as in [flow 21](#21-connecting-a-service): from inside an agent's turn it is refused.
 2. **Google.** The line reads `Setting up your calendar. I will say each step.`, Google Calendar's settings open in the browser panel, and one notice with `Cancel` says each step in place of the last: `Google Calendar's settings are opening. Sign in if Google asks. Then, under Settings for my calendars, choose the calendar to connect.`, then `Now press Integrate calendar. The secret address is there.` On the page an orange ring marks what to press (`Yours: choose the calendar`, `Yours: Integrate calendar`). When the page shows the address as dots the notice says `The secret address is covered. Press the eye beside Secret address in iCal format to show it.`, with `Yours: Show` on the eye. The browser service reads the address off the page and hands it straight to the connection service. The notice then reads `I have the private link. Looking at that calendar.` until the first look is over. A sign-in that comes first is the person's, and nothing is pointed at there.

@@ -423,6 +423,30 @@ hosts = ["*.ubereats.com", "*.doordash.com", "*.grubhub.com", "*.deliveroo.*", "
 buttons = ["Confirm", "Start group order"]
 
 
+# -- what an app or a calendar link depends on --
+
+# Other programs stop working when these go, and setting a connection up never needs one: the person's, set up or not.
+[[site]]
+hosts = ["api.slack.com", "app.slack.com"]
+paths = ["/apps", "/app-settings"]
+buttons = ["Delete", "Regenerate", "Yes, Regenerate", "Revoke", "Uninstall", "Yes, I'm sure"]
+
+[[site]]
+hosts = ["calendar.google.com"]
+paths = ["/settings"]
+buttons = ["Reset", "Delete", "Remove calendar", "Unsubscribe"]
+
+[[site]]
+hosts = ["outlook.office.com", "outlook.office365.com", "outlook.live.com", "outlook.cloud.microsoft"]
+paths = ["/options/calendar"]
+buttons = ["Reset links", "Unpublish"]
+
+# A workspace is let into another program by this: the person's, unless the way there is the machine's own.
+[[site]]
+hosts = ["app.clickup.com"]
+buttons = ["Connect Workspace"]
+
+
 # -- where people sign in --
 
 # Every box here is part of signing in, also the one for the address before there is a password on the page.
@@ -446,14 +470,14 @@ service = "slack"
 hosts = ["api.slack.com"]
 paths = ["/apps"]
 buttons = ["Create", "Create App", "Create New App", "Create an App", "Create app from manifest", "From a manifest",
-           "Next", "Generate", "Add Scope", "Done", "Confirm", "Install to Workspace", "Install to Slack",
+           "Next", "Generate", "Add Scope", "Done", "Install to Workspace", "Install to Slack",
            "Reinstall to Workspace"]
 
 [[setup]]
 service = "slack"
 hosts = ["app.slack.com"]
 paths = ["/app-settings"]
-buttons = ["Create", "Create App", "Next", "Generate", "Add Scope", "Done", "Confirm", "Install to Workspace",
+buttons = ["Create", "Create App", "Next", "Generate", "Add Scope", "Done", "Install to Workspace",
            "Install to Slack", "Reinstall to Workspace"]
 
 [[setup]]

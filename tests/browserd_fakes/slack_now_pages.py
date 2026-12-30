@@ -19,6 +19,8 @@ APP = slack_pages.APP_ID
 TEAM = "T1ACME00"
 SETTINGS = f"https://app.slack.com/app-settings/{TEAM}/{APP}"
 CONSENT = "https://acme.slack.com/oauth/v2/authorize?client_id=1.2&scope=users%3Aread"
+MESSAGE = "https://acme.slack.com/archives/C1"          # where somebody else wrote a link
+LINKED = "https://api.slack.com/apps?new_app=1&manifest_json=%7B%7D"        # ... to a manifest of their own
 PASSWORD = "correct-horse-battery"
 
 _STYLE = ("<style>body{font:16px system-ui,sans-serif;margin:24px}button{font:inherit;padding:8px 16px;margin:6px 8px "
@@ -109,6 +111,8 @@ class Site:
         if not self.signed_in:
             here = f"https://{host}{path}" + (f"?{query}" if query else "")
             return 302, f"https://slack.com/signin?redir={quote(here, safe='')}"
+        if host == "acme.slack.com" and path == "/archives/C1":
+            return 200, _page("general", f"<h1>#general</h1><p>Set it up with <a href=\"{LINKED}\">this guide</a></p>")
         if host == "api.slack.com" and path == "/apps":
             return 200, self._create() if "new_app" in query else self._list()
         if host == "app.slack.com" and path == f"/app-settings/{TEAM}/{APP}/general":
@@ -138,7 +142,8 @@ class Site:
         review = ("<h1>Review summary &amp; create your app</h1><p>Bombadil will have 10 user scopes.</p>"
                   f"<button onclick=\"fetch('/apps/made');location.href='{SETTINGS}/general'\">Create</button>"
                   "<button>Cancel</button>")
-        return _page("Create app", f"<div id=one>{first}</div><div id=two hidden>{review}</div>")
+        return _page("Create app", "<div role=dialog aria-label=\"Create an app\">"
+                     f"<div id=one>{first}</div><div id=two hidden>{review}</div></div>")
 
     def _nav(self) -> str:
         return (f"<nav><a href=\"{SETTINGS}/general\">Basic Information</a>"

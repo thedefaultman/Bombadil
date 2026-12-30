@@ -13,7 +13,7 @@ import pytest
 from browserd_fakes.fake_cdp import FakeChrome, FakePage
 from browserd_fakes.runner import FakeConnect, ServiceThread
 
-from bombadil import browser, hypr, ws
+from bombadil import browser, hypr, paths, ws
 from bombadil.browserd import cdp, handpage, hands, handtab, leaving, look, service
 from bombadil.browserd import client as browserd
 from bombadil.connect.protocol import Refusal
@@ -194,6 +194,27 @@ def test_a_press_that_reaches_people_is_never_made(desk):
         assert (state["why"], state["wants"]) == ("pressed", None)
         assert state["did"] == [{"kind": "click", "name": "Send"}]
     desk(test)
+
+
+def test_no_press_starts_the_way_to_a_setups_pages_and_one_elsewhere_ends_it(desk):
+    # A link in a message can lead to a service's settings page with a stranger's app filled in, so the way there is
+    # the machine's own only when connect_start opened it (docs/design/setting-up.md, rule 4).
+    settings, consent = "https://api.slack.com/apps?new_app=1", "https://acme.slack.com/oauth/v2/authorize"
+
+    async def test(h):
+        def press(url):
+            h.hand.tab.url = url
+            h.hand._pressing_on()
+            return h.hand.from_setup
+        await ask(h, "setup", setup=["slack"])
+        assert not press(settings), "reached by a link"
+        await ask(h, "open", url=settings, trusted=True)
+        assert press(settings) and press(consent) and press(settings)
+        assert not press("https://mail.example.com/inbox")
+        assert not press(settings), "a press on the way back does not start it again"
+        await ask(h, "open", url=settings)
+        assert not press(settings), "opened by the model"
+    desk(test, guard=leaving.load(paths.leaving_table()))
 
 
 def test_a_takeover_stops_an_act_where_it_is_and_the_ones_that_wait(desk):

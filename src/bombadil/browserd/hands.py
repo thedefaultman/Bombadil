@@ -189,7 +189,7 @@ class Hand:
     """The hands of one turn. Made by `Hands.begin`; `end()` takes them off the browser for good."""
     _before: tuple[str, ...] = ()           # the boxes of this page where hands before these wrote words to somebody
     setup: tuple[str, ...] = ()             # the connections being set up, whose presses the guard eases
-    from_setup = False                      # the way to this page is the machine's own (leaving.Target.consent)
+    from_setup = False                      # the way to this page is the machine's own (leaving.Target.own_way)
 
     def __init__(self, name: str, still: bool, hands: "Hands", guard):
         self.name, self.still, self.hands, self.guard = name, still, hands, guard
@@ -1024,9 +1024,10 @@ class Hand:
             # form takes it away, and in a frame of another site nobody sees it.
             typed = (self.typed or any(self._is_said(leaving.Box(**b)) for b in about.get("written") or ())
                      or not set(self._before).issubset(about.get("blank") or ()))
-            consent = self.from_setup or leaving.loopback_redirect(self.tab.url)
+            own_way = self.from_setup and bool(self.setup)
+            consent = own_way or (bool(self.setup) and leaving.loopback_redirect(self.tab.url))
             target = leaving.Target(**told, top_host=(top.hostname or "").lower(), path=top.path, typed=typed,
-                                    setup=self.setup, consent=consent and bool(self.setup))
+                                    setup=self.setup, own_way=own_way, consent=consent)
             stop = getattr(self.guard, how)(target)
             if stop is None and how == "enter" and about.get("item"):
                 return self._judge("click", about["item"])
@@ -1036,15 +1037,15 @@ class Hand:
             return leaving.Stop("unreadable", self._name(str(about.get("name") or "")))
 
     def _pressing_on(self) -> None:
-        """A press is about to be made on this page. It decides whether what comes next is the machine's own way to a
-        page that lets an app in: it was pressed on the service's own settings page, or on such a page while already on
-        that way (docs/design/setting-up.md, rule 4)."""
+        """A press is about to be made on this page. The way that `connect_start` opened stays the machine's own while
+        its presses are on the settings and consent pages of what is being set up, and any other press ends it. No
+        press starts it, so a link to such a page from anywhere else does not (docs/design/setting-up.md, rule 4)."""
         here = getattr(self.guard, "setting_up_page", None)
         if here is None or not self.setup or self.tab is None:
             self.from_setup = False
             return
         url = self.tab.url
-        self.from_setup = here(url, self.setup) or (self.from_setup and here(url, self.setup, consent=True))
+        self.from_setup = self.from_setup and (here(url, self.setup) or here(url, self.setup, consent=True))
 
     def _is_said(self, box: leaving.Box) -> bool:
         """Whether what is in a box may be words to somebody, and not what is looked for."""
@@ -1379,6 +1380,8 @@ class Hand:
             return stop is None
         if kind["kind"] == "select" and not await self._steady(may_choose):
             return await self._stopped(stop, spot, said)
+        if kind["kind"] == "select":
+            self._pressing_on()                 # (some lists do what is chosen at once, as a button would)
         await self._sure()
         if tab.dialog is not None:          # up before the choice, which is made once the alert is gone
             raise Asked

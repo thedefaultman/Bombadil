@@ -40,7 +40,7 @@ from test_mail_agentd import _call, _result, _says
 from test_standing import Clock, Systemd
 
 from bombadil import agentd, cards, notifications, paths, procs, providers, standing
-from bombadil.connect import cardmake
+from bombadil.connect import cardmake, setting_up
 from bombadil.connect import tools as connect_tools
 from bombadil.proposals import Proposals
 
@@ -220,6 +220,16 @@ async def test_each_connection_tool_works_in_the_running_turn_and_only_its_asker
     assert (await tool(tool_r, tool_w, 1, "dance"))["ok"] is False
     msgs = await _stop(r, w, server, tool_w)
     assert not [m for m in msgs if m.get("type") == "connect-result"]      # the shell was not told
+
+
+@pytest.mark.asyncio
+async def test_only_a_turn_the_user_asked_for_may_set_a_connection_up(home, connect, person):
+    d, _ = make(Scripted(DESK_TURN))
+    server, r, w, tool_r, tool_w, _ = await _in_a_turn(d, "[from app notes] connect my calendar")
+    got = await tool(tool_r, tool_w, 1, "start", service="google-calendar")
+    assert (got["ok"], got["text"]) == (False, setting_up.NOT_THEIR_TURN)
+    assert not [x for x in connect.requests if x["op"] == "add_connection"]
+    await _stop(r, w, server, tool_w)
 
 
 @pytest.mark.asyncio

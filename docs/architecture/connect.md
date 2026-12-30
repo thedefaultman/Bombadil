@@ -21,7 +21,7 @@ Messages and connections is piece 2 of "Bombadil at work", after [Mail](mail.md)
 | Proposals and the press | Shipped for three kinds: `slack_reply`, `task_create` and `task_comment` |
 | Cards | Shipped: `message`, `task` and `list`, drawn by `MessageFace.qml`, `TaskFace.qml` and `ListFace.qml` |
 | Notifications | Shipped: the bar's `NotificationServer` owns `org.freedesktop.Notifications`, and the image has no `mako` |
-| The agent's side | Shipped: six tools, `propose` among them, and the skill |
+| The agent's side | Shipped: eight tools, `propose` and [setting up](#setting-up-by-the-agent) among them, and the skill |
 | The image | Shipped: the system unit, its user, the browser unit, `python-mcp` and `python-httpx`, and 23 smoke checks ([the image](#the-units-and-the-image)) |
 
 Not built, or built less than the design says:
@@ -53,7 +53,7 @@ Not built, or built less than the design says:
 
 ```mermaid
 flowchart LR
-    OSMCP["os-mcp: six tools"]
+    OSMCP["os-mcp: eight tools"]
     BAR["bar: cards, notice line,<br/>notification server"]
     AGENTD["agentd: tools, proposals,<br/>the press, notices"]
     CONNECT["bombadil-connect, own user:<br/>tokens, ring, press check"]
@@ -80,7 +80,7 @@ flowchart LR
 - **`bombadil-browserd`** (`bin/bombadil-browserd`, `src/bombadil/browserd/service.py`) is a user unit, `WantedBy=default.target`, `After=graphical-session.target`, with `KillMode=process` so a browser it started outlives a restart of the service. It holds one websocket per tab it works on (at most 8, and one more for the hands' own tab) to the panel's Chromium DevTools port, and serves 16 clients at most. [Browser and sign-in](browser-and-signin.md) describes the panel, and [browser hands](browser-hands.md) the half of the service that acts in a page.
 - **agentd** holds the broker for the tools (`connect/tools.py`), the subscription and the voice (`connect/watch.py`: `Watch` and `Says`), the card makers (`connect/cardmake.py`), the proposals and the outbox (`proposals.py`, `outbox.py`), the notifier (`notifications.py`) and the day with the line before each meeting (`agenda.py`, on [its own page](calendar.md)). `agenda.py` hears the pushes about a calendar, and each time the service answers it is told so (`Watch(joined=...)`), because what was pushed before that was not heard. [agentd](agentd.md#messages-and-connections) describes it from its side.
 - **The bar** draws the cards (`CardHost.qml` and the faces) and owns the desktop's notification name (`Notifications.qml`). [The shell](shell.md#the-cards-of-the-connections) describes it from its side.
-- **os-mcp** registers the six tools (`mcp_server.py` calls `connect_tools.register`). [os-mcp](os-mcp.md) describes the server.
+- **os-mcp** registers the eight tools (`mcp_server.py` calls `connect_tools.register`). [os-mcp](os-mcp.md) describes the server.
 - **The fake engine** (`BOMBADIL_CONNECT_ENGINE=fake`, `connect/fake.py`) gives the service a `FakeDriver` for every connection and a store that starts with a workspace called Acme and a Linear connection, each with invented messages or tasks. With `BOMBADIL_CONNECT_FAKE_CALENDAR=1` it also starts with a calendar called Work (`FakeCalendar`).
 
 Nothing waits for a connection. A caller that cannot reach the service says "Connections are not running yet." in its own line, a read has a limit of 4 to 8 seconds, adding a connection 20, a press 25, and a turn never blocks on Slack.
@@ -163,10 +163,11 @@ flowchart LR
 
 `connect/setting_up.py` (`Setups`) holds what a running turn is setting up, and nothing of it survives the turn (`Setups.end`).
 
-- **Who may start one.** Only a service the person named in this conversation: their typed words, or the button they pressed (`Broker.named`, `NAMED`). A page or a message cannot name one.
+- **Who may start one.** Only a service the person named in this conversation (their typed words, or the button they pressed: `Broker.named`, `NAMED`), and only in a turn they asked for (`agentd._may_offer`). A page or a message cannot name one, and an app's, a coding session's or a routine's turn starts none.
+- **What is there already.** A Slack connection that works is left as it is, and a second one is made only with `another` (for a second workspace). One in `error` or `blocked` is given new keys, both of them. A work tool whose sign-in failed or ran out is removed and added again, which starts the sign-in afresh.
 - **`connect_start(service)`** takes over a walk that is under way, gets or picks up the connection (`Says.place`; a work tool by `add_connection`), and opens the service's page in the panel as the machine's own address (`Broker.set_up`): Slack's create page with the manifest, or the list of apps when a token is held already; the address the work tool's sign-in gave; Google Calendar's settings, or Outlook's publish page on the Outlook that is open. From then until the turn ends the hands may press what `[[setup]]` of `leaving.toml` names for that service. The answer is the steps to do, in words, not a script: the pages change, and the model reads what is there.
-- **`connect_key(name)`** takes `app_token`, `user_token` or a calendar's `link` off the page the hands are on (`hands_take`), with a pattern and an address that are the code's and not the model's. A Slack token is asked for only on `api.slack.com` or `app.slack.com`, on the pages of one app, and the second token only on the app the first came from. The value goes from the browser service to `store_secret` and nowhere else.
-- **What is said.** The answer says what was stored and what is left, that an administrator must approve, or that it is connected, from the connection's own row. A calendar is read once and `agenda.took_place_of` lets it take a dead one's place.
+- **`connect_key(name)`** takes `app_token`, `user_token` or a calendar's `link` off the page the hands are on (`hands_take`), with a pattern and an address that are the code's and not the model's. A Slack token is asked for only on `api.slack.com` or `app.slack.com`, on the pages of one app, and the second token only on the app the first came from. The value goes from the browser service to `store_secret` and nowhere else. With `page`, allowed only after `link` found none, the calendar's own page of today is kept instead, as [the walk keeps it](../CALENDAR.md#connecting-a-calendar); the address is the code's.
+- **What is said.** The answer says what was stored and what is left, that an administrator must approve, or that it is connected, from the connection's own row. A calendar is read once and `agenda.took_place_of` lets it take a dead one's place; for Outlook the answer also says that anyone with the private link can read it. A calendar that turns out to be connected already leaves no empty second connection.
 
 Tests: `tests/test_setting_up.py` (the services, the gates, the addresses a key is taken from) and `tests/test_setting_up_e2e.py` (a real headless Chromium on imitation pages of Slack's, served under Slack's names, where the test plays the model and the person only signs in). No run against a live service has been made.
 
@@ -332,8 +333,8 @@ Each is one `connect-tool` line to agentd for the turn that calls (`BOMBADIL_TUR
 | `calendar` | `from?`, `to?`, `ref?` | The events of a day or of several, or one event with its notes, same marks; a single day also draws its card ([the tool](../CALENDAR.md#the-agents-tool)) |
 | `connections` | | What is connected and in what state, and the boxes a ticket or comment takes in each (`task_fields`); no workspace name, no key, not between marks, and it does not taint the turn |
 | `propose` | `kind`, `target`, `content` | A proposal made `created_by: "agent"` with its card, and the line "Reply to Alex is ready. Sending is yours." The place and the name come from the service, never from the model |
-| `connect_start` | `service` | Opens the service's page to set it up, for a service the person asked for, and answers the steps ([setting up](#setting-up-by-the-agent)) |
-| `connect_key` | `name` | After `connect_start` in the same turn, takes a token or a calendar's private link off the page into the connection |
+| `connect_start` | `service`, `another?` | Opens the service's page to set it up, for a service the person asked for, and answers the steps ([setting up](#setting-up-by-the-agent)) |
+| `connect_key` | `name` | After `connect_start` in the same turn, takes a token or a calendar's private link off the page into the connection, or keeps the day page of a calendar that hides its link |
 
 The four read tools (`TEXT_TOOLS`) leave nothing in the turn's log: agentd replaces their output with `[messages, tasks and meetings not kept]`. A turn that read messages, tasks or events is remembered as a reader, with the conversation it resumes into, in the same ledger as mail's (`Broker(..., mail=self.mail)`), and what it proposes carries `tainted`. A `propose` whose target the service does not know, or with a box the tool does not have, is refused. The skill `share/skills/bombadil-connect/SKILL.md` is linked into both CLIs' skill folders. The system prompt in `providers.py` names the mail tools and, of these, `connect_start` and `connect_key`.
 
@@ -429,7 +430,7 @@ Run one file at a time on a busy machine, for example `pytest tests/test_connect
 - **The token store is a rule with a check, not a wall.** Tokens are in the clear in `connect.db`, and the agent's passwordless `sudo` reads them ([the rules](#the-rules-the-code-keeps)).
 - **A process outside every scope passes the checks.** One started with `systemd-run --user` is neither the agent's by cgroup nor the turn's by process tree. Where turns have no scope, agentd logs it once and only its look at a turn's process tree stands between a shell and a press, the newest turn's alone when several run at once (`agentd.py:833-836`).
 - **A read straight on `connect.sock` is not marked and not remembered.** `_op_messages`, `_op_thread`, `_op_tasks`, `_op_events`, `_op_event` and `_op_status` do not look at the peer, and the marking and the reader ledger are in `Broker._read` in `connect/tools.py`. A process in an agent's scope can read the ring (at most 500 messages from the last 14 days) and the calendar copy with no marks, and a `propose` later in that turn is not `tainted` for it.
-- **The rules reach the agent only through the skill and the tools' descriptions.** `providers.py` names the mail tools in the system prompt and none of the six.
+- **The rules reach the agent only through the skill and the tools' descriptions.** `providers.py` names the mail tools in the system prompt, and of the eight connection tools `connect_start` and `connect_key` only.
 - **An `unknown` outcome is never retried by the system.** Only the person's own second press, as a new attempt (`p3-2`), can; the first row stays in `connect.db` as `unknown` for 90 days.
 - **Two connections that could do one press refuse it.** `service._doer` answers "More than one connection could do that, so I did not guess", for example when the person made a second Slack app for the same workspace.
 - **Disconnecting does not revoke** the grant at Slack or at a work tool's server (`connect/mcpconn.py:48`), nor a calendar's private link.

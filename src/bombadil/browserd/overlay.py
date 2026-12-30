@@ -282,8 +282,8 @@ _COLLECT = r"""
 """
 
 _GATE = r"""
-  var got = {url: location.href, password: false, code: false, captcha: false, email: false, text: false,
-             words: false, ready: document.readyState};
+  var got = {url: location.href, password: false, code: false, captcha: false, words: false,
+             ready: document.readyState};
   var inputs = document.querySelectorAll('input'), singles = 0;
   for (var i = 0; i < inputs.length && i < MAX; i++) {
     var f = inputs[i];
@@ -297,8 +297,6 @@ _GATE = r"""
     else if (/(^|[^a-z])(otp|totp|2fa|mfa)($|[^a-z])|(verification|security|login|sign-?in|auth) ?code/.test(label)) {
       got.code = true;
     }
-    if (type === 'email' || /e-?mail/.test(label)) got.email = true;
-    if (['text', 'email', 'tel', 'number'].indexOf(type) >= 0) got.text = true;
   }
   if (singles >= 4) got.code = true;
   var frames = document.querySelectorAll('iframe');

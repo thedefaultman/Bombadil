@@ -75,7 +75,7 @@ flowchart LR
 | `bombadil-connect` | `bin/bombadil-connect`, `src/bombadil/connect/service.py`, system unit `bombadil-connect.service` | Owns `connect.sock` and the token store; runs the drivers; keeps the message ring and the calendar copy; checks every `perform` |
 | Drivers | `src/bombadil/connect/slack.py`, `mcpconn.py`, `caldriver.py` | Everything particular to a service: Slack through Socket Mode and the Web API, every MCP service through the official client, a calendar through its private link; `driver.py` is the interface |
 | `bombadil-browserd` | `bin/bombadil-browserd`, `src/bombadil/browserd/`, user unit | One lasting connection to the panel's Chromium: open, read, point, take a value from a page into the token store; and the hands that click and type for the agent ([the browser hands](#the-browser-hands)) |
-| Setup and recipes | `src/bombadil/connect/slack_setup.py`, `calendar_setup.py`, `recipes.py`, `share/connect/recipes/*.toml` | Slack, and a Google or Outlook calendar: what the person is walked through, with the pointer on each of their presses. Work tools: a recipe per service as data (server, scopes, tools), whose sign-in is a page the person allows |
+| Setup and recipes | `src/bombadil/connect/slack_setup.py`, `calendar_setup.py`, `recipes.py`, `share/connect/recipes/*.toml` | Slack, and a Google or Outlook calendar: what the person is walked through when there is no AI, with the pointer on each of their presses (with one, the agent [sets them up](architecture/connect.md#setting-up-by-the-agent)). Work tools: a recipe per service as data (server, scopes, tools), whose sign-in is a page the person allows |
 | agentd | `src/bombadil/agentd.py`, `outbox.py`, `proposals.py`, `connect/tools.py`, `connect/watch.py`, `notifications.py`, `agenda.py` | Proposals and the press, the agent's tools, new messages and receipts as notices and cards, notifications as notices, the day and the line before each meeting |
 | Cards | `src/bombadil/cards.py`, `connect/cardmake.py`, `shell/CardHost.qml`, `shell/MessageFace.qml`, `TaskFace.qml`, `ListFace.qml` | The message, task and list kinds beside the diagram, and the dicts of them that agentd makes |
 | Notifications | `shell/Notifications.qml` | Quickshell's `NotificationServer` in place of mako |
@@ -333,7 +333,7 @@ answer) and `internal`.
 | `point` | `tab?`, `text` or `selector`, `label`, `ttl?` | `{"pointed": bool}`: an orange ring on the element and a pointer with a label chip beside it, drawn by an element the service injects (`pointer-events: none`, always on top), gone after `ttl` seconds (20; 0.5 to 300), on `unpoint` or on a navigation |
 | `unpoint` | `tab?` | `{}` |
 | `wait` | `tab?`, `url?` (regex), `text?` (one of the two at least), `timeout?` (30; at most 900) | `{"matched": bool, "url"}`, polling every 300 ms |
-| `gate` | `hand` | `{"signin": bool, "closed": bool, "cursor", "url"}`: whether the hand's page, or the one in front of it, still asks the person to sign in (a password or code box, a puzzle, a "Sign in" button, a sign-in address), where the pointer is, and whether the hand's page is gone. Never a word of a page |
+| `gate` | `hand` | `{"signin": bool, "sure": bool, "closed": bool, "cursor", "url"}`: whether the hand's page, or the one in front of it, still asks the person to sign in (a password or code box, a puzzle, a "Sign in" button, a sign-in address), whether the hand's own page is plainly one to sign in on (all of those but the button; `sure` is left out while the page is changing), where the pointer is, and whether the hand's page is gone. Never a word of a page |
 | `exposed` | | `{"exposed": bool}`: whether a page in front of the person shows a token or a private link, or is one where keys are made (Slack's app settings, a calendar's settings) |
 | `take` | `tab?`, `pattern`, `into: {"connection", "name"}`, `url?` (regex) | `{"stored": bool, "found": bool, "why"?}`: the first match of the regex in the page's visible text, the values of its visible input fields (one that shows dots too) or the `data-clipboard-text` of a visible copy button (a hidden, not-yet-generated field is not read) goes straight to the connection service's `store_secret`; the value is never returned or logged. When the service answers `refused` the next match is tried, at most 8 different ones (`MAX_TAKES`), so a page that shows a calendar connected already does not end the walk; any other answer is the end, and `why` is its sentence. With `url`, nothing is taken unless the page's address matches, decided in the same look as the text |
 
@@ -356,7 +356,7 @@ inside a turn, so the agent reaches them only through its tools.
 | op | args | result |
 |---|---|---|
 | `hands_begin` | `hand`, `still?` (true: no motion) | `{"hand"}`. Touches no page |
-| `hands_setup` | `hand`, `setup` (at most 8 names of `[[setup]]` services) | `{"hand"}`. Which setups the guard eases for this hand; an empty list takes them away |
+| `hands_setup` | `hand`, `setup` (at most 8 names of `[[setup]]` services) | `{}`. Which setups the guard eases for this hand; an empty list takes them away |
 | `hands_take` | `hand`, `pattern`, `into`, `url?` | `take`'s answer, on the hand's own page, while the machine has the browser; with `stored`, the page's `url` |
 | `hands_open` | `hand`, `url` (`http` or `https`, at most 8000 characters), `trusted?` (true: the address is the machine's own, so a consent page it leads to may be answered) | an act's answer. The first makes a tab of the hand's own, which slides the panel in; later ones navigate that tab, or open another when the page in it hangs. A tab of the person's is never navigated. An address that answers for the person by being opened is `refused` |
 | `hands_look` | `hand`, `find?` (at most 200 characters) | an act's answer with `text` (the page as a screen reader is told it, with a ref such as `e12` on what can be used and a table's row on one line; at most 16 000 characters, 6 000 with `find`) and `links` (at most 400). A box that holds a password, a code or card or bank details says only whether it is filled in ([the look](architecture/browser-hands.md#the-look)). With no page yet it takes the tab in front of the person |
@@ -709,7 +709,7 @@ fake engine are left out.
 | `connect/cardmake.py` | the message, task and list cards as plain dicts, from what the service, the mail service or a proposal said |
 | `agentd.py` | the wiring: `_press`, `_connect_tool`, `_proposal_op`, `_card_action`, `_notification`, and `_persons`, which says whether a client is the person's |
 | `procs.py` | `in_turn_scope` and `cgroup_of`: whether a process is inside an agent's scope (`AGENT_SCOPES` has the names) |
-| `mcp_server.py`, `cardtools.py` | `mcp_server.py` registers the six tools (`connect.tools.register`); `show_card` in `cardtools.py` draws diagrams only |
+| `mcp_server.py`, `cardtools.py` | `mcp_server.py` registers the eight tools (`connect.tools.register`); `show_card` in `cardtools.py` draws diagrams only |
 | `paths.py` | `connect_socket`, `connect_state`, `browserd_socket`, `leaving_table`, `proposals_file` |
 | `cards.py`, `shell/MessageFace.qml`, `TaskFace.qml`, `ListFace.qml` | the card kinds, their checks and the faces that draw them |
 | `shell/CardHost.qml` | the card's frame and its face, by the card's type |
@@ -721,7 +721,7 @@ fake engine are left out.
 | `shell/shell.qml` | loads `Notifications.qml` and writes what it sends to agentd; keeps a card with a box on the one screen the person was on |
 | `plaintext.py` | the one list of characters that draw as nothing (`strip`, `has_hidden`) |
 | `launcher.py`, `apps.py` | the words the pill answers itself (`CONNECT_VIEWS`, `CALENDAR_WORDS`, `connect <service>`, `apps.CLAIMED`) |
-| `narrate.py` | the line of each of the six tools and what counts as read (`CONNECT_READS`) |
+| `narrate.py` | the line of each of the eight tools and what counts as read (`CONNECT_READS`) |
 | `notices.py` | the lines above the pill; `one_line` takes characters that draw as nothing out of a notice's words |
 | `connect/fake.py` | `FakeDriver`, the sample workspace and task list; `FakeCalendar`, a calendar with a sample day |
 

@@ -168,6 +168,7 @@ def test_gerunds():
     ("mcp__bombadil-os__connect_start", {"service": "slack"}, "Setting up Slack", None),
     ("mcp__bombadil-os__connect_start", {"service": "<b>"}, "Setting it up", None),
     ("mcp__bombadil-os__connect_key", {"name": "app_token"}, "Saving the key", None),
+    ("mcp__bombadil-os__connect_key", {"name": "page"}, "Keeping the calendar's page", None),
     ("mcp__github__create_issue", {}, "Using github", None),
     ("Read", {"file_path": "/etc/fstab"}, "Reading fstab", None),
     ("Write", {"file_path": "/home/u/notes.md", "content": "a\nb\n"}, "Writing notes.md, 2 lines", "Wrote notes.md"),

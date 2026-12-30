@@ -655,8 +655,8 @@ class Service:
 
     async def _op_gate(self, req) -> dict:
         """Is the person still being asked to sign in, on the page the hands were on or the one in front of them (a
-        sign-in can open a window of its own)? Yes or no, where the mouse is, and whether the hands' page is closed:
-        never a word of a page."""
+        sign-in can open a window of its own)? Yes or no (`signin`), whether the hands' own page is plainly one to sign
+        in on (`sure`), where the mouse is, and whether that page is closed: never a word of a page."""
         hand = self.hands.named(req)
         tabs = await self._tabs()
         looked = [t for t in tabs if hand.tab is not None and t["id"] == hand.tab.id]
@@ -666,7 +666,7 @@ class Service:
             if await self.hands.place(tab) == "front":
                 looked += [tab] if not looked or tab["id"] != looked[0]["id"] else []
                 break
-        signin, url = not looked, ""
+        signin, sure, url = not looked, False, ""
         for tab in looked:
             try:
                 value = await self._run(await self._session(tab), "gate", {})
@@ -674,25 +674,36 @@ class Service:
                 return {"signin": True, "closed": False, "cursor": None, "url": ""}    # it is changing: not yet
             url = url or str(value.get("url") or "")
             signin = signin or self._signing_in(value)
+            if hand.tab is not None and tab["id"] == hand.tab.id:
+                sure = self._sign_in_page(value)
         cursor = await self.hands.where()
-        return {"signin": signin, "closed": False, "cursor": list(cursor) if cursor else None, "url": _address(url)}
+        return {"signin": signin, "sure": sure, "closed": False, "cursor": list(cursor) if cursor else None,
+                "url": _address(url)}
 
     def _signing_in(self, value: dict) -> bool:
         """What the `gate` script found, read as "they are still being asked to sign in"."""
-        if any(value.get(k) is True for k in ("password", "code", "captcha", "words")):
-            return True
-        if value.get("ready") not in (None, "complete"):
+        return (value.get("words") is True or value.get("ready") not in (None, "complete")
+                or self._sign_in_page(value))
+
+    @staticmethod
+    def _sign_in_page(value: dict) -> bool:
+        """The page is plainly one to sign in on: a password, a code or a puzzle is asked for, or its address says so.
+        An address is enough, since many such pages hold only buttons ("Continue with ...", a list of accounts, a
+        link in an email to wait for). A button or a link that says Log in is not: any page can have one."""
+        if any(value.get(k) is True for k in ("password", "code", "captcha")):
             return True
         try:
             parts = urlsplit(str(value.get("url") or ""))
         except ValueError:
-            return True
+            return False
         host, path = (parts.hostname or "").lower(), parts.path.lower()
-        if "/challenge" in path or (host in ("login.microsoftonline.com", "login.live.com") and "consent" not in path):
+        if "/challenge" in path:
             return True
-        signing = any("signin" in p or "sign-in" in p or "sign_in" in p or p in ("login", "log-in", "sso")
-                      for p in path.split("/"))
-        return signing and (value.get("email") is True or value.get("text") is True)
+        if "consent" in path or "/signin/oauth/" in path:      # that one is the machine's to press
+            return False
+        return host in ("login.microsoftonline.com", "login.live.com") or any(
+            "signin" in p or "sign-in" in p or "sign_in" in p or "accountchooser" in p or "chooseaccount" in p
+            or p in ("login", "log-in", "sso") for p in path.split("/"))
 
     async def _op_exposed(self, req) -> dict:
         """Does a page on the screen show a key, or is it one where keys are made? agentd asks before a picture of the
