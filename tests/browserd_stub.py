@@ -25,10 +25,13 @@ import pytest
 
 from bombadil import paths
 
-ARGS = {"hands_begin": {"hand", "still"}, "hands_open": {"hand", "url"}, "hands_look": {"hand", "find"},
+ARGS = {"hands_begin": {"hand", "still"}, "hands_open": {"hand", "url", "trusted"}, "hands_look": {"hand", "find"},
+        "hands_setup": {"hand", "setup"},
         "hands_click": {"hand", "ref"}, "hands_type": {"hand", "ref", "text", "add", "enter"},
         "hands_key": {"hand", "key"}, "hands_scroll": {"hand", "to", "ref"}, "hands_read": {"hand", "start"},
         "hands_over": {"hand", "why"}, "hands_watch": {"hand", "seen", "timeout"}, "hands_end": {"hand"}}
+# The service's other ops the broker asks (service.ARGS): `gate` and `hands_take` name the hand, `exposed` names nothing.
+OTHERS = {"gate": {"hand"}, "hands_take": {"hand", "pattern", "into", "url"}, "exposed": set()}
 ACTS = ("hands_open", "hands_look", "hands_click", "hands_type", "hands_key", "hands_scroll", "hands_read")
 HANDED = ("signin", "code", "puzzle", "pay", "file", "shared", "dialog")
 MOMENT = 0.02       # an act takes this long, so that a watch can hear what it is before it is over
@@ -246,7 +249,10 @@ class StubBrowserd:
     async def _do(self, req: dict):
         op = req.get("op")
         given = {k: v for k, v in req.items() if k not in ("id", "op")}
-        if op not in ARGS or set(given) - ARGS[op] or not isinstance(given.get("hand"), str) \
+        if op == "exposed" and not given:
+            return {"exposed": False, **self.results.get(op, {})}
+        takes = {**ARGS, **OTHERS}
+        if op not in takes or set(given) - takes[op] or not isinstance(given.get("hand"), str) \
                 or not _HAND.fullmatch(given["hand"]):
             raise No("bad_request", "That is not something the browser service does.")
         if op == "hands_begin":
@@ -256,8 +262,18 @@ class StubBrowserd:
         hand = self.hand
         if hand is None or hand.name != given["hand"]:
             raise No("no_hand", "Those hands are not on the browser any more.")
+        if op == "gate":
+            return {"signin": True, "closed": False, "cursor": None, "url": "https://example.com/signin",
+                    **self.results.get(op, {})}
+        if op == "hands_take":
+            if op in self.errors:
+                raise No(self.errors[op][1], self.errors[op][0])
+            return {"stored": True, "url": "https://example.com/", **self.results.get(op, {})}
         if op == "hands_watch":
             return await self._watch(hand, given.get("seen", 0), given.get("timeout", 0))
+        if op == "hands_setup":
+            hand.setup = list(given["setup"])
+            return {}
         if op == "hands_over":
             if op in self.errors:
                 raise No(self.errors[op][1], self.errors[op][0])

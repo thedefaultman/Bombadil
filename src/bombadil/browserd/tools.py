@@ -416,7 +416,7 @@ def kept_error(text) -> str:
     quotes. One that leaves something to the person is LEFT_FOR_YOU: nothing failed there, and what the model
     was told to do about it is nothing to a person who reads the steps."""
     text = str(text or "")
-    if LEAVE_IT.partition(":")[0] in text or THEIRS in text:
+    if LEAVE_IT.partition(":")[0] in text or WAIT_FOR_IT in text or THEIRS in text:
         return LEFT_FOR_YOU
     return NOT_KEPT if "“" in text else text
 

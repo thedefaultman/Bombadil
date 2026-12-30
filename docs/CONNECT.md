@@ -212,8 +212,10 @@ manifest Bombadil prepares, and it keeps normal limits and can receive new messa
   after one worked) -> `error` with "I can't reach Slack. I'll keep trying." and code `service_down`, until a
   connection succeeds.
 
-**The setup recipe** (`slack_setup.py`) runs in agentd, as the person, with the browser service's hands off the
-page and the pointer on each press. The steps, each waiting for its page before the next: open
+**The setup recipe** (`slack_setup.py`) is the walk for when there is no AI ([setting up by the
+agent](#setting-up-by-the-agent) is how it goes with one). It runs in agentd, as the person, with the browser service's
+hands off the page and the pointer on each press. It knows Slack's app pages at both of their addresses
+(`api.slack.com/apps/<app>` and `app.slack.com/app-settings/<team>/<app>`). The steps, each waiting for its page before the next: open
 `https://api.slack.com/apps?new_app=1&manifest_json=<manifest>`; point at "Create" (`Yours: Create`); on the new
 app's page point at "Generate Token and Scopes" under App-Level Tokens, and take the `xapp-` value off the
 page into `store_secret`; point at "Install to Workspace" (then "Allow"); take the `xoxp-` User OAuth Token the
@@ -331,9 +333,11 @@ answer) and `internal`.
 | `point` | `tab?`, `text` or `selector`, `label`, `ttl?` | `{"pointed": bool}`: an orange ring on the element and a pointer with a label chip beside it, drawn by an element the service injects (`pointer-events: none`, always on top), gone after `ttl` seconds (20; 0.5 to 300), on `unpoint` or on a navigation |
 | `unpoint` | `tab?` | `{}` |
 | `wait` | `tab?`, `url?` (regex), `text?` (one of the two at least), `timeout?` (30; at most 900) | `{"matched": bool, "url"}`, polling every 300 ms |
+| `gate` | `hand` | `{"signin": bool, "closed": bool, "cursor", "url"}`: whether the hand's page, or the one in front of it, still asks the person to sign in (a password or code box, a puzzle, a "Sign in" button, a sign-in address), where the pointer is, and whether the hand's page is gone. Never a word of a page |
+| `exposed` | | `{"exposed": bool}`: whether a page in front of the person shows a token or a private link, or is one where keys are made (Slack's app settings, a calendar's settings) |
 | `take` | `tab?`, `pattern`, `into: {"connection", "name"}`, `url?` (regex) | `{"stored": bool, "found": bool, "why"?}`: the first match of the regex in the page's visible text, the values of its visible input fields (one that shows dots too) or the `data-clipboard-text` of a visible copy button (a hidden, not-yet-generated field is not read) goes straight to the connection service's `store_secret`; the value is never returned or logged. When the service answers `refused` the next match is tried, at most 8 different ones (`MAX_TAKES`), so a page that shows a calendar connected already does not end the walk; any other answer is the end, and `why` is its sentence. With `url`, nothing is taken unless the page's address matches, decided in the same look as the text |
 
-It has two halves. This one reads a page, points at what the person is to press and takes a token off it: it never
+It has two halves. This one reads a page, says whether it wants a sign-in or shows a key, points at what the person is to press and takes a token off it: it never
 clicks, types or navigates a page by itself (`open` is the one navigation, and it is the panel opening). The other one is
 the hands, which do, in view and until the person reaches for the mouse. They share a service because both need a lasting
 connection to the same browser.
@@ -352,7 +356,9 @@ inside a turn, so the agent reaches them only through its tools.
 | op | args | result |
 |---|---|---|
 | `hands_begin` | `hand`, `still?` (true: no motion) | `{"hand"}`. Touches no page |
-| `hands_open` | `hand`, `url` (`http` or `https`, at most 8000 characters) | an act's answer. The first makes a tab of the hand's own, which slides the panel in; later ones navigate that tab, or open another when the page in it hangs. A tab of the person's is never navigated. An address that answers for the person by being opened is `refused` |
+| `hands_setup` | `hand`, `setup` (at most 8 names of `[[setup]]` services) | `{"hand"}`. Which setups the guard eases for this hand; an empty list takes them away |
+| `hands_take` | `hand`, `pattern`, `into`, `url?` | `take`'s answer, on the hand's own page, while the machine has the browser; with `stored`, the page's `url` |
+| `hands_open` | `hand`, `url` (`http` or `https`, at most 8000 characters), `trusted?` (true: the address is the machine's own, so a consent page it leads to may be answered) | an act's answer. The first makes a tab of the hand's own, which slides the panel in; later ones navigate that tab, or open another when the page in it hangs. A tab of the person's is never navigated. An address that answers for the person by being opened is `refused` |
 | `hands_look` | `hand`, `find?` (at most 200 characters) | an act's answer with `text` (the page as a screen reader is told it, with a ref such as `e12` on what can be used and a table's row on one line; at most 16 000 characters, 6 000 with `find`) and `links` (at most 400). A box that holds a password, a code or card or bank details says only whether it is filled in ([the look](architecture/browser-hands.md#the-look)). With no page yet it takes the tab in front of the person |
 | `hands_click` | `hand`, `ref` | an act's answer. A ref means what the last look that showed it called it; when the thing is called something else by now the answer is `stale`. A page that puts something else under the pointer at the moment of the press never gets it, and after four tries the answer is `page` |
 | `hands_type` | `hand`, `ref`, `text` (at most 20 000 characters), `add?`, `enter?` | an act's answer. The text replaces what is there, or goes after it with `add`. On a list to choose from it names the choice, which is judged as a click on it, and an `enter` after it is pressed on that list; a date, a colour and a slider are set. With `enter` and a `stop` of `leaving` or `unreadable` the text is in the box and only the Enter was held back |
@@ -376,7 +382,9 @@ inside a turn, so the agent reaches them only through its tools.
 - `own`: whether the tab is one the hand opened itself, or the person's.
 - `stop`, when the act was not done because it is the person's: `leaving` (a button that reaches people; `button` is its
   name) and `unreadable` (a button with no name to read) leave the pointer on the button and the browser with the
-  machine. `signin`, `code`, `puzzle`, `pay`, `file`, `shared` and `dialog` hand the browser over.
+  machine. `signin`, `code`, `puzzle`, `pay`, `file`, `shared` and `dialog` hand the browser over. A button that
+  `[[setup]]` names, on the pages it names, for a setup the hand was told of, is pressed
+  ([setting up](architecture/browser-hands.md#setting-up)).
 
 **The state**, from `hands_over` and `hands_watch`:
 
@@ -424,7 +432,7 @@ machine's had left before the act was stopped:
 
 | Message | Who | What |
 |---|---|---|
-| `{"type": "browser-tool", "id", "turn", "op", ...}` | os-mcp to agentd | one of the agent's browser tools: `op` is `open`, `look`, `click`, `type`, `key`, `scroll`, `read`, `over`, `put_away` (`hide_panel` sends it first, so that the machine's own putting away is not taken for the person's), or `hiding` (a tool that opens a panel or an app in front of the browser sends it before it does, for the same reason; it holds until that connection closes). Taken only for a turn that is running. Of turns that run at once, one has the browser until it ends and the others are refused it ([several tasks](design/several-tasks.md)) |
+| `{"type": "browser-tool", "id", "turn", "op", ...}` | os-mcp to agentd | one of the agent's browser tools: `op` is `open`, `look`, `click`, `type`, `key`, `scroll`, `read`, `over`, `wait` (holds the call, up to 15 minutes, until the person has signed in, then gives the machine the browser back), `exposed` (`screenshot` asks before a picture is taken; it claims nothing), `put_away` (`hide_panel` sends it first, so that the machine's own putting away is not taken for the person's), or `hiding` (a tool that opens a panel or an app in front of the browser sends it before it does, for the same reason; it holds until that connection closes). Taken only for a turn that is running. Of turns that run at once, one has the browser until it ends and the others are refused it ([several tasks](design/several-tasks.md)) |
 | `{"type": "browser-result", "id", "ok", "text"}` | agentd to that client | the sentence for the model. Page words stand between marks, as a mail's do. A turn that runs by itself (a routine's, or one that goes with an unattended update) gets one refusal for all of them but `put_away` and `hiding`, since nobody watches it. `put_away` is refused while the person has the browser and while a button waits for them |
 | `{"type": "wheel", "on", "line", "host"}` | agentd to every client | the row above the pill: `line` is `You have the browser` or `Yours: ` and the button. Sent at every change, and last in the greeting while it is on. Sent again, unchanged, when an ask from before the person had the browser starts, so that the bar goes on offering Continue |
 | `{"type": "wheel", "op": "done"}` | the bar to agentd | the person is done with the browser. Heard only from the person (`_persons`), so not from inside a turn |
@@ -497,6 +505,8 @@ with `connect-result`; there is no tool that sends):
 | `calendar(from?, to?, ref?)` | the events of one day (today when no date is given) or of a span of at most 45 days, or one event with its notes, same mark; a single day also shows its card ([CALENDAR.md](CALENDAR.md#the-agents-tool)) |
 | `connections()` | what is connected and in what state (the service's own words, no tokens), and the boxes a new task or a comment takes in each service (use those keys with `propose`). It names no workspace and says nothing of what a connection reads (a workspace's name is its administrator's words), is not inside the other-people's-words mark and does not taint the turn |
 | `propose(kind, target, content)` | a proposal made `created_by: "agent"`, its card shown, the line "Reply to Priya is ready. Sending is yours." (the first time one is put on a card, `I never press Send for you. Change anything in it first if you like.` follows it, once). `content` is a string (a reply) or an object of the task's boxes. The place and the name in the line come from the service, never from the model, so there is no `where` argument |
+| `connect_start(service)` | sets a service up: `slack`, `linear`, `notion`, `jira`, `todoist`, `clickup`, `google-calendar` or `outlook-calendar`. Opens its page in the panel, lets the hands press what `[[setup]]` of `leaving.toml` names for it until the turn ends, and answers with the steps and the page. Refused for a service the person did not name in the conversation ([setting up](#setting-up-by-the-agent)) |
+| `connect_key(name)` | takes a key off the page the hands are on into the connection: `app_token` or `user_token` (Slack), `link` (a calendar's private link). Only after `connect_start` in the same turn; the key never reaches the model |
 
 A turn that has called `messages_unread`, `message_thread`, `tasks_waiting`, `calendar` or a mail read tool is tainted until
 it ends (the mark stays with the conversation it resumes into, as for mail); a call that finds nothing put no other
@@ -505,7 +515,21 @@ the turn, as for mail drafts. A `propose` with `target` not a ref the service kn
 required box left empty; characters the card would refuse are stripped. When the turn read something else that is not the person's (a page, the screen, a
 request from a session), what it proposes is counted as tainted too: the card warns unless every word is the person's
 own typed words. What the four read tools (`TEXT_TOOLS`) return is replaced in the turn log by
-`[messages, tasks and meetings not kept]`, as mail's is.
+`[messages, tasks and meetings not kept]`, as mail's is, and what `connect_start` returns, which quotes a page, is kept
+out as a browser tool's is.
+
+#### Setting up by the agent
+
+With the AI there, a setup is a turn's work and signing in is the person's ([the brief](design/setting-up.md)). The word
+`connect <service>` is then an ordinary turn, and the card's Connect button and the calendar question's buttons queue one
+in the same words (`Says.by_agent`, origin `offer`, so the words count as a press and not as typing). `connect_start`
+takes over a walk that was pointing the person through that service (`Says.hand_over`: it stops without a word and its
+connection is picked up), opens the service's page with the hands (`setting_up.Setups`), and grants the `[[setup]]`
+presses for that service for the rest of the turn. At a sign-in the agent hands the browser over and calls
+`browser_wait`, which gives it back when the page stops asking. Slack's two tokens and a calendar's private link are
+taken with `connect_key`, from pages of the app's own settings only, and of one app for both tokens. A screenshot is
+refused while a page on the screen shows a key or is one where keys are made. Without the AI (signed out, resting or
+offline) the same words run the walk below, which points and leaves every press to the person.
 
 **Notices and cards from pushes** (`connect/watch.py`): a `message` push the person should see becomes a notice
 (source `connect`, tone `step`, at most one line "Priya Shah in #launch: Legal just signed off. Can we lock the 14th…"
@@ -524,7 +548,7 @@ day again.
 **Launcher words** (exact, no model; the first two groups also after an opening verb such as `show` or `open`): `slack`, `messages`, `unread`, `what did i miss`, `what did i miss on slack` open the
 list card of unread messages; `connections`, `connected`, `whats connected`, `what is connected` open "Connected
 here"; `connect slack`, `connect linear`, `connect notion`, `connect jira`, `connect todoist`, `connect clickup`
-start the setup (the first step opens in the panel); `today` and `connect calendar` are the calendar's
+start the setup (a turn that does it, or the walk when the AI is not there); `today` and `connect calendar` are the calendar's
 ([CALENDAR.md](CALENDAR.md#the-word)). These words win over an app of the person's with the same name (as mail's do;
 `calendar`, `my day` and `my calendar` alone give way to such an app), a project folder called `slack`, `messages`
 or `calendar` does not take its word (`launcher._fixed_word`), and `apps.create` refuses an app named `slack`, `messages`,

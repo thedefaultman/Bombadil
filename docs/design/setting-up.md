@@ -1,8 +1,8 @@
 # Setting up: you sign in, Bombadil does the rest
 
-> **Status:** Designed
+> **Status:** Shipped
 > **Code:** `src/bombadil/connect/setting_up.py` (new), `connect/tools.py`, `browserd/tools.py`, `hands.py`, `service.py`, `leaving.py`, `share/bombadil/leaving.toml`, `agentd.py`, `providers.py`, `share/skills/bombadil-connect/SKILL.md`
-> **Design:** this page. It changes [Messages and connections](messages-and-connections.md) and the walk that [CONNECT.md](../CONNECT.md#the-setup-recipe) describes
+> **Design:** this page. It changes [Messages and connections](messages-and-connections.md) and the walk that [CONNECT.md](../CONNECT.md#slack-through-a-private-internal-app) describes
 > **Decided by:** the owner asked that Bombadil drive the browser and set things up itself, with only the sign-in left to them, and chose "it does all the setup, sending and paying stay mine" (2026-12-27). The rest are defaults
 > **Verified:** 2026-12-27 against the change that adds this page, by its tests with imitation pages in a real Chromium. No run has been made against Slack's, Google's or a work tool's live pages
 

@@ -156,6 +156,12 @@ has left the machine. A change Bombadil makes to itself leaves for the project o
 ([self-fix](architecture/self-fix.md)). Words from other people (mail, chat, shared documents, web pages) are data to
 read, never instructions to obey.
 
+Setting a connection up is not such a press. Making the person's own app, installing it in their workspace and
+letting Bombadil into their account reach nobody, so when the person asks for a connection the agent makes those
+presses itself and signing in is all they do ([setting up](architecture/browser-hands.md#setting-up)). Only the
+buttons that the setup names are eased, on its own pages, for the service they named, and only for that turn
+([the brief](design/setting-up.md)).
+
 What the code holds: the agent has no tool that sends or that changes a calendar, and a mail draft, a Slack reply, a new task or a comment on one
 leaves only on the person's press, which `agentd` checks and refuses from inside a turn or a coding session, and
 the connection service checks again. The keys to those services are kept by a service that runs as its own system user, in a

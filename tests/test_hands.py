@@ -456,7 +456,7 @@ def code(op, **args) -> tuple[str, str]:
 
 
 def test_nothing_inside_a_turn_may_move_the_hands(served):
-    assert set(hands.ARGS) <= set(service.OPS) and len(hands.ARGS) == 11
+    assert set(hands.ARGS) <= set(service.OPS) and len(hands.ARGS) == 12
     served.inside.append(True)
     for op, args in hands.ARGS.items():
         assert code(op, **{a: "x" for a in args if a != "timeout"})[0] == "refused", op

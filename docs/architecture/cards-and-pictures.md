@@ -297,7 +297,7 @@ draft's warnings, state line and note, `Button: <label>` and `Open in <via>`; a 
 title, then each row from its time, then `foot`. A row's state is added (`clash`, `due`, `now`) only when its second line
 does not say it already. A `section` is a line of its own before the first row of its group.
 
-The agent can read and propose through the six connection tools (see [connections](connect.md)), and `propose` puts a
+The agent can read, propose and set a connection up through the eight connection tools (see [connections](connect.md)), and `propose` puts a
 draft in a card's box that only the person can send. It cannot draw one of these cards: `show_card` refuses any `kind`
 but `diagram`, and the socket refuses the three kinds from a client (see How it works).
 

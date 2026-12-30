@@ -272,6 +272,13 @@ def test_it_asks_for_nothing_that_acts_and_presses_nothing_itself(make_stage, ru
         assert stage.chrome.page(tab).url == first
 
 
+def only_that_app(pattern: str, app: str) -> bool:
+    """Whether an address pattern is that app's pages, on either shape Slack gives them, and no other app's."""
+    pages = lambda a: (f"https://api.slack.com/apps/{a}/oauth", f"https://app.slack.com/app-settings/T1ACME/{a}/oauth")
+    return all(re.search(pattern, url) for url in pages(app)) \
+        and not any(re.search(pattern, url) for url in pages("A0OTHER999") + pages(app + "9"))
+
+
 def test_the_tokens_go_through_take_and_nowhere_else(make_stage, runs, capsys, caplog):
     caplog.set_level(logging.DEBUG)
     site = slack_pages.Site()
@@ -296,7 +303,7 @@ def test_the_tokens_go_through_take_and_nowhere_else(make_stage, runs, capsys, c
         assert c["result"] in ({"stored": True}, {"stored": False, "found": False,
                                                   "why": "Nothing on the page looks like that."})
         assert set(c["args"]) == {"pattern", "into", "url"}          # the value is never an argument, only what to look for
-        assert c["args"]["url"].startswith(f"/apps/{slack_pages.APP_ID}")
+        assert only_that_app(c["args"]["url"], slack_pages.APP_ID)
     assert re.fullmatch(stored[0]["args"]["pattern"], tokens[0]) and re.fullmatch(stored[1]["args"]["pattern"], tokens[1])
     out, err = capsys.readouterr()
     everything = json.dumps({"calls": run.browserd.calls, "said": run.said, "result": result,
@@ -437,7 +444,7 @@ def test_a_token_on_another_apps_page_is_not_taken_the_two_come_from_one_app(mak
     until(lambda: len([c for c in run.browserd.calls[before:] if c["op"] == "take"]) >= 3, 10, "several looks")
     time.sleep(1.0)
     after = [c for c in run.browserd.calls[before:] if c["op"] == "take"]
-    assert all(c["args"]["url"].startswith("/apps/A0ACME1234") for c in after)       # asked for in the app it began with
+    assert all(only_that_app(c["args"]["url"], "A0ACME1234") for c in after)         # asked for in the app it began with
     assert not any((c.get("result") or {}).get("stored") for c in after)             # and none of them was taken
     assert "user_token" not in run.store and run.thread.is_alive()
     stage.goto("basic")      # and back to the one this was started for
