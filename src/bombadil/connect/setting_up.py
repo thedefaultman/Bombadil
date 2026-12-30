@@ -77,6 +77,8 @@ SLACK_OWN = ("{others} is connected with an app of its own, which is not this on
              "open a Bombadil app in the list only if the list shows it in that workspace.")
 SLACK_MADE_OWN = ("The app is made already: open the Bombadil that the list shows in the workspace being set up, not the "
                   "one of {others}. ")
+# (They may have deleted it, which is how a key that was seen is cancelled.)
+SLACK_GONE = "If the list shows none for this workspace, it was deleted: call connect_start for slack again with gone true. "
 SLACK_SAME = ("Stored, but these keys are for “{name}”, which another connection holds already. Tell the user that, and "
               "do not say another workspace was connected.")
 TOOL_STEPS = ("Let Bombadil in on {name}'s page yourself: choose the workspace or site if it asks, then Allow, "
@@ -138,14 +140,14 @@ class Setups:
                     self.says.quiet.discard(going.cid)
 
     async def start(self, turn: int, service, typed: str = "", alive: Callable[[], bool] = lambda: True,
-                    session: str | None = None, another: bool = False) -> tuple[bool, str]:
+                    session: str | None = None, another: bool = False, gone: bool = False) -> tuple[bool, str]:
         if service not in SERVICES:
             return False, f"service is one of {', '.join(SERVICES)}."
         name = title(service)
         if not self.hands.named(turn, *NAMED[service]):
             return False, NOT_ASKED.format(name=name)
         if service == "slack":
-            return await self._slack(turn, typed, alive, session, another)
+            return await self._slack(turn, typed, alive, session, another, gone)
         if service.endswith("-calendar"):
             return await self._calendar(turn, service, typed, alive, session)
         return await self._tool(turn, service, typed, alive, session)
@@ -165,9 +167,10 @@ class Setups:
 
     # -- the services --
 
-    async def _slack(self, turn, typed, alive, session, another) -> tuple[bool, str]:
+    async def _slack(self, turn, typed, alive, session, another, gone) -> tuple[bool, str]:
         """One workspace is one connection: one that works is left as it is unless another was asked for, one that
-        stopped working is given new keys, and one that was begun is finished."""
+        stopped working is given new keys, and one that was begun is finished. `gone`: the app that was made for it is
+        no longer there, so it is made again."""
         self.says.hand_over("slack")
         rows = [r for r in await self._rows() if r.get("service") == "slack"]
         before = self._going.get("slack")
@@ -192,13 +195,13 @@ class Setups:
             cid, row = mine["id"], mine
         same = before if before is not None and before.cid == cid else None
         broken = row.get("state") in BROKEN
-        redo = broken or (same is not None and same.redo)
+        redo = broken or gone or (same is not None and same.redo)
         stored = set(same.stored) if same else set()
-        if broken and len(stored) >= 2:
-            stored = set()          # (Slack would not take the two: both are taken again)
+        if gone or (broken and len(stored) >= 2):
+            stored = set()          # (their app is gone, or Slack would not take the two: both are taken again)
         # What a broken connection holds is what does not work: only what was taken since counts.
         held = sorted(stored) if redo else slack_setup.held_tokens(row)
-        self._going["slack"] = _Going(turn, cid, app=same.app if same else "", redo=redo, stored=stored)
+        self._going["slack"] = _Going(turn, cid, app=same.app if same and not gone else "", redo=redo, stored=stored)
         names = (one_line(r.get("name"), 60) for r in rows
                  if r.get("id") != cid and r.get("state") in ("ok", *BROKEN))
         # (A connection that was never named after its workspace still says "Slack".)
@@ -206,7 +209,7 @@ class Setups:
         steps = SLACK_STEPS.format(app=SLACK_OWN.format(others=others) if others else SLACK_ONE)
         if held:
             made = SLACK_MADE_OWN.format(others=others) if others else SLACK_MADE
-            steps = made + " ".join(SLACK_REST[n] for n in ("app_token", "user_token") if n not in held)
+            steps = made + SLACK_GONE + " ".join(SLACK_REST[n] for n in ("app_token", "user_token") if n not in held)
         name = one_line(row.get("name"), 60)
         if redo and name and name != title("slack"):
             steps = f"These are new keys for the workspace “{name}”: pick that one. {steps}"

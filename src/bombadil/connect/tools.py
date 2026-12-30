@@ -172,10 +172,11 @@ def register(os_tools) -> None:
        "again. Only for a service the user named in this conversation. Call it too when they say a connection is not "
        "working.",
        {"service": {**text, "enum": list(setting_up.SERVICES)},
-        "another": {"type": "boolean", "description": "Slack only: true when they ask for a second workspace"}},
+        "another": {"type": "boolean", "description": "Slack only: true when they ask for a second workspace"},
+        "gone": {"type": "boolean", "description": "Slack only: true when its app is no longer in the list of apps"}},
        ["service"])
     def connect_start(a):
-        return _ask("start", a, ("service", "another"))
+        return _ask("start", a, ("service", "another", "gone"))
 
     @t("connect_key",
        "Take a key off the page your hands are on into the connection, after connect_start: app_token (Slack's "
@@ -273,7 +274,8 @@ class Broker:
         if not alive():
             return False, "That turn is over, so nothing is set up."
         if op == "start":
-            return await self.setups.start(turn, a.get("service"), typed, alive, session, a.get("another") is True)
+            return await self.setups.start(turn, a.get("service"), typed, alive, session, a.get("another") is True,
+                                           a.get("gone") is True)
         return await self.setups.key(turn, a.get("name"), typed, alive, session)
 
     # -- reading --

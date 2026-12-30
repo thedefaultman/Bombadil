@@ -332,6 +332,19 @@ async def test_a_second_workspace_is_not_given_the_first_ones_app():
 
 
 @pytest.mark.asyncio
+async def test_an_app_they_deleted_is_made_again():
+    setups, hands, says, connect, _ = made()
+    connect.rows = [slack_row("app_token")]                     # the key that was seen, of an app that is gone
+    ok, text = await setups.start(1, "slack")
+    assert ok and "with gone true" in text and hands.opened[-1][1] == manifest.apps_url(), text
+    ok, text = await setups.start(1, "slack", gone=True)
+    assert ok and text.startswith("Set Slack up yourself") and hands.opened[-1][1] == manifest.creation_url(), text
+    assert says.placed == ["slack"], "the same connection goes on"
+    ok, text = await setups.key(1, "app_token")
+    assert ok and text == f"Stored. {setting_up.SLACK_REST['user_token']}", text
+
+
+@pytest.mark.asyncio
 async def test_keys_that_slack_would_not_take_are_both_taken_again():
     setups, hands, _says, connect, _ = made()
     connect.rows = [slack_row()]

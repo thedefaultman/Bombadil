@@ -66,7 +66,8 @@ typed it, and the card's Connect button does the same. The walk runs only when n
 
 **What happens when it is connected already?** Nothing is set up twice. For Slack, Bombadil says it is
 connected and only makes a second connection when you ask for another workspace. A connection that stopped
-working is given new keys, or its sign-in again, also when another Slack workspace of yours works.
+working is given new keys, or its sign-in again, also when another Slack workspace of yours works. If you
+deleted the app at Slack, which is how a key is cancelled, it is made again.
 
 **And a calendar that hides its private link?** As in the walk, `today` then leads to the calendar's own page.
 
